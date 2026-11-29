@@ -6,7 +6,7 @@ version from its section below.
 ## 1.2.78
 
 ### New
-- **One-click updates** (Updates page, top-bar reminder): checks the GitHub releases every 6 hours, shows the release
+- **One-click updates** (Updates page, notice at the top of every page): checks the GitHub releases every 6 hours, shows the release
   notes, **Update now** or **Later** (reminder hidden until tomorrow). The main server is updated first by a root
   updater started by systemd (`nexpanel-update.path`), then the load balancers and proxy servers one at a time, each one
   back online with the new version before the next starts. A failure stops the rollout (other servers untouched);

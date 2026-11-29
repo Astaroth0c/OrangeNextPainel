@@ -7,7 +7,9 @@ every 6 hours (**Check now** on the Updates page forces it). Nothing is installe
 
 When a newer release exists:
 
-- the top bar shows **Update x.y.z** (admins with the `updates` permission);
+- a notice appears at the top of every page (admins with the `updates` permission, phones included):
+  **See what's new and update** opens the Updates page, **Later** hides it until tomorrow; while an update runs it
+  shows the progress with a **Follow the update** link;
 - the **Updates** page shows the release notes and two buttons:
   - **Later**: hides the top-bar reminder until tomorrow; the page still offers the update at any time;
   - **Update now**: asks for confirmation, then:

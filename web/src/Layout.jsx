@@ -6,7 +6,7 @@ import { useAuth } from "./App";
 import { cx } from "./ui";
 import { fmt } from "./api";
 import { TicketBell } from "./TicketBell";
-import { UpdateBadge } from "./UpdateBadge";
+import { UpdateBanner } from "./UpdateBanner";
 
 // menus only show what the user's group allows
 function adminMenu(user) {
@@ -85,7 +85,6 @@ export default function Layout() {
                 {fmt.credits(user.credits)} credits
               </span>
             )}
-            {user.role === "admin" && can(user, "updates") && <UpdateBadge />}
             {(user.role !== "admin" || can(user, "tickets")) && <TicketBell admin={user.role === "admin"} />}
             <div className="text-right leading-tight">
               <div className="text-xs font-semibold text-slate-200" data-testid="topbar-username">{user.username}</div>
@@ -94,6 +93,7 @@ export default function Layout() {
             <button title="Log out" onClick={() => { logout(); nav("/"); }} className="p-2 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10" data-testid="logout-btn"><LogOut className="w-4 h-4" /></button>
           </div>
         </header>
+        {user.role === "admin" && can(user, "updates") && <UpdateBanner />}
         <main className="flex-1 overflow-y-auto">
           <div className="p-3 sm:p-5 lg:p-6 max-w-[1700px] mx-auto pb-6"><Outlet /></div>
           <footer className="px-6 py-3 border-t border-white/5 text-[10px] font-mono text-slate-600 flex justify-between" data-testid="app-footer">

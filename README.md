@@ -44,8 +44,8 @@ See [docs/installation.md](docs/installation.md) for every option.
 
 ## Update
 
-**Updates** page in the panel: when a new release is published here, the top bar shows `Update x.y.z`.
-Read what's new, then click **Update now** or **Later** (reminder again tomorrow). The main server is updated
+When a new release is published here, a notice appears at the top of every page of the panel:
+**See what's new and update** opens the **Updates** page (release notes, **Update now**), **Later** hides the notice until tomorrow. The main server is updated
 first, then each load balancer and proxy server **one at a time**: the next one starts only when the previous
 one is back online with the new version; a failure stops the rollout and leaves the other servers untouched.
 Running the installer again also updates. See [docs/updates.md](docs/updates.md).

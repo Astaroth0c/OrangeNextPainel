@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleArrowUp, CircleCheck, Clock, ExternalLink, RefreshCw, TriangleAlert } from "lucide-react";
 import { api, fmt } from "../api";
 import { Button, Card, CopyBtn, Modal, PageHead, Status, cx, usePoll, useToast } from "../ui";
@@ -21,6 +21,8 @@ export default function Updates() {
     setD(x); setLost(false);
   }).catch((e) => (running ? setLost(true) : toast(e.message, "err"))), [running, toast]);
   usePoll(load, running ? 2500 : 30000, [load, running]);
+  const jobState = d?.job ? `${d.job.id}:${d.job.status}` : "";
+  useEffect(() => { if (jobState) window.dispatchEvent(new Event("np:update")); }, [jobState]);
   const act = (what, msg) => {
     setBusy(what);
     return api(`/admin/update/${what}`, { method: "POST" })
@@ -41,7 +43,7 @@ export default function Updates() {
       {(!d.configured || !d.updater) && <Setup repo={d.repo || DEFAULT_REPO} />}
       <Available d={d} running={running} busy={busy} onUpdate={() => setAsk(true)} onLater={() => act("later", "We'll remind you tomorrow")} />
       {d.job && <Job job={d.job} mainLog={d.main_log} />}
-      <Servers servers={d.servers} job={running ? d.job : null} />
+      <Servers servers={d.servers} job={running || d.job?.status === "failed" ? d.job : null} />
       <ConfirmUpdate open={ask} d={d} target={target} busy={busy === "start"} onCancel={() => setAsk(false)} onOk={() => act("start", "Update started")} />
     </div>
   );
