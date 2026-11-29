@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.80
+
+### Fixed
+- Updates: **Update now** no longer creates an empty update when the only servers left behind are offline (they are
+  updated once they are back online).
+- Updates: **Later** is refused when no newer version exists (nothing to put off).
+- Updates page: long words in the release notes and logs wrap instead of being cut.
+
 ## 1.2.79
 
 ### New

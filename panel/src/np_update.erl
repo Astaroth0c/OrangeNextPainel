@@ -61,13 +61,14 @@ runner(Id) ->
 handle(<<"GET">>, [], Req, _U) -> np_util:ok(Req, info());
 handle(<<"POST">>, [<<"check">>], Req, _U) -> check(), np_util:ok(Req, info());
 handle(<<"POST">>, [<<"later">>], Req, U) ->
-    case maps:get(<<"tag">>, latest(), undefined) of
-        undefined -> ok;
-        T ->
+    T = maps:get(<<"tag">>, latest(), undefined),
+    case T =/= undefined andalso newer(T, np_api:version()) of
+        false -> np_util:err(Req, 400, <<"No newer version to put off">>);
+        true ->
             np_kv:q(["SET", ?K_LATER, np_util:enc(#{<<"tag">> => T, <<"until">> => np_util:now() + ?LATER_S})]),
-            np_log:act(U, np_util:ip(Req), <<"update_later">>, <<"update">>, null, #{<<"version">> => T})
-    end,
-    np_util:ok(Req, info());
+            np_log:act(U, np_util:ip(Req), <<"update_later">>, <<"update">>, null, #{<<"version">> => T}),
+            np_util:ok(Req, info())
+    end;
 handle(<<"POST">>, [<<"start">>], Req, U) ->
     case gen_server:call(?MODULE, {start, maps:get(<<"username">>, U, <<>>)}, 30000) of
         {ok, Id} ->
@@ -210,6 +211,8 @@ prepare(By) ->
     Target = case MainNew of true -> vsn(Tag); false -> Cur end,
     Srv = [S#{<<"state">> => <<"pending">>, <<"msg">> => <<>>} || S <- outdated(Target)],
     MainNew orelse Srv =/= [] orelse throw({error, <<"Everything is already up to date">>}),
+    MainNew orelse lists:any(fun(#{<<"id">> := I}) -> np_cluster:node_stats(I) =/= undefined end, Srv) orelse
+        throw({error, <<"Every online server is up to date. Offline servers can be updated once they are back online">>}),
     {Stage, JobTag} = case MainNew of true -> {<<"main">>, Tag}; false -> {<<"servers">>, <<"v", Cur/binary>>} end,
     Id = np_db:val("INSERT INTO update_jobs(tag, version, stage, servers, created_by) VALUES ($1, $2, $3, $4::jsonb, $5) RETURNING id",
                    [JobTag, Target, Stage, np_util:enc(Srv), By]),

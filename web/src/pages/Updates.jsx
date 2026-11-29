@@ -148,7 +148,7 @@ function Notes({ text }) {
   return (
     <div data-testid="updates-notes">
       <div className="text-[11px] uppercase tracking-wider text-slate-500 mb-1.5">What's new</div>
-      <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap rounded-md bg-black/30 border border-white/10 p-3 text-[12px] leading-relaxed text-slate-300 font-sans">{text}</pre>
+      <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-black/30 border border-white/10 p-3 text-[12px] leading-relaxed text-slate-300 font-sans">{text}</pre>
     </div>
   );
 }
@@ -170,11 +170,11 @@ function Job({ job, mainLog }) {
         <Step n="2" title={`Load balancers & proxies, one by one (${ok}/${n})`} testid="updates-step-servers"
           state={job.stage === "main" ? "wait" : job.stage === "done" ? "done" : job.status === "failed" ? "failed" : "active"} />
       </div>
-      <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md bg-black/40 border border-white/10 p-3 text-[11px] leading-relaxed text-slate-300 font-mono" data-testid="updates-job-log">{job.log || "…"}</pre>
+      <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-black/40 border border-white/10 p-3 text-[11px] leading-relaxed text-slate-300 font-mono" data-testid="updates-job-log">{job.log || "…"}</pre>
       {mainLog && (
         <details className="group" data-testid="updates-main-log">
           <summary className="cursor-pointer text-[11px] text-slate-400 hover:text-slate-200">Main server installer output</summary>
-          <pre className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap rounded-md bg-black/40 border border-white/10 p-3 text-[11px] text-slate-400 font-mono">{mainLog}</pre>
+          <pre className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-black/40 border border-white/10 p-3 text-[11px] text-slate-400 font-mono">{mainLog}</pre>
         </details>
       )}
     </Card>
