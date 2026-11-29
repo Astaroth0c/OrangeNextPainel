@@ -330,6 +330,13 @@ make_room(LidB, Max, Ip, Ua, Node) ->
     [C || #{<<"conn_id">> := C} = M <- Victims, maps:get(<<"node">>, M, Node) =:= Node].
 
 %% Go sends alive [{c, l}], closed [{c, l}] and node stats; reply with connections to kill
+%% a server opened its new port (Edit server): tell every engine (proxies relay to it, load balancers follow the main)
+ports_moved(Node, #{<<"ports">> := #{<<"http">> := H0, <<"https">> := S0}}, #{<<"ports">> := #{<<"http">> := H, <<"https">> := S}})
+  when {H0, S0} =/= {H, S} ->
+    logger:info("server ~p now listens on ports ~p/~p (was ~p/~p)", [Node, H, S, H0, S0]),
+    spawn(fun np_cluster:push_proxies/0);
+ports_moved(_, _, _) -> ok.
+
 heartbeat(B, Node) ->
     Now = np_util:now(),
     NodeB = integer_to_binary(Node),
@@ -337,7 +344,9 @@ heartbeat(B, Node) ->
     Closed = case maps:get(<<"closed">>, B, []) of Cl when is_list(Cl) -> Cl; _ -> [] end,
     case maps:get(<<"node_stats">>, B, null) of
         St when is_map(St) ->
+            Old = np_cluster:node_stats(Node),
             np_kv:q(["SET", <<"np:node:", NodeB/binary>>, np_util:enc(St#{<<"ts">> => Now}), "EX", 35]),
+            ports_moved(Node, Old, St),
             spawn(fun() -> np_db:q("UPDATE servers SET last_seen = now(), status = 'online', stats = $2::jsonb WHERE id = $1",
                                    [Node, np_util:enc(maps:without([<<"streams">>], St))]) end);
         _ -> ok

@@ -50,7 +50,10 @@ when its binary changed.
 
 - the engine opens the new port, then closes the old listener; viewers already connected keep playing on their open
   connection, new connections and the links / playlists given to apps use the new port;
+- ports are set per server (not in Settings): change the main server, a load balancer or a proxy independently;
 - load balancers and proxies receive the main server's new address and switch to it once it answers;
+- when a load balancer or proxy changes port, the main server is told at once and sends new viewers (and its proxies) to
+  the new port as soon as that server has opened it;
 - the firewall (ufw) of load balancers and proxies is opened over SSH; open the port in any other firewall yourself;
 - a port that cannot be opened (used by another program, or below 1024 without the capability) is shown on the server
   and the current port stays in use;

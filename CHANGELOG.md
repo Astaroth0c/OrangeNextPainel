@@ -3,6 +3,19 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.79
+
+### New
+- Update notice at the top of every page of the panel (phones included): **See what's new and update** or **Later**
+  (hidden until tomorrow); while an update runs it shows the progress with a **Follow the update** link.
+- Ports are set per server in **Servers > Edit server** (main server, load balancers, proxies); the form says who is
+  told about the change and the server list shows "Switching to port X…" until the server has opened its new port.
+
+### Fixed
+- When a load balancer or a proxy opens its new port, every engine is told right away (proxy servers kept relaying to
+  the old port until the next server edit).
+- Updates page: after a stopped update, each server keeps its state (failed with the reason, waiting).
+
 ## 1.2.78
 
 ### New

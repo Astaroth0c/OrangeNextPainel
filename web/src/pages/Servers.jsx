@@ -155,8 +155,16 @@ const httpPort = (s) => s.live?.ports?.http || s.http_port;
 
 function PortWarn({ s }) {
   const e = s.live?.ports?.error;
-  return e ? <p className="text-[11px] text-rose-300" data-testid={`srv-port-error-${s.id}`}>{e}. Viewers still use port {httpPort(s)}.</p> : null;
+  if (e) return <p className="text-[11px] text-rose-300" data-testid={`srv-port-error-${s.id}`}>{e}. Viewers still use port {httpPort(s)}.</p>;
+  const p = s.live?.ports?.http;
+  return p && p !== s.http_port ? <p className="text-[11px] text-amber-300" data-testid={`srv-port-switching-${s.id}`}>Switching to port {s.http_port}…</p> : null;
 }
+
+const PORT_HELP = {
+  main: "The load balancers and proxies are told the new address at once and switch to it as soon as it answers. The panel moves too.",
+  lb: "The main server is told at once: it sends new viewers to the new port as soon as this server has opened it, and its proxies follow.",
+  proxy: "The main server is told at once: new viewers of the servers it protects are sent to the new port as soon as it is open.",
+};
 
 // HTTP / HTTPS ports of a server, like XC_VM (a proxy has no HTTPS)
 function PortFields({ f, setF, proxy, prefix, hint }) {
@@ -245,7 +253,7 @@ function EditServer({ server, onClose, onSaved, rows = [] }) {
           <Field label="Max viewers" hint="0 = no limit"><Input data-testid="edit-srv-max-input" type="number" value={f.max_clients ?? 0} onChange={(e) => setF({ ...f, max_clients: Number(e.target.value) })} /></Field>
           {server.role === "main" && <Field label="Public IP" className="sm:col-span-2" hint="Address the load balancers use to reach this server"><Input data-testid="edit-srv-ip-input" value={f.ip || ""} onChange={(e) => setF({ ...f, ip: e.target.value.trim() })} /></Field>}
           <PortFields f={f} setF={setF} proxy={server.role === "proxy"} prefix="edit-srv" />
-          <p className="sm:col-span-2 text-[11px] text-slate-500" data-testid="edit-srv-port-help">A new port opens at once: viewers already watching stay connected, new ones use the new port{server.role === "main" ? " (the panel moves too)" : ""}. Ports below 1024 (80, 443) are allowed.</p>
+          <p className="sm:col-span-2 text-[11px] text-slate-500" data-testid="edit-srv-port-help">Ports are set per server. A new port opens at once and viewers already watching stay connected. {PORT_HELP[server.role] || ""} Ports below 1024 (80, 443) are allowed.</p>
           {server.role !== "main" && <div className="sm:col-span-2"><Toggle testid="edit-srv-enabled-toggle" checked={!!f.enabled} onChange={(x) => setF({ ...f, enabled: x })} label="Receives viewers" /></div>}
           {server.role === "proxy" && <Field label="Protects" className="sm:col-span-2" hint="Servers whose viewers this proxy forwards"><ParentPicker rows={rows} value={f.parent_ids || []} onChange={(v) => setF({ ...f, parent_ids: v })} testid="edit-srv-parents" /></Field>}
           {server.role !== "proxy" && (
