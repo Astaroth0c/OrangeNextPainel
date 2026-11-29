@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.81
+
+### Fixed
+- Installer: the release to install was replaced by the Ubuntu version name read from `/etc/os-release`
+  (`VERSION="24.04.4 LTS (Noble Numbat)"`), so the download failed with "URL rejected: Malformed input". This broke
+  one-click updates from the panel and `curl ... | sudo bash` installs. Releases 1.2.78 to 1.2.80 have this problem:
+  install or update to 1.2.81 or later.
+
 ## 1.2.80
 
 ### Fixed

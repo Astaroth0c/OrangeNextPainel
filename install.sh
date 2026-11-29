@@ -52,10 +52,11 @@ done
 [ "$(id -u)" = 0 ] || die "run the installer as root (sudo)"
 [ "$(uname -m)" = x86_64 ] || die "NexPanel needs an x86_64 server (found $(uname -m))"
 command -v systemctl >/dev/null || die "systemd is required"
-. /etc/os-release
-case "${ID:-}:${VERSION_ID:-}" in
+# read in a subshell: /etc/os-release defines VERSION, which would replace --version
+os() { (. /etc/os-release && eval "echo \"\${$1:-}\""); }
+case "$(os ID):$(os VERSION_ID)" in
   ubuntu:22.04|ubuntu:24.04) ;;
-  *) die "Ubuntu 22.04 or 24.04 is required (found ${PRETTY_NAME:-unknown})" ;;
+  *) die "Ubuntu 22.04 or 24.04 is required (found $(os PRETTY_NAME))" ;;
 esac
 if [ "$MODE" = install ] && [ -f "$ENV_FILE" ]; then
   say "NexPanel is already installed on this server: updating it (your ports, data and passwords are kept)"
@@ -115,7 +116,7 @@ fi
 if [ ! -x /usr/lib/postgresql/17/bin/postgres ]; then
   install -d /usr/share/postgresql-common/pgdg
   curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
-  echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list
+  echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(os VERSION_CODENAME)-pgdg main" > /etc/apt/sources.list.d/pgdg.list
   apt-get update -qq
   apt-get install -y -qq postgresql-17 >/dev/null
 fi
