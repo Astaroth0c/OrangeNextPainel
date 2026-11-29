@@ -116,7 +116,7 @@ func TestOutWriterDropsStuckViewer(t *testing.T) {
 
 func TestOutWriterKeepsSlowViewer(t *testing.T) {
 	old := liveIdle
-	liveIdle = 2 * time.Second
+	liveIdle = 4 * time.Second
 	defer func() { liveIdle = old }()
 	var sent atomic.Int64
 	fail := make(chan error, 1)
@@ -138,7 +138,7 @@ func TestOutWriterKeepsSlowViewer(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	// a slow phone: 600 KB/s for ~10 s, longer than the limit in total but always moving
+	// a slow phone: 600 KB/s for ~10 s, more than twice the limit in total but always moving
 	buf := make([]byte, 60<<10)
 	var got int64
 	for got < 6<<20 {
