@@ -17,6 +17,8 @@ version from its section below.
 - Updates page: after a stopped update, each server keeps its state (failed with the reason, waiting).
 - Installer (update mode) keeps the Valkey already in use when it is the same version or newer (its data files may not
   open in an older one) and keeps an existing `valkey.conf`. Releases now ship Valkey 8.1.4.
+- Installer on a server shared with XC_VM / XUI: system packages are only installed when missing (nothing already
+  there is upgraded), and network limits (`somaxconn`, socket buffers, open files) are only raised, never lowered.
 
 ## 1.2.78
 

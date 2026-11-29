@@ -102,10 +102,16 @@ R="$T/nexpanel"
 NEW_VERSION=$(cat "$R/VERSION" 2>/dev/null || echo "?")
 
 # ---- system packages ----
-say "Installing system packages (PostgreSQL 17, certbot)"
+say "Checking system packages (PostgreSQL 17, certbot)"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y -qq curl ca-certificates gnupg sudo openssl iproute2 certbot logrotate >/dev/null
+# only missing packages are installed: nothing already on the server is upgraded or restarted
+PKGS=""
+for p in curl ca-certificates gnupg sudo openssl iproute2 certbot logrotate; do dpkg -s "$p" >/dev/null 2>&1 || PKGS="$PKGS $p"; done
+if [ -n "$PKGS" ]; then
+  apt-get update -qq
+  # shellcheck disable=SC2086
+  apt-get install -y -qq $PKGS >/dev/null
+fi
 if [ ! -x /usr/lib/postgresql/17/bin/postgres ]; then
   install -d /usr/share/postgresql-common/pgdg
   curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
@@ -327,8 +333,18 @@ EOF
 echo 'nexpanel ALL=(root) NOPASSWD: /usr/local/sbin/np-cert.sh' > /etc/sudoers.d/nexpanel
 chmod 440 /etc/sudoers.d/nexpanel
 visudo -cf /etc/sudoers.d/nexpanel >/dev/null || die "sudoers check failed"
-printf 'net.core.somaxconn=65535\nnet.core.rmem_max=16777216\nnet.core.wmem_max=16777216\nnet.ipv4.tcp_rmem=4096 87380 16777216\nnet.ipv4.tcp_wmem=4096 65536 16777216\nfs.file-max=2097152\n' > /etc/sysctl.d/90-nexpanel.conf
-sysctl -p /etc/sysctl.d/90-nexpanel.conf >/dev/null 2>&1 || true
+# network limits: only raised, never lowered (a server shared with XC_VM keeps its own tuning)
+SYSCTL=""
+for kv in "net.core.somaxconn=65535" "net.core.rmem_max=16777216" "net.core.wmem_max=16777216" \
+          "net.ipv4.tcp_rmem=4096 87380 16777216" "net.ipv4.tcp_wmem=4096 65536 16777216" "fs.file-max=2097152"; do
+  k=${kv%%=*}; v=${kv#*=}
+  cur=$(sysctl -n "$k" 2>/dev/null | awk '{print $NF}')
+  if [ -z "$cur" ] || [ "$cur" -le "${v##* }" ]; then
+    SYSCTL+="$k=$v"$'\n'
+    sysctl -qw "$k=$v" >/dev/null 2>&1 || true
+  fi
+done
+printf '%s' "$SYSCTL" > /etc/sysctl.d/90-nexpanel.conf
 
 # ---- NexPanel files ----
 say "Installing NexPanel $NEW_VERSION"
@@ -364,8 +380,8 @@ systemctl enable nexpanel-valkey nexpanel-panel nexpanel-stream nexpanel-cert.ti
 if [ "$KV_NEW" = 1 ] || [ "$KV_RESTART" = 1 ] || ! systemctl is-active -q nexpanel-valkey; then systemctl restart nexpanel-valkey; fi
 systemctl start nexpanel-cert.timer nexpanel-update.path
 systemctl restart nexpanel-panel
-for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:25500/api/info" && break; sleep 1; done
-curl -fs -o /dev/null "http://127.0.0.1:25500/api/info" || die "the panel did not start: journalctl -u nexpanel-panel -n 50"
+for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" && break; sleep 1; done
+curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" || die "the panel did not start: journalctl -u nexpanel-panel -n 50"
 if [ "$STREAM_CHANGED" = 1 ] || ! systemctl is-active -q nexpanel-stream; then systemctl restart nexpanel-stream; fi
 sleep 2
 systemctl is-active -q nexpanel-stream || die "the streaming engine did not start: journalctl -u nexpanel-stream -n 50"
