@@ -1,0 +1,50 @@
+-module(np_api).
+-export([handle/3, db_error/2, user_ip/1, version/0]).
+
+handle(<<"POST">>, [<<"api">>, <<"auth">>, <<"login">>], Req) ->
+    {B, R} = np_util:body(Req),
+    np_auth:login(R, B);
+handle(<<"POST">>, [<<"api">>, <<"auth">>, <<"logout">>], Req) -> np_auth:logout(Req);
+handle(<<"GET">>, [<<"api">>, <<"info">>], Req) ->
+    np_util:ok(Req, #{<<"service_name">> => np_db:setting(<<"service_name">>), <<"public_url">> => np_util:public_base(Req), <<"version">> => version()});
+handle(M, [<<"api">>, Area | Rest], Req) ->
+    case np_auth:user(Req) of
+        undefined -> np_util:err(Req, 401, <<"Not logged in">>);
+        U ->
+            case {Area, maps:get(<<"role">>, U), Rest} of
+                {<<"auth">>, _, [<<"me">>]} -> np_util:ok(Req, U);
+                {<<"auth">>, _, [<<"password">>]} when M =:= <<"POST">> -> np_auth:change_pw(Req, U);
+                {<<"admin">>, <<"admin">>, _} ->
+                    case {np_auth:admin_ip_ok(Req), np_perm:admin_allowed(U, Rest)} of
+                        {false, _} -> np_util:err(Req, 403, <<"Your IP address is not allowed to use the admin panel">>);
+                        {_, false} -> np_util:err(Req, 403, <<"Your group does not give access to this page">>);
+                        _ -> np_admin:handle(M, Rest, Req, U)
+                    end;
+                {<<"reseller">>, <<"reseller">>, _} ->
+                    case np_util:sb(<<"maintenance_mode">>) of
+                        true -> np_util:err(Req, 503, np_auth:maint_msg());
+                        false -> np_reseller:handle(M, Rest, Req, U)
+                    end;
+                _ -> np_util:err(Req, 403, <<"Forbidden">>)
+            end
+    end;
+handle(_, _, Req) -> np_util:err(Req, 404, <<"Not found">>).
+
+user_ip(Req) -> np_util:ip(Req).
+
+version() ->
+    {ok, V} = application:get_key(nexpanel, vsn),
+    list_to_binary(V).
+
+db_error(Req, E) ->
+    {Code, Msg} = np_db:err(E),
+    Txt = case Code of
+              unique_violation -> <<"This name/username already exists">>;
+              foreign_key_violation -> <<"Linked item does not exist or is still in use">>;
+              not_null_violation -> <<"A required field is missing">>;
+              invalid_text_representation -> <<"Invalid value: ", (np_util:bin(Msg))/binary>>;
+              biz -> Msg;
+              raise_exception when Msg =:= <<"insufficient_credits">> -> <<"Not enough credits">>;
+              _ -> np_util:bin(Msg)
+          end,
+    np_util:err(Req, 400, Txt).

@@ -1,0 +1,496 @@
+package main
+
+// Local copy of what authorizes viewers on a load balancer (lines, bouquets, this server's channels, VOD), kept in sync
+// by the panel link (sync.go) and saved on disk so a restart does not need the main server.
+
+import (
+	"crypto/md5"
+	"crypto/sha1"
+	"encoding/gob"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type rLine struct {
+	ID  int64    `json:"id"`
+	U   string   `json:"u"`
+	P   string   `json:"p"`
+	O   int64    `json:"o"`
+	En  bool     `json:"en"`
+	Exp int64    `json:"exp"`
+	Max int      `json:"max"`
+	Bq  []int64  `json:"bq"`
+	Fm  []string `json:"fm"`
+	LI  string   `json:"li"`
+	LU  string   `json:"lu"`
+}
+
+type rBouquet struct {
+	ID     int64   `json:"id"`
+	Live   []int64 `json:"live"`
+	Movie  []int64 `json:"movie"`
+	Series []int64 `json:"series"`
+}
+
+type rVod struct {
+	ID  int64    `json:"id"`
+	S   int64    `json:"s"`
+	N   string   `json:"n"`
+	Src string   `json:"src"`
+	Ct  string   `json:"ct"`
+	En  bool     `json:"en"`
+	Sv  int64    `json:"sv"`
+	Sub []string `json:"sub"`
+	UA  string   `json:"ua"`
+	Hd  string   `json:"hd"`
+	Px  string   `json:"px"`
+}
+
+type replica struct {
+	Seq      int64
+	Lines    map[int64]*rLine
+	Bouquets map[int64]*rBouquet
+	Streams  map[int64]*Content
+	Movies   map[int64]*rVod
+	Episodes map[int64]*rVod
+	byUser   map[string]int64
+	byLower  map[string]int64
+}
+
+func newReplica() *replica {
+	return &replica{Lines: map[int64]*rLine{}, Bouquets: map[int64]*rBouquet{}, Streams: map[int64]*Content{},
+		Movies: map[int64]*rVod{}, Episodes: map[int64]*rVod{}, byUser: map[string]int64{}, byLower: map[string]int64{}}
+}
+
+func (r *replica) index(l *rLine) {
+	r.byUser[l.U] = l.ID
+	k := strings.ToLower(l.U)
+	if old, ok := r.byLower[k]; !ok || l.ID < old || r.Lines[old] == nil {
+		r.byLower[k] = l.ID
+	}
+}
+
+func (r *replica) reindex() {
+	r.byUser, r.byLower = map[string]int64{}, map[string]int64{}
+	for _, l := range r.Lines {
+		r.index(l)
+	}
+}
+
+var (
+	repMu    sync.RWMutex
+	rep      *replica // nil until a snapshot (or the saved copy) is loaded
+	staging  *replica // snapshot being received
+	repDirty bool
+	bans     = map[string]int64{} // ip -> unix expiry (repMu)
+	fails    = map[string][2]int64{}
+)
+
+// next to the archive directory (load balancers: /var/lib/nexlb), else the panel's data directory
+func replicaFile() string {
+	if d := os.Getenv("NP_ARCHIVE_DIR"); d != "" {
+		return filepath.Join(filepath.Dir(filepath.Clean(d)), "replica.gob")
+	}
+	return "/var/lib/nexpanel/replica.gob"
+}
+
+func loadReplica() {
+	f, err := os.Open(replicaFile())
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	r := newReplica()
+	if err := gob.NewDecoder(f).Decode(r); err != nil {
+		log.Printf("local copy: unreadable (%v), waiting for the panel", err)
+		return
+	}
+	r.reindex()
+	repMu.Lock()
+	rep = r
+	repMu.Unlock()
+	log.Printf("local copy loaded: %d lines, %d channels, %d movies, %d episodes (seq %d)", len(r.Lines), len(r.Streams), len(r.Movies), len(r.Episodes), r.Seq)
+}
+
+func saveLoop() {
+	for range time.Tick(30 * time.Second) {
+		repMu.RLock()
+		r, dirty := rep, repDirty
+		repMu.RUnlock()
+		if r == nil || !dirty {
+			continue
+		}
+		repMu.Lock()
+		repDirty = false
+		tmp := replicaFile() + ".tmp"
+		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+		if err == nil {
+			err = gob.NewEncoder(f).Encode(r)
+			f.Close()
+		}
+		repMu.Unlock()
+		if err == nil {
+			err = os.Rename(tmp, replicaFile())
+		}
+		if err != nil {
+			log.Printf("local copy: not saved (%v)", err)
+		}
+	}
+}
+
+type syncMsg struct {
+	T    string          `json:"t"`
+	K    string          `json:"k"`
+	Rows json.RawMessage `json:"rows"`
+	IDs  json.RawMessage `json:"ids"`
+	Seq  int64           `json:"seq"`
+	V    json.RawMessage `json:"v"`
+	D    json.RawMessage `json:"d"`
+	IP   string          `json:"ip"`
+	TTL  int64           `json:"ttl"`
+}
+
+// applyRows: upsert rows of one kind; returns lines whose viewers must stop (password changed, disabled, expired)
+func applyRows(r *replica, k string, raw json.RawMessage, live bool) []int64 {
+	var revoke []int64
+	switch k {
+	case "lines":
+		var ls []*rLine
+		json.Unmarshal(raw, &ls)
+		now := time.Now().Unix()
+		for _, l := range ls {
+			if old := r.Lines[l.ID]; live && old != nil && (old.P != l.P || old.U != l.U || !l.En || (l.Exp > 0 && l.Exp <= now)) {
+				revoke = append(revoke, l.ID)
+			}
+			if old := r.Lines[l.ID]; old != nil && old.U != l.U {
+				delete(r.byUser, old.U)
+			}
+			r.Lines[l.ID] = l
+			r.index(l)
+		}
+	case "bouquets":
+		var bs []*rBouquet
+		json.Unmarshal(raw, &bs)
+		for _, b := range bs {
+			slices.Sort(b.Live)
+			slices.Sort(b.Movie)
+			slices.Sort(b.Series)
+			r.Bouquets[b.ID] = b
+		}
+	case "streams":
+		var cs []*Content
+		json.Unmarshal(raw, &cs)
+		for _, c := range cs {
+			r.Streams[c.ID] = c
+		}
+	case "movies", "episodes":
+		var vs []*rVod
+		json.Unmarshal(raw, &vs)
+		m := r.Movies
+		if k == "episodes" {
+			m = r.Episodes
+		}
+		for _, v := range vs {
+			m[v.ID] = v
+		}
+	}
+	return revoke
+}
+
+func applyDel(r *replica, k string, ids []int64) []int64 {
+	var revoke []int64
+	for _, id := range ids {
+		switch k {
+		case "lines":
+			if l := r.Lines[id]; l != nil {
+				delete(r.byUser, l.U)
+				delete(r.Lines, id)
+				revoke = append(revoke, id)
+			}
+		case "bouquets":
+			delete(r.Bouquets, id)
+		case "streams":
+			delete(r.Streams, id)
+		case "movies":
+			delete(r.Movies, id)
+		case "episodes":
+			delete(r.Episodes, id)
+		}
+	}
+	if k == "lines" && len(revoke) > 0 {
+		r.reindex()
+	}
+	return revoke
+}
+
+func inBouquets(r *replica, bq []int64, kind string, id int64) bool {
+	for _, b := range bq {
+		if x := r.Bouquets[b]; x != nil {
+			l := x.Live
+			if kind == "movie" {
+				l = x.Movie
+			} else if kind == "series" {
+				l = x.Series
+			}
+			if _, ok := slices.BinarySearch(l, id); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func ipIn(ip, list string) bool {
+	p := net.ParseIP(ip)
+	for _, e := range strings.FieldsFunc(list, func(c rune) bool { return c == ',' || c == ' ' || c == '\n' || c == ';' }) {
+		if e == ip {
+			return true
+		}
+		if _, n, err := net.ParseCIDR(e); err == nil && p != nil && n.Contains(p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isBanned(ip string) bool {
+	repMu.RLock()
+	defer repMu.RUnlock()
+	return bans[ip] > time.Now().Unix()
+}
+
+// failed login while the panel is unreachable: the same flood rule as the panel, applied here
+func localAuthFail(ip string) {
+	s := cfg()
+	if s.AuthFloodLimit <= 0 || ipIn(ip, s.FloodExclude) {
+		return
+	}
+	now := time.Now().Unix()
+	repMu.Lock()
+	f := fails[ip]
+	if f[1] < now {
+		f = [2]int64{0, now + int64(max(10, s.AuthFloodSeconds))}
+	}
+	f[0]++
+	fails[ip] = f
+	ban := f[0] >= int64(s.AuthFloodLimit)
+	if ban {
+		bans[ip] = now + 60*int64(max(1, s.BanMinutes))
+		delete(fails, ip)
+	}
+	repMu.Unlock()
+	if ban {
+		wsSend(map[string]any{"t": "ban", "ip": ip})
+	}
+}
+
+func deny(code int, msg string) *httpErr { return &httpErr{code, msg} }
+
+// localAuthorize: decided=true when the local copy settles it (allowed, or refused for a reason the copy cannot have wrong);
+// otherwise err is the local answer to use only if the panel cannot be asked.
+func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res *AuthResult, err error, decided bool) {
+	if isBanned(ip) {
+		return nil, deny(403, "ip blocked"), true
+	}
+	s := cfg()
+	repMu.RLock()
+	r := rep
+	if r == nil {
+		repMu.RUnlock()
+		return nil, deny(503, "panel unavailable"), false
+	}
+	lid := r.byUser[user]
+	if !s.CaseSensitive {
+		lid = r.byLower[strings.ToLower(user)]
+	}
+	l := r.Lines[lid]
+	var c *Content
+	var soft *httpErr
+	switch {
+	case l == nil || l.P != pass:
+		soft = deny(401, "invalid credentials")
+	case ua == "" && s.NoEmptyUA:
+		repMu.RUnlock()
+		return nil, deny(403, "empty user agent"), true
+	case typ == "live" && ((fmtx == "ts" && s.DisableTS) || (fmtx == "m3u8" && s.DisableHLS)):
+		repMu.RUnlock()
+		return nil, deny(403, "output format disabled"), true
+	case !l.En:
+		soft = deny(403, "line disabled")
+	case l.Exp > 0 && l.Exp <= time.Now().Unix():
+		soft = deny(403, "line expired")
+	case l.LI != "" && l.LI != ip:
+		soft = deny(403, "ip locked")
+	case l.LU != "" && l.LU != ua:
+		soft = deny(403, "user agent locked")
+	case typ == "live" && len(l.Fm) > 0 && !slices.Contains(l.Fm, fmtx):
+		soft = deny(403, "output format not allowed")
+	default:
+		c, soft = localContent(r, l, typ, id)
+	}
+	var name string
+	if c != nil {
+		name = c.Name
+	}
+	repMu.RUnlock()
+	if soft != nil {
+		if soft.code == 401 && !wsUp.Load() {
+			localAuthFail(ip)
+		}
+		return nil, soft, false
+	}
+	if fmtx == "sub" {
+		return &AuthResult{LineID: l.ID, Content: *c}, nil, true
+	}
+	cid := connID(l.ID, ip, typ, id)
+	if e := admitLocal(l, cid, ip, ua, typ, id, fmtx, name, s.No2ndIP); e != nil {
+		return nil, e, true
+	}
+	return &AuthResult{ConnID: cid, LineID: l.ID, Content: *c}, nil, true
+}
+
+// content this server serves itself; anything else (other server, not synced yet) is asked to the panel
+func localContent(r *replica, l *rLine, typ string, id int64) (*Content, *httpErr) {
+	switch typ {
+	case "live", "timeshift":
+		c := r.Streams[id]
+		if c == nil || !inBouquets(r, l.Bq, "live", id) || !c.Enabled || (typ == "timeshift" && c.ArchiveDays <= 0) {
+			return nil, deny(404, "content not available")
+		}
+		return c, nil
+	case "movie", "series":
+		v, kind, bid := r.Movies[id], "movie", id
+		if typ == "series" {
+			v, kind = r.Episodes[id], "series"
+			if v != nil {
+				bid = v.S
+			}
+		}
+		if v == nil || !inBouquets(r, l.Bq, kind, bid) || !v.En || (v.Sv != 0 && v.Sv != nodeID) {
+			return nil, deny(404, "content not available")
+		}
+		return &Content{ID: v.ID, Name: v.N, Sources: []string{v.Src}, UserAgent: v.UA, Headers: v.Hd, Proxy: v.Px, Container: v.Ct, Enabled: true, Subtitles: v.Sub}, nil
+	}
+	return nil, deny(404, "content not available")
+}
+
+func connID(lid int64, ip, typ string, id int64) string {
+	h := sha1.Sum([]byte(fmt.Sprintf("%d|%s|%s|%d", lid, ip, typ, id)))
+	return hex.EncodeToString(h[:])
+}
+
+// fingerprint: same canonical text and sum of 60-bit md5 prefixes as np_sync:check/2
+func fpAdd(acc *[2]int64, canon string) {
+	h := md5.Sum([]byte(canon))
+	v, _ := strconv.ParseUint(hex.EncodeToString(h[:])[:15], 16, 64)
+	acc[0]++
+	acc[1] = int64((uint64(acc[1]) + v) & (1<<60 - 1))
+}
+
+func ints(l []int64, sorted bool) string {
+	if sorted {
+		l = slices.Sorted(slices.Values(l))
+	}
+	p := make([]string, len(l))
+	for i, v := range l {
+		p[i] = strconv.FormatInt(v, 10)
+	}
+	return strings.Join(p, ",")
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (r *replica) digest() map[string][2]int64 {
+	d := map[string][2]int64{}
+	var a [2]int64
+	for _, l := range r.Lines {
+		fpAdd(&a, fmt.Sprintf("%d|%s|%s|%d|%d|%d|%s|%s|%s", l.ID, l.U, l.P, b2i(l.En), l.Exp, l.Max, ints(l.Bq, false), l.LI, l.LU))
+	}
+	d["lines"], a = a, [2]int64{}
+	for _, b := range r.Bouquets {
+		fpAdd(&a, fmt.Sprintf("%d|%s|%s|%s", b.ID, ints(b.Live, true), ints(b.Movie, true), ints(b.Series, true)))
+	}
+	d["bouquets"], a = a, [2]int64{}
+	for _, v := range r.Movies {
+		fpAdd(&a, fmt.Sprintf("%d|%d|%d|%s", v.ID, b2i(v.En), v.Sv, v.Src))
+	}
+	d["movies"], a = a, [2]int64{}
+	for _, v := range r.Episodes {
+		fpAdd(&a, fmt.Sprintf("%d|%d|%d|%s", v.ID, b2i(v.En), v.Sv, v.Src))
+	}
+	d["episodes"], a = a, [2]int64{}
+	for _, c := range r.Streams {
+		fpAdd(&a, fmt.Sprintf("%d|%d", c.ID, b2i(c.Enabled)))
+	}
+	d["streams"] = a
+	return d
+}
+
+var copyState struct {
+	sync.Mutex
+	checked time.Time
+	ok      bool
+	diff    string
+}
+
+// compare with the panel's fingerprint; on any difference ask for a full copy
+func checkCopy(raw json.RawMessage) {
+	var want map[string][2]int64
+	if json.Unmarshal(raw, &want) != nil {
+		return
+	}
+	repMu.RLock()
+	var got map[string][2]int64
+	if rep != nil {
+		got = rep.digest()
+	}
+	repMu.RUnlock()
+	var diff []string
+	for k, w := range want {
+		if got[k] != w {
+			diff = append(diff, fmt.Sprintf("%s %d/%d", k, got[k][0], w[0]))
+		}
+	}
+	slices.Sort(diff)
+	copyState.Lock()
+	copyState.checked, copyState.ok, copyState.diff = time.Now(), len(diff) == 0, strings.Join(diff, ", ")
+	copyState.Unlock()
+	if len(diff) > 0 {
+		log.Printf("local copy differs from the panel (%s): full copy requested", strings.Join(diff, ", "))
+		wsSend(map[string]any{"t": "resync"})
+	}
+}
+
+// shown on the Servers page
+func copyStats() map[string]any {
+	repMu.RLock()
+	defer repMu.RUnlock()
+	if rep == nil {
+		return map[string]any{"ready": false, "link": wsUp.Load()}
+	}
+	copyState.Lock()
+	defer copyState.Unlock()
+	m := map[string]any{"ready": true, "link": wsUp.Load(), "lines": len(rep.Lines), "channels": len(rep.Streams), "vod": len(rep.Movies) + len(rep.Episodes), "ok": copyState.ok}
+	if !copyState.checked.IsZero() {
+		m["checked"] = copyState.checked.Unix()
+	}
+	if copyState.diff != "" {
+		m["diff"] = copyState.diff
+	}
+	return m
+}

@@ -1,0 +1,22 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "Fira Code", monospace;
+  --color-base: #0b0f17;
+  --color-side: #080c13;
+  --color-surface: #0f172a;
+  --color-elevated: #162032;
+  --color-hover: #1e293b;
+}
+
+html, body, #root { height: 100%; }
+body { background: var(--color-base); color: #cbd5e1; font-family: var(--font-sans); -webkit-font-smoothing: antialiased; }
+::selection { background: rgba(59, 130, 246, 0.35); }
+* { scrollbar-width: thin; scrollbar-color: #334155 transparent; }
+
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise 0.28s ease-out backwards; }
+@keyframes shrink { from { transform: scaleX(1); } to { transform: scaleX(0); } }
+@keyframes toast { from { opacity: 0; transform: translateY(10px) scale(0.98); } to { opacity: 1; transform: none; } }
+.toast-in { animation: toast 0.2s ease-out both; }

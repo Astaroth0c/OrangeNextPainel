@@ -1,0 +1,209 @@
+-module(np_crud).
+-export([spec/1, list/3, get/3, create/2, create/3, update/4, update/5, delete/3, bulk_set/4, status_sql/2, add/3, where_sql/1]).
+
+%% resource specs: table, writable cols, search cols, filter cols, default order, extra select, fixed scope
+spec(<<"categories">>) ->
+    #{t => "categories", cols => [kind, name, sort, epg_source_id], search => [id, name], filters => [kind], order => "t.kind, t.sort, t.name",
+      extra => ", (SELECT name FROM epg_sources WHERE id = t.epg_source_id) AS epg_source_name, "
+               "(SELECT count(*) FROM streams WHERE category_id = t.id AND epg_auto = 'review' AND epg_channel_id = '') AS epg_review, (CASE t.kind WHEN 'live' THEN (SELECT count(*) FROM streams WHERE category_id = t.id) "
+               "WHEN 'movie' THEN (SELECT count(*) FROM movies WHERE category_id = t.id) "
+               "ELSE (SELECT count(*) FROM series WHERE category_id = t.id) END) AS items"};
+spec(<<"streams">>) ->
+    #{t => "streams", cols => [name, category_id, sources, proxy_id, user_agent, headers, epg_channel_id, epg_source_id, epg_lang, logo, always_on, enabled, sort, notes, server_ids,
+                         server_tree, tree_fallback, tv_archive, tv_archive_days, archive_server_id, drm_keys, stream_type, playlist, tracks],
+      search => [id, name, notes, epg_channel_id, sources], filters => [category_id, enabled, provider_id, stream_type], order => "t.sort, t.id", hide => [<<"drm_keys">>],
+      conds => [{<<"server_id">>, fun(<<"none">>) -> {"cardinality(t.server_ids) = 0", none}; (V) -> {"?::bigint = ANY(t.server_ids)", np_util:int(V)} end},
+                {<<"state">>, fun(<<"on_demand">>) -> {"NOT t.always_on", none}; (<<"timeshift">>) -> {"t.tv_archive", none};
+                                 (<<"looping">>) -> {"t.stream_type = 'created'", none}; (<<"has_epg">>) -> {"t.epg_channel_id <> ''", none};
+                                 (<<"no_epg">>) -> {"t.epg_channel_id = ''", none}; (_) -> skip end}],
+      extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT name FROM source_proxies WHERE id = t.proxy_id) AS proxy_name, "
+               "coalesce(cardinality(regexp_split_to_array(nullif(btrim(t.drm_keys), ''), '[[:space:],;]+')), 0) AS drm_key_count, "
+               "(SELECT name FROM providers WHERE id = t.provider_id) AS provider_name, (SELECT min(id) FROM recordings WHERE movie_id = t.id) AS recording_id"};
+spec(<<"movies">>) ->
+    #{t => "movies", cols => [name, category_id, source, container, proxy_id, user_agent, headers, poster, plot, year, rating, duration_min, genre, enabled, subtitles],
+      search => [id, name, source], filters => [category_id, enabled, provider_id, watch_folder_id, server_id], order => "t.id DESC",
+      extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT name FROM servers WHERE id = t.server_id) AS server_name, "
+               "(SELECT name FROM providers WHERE id = t.provider_id) AS provider_name"};
+spec(<<"series">>) ->
+    #{t => "series", cols => [name, category_id, poster, plot, year, rating, genre, enabled], search => [id, name, year], filters => [category_id, enabled],
+      order => "t.id DESC",
+      extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT count(*) FROM episodes WHERE series_id = t.id) AS episode_count"};
+spec(<<"episodes">>) ->
+    #{t => "episodes", cols => [series_id, season, episode, title, source, container, proxy_id, plot, duration_min, enabled, subtitles],
+      search => [id, title, source], filters => [series_id, season], order => "t.season, t.episode", extra => ""};
+spec(<<"recordings">>) ->
+    #{t => "recordings", cols => [stream_id, server_id, title, description, start_at, end_at, category_id, bouquet_ids],
+      search => [id, title], filters => [status, stream_id], order => "t.start_at DESC",
+      extra => ", (SELECT name FROM streams WHERE id = t.stream_id) AS stream_name, (SELECT name FROM servers WHERE id = t.server_id) AS server_name"};
+spec(<<"bouquets">>) ->
+    #{t => "bouquets", cols => [name, live_ids, movie_ids, series_ids, live_cats, movie_cats, series_cats], search => [id, name], filters => [], order => "t.id",
+      extra => ", cardinality(t.live_ids) AS live_count, cardinality(t.movie_ids) AS movie_count, cardinality(t.series_ids) AS series_count"};
+spec(<<"packages">>) ->
+    #{t => "packages", cols => [name, is_trial, duration_days, trial_hours, max_connections, bouquet_ids, allowed_formats, credit_cost, enabled],
+      search => [id, name], filters => [is_trial, enabled], order => "t.is_trial DESC, t.credit_cost, t.id", extra => ""};
+spec(<<"lines">>) ->
+    #{t => "lines", cols => [username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, enabled, lock_ip, lock_ua, notes],
+      search => [id, username, password, notes, max_connections, "to_char(t.expires_at, 'YYYY-MM-DD')"], filters => [owner_id, is_trial, enabled, package_id], order => "t.id DESC",
+      extra => ", (SELECT username FROM users WHERE id = t.owner_id) AS owner_name, (SELECT name FROM packages WHERE id = t.package_id) AS package_name"};
+spec(<<"resellers">>) ->
+    #{t => "users", cols => [username, group_id, parent_id, enabled, email, notes], search => [id, username, email, notes], filters => [enabled, group_id, parent_id],
+      order => "t.id DESC", scope => [{"t.role = 'reseller'", none}], hide => [<<"password_hash">>],
+      extra => ", (SELECT count(*) FROM lines WHERE owner_id = t.id) AS line_count, "
+               "(SELECT count(*) FROM lines WHERE owner_id = t.id AND enabled AND (expires_at IS NULL OR expires_at > now())) AS active_lines, "
+               "(SELECT name FROM member_groups WHERE id = t.group_id) AS group_name, (SELECT username FROM users p WHERE p.id = t.parent_id) AS parent_name, "
+               "(SELECT count(*) FROM users c WHERE c.parent_id = t.id) AS sub_count"};
+spec(<<"admins">>) ->
+    #{t => "users", cols => [username, group_id, enabled, email, notes], search => [id, username, email, notes], filters => [enabled, group_id],
+      order => "t.id", scope => [{"t.role = 'admin'", none}], hide => [<<"password_hash">>],
+      extra => ", (SELECT name FROM member_groups WHERE id = t.group_id) AS group_name"};
+spec(<<"groups">>) ->
+    #{t => "member_groups", cols => [name, is_admin, permissions, package_ids, subgroup_ids, trials_allowed, trials_period, min_trial_credits,
+                                    subreseller_price, min_username_length, min_password_length, notice],
+      search => [id, name], filters => [is_admin], order => "t.is_admin DESC, t.id",
+      extra => ", (SELECT count(*) FROM users WHERE group_id = t.id) AS members"};
+spec(<<"access_codes">>) ->
+    #{t => "access_codes", cols => [code, kind, group_ids, whitelist, enabled, notes], search => [id, code, notes], filters => [kind, enabled],
+      order => "t.kind, t.id", extra => ""};
+spec(<<"proxies">>) ->
+    #{t => "source_proxies", cols => [name, url, enabled, notes], search => [id, name, url, notes], filters => [enabled], order => "t.id", extra => ""};
+spec(<<"providers">>) ->
+    #{t => "providers", hide => [<<"password_hash">>, <<"password">>], cols => [name, url, username, password, proxy_id, user_agent, output, enabled, notes], search => [name, url, username],
+      filters => [enabled], order => "t.id",
+      extra => ", (SELECT count(*) FROM streams WHERE provider_id = t.id) AS live_count, (SELECT count(*) FROM movies WHERE provider_id = t.id) AS movie_count, "
+               "(SELECT count(*) FROM series WHERE provider_id = t.id) AS series_count, (SELECT name FROM source_proxies WHERE id = t.proxy_id) AS proxy_name"};
+spec(<<"watch_folders">>) ->
+    #{t => "watch_folders", cols => [name, server_id, path, kind, category_id, fb_category_id, bouquet_ids, fb_bouquet_ids, language, use_tmdb, scan_minutes, enabled,
+                                     extensions, check_files, delete_missing, ignore_no_match, fallback_title, duplicate_tmdb, auto_upgrade, auto_subtitles],
+      search => [id, name, path], filters => [server_id, kind, enabled], order => "t.id",
+      extra => ", (SELECT name FROM servers WHERE id = t.server_id) AS server_name, (SELECT name FROM categories WHERE id = t.category_id) AS category_name, "
+               "(SELECT name FROM categories WHERE id = t.fb_category_id) AS fb_category_name, "
+               "(SELECT count(*) FROM genre_map WHERE kind = t.kind AND category_id IS NOT NULL) AS genres_mapped, "
+               "(CASE t.kind WHEN 'movie' THEN (SELECT count(*) FROM movies WHERE watch_folder_id = t.id) ELSE (SELECT count(*) FROM episodes WHERE watch_folder_id = t.id) END) AS item_count, "
+               "(SELECT count(*) FROM watch_logs WHERE folder_id = t.id AND status NOT IN ('imported', 'upgraded', 'linked', 'deleted')) AS problem_count"};
+spec(<<"watch_logs">>) ->
+    #{t => "watch_logs", cols => [], search => [path, title, detail], filters => [folder_id, status, kind], order => "t.updated_at DESC, t.id DESC",
+      extra => ", (SELECT name FROM watch_folders WHERE id = t.folder_id) AS folder_name"};
+spec(<<"epg_sources">>) ->
+    #{t => "epg_sources", cols => [name, url, enabled, days_keep, offset_min], search => [id, name, url], filters => [enabled], order => "t.id",
+      extra => ", (SELECT count(*) FROM epg_channels WHERE source_id = t.id) AS channel_count"};
+spec(_) -> undefined.
+
+%% where-builder: fragments use ? placeholders
+add(Frag, none, {W, P}) -> {[Frag | W], P};
+add(Frag, V, {W, P}) ->
+    N = integer_to_list(length(P) + 1),
+    {[lists:flatten(string:replace(Frag, "?", "$" ++ N, all)) | W], P ++ [V]}.
+
+search_col(C) when is_atom(C) -> "t." ++ atom_to_list(C) ++ "::text";
+search_col(S) -> S.
+
+%% line-like status (lines, or the line of a box): XUI filter names
+status_sql(A, <<"active">>) -> A ++ ".enabled AND (" ++ A ++ ".expires_at IS NULL OR " ++ A ++ ".expires_at > now())";
+status_sql(A, <<"disabled">>) -> "NOT " ++ A ++ ".enabled";
+status_sql(A, <<"expired">>) -> A ++ ".expires_at < now()";
+status_sql(A, <<"trial">>) -> A ++ ".is_trial";
+status_sql(A, <<"expiring">>) -> A ++ ".expires_at > now() AND " ++ A ++ ".expires_at <= now() + interval '14 days'";
+status_sql(A, <<"ministra">>) -> "EXISTS (SELECT 1 FROM devices d WHERE d.line_id = " ++ A ++ ".id AND d.kind = 'mag')";
+status_sql(_, _) -> none.
+
+where_sql({W, P}) -> {case W of [] -> "TRUE"; _ -> string:join(lists:reverse(W), " AND ") end, P}.
+
+where(Spec, Req, Scope) ->
+    Acc0 = lists:foldl(fun({F, V}, A) -> add(F, V, A) end, {[], []}, maps:get(scope, Spec, []) ++ Scope),
+    Qs = np_util:qs(Req),
+    Acc1 = case maps:get(<<"q">>, Qs, <<>>) of
+               Q when is_binary(Q), Q =/= <<>> ->
+                   Ors = string:join([search_col(C) ++ " ILIKE ?" || C <- maps:get(search, Spec)], " OR "),
+                   add("(" ++ Ors ++ ")", <<"%", Q/binary, "%">>, Acc0);
+               _ -> Acc0
+           end,
+    %% "none" = not set (No category, Admin as owner, top-level reseller...)
+    Acc2 = lists:foldl(fun(F, A) ->
+                case maps:get(atom_to_binary(F), Qs, <<>>) of
+                    <<"none">> -> add("t." ++ atom_to_list(F) ++ " IS NULL", none, A);
+                    V when is_binary(V), V =/= <<>> -> add("t." ++ atom_to_list(F) ++ "::text = ?", V, A);
+                    _ -> A
+                end
+           end, Acc1, maps:get(filters, Spec)),
+    Acc3 = case status_sql("t", maps:get(<<"status">>, Qs, <<>>)) of none -> Acc2; S -> add(S, none, Acc2) end,
+    Acc4 = lists:foldl(fun({K, Fun}, A) ->
+                case maps:get(K, Qs, <<>>) of
+                    V when is_binary(V), V =/= <<>> -> case Fun(V) of skip -> A; {Frag, Pv} -> add(Frag, Pv, A) end;
+                    _ -> A
+                end
+           end, Acc3, maps:get(conds, Spec, [])),
+    where_sql(Acc4).
+
+cols_sql(Cols) -> string:join([atom_to_list(C) || C <- Cols], ", ").
+
+hide(Spec) -> [[" - '", H, "'"] || H <- maps:get(hide, Spec, [<<"password_hash">>])].
+
+list(Spec, Req, Scope) ->
+    {W, P} = where(Spec, Req, Scope),
+    Per = min(max(np_util:int(np_util:qv(Req, <<"per_page">>), 50), 1), 1000),
+    Page = max(np_util:int(np_util:qv(Req, <<"page">>), 1), 1),
+    SortCols = [atom_to_binary(C) || C <- maps:get(cols, Spec)] ++ [<<"id">>, <<"created_at">>, <<"credits">>, <<"last_seen">>],
+    Order = case np_util:qv(Req, <<"sort">>) of
+                undefined -> maps:get(order, Spec);
+                S -> case lists:member(S, SortCols) of
+                         true -> Dir = case np_util:qv(Req, <<"dir">>) of <<"desc">> -> " DESC"; _ -> " ASC" end,
+                                 "t." ++ binary_to_list(S) ++ Dir ++ " NULLS LAST";
+                         false -> maps:get(order, Spec)
+                     end
+            end,
+    T = maps:get(t, Spec),
+    N = length(P),
+    Sql = ["SELECT json_build_object('total', (SELECT count(*) FROM ", T, " t WHERE ", W, "), 'rows', coalesce((SELECT json_agg(to_jsonb(y)", hide(Spec), ") FROM (",
+           "SELECT t.* ", maps:get(extra, Spec), " FROM ", T, " t WHERE ", W, " ORDER BY ", Order,
+           " LIMIT $", integer_to_list(N + 1), " OFFSET $", integer_to_list(N + 2), ") y), '[]'::json))"],
+    np_db:json(iolist_to_binary(Sql), P ++ [Per, (Page - 1) * Per]).
+
+get(Spec, Id, Scope) ->
+    {W, P} = lists:foldl(fun({F, V}, A) -> add(F, V, A) end, {[], []}, maps:get(scope, Spec, []) ++ Scope),
+    N = integer_to_list(length(P) + 1),
+    Wh = string:join(lists:reverse(W) ++ ["t.id = $" ++ N], " AND "),
+    np_db:json(iolist_to_binary(["SELECT to_jsonb(y)", hide(Spec), " FROM (SELECT t.* ", maps:get(extra, Spec, ""), " FROM ", maps:get(t, Spec), " t WHERE ", Wh, ") y"]), P ++ [Id]).
+
+present(Spec, Body) -> [C || C <- maps:get(cols, Spec), maps:is_key(atom_to_binary(C), Body)].
+
+create(Spec, Body) -> create(Spec, Body, []).
+create(Spec, Body, Extra) ->
+    Cols = present(Spec, Body) ++ Extra,
+    T = maps:get(t, Spec),
+    case Cols of
+        [] -> {error, no_fields};
+        _ ->
+            C = cols_sql(Cols),
+            np_db:json(iolist_to_binary(["INSERT INTO ", T, " (", C, ") SELECT ", C, " FROM jsonb_populate_record(NULL::", T,
+                                         ", $1::jsonb) RETURNING to_jsonb(", T, ".*)", hide(Spec)]), [np_util:enc(Body)])
+    end.
+
+update(Spec, Id, Body, Scope) -> update(Spec, Id, Body, Scope, []).
+update(Spec, Id, Body, Scope, Extra) ->
+    Cols = present(Spec, Body) ++ Extra,
+    T = maps:get(t, Spec),
+    case Cols of
+        [] -> get(Spec, Id, Scope);
+        _ ->
+            Set = string:join([atom_to_list(Cl) ++ " = r." ++ atom_to_list(Cl) || Cl <- Cols], ", "),
+            {W, P} = lists:foldl(fun({F, V}, A) -> add(F, V, A) end, {[], [np_util:enc(Body), Id]}, maps:get(scope, Spec, []) ++ Scope),
+            Wh = string:join(["t.id = $2" | lists:reverse(W)], " AND "),
+            np_db:json(iolist_to_binary(["UPDATE ", T, " t SET ", Set, " FROM jsonb_populate_record(NULL::", T, ", $1::jsonb) r WHERE ", Wh,
+                                         " RETURNING to_jsonb(t)", hide(Spec)]), P)
+    end.
+
+delete(Spec, Ids, Scope) ->
+    {W, P} = lists:foldl(fun({F, V}, A) -> add(F, V, A) end, {[], [Ids]}, maps:get(scope, Spec, []) ++ Scope),
+    Wh = string:join(["id = ANY($1::bigint[])" | [lists:flatten(string:replace(X, "t.", "", all)) || X <- lists:reverse(W)]], " AND "),
+    case np_db:q(iolist_to_binary(["DELETE FROM ", maps:get(t, Spec), " WHERE ", Wh]), P) of
+        {ok, N} -> {ok, N};
+        E -> E
+    end.
+
+bulk_set(Spec, Ids, SetSql, Scope) ->
+    {W, P} = lists:foldl(fun({F, V}, A) -> add(F, V, A) end, {[], [Ids]}, maps:get(scope, Spec, []) ++ Scope),
+    Wh = string:join(["t.id = ANY($1::bigint[])" | lists:reverse(W)], " AND "),
+    case np_db:q(iolist_to_binary(["UPDATE ", maps:get(t, Spec), " t SET ", SetSql, " WHERE ", Wh]), P) of
+        {ok, N} -> {ok, N};
+        E -> E
+    end.

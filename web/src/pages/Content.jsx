@@ -1,0 +1,375 @@
+import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { Clapperboard, Film, Radio, ArrowUpDown, FileText, Layers, RotateCw, Play, Server, SlidersHorizontal, Square, ListVideo, Search, Gauge, Tv } from "lucide-react";
+import { api, fmt } from "../api";
+import ResourcePage, { useLookups } from "../Resource";
+import { ServerTree, TimeshiftField } from "./StreamServers";
+import { Button, Card, Go, IconBtn, Input, Modal, PageHead, Status, Tabs, Textarea, Toggle, usePoll, useToast } from "../ui";
+import { PlaylistField, ProbeField, ProbeModal, StreamDetails, SubtitlesField, cleanSubs, infoLine } from "./Media";
+import { BulkMap, TracksField } from "./Tracks";
+import { AddToBouquet } from "./BouquetEditor";
+
+const serverOpts = (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.role === "main" ? `${s.name} (main)` : s.name }));
+const catLink = (r) => (r.category_id ? <Go to={`/categories?q=${encodeURIComponent(r.category_name || "")}`} testid={`cat-link-${r.id}`} className="text-slate-400">{r.category_name}</Go> : <span className="text-slate-500">—</span>);
+
+/* TMDB lookup that fills the form (title, plot, poster, year, rating, genre, duration) */
+export function TmdbSearch({ type, value, set }) {
+  const toast = useToast();
+  const [q, setQ] = useState("");
+  const [res, setRes] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const search = async () => {
+    setBusy(true);
+    try { setRes(await api("/admin/tmdb/search", { query: { type, q: q || value.name || "", year: q ? "" : value.year || "" } })); } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+  };
+  const pick = async (r) => {
+    try {
+      const d = await api("/admin/tmdb/details", { query: { type, id: r.id } });
+      ["name", "plot", "poster", "year", "rating", "genre", "duration_min"].forEach((k) => d[k] != null && d[k] !== "" && set(k, d[k]));
+      setRes([]);
+      toast(`Filled from TMDB: ${d.name}`);
+    } catch (e) { toast(e.message, "err"); }
+  };
+  return (
+    <div className="space-y-2" data-testid="tmdb-search">
+      <div className="flex gap-2">
+        <Input data-testid="tmdb-search-input" placeholder={`Search TMDB (default: "${value.name || "title"}")`} value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), search())} />
+        <Button icon={Search} loading={busy} onClick={search} data-testid="tmdb-search-btn">TMDB</Button>
+      </div>
+      {res.length > 0 && (
+        <div className="max-h-64 overflow-y-auto rounded-md border border-white/10 divide-y divide-white/5" data-testid="tmdb-results">
+          {res.map((r) => (
+            <button type="button" key={r.id} onClick={() => pick(r)} data-testid={`tmdb-result-${r.id}`} className="w-full flex items-center gap-3 p-2 text-left hover:bg-white/5 transition-colors">
+              {r.poster ? <img src={r.poster} alt="" className="w-8 h-12 object-cover rounded" /> : <div className="w-8 h-12 rounded bg-slate-800" />}
+              <div className="min-w-0"><div className="text-xs font-medium truncate">{r.title} {r.year && <span className="text-slate-500">({r.year})</span>}</div>
+                <div className="text-[10px] text-slate-500 line-clamp-2">{r.overview}</div></div>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const catOpts = (kind) => (l) => (l.categories || []).filter((c) => c.kind === kind).map((c) => ({ value: c.id, label: c.name }));
+const proxyOpts = (l) => (l.proxies || []).map((p) => ({ value: p.id, label: p.name }));
+// XUI list filters: "No category" / "No servers" read as not set
+const catFilter = (kind) => ({ key: "category_id", label: "All categories", options: (l) => [{ value: "none", label: "No category" }, ...catOpts(kind)(l)] });
+const serverFilter = (none) => ({ key: "server_id", label: "All servers", options: (l) => [{ value: "none", label: none }, ...(l.servers || []).map((s) => ({ value: s.id, label: s.name }))] });
+const STREAM_STATES = [["online", "Online"], ["down", "Down"], ["stopped", "Stopped"], ["starting", "Starting"], ["on_demand", "On Demand"], ["timeshift", "Timeshift"],
+  ["looping", "Looping"], ["has_epg", "Has EPG"], ["no_epg", "No EPG"]].map(([value, label]) => ({ value, label }));
+const enabledFilter = { key: "enabled", label: "Any state", options: [{ value: "true", label: "Enabled" }, { value: "false", label: "Disabled" }] };
+const CONTAINERS = ["mp4", "mkv", "avi", "ts", "m4v", "mov", "webm"].map((v) => ({ value: v, label: v }));
+const cleanList = (a) => (a || []).map((s) => s.trim()).filter(Boolean);
+
+/* TV guide of one channel, like XUI: guide source → guide channel → language */
+function StreamGuide({ v, set }) {
+  const [sources, setSources] = useState([]);
+  const [q, setQ] = useState("");
+  const [opts, setOpts] = useState([]);
+  const [open, setOpen] = useState(false);
+  const [langs, setLangs] = useState([]);
+  const [now, setNow] = useState(null);
+  const src = v.epg_source_id || "";
+  useEffect(() => { api("/admin/epg_sources", { query: { per_page: 500 } }).then((r) => setSources(r.rows || r)).catch(() => {}); }, []);
+  useEffect(() => {
+    const t = setTimeout(() => api("/admin/epg/channels", { query: { q, source: src || 0 } }).then(setOpts).catch(() => {}), 250);
+    return () => clearTimeout(t);
+  }, [q, src]);
+  useEffect(() => {
+    setLangs([]);
+    if (src && v.epg_channel_id) api("/admin/epg/langs", { query: { source: src, channel: v.epg_channel_id } }).then(setLangs).catch(() => {});
+  }, [src, v.epg_channel_id]);
+  useEffect(() => {
+    setNow(null);
+    if (v.epg_channel_id) api("/admin/epg/channels", { query: { q: v.epg_channel_id, source: src || 0 } })
+      .then((r) => setNow(r.find((o) => o.channel_id === v.epg_channel_id) || false)).catch(() => {});
+  }, [src, v.epg_channel_id]);
+  const pick = (ch) => { set("epg_channel_id", ch); set("epg_lang", ""); setQ(""); setOpen(false); };
+  return (
+    <div className="space-y-2" data-testid="stream-guide">
+      <div className="grid sm:grid-cols-[1fr_1fr_140px] gap-2">
+        <select data-testid="field-epg_source_id" value={src} onChange={(e) => { set("epg_source_id", e.target.value ? Number(e.target.value) : null); set("epg_lang", ""); }}
+          className="h-9 rounded-md bg-slate-900 border border-white/10 px-2 text-sm">
+          <option value="">Any guide (automatic)</option>
+          {sources.map((s) => <option key={s.id} value={s.id}>{s.name}{s.channel_count != null ? ` · ${s.channel_count} channels` : ""}</option>)}
+        </select>
+        <div className="relative">
+          <Input data-testid="field-epg_channel_id" placeholder={v.epg_channel_id ? "Search to change…" : "Search a guide channel…"} value={q}
+            onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 200)} />
+          {open && opts.length > 0 && (
+            <div className="absolute z-40 mt-1 w-full min-w-[280px] max-h-64 overflow-y-auto rounded-lg border border-white/10 bg-slate-900 shadow-xl" data-testid="stream-guide-results">
+              {opts.map((o) => (
+                <button type="button" key={`${o.source_id}-${o.channel_id}`} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(o.channel_id)} data-testid={`stream-guide-pick-${o.source_id}-${o.channel_id}`}
+                  className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/5 transition-colors">
+                  {o.icon ? <img src={o.icon} alt="" className="w-5 h-5 object-contain" /> : <span className="w-5 h-5" />}
+                  <span className="min-w-0"><span className="block text-xs truncate">{o.display_name}</span><span className="block text-[10px] font-mono text-slate-500 truncate">{o.channel_id}{src ? "" : ` · ${o.source_name}`}</span></span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+        <select data-testid="field-epg_lang" value={v.epg_lang || ""} disabled={!langs.length} onChange={(e) => set("epg_lang", e.target.value)}
+          className="h-9 rounded-md bg-slate-900 border border-white/10 px-2 text-sm disabled:opacity-50">
+          <option value="">{langs.length ? "All languages" : "Language"}</option>
+          {langs.map((l) => <option key={l} value={l}>{l}</option>)}
+        </select>
+      </div>
+      {v.epg_channel_id ? (
+        <div className="flex items-center gap-2 text-[11px]" data-testid="stream-guide-current">
+          {now?.icon && <img src={now.icon} alt="" className="w-4 h-4 object-contain" />}
+          <span className="text-slate-300">{now ? now.display_name : now === false ? "Not found in this guide" : "…"}</span>
+          <span className="font-mono text-slate-500 truncate">{v.epg_channel_id}</span>
+          <button type="button" className="ml-auto text-rose-300 hover:underline" onClick={() => { set("epg_channel_id", ""); set("epg_lang", ""); }} data-testid="stream-guide-clear">Remove</button>
+        </div>
+      ) : <p className="text-[11px] text-slate-500">No guide linked. Pick a source to limit the list, then search the channel by name or id.</p>}
+    </div>
+  );
+}
+
+function DrmKeys({ v, set }) {
+  const saved = !!v.id && v.drm_key_count > 0;
+  if (v.keys_shown) return (
+    <Textarea data-testid="field-drm_keys" value={v.drm_keys ?? ""} rows={3} className="font-mono text-[11px]" placeholder="KID:KEY (hexadecimal), one per line"
+      onChange={(e) => { set("drm_keys", e.target.value); set("drm_keys_clear", saved && !e.target.value.trim()); }} />
+  );
+  return (
+    <div className="space-y-2">
+      <Textarea data-testid="field-drm_keys" value={v.drm_keys ?? ""} disabled={!!v.drm_keys_clear} onChange={(e) => set("drm_keys", e.target.value)}
+        placeholder={saved ? `${v.drm_key_count} key(s) saved. Leave empty to keep them, or write new keys to replace them` : "KID:KEY (hexadecimal), one per line"} />
+      {saved && <Toggle testid="field-drm_keys_clear" checked={!!v.drm_keys_clear} onChange={(x) => set("drm_keys_clear", x)} label="Remove the saved keys" />}
+    </div>
+  );
+}
+
+const STREAM_TYPES = [{ value: "live", label: "Live channel" }, { value: "radio", label: "Radio" }, { value: "created", label: "Created channel (movies, series, files in a loop)" }];
+const notCreated = (v) => v.stream_type !== "created";
+const STREAM_TABS = [["details", "Details", FileText], ["sources", "Sources", ArrowUpDown], ["advanced", "Advanced", SlidersHorizontal], ["epg", "EPG", Tv], ["map", "Map", Layers], ["servers", "Servers", Server]];
+const streamFields = [
+  { key: "name", tab: "details", label: "Name", required: true },
+  { key: "stream_type", tab: "details", label: "Type", type: "select", options: STREAM_TYPES, placeholder: undefined, stringValue: true },
+  { key: "category_id", tab: "details", label: "Category", type: "select", optionsFrom: catOpts("live") },
+  { key: "logo", tab: "details", label: "Logo URL" },
+  { key: "sort", tab: "details", label: "Sort order", type: "number" },
+  { key: "enabled", tab: "details", label: "Enabled", type: "toggle", toggleLabel: "Channel is available" },
+  { key: "notes", tab: "details", label: "Notes", type: "textarea" },
+  { key: "sources", tab: "sources", label: "Sources (one per line, tried in order)", type: "lines", required: true, show: notCreated, placeholder: "https://example.com/live/playlist.m3u8\nhttp://backup.example.com/stream.ts", hint: "Live: HLS (.m3u8), DASH (.mpd) or MPEG-TS URLs. Radio: Icecast / Shoutcast or HTTP audio (MP3, AAC), or an HLS / TS audio stream. If a source fails, the next one is used automatically." },
+  { key: "probe", tab: "sources", label: "Source test", type: "custom", show: notCreated, render: (v) => <ProbeField v={v} />, hint: "Reads the source for a few seconds on the channel's first server and shows its codecs, resolution, frame rate, audio tracks and bitrate." },
+  { key: "playlist", tab: "sources", label: "Created channel content", type: "custom", show: (v) => v.stream_type === "created", render: (v, set) => <PlaylistField value={v.playlist || []} onChange={(x) => set("playlist", x)} />, hint: "Played one after another in a loop at normal speed, without re-encoding: use files with the same video and audio codecs (TS, MP4 or MKV). Files must be on the channel's servers." },
+  { key: "proxy_id", tab: "advanced", label: "Source proxy", type: "select", optionsFrom: proxyOpts, placeholder: "Direct (no proxy)", show: notCreated },
+  { key: "user_agent", tab: "advanced", label: "User agent", placeholder: "Default from settings", show: notCreated },
+  { key: "headers", tab: "advanced", label: "Extra source headers", type: "textarea", show: notCreated, placeholder: "Referer: https://example.com\nOrigin: https://example.com" },
+  { key: "drm_keys", tab: "advanced", label: "ClearKey keys", type: "custom", full: true, show: (v) => v.stream_type !== "created" && v.stream_type !== "radio", render: (v, set) => <DrmKeys v={v} set={set} />, hint: "For encrypted DASH (.mpd) or fMP4 HLS sources. Codecs are kept as they are (H.264, H.265, AAC, AC-3, E-AC-3). The quality, audio tracks and subtitles clients receive are chosen in the Map tab." },
+  { key: "epg_channel_id", tab: "epg", label: "TV guide", type: "custom", render: (v, set) => <StreamGuide v={v} set={set} /> },
+  { key: "tracks", tab: "map", label: "Sent to clients", type: "custom", show: (v) => (v.stream_type || "live") === "live", render: (v, set) => <TracksField v={v} set={set} />, hint: "Clients receive only what is selected here, in HLS and in MPEG-TS. Until you choose: best quality, first audio track, all subtitles offered (off at start in the client's app). Subtitles reach HLS (m3u8) clients only: MPEG-TS cannot carry them." },
+  { key: "server_ids", tab: "servers", label: "Servers & tree", type: "custom", hint: "Pick one or more servers; viewers go to the least loaded one. Each server takes the stream from the source or through another server (loopback).", render: (v, set, lk) => <ServerTree value={v} set={set} lookups={lk || {}} /> },
+  { key: "on_demand", tab: "servers", label: "On demand", type: "toggle", toggleLabel: "Stop when nobody watches", hint: "Off (default): channel stays live 24/7. On: starts on the first viewer and goes offline after the idle delay in Settings (60 s by default)." },
+  { key: "tv_archive", tab: "servers", label: "Timeshift", type: "custom", render: (v, set, lk) => <TimeshiftField value={v} set={set} lookups={lk || {}} /> },
+];
+
+export function Streams() {
+  const toast = useToast();
+  const [lk] = useLookups();
+  const [st, setSt] = useState({});
+  usePoll(() => api("/admin/stream_status").then(setSt).catch(() => {}), 3000);
+  const decorate = useCallback((rows) => rows.map((r) => ({ ...r, _st: st[r.id] })), [st]);
+  const control = async (r, action, reload) => {
+    try { await api(`/admin/streams/${r.id}/control`, { method: "POST", body: { action } }); toast(`${r.name}: ${action}`); reload?.(); } catch (e) { toast(e.message, "err"); }
+  };
+  const status = (r) => (!r.enabled ? "disabled" : r._st ? r._st.status : "idle");
+  const [probe, setProbe] = useState(null);
+  const [bulkMap, setBulkMap] = useState(null);
+  return (
+    <>
+    <ResourcePage testid="streams-page" urlKeys={["provider_id"]} title="Live Streams" sub="Channels are live 24/7 by default. On-demand channels go offline after the idle delay without viewers." endpoint="/admin/streams"
+      lookups={lk} fields={streamFields} formTabs={STREAM_TABS} createLabel="Add stream" modalWide decorate={decorate}
+      bulkExtra={(sel, done) => <><AddToBouquet kind="live" ids={sel} done={done} bouquets={lk.bouquets} /><Button icon={Layers} onClick={() => setBulkMap({ ids: sel, done })} data-testid="bulk-map-btn">Map</Button></>}
+      defaults={{ stream_type: "live", playlist: [], enabled: true, on_demand: false, sources: [""], sort: 0, server_ids: [1], server_tree: {}, tree_fallback: false, tv_archive: false, tv_archive_days: 0, archive_server_id: null, tracks: {} }}
+      toForm={(r) => ({ ...r, on_demand: !r.always_on, keys_shown: r.drm_keys !== undefined })}
+      toBody={({ on_demand, drm_key_count, keys_shown, category_name, provider_name, proxy_name, probe: _p, ...f }) => ({ ...f, always_on: !on_demand, sources: f.stream_type === "created" ? [] : cleanList(f.sources), playlist: f.stream_type === "created" ? f.playlist || [] : [] })}
+      filters={[catFilter("live"), serverFilter("No servers"), { key: "state", label: "No filter", options: STREAM_STATES },
+        { key: "stream_type", label: "All types", options: STREAM_TYPES.map((t) => ({ value: t.value, label: t.value === "created" ? "Created channel" : t.label })) }, enabledFilter,
+        { key: "resolution", type: "text", label: "Resolution", w: "w-24" }, { key: "video", type: "text", label: "Video", w: "w-24" }, { key: "audio", type: "text", label: "Audio", w: "w-24" }]}
+      columns={[
+        { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
+        { key: "name", label: "Name", sort: true, render: (r) => (
+          <div className="flex items-center gap-2">{r.logo ? <img src={r.logo} alt="" className="w-6 h-6 object-contain rounded bg-black/30" /> : <div className="w-6 h-6 rounded bg-slate-800" />}<div className="min-w-0"><span className="font-medium">{r.name}</span>{r.stream_type && r.stream_type !== "live" ? <span data-testid={`stream-type-${r.id}`} className={r.stream_type === "radio" ? "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-amber-500/15 text-amber-300" : "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-blue-500/15 text-blue-300"}>{r.stream_type}</span> : null}{infoLine(r._st?.info) || r._st?.tracks ? <div className="text-[10px] font-mono text-slate-500 truncate max-w-[300px]" data-testid={`stream-info-${r.id}`} title={[infoLine(r._st?.info), r._st?.tracks].filter(Boolean).join("\n")}>{infoLine(r._st?.info) || r._st.tracks}</div> : null}</div></div>) },
+        { key: "category_name", label: "Category", render: catLink },
+        { key: "status", label: "Status", render: (r) => <Status value={status(r)} testid={`stream-status-${r.id}`} /> },
+        { key: "servers", label: "Servers", render: (r) => <Go to="/servers" testid={`stream-servers-${r.id}`} className="text-[11px] font-mono text-slate-400">{(r.server_ids || []).map((i) => ((lk.servers || []).find((s) => s.id === i)?.name || `#${i}`) + ((r.server_tree || {})[String(i)] ? ` ← ${(lk.servers || []).find((s) => s.id === r.server_tree[String(i)])?.name || "#" + r.server_tree[String(i)]}` : "")).join(", ") || "—"}</Go> },
+        { key: "mode", label: "Mode", render: (r) => <span data-testid={`stream-mode-${r.id}`} className={r.always_on ? "text-[11px] font-mono text-emerald-300" : "text-[11px] font-mono text-amber-300"}>{r.always_on ? "24/7" : "On demand"}{r.tv_archive ? <span className="ml-1.5 text-purple-300" data-testid={`stream-timeshift-${r.id}`}>· TS {r.tv_archive_days}d</span> : null}</span> },
+        { key: "viewers", label: "Viewers", render: (r) => <span className="font-mono text-blue-300">{r._st?.viewers ?? 0}</span> },
+        { key: "bps", label: "Bitrate", render: (r) => <span className="font-mono text-slate-400">{r._st ? fmt.kbps(r._st.bps) : "—"}</span> },
+        { key: "uptime", label: "Uptime", render: (r) => <span className="font-mono text-slate-400">{r._st?.uptime ? fmt.dur(r._st.uptime) : "—"}</span> },
+        { key: "src", label: "Source", render: (r) => <span className="font-mono text-slate-400" title={r._st?.error || ""}>{r._st ? `${r._st.source}/${r._st.sources}` : `${(r.sources || []).length}`}{r.proxy_name ? <Go to={`/proxies?open=${r.proxy_id}`} testid={`stream-proxy-${r.id}`} className="ml-1.5 text-[10px] text-purple-300">via {r.proxy_name}</Go> : null}</span> },
+        { key: "epg", label: "EPG", render: (r) => <span className="font-mono text-[11px] text-slate-500">{r.epg_channel_id || "—"}</span> },
+      ]}
+      expand={(r) => <StreamDetails r={r} lookups={lk} onProbe={() => setProbe(r)} />}
+      header={(ctx) => <><Button icon={Layers} onClick={() => setBulkMap({ ids: [], done: ctx.reload })} data-testid="bulk-map-category-btn">Map a category</Button>
+        <ProbeModal open={!!probe} body={{ stream_id: probe?.id }} title={`Stream information · ${probe?.name || ""}`} onClose={() => setProbe(null)} /></>}
+      rowActions={(r, ctx) => (
+        <>
+          {r.stream_type !== "created" && <IconBtn icon={Gauge} title="Stream information" data-testid={`stream-probe-${r.id}`} onClick={() => setProbe(r)} />}
+          <IconBtn icon={RotateCw} title="Restart" data-testid={`stream-restart-${r.id}`} onClick={() => control(r, "restart")} />
+          {r.enabled
+            ? <IconBtn icon={Square} title="Stop & disable" tone="danger" data-testid={`stream-stop-${r.id}`} onClick={() => control(r, "stop", ctx.reload)} />
+            : <IconBtn icon={Play} title="Enable & start" tone="success" data-testid={`stream-start-${r.id}`} onClick={() => control(r, "start", ctx.reload)} />}
+        </>
+      )}
+    />
+    {bulkMap && <BulkMap open ids={bulkMap.ids} cats={catOpts("live")(lk)} onClose={() => setBulkMap(null)} onDone={() => { bulkMap.done(); setBulkMap(null); }} />}
+    </>
+  );
+}
+
+const vodSource = [
+  { key: "proxy_id", label: "Source proxy", type: "select", optionsFrom: proxyOpts, placeholder: "Direct (no proxy)" },
+];
+
+export function Movies() {
+  const [lk] = useLookups();
+  return (
+    <ResourcePage testid="movies-page" urlKeys={["provider_id", "watch_folder_id"]} title="Movies" endpoint="/admin/movies" lookups={lk} createLabel="Add movie" modalWide
+      bulkExtra={(sel, done) => <AddToBouquet kind="movie" ids={sel} done={done} bouquets={lk.bouquets} />}
+      defaults={{ enabled: true, container: "mp4" }}
+      filters={[catFilter("movie"), serverFilter("No server (URL source)"), enabledFilter]}
+      fields={[
+        { key: "tmdb", label: "Fill from TMDB", type: "custom", render: (v, set) => <TmdbSearch type="movie" value={v} set={set} /> },
+        { key: "name", label: "Title", required: true },
+        { key: "category_id", label: "Category", type: "select", optionsFrom: catOpts("movie") },
+        { key: "source", label: "Source URL or file path", required: true, full: true, placeholder: "https://cdn.example.com/movie.mp4  or  /home/vod/movie.mkv" },
+        { key: "container", label: "Container", type: "select", options: CONTAINERS, placeholder: undefined, stringValue: true },
+        ...vodSource,
+        { key: "year", label: "Year", type: "number" },
+        { key: "rating", label: "Rating (0-10)", type: "number", step: "0.1" },
+        { key: "duration_min", label: "Duration (minutes)", type: "number" },
+        { key: "user_agent", label: "User agent" },
+        { key: "poster", label: "Poster URL", full: true },
+        { key: "plot", label: "Plot", type: "textarea" },
+        { key: "headers", label: "Extra source headers", type: "textarea" },
+        { key: "subtitles", label: "Subtitles", type: "custom", render: (v, set) => <SubtitlesField value={v.subtitles || []} onChange={(x) => set("subtitles", x)} />, hint: "SRT or WebVTT, sent to apps as WebVTT. Watch folders add Movie.fr.srt / Movie.srt files found next to the video automatically." },
+        { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Available to lines" },
+      ]}
+      toBody={({ category_name, provider_name, server_name, watch_folder_name, proxy_name, recording_id, tmdb: _t, ...f }) => ({ ...f, subtitles: cleanSubs(f.subtitles) })}
+      columns={[
+        { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
+        { key: "name", label: "Title", sort: true, render: (r) => (
+          <div className="flex items-center gap-2">{r.poster ? <img src={r.poster} alt="" className="w-6 h-9 object-cover rounded" /> : <div className="w-6 h-9 rounded bg-slate-800" />}<span className="font-medium">{r.name}</span></div>) },
+        { key: "category_name", label: "Category", render: catLink },
+        { key: "year", label: "Year", sort: true },
+        { key: "origin", label: "Source", render: (r) => r.recording_id ? <Go to="/recordings" testid={`movie-origin-${r.id}`} className="text-[11px] font-mono text-rose-300">recording{r.server_name ? ` · ${r.server_name}` : ""}</Go> : /^(\/|file:\/\/)/.test(r.source || "") && !r.watch_folder_id ? <span data-testid={`movie-origin-${r.id}`} className="text-[11px] font-mono text-emerald-300">file{r.server_name ? ` · ${r.server_name}` : ""}</span> : r.server_name ? <Go to="/watch-folders" testid={`movie-origin-${r.id}`} className="text-[11px] font-mono text-emerald-300">file · {r.server_name}</Go> : r.provider_name ? <Go to="/providers" testid={`movie-origin-${r.id}`} className="text-[11px] font-mono text-purple-300">{r.provider_name}</Go> : <span className="text-[11px] text-slate-500">URL</span> },
+        { key: "container", label: "Type", render: (r) => <span className="font-mono uppercase text-[11px] text-slate-400">{r.container}</span> },
+        { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
+      ]}
+    />
+  );
+}
+
+function Episodes({ series, onClose }) {
+  const [lk] = useLookups();
+  return (
+    <Modal open={!!series} onClose={onClose} title={`Episodes · ${series?.name || ""}`} wide testid="episodes-modal">
+      {series && (
+        <ResourcePage compact testid="episodes-list" title={`${series.name}`} endpoint="/admin/episodes" baseQuery={{ series_id: series.id }} perPage={200}
+          lookups={lk} createLabel="Add episode" defaults={{ series_id: series.id, season: 1, episode: 1, enabled: true, container: "mp4" }}
+          fields={[
+            { key: "season", label: "Season", type: "number", required: true },
+            { key: "episode", label: "Episode", type: "number", required: true },
+            { key: "title", label: "Title", full: true },
+            { key: "source", label: "Source URL or file path", required: true, full: true },
+            { key: "container", label: "Container", type: "select", options: CONTAINERS, placeholder: undefined, stringValue: true },
+            ...vodSource,
+            { key: "duration_min", label: "Duration (minutes)", type: "number" },
+            { key: "enabled", label: "Enabled", type: "toggle" },
+            { key: "plot", label: "Plot", type: "textarea" },
+            { key: "subtitles", label: "Subtitles", type: "custom", render: (v, set) => <SubtitlesField value={v.subtitles || []} onChange={(x) => set("subtitles", x)} />, hint: "SRT or WebVTT, sent to apps as WebVTT" },
+          ]}
+          toBody={({ series_name, proxy_name, server_name, ...f }) => ({ ...f, subtitles: cleanSubs(f.subtitles) })}
+          columns={[
+            { key: "se", label: "Ep", render: (r) => <span className="font-mono text-blue-300">S{String(r.season).padStart(2, "0")}E{String(r.episode).padStart(2, "0")}</span> },
+            { key: "title", label: "Title" },
+            { key: "container", label: "Type", render: (r) => <span className="font-mono uppercase text-[11px] text-slate-400">{r.container}</span> },
+            { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
+          ]}
+        />
+      )}
+    </Modal>
+  );
+}
+
+export function Series() {
+  const [lk] = useLookups();
+  const [ep, setEp] = useState(null);
+  return (
+    <>
+      <ResourcePage testid="series-page" title="Series" endpoint="/admin/series" lookups={lk} createLabel="Add series" modalWide reloadKey={ep ? 1 : 0}
+        bulkExtra={(sel, done) => <AddToBouquet kind="series" ids={sel} done={done} bouquets={lk.bouquets} />}
+        defaults={{ enabled: true }}
+        filters={[catFilter("series"), enabledFilter]}
+        fields={[
+          { key: "tmdb", label: "Fill from TMDB", type: "custom", render: (v, set) => <TmdbSearch type="tv" value={v} set={set} /> },
+          { key: "name", label: "Title", required: true },
+          { key: "category_id", label: "Category", type: "select", optionsFrom: catOpts("series") },
+          { key: "genre", label: "Genre" },
+          { key: "year", label: "Year", type: "number" },
+          { key: "rating", label: "Rating (0-10)", type: "number", step: "0.1" },
+          { key: "poster", label: "Poster URL" },
+          { key: "plot", label: "Plot", type: "textarea" },
+          { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Available to lines" },
+        ]}
+        columns={[
+          { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
+          { key: "name", label: "Title", sort: true, render: (r) => (
+            <div className="flex items-center gap-2">{r.poster ? <img src={r.poster} alt="" className="w-6 h-9 object-cover rounded" /> : <div className="w-6 h-9 rounded bg-slate-800" />}<span className="font-medium">{r.name}</span></div>) },
+          { key: "category_name", label: "Category", render: catLink },
+          { key: "episode_count", label: "Episodes", render: (r) => <button type="button" onClick={(e) => { e.stopPropagation(); setEp(r); }} data-testid={`series-episode-count-${r.id}`} className="font-mono text-blue-300 hover:underline">{r.episode_count}</button> },
+          { key: "year", label: "Year", sort: true },
+          { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
+        ]}
+        rowActions={(r) => <IconBtn icon={ListVideo} title="Episodes" data-testid={`series-episodes-${r.id}`} onClick={() => setEp(r)} />}
+      />
+      <Episodes series={ep} onClose={() => setEp(null)} />
+    </>
+  );
+}
+
+const KINDS = [{ value: "live", label: "Live" }, { value: "movie", label: "Movies" }, { value: "series", label: "Series" }];
+
+const CAT_TABS = [["live", "Live TV", Tv], ["movie", "Movies", Film], ["series", "Series", Clapperboard], ["radio", "Radio", Radio]];
+
+// like XUI: one tab per content type
+export function Categories() {
+  const [sp, setSp] = useSearchParams();
+  const tabs = CAT_TABS.filter(([k]) => KINDS.some((o) => o.value === k));
+  const tab = tabs.some(([k]) => k === sp.get("tab")) ? sp.get("tab") : "live";
+  return (
+    <div className="space-y-4 rise" data-testid="categories-page">
+      <PageHead title="Categories" sub="Live TV, movie and series categories, each in its own tab" />
+      <Card className="p-2"><Tabs testid="categories-tab" value={tab} onChange={(k) => setSp({ tab: k })} tabs={tabs} /></Card>
+      <CategoryList key={tab} kind={tab} label={tabs.find(([k]) => k === tab)[1]} />
+    </div>
+  );
+}
+
+function CategoryList({ kind, label }) {
+  const [lk] = useLookups();
+  return (
+    <ResourcePage compact testid={`categories-${kind}`} lookups={lk} title={`${label} categories`} endpoint="/admin/categories" baseQuery={{ kind }}
+      createLabel="Add category" defaults={{ kind, sort: 0 }} bulk={["delete"]}
+      fields={[
+        { key: "name", label: "Name", required: true },
+        { key: "kind", label: "Type", type: "select", options: KINDS, placeholder: undefined, stringValue: true },
+        { key: "sort", label: "Sort order", type: "number" },
+        { key: "epg_source_id", label: "Automatic TV guide", type: "select", show: (v) => v.kind === "live", optionsFrom: (l) => (l.epg_sources || []).map((e) => ({ value: e.id, label: e.name })), placeholder: "None", hint: "Channels of this category are linked to this guide automatically. Unsure ones are listed in TV Guide > To review." },
+      ]}
+      columns={[
+        { key: "name", label: "Name", sort: true, render: (r) => <span className="font-medium">{r.name}</span> },
+        { key: "kind", label: "Type", render: (r) => <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">{r.kind}</span> },
+        { key: "items", label: "Items", render: (r) => <Go to={`/${r.kind === "live" ? "streams" : r.kind === "movie" ? "movies" : "series"}?category_id=${r.id}`} testid={`category-items-${r.id}`} className="font-mono text-blue-300">{r.items}</Go> },
+        { key: "epg", label: "Guide", render: (r) => r.kind !== "live" ? null : r.epg_source_name ? <Go to={r.epg_review > 0 ? "/epg?tab=review" : "/epg?tab=auto"} testid={`category-epg-${r.id}`} className="text-[11px] text-slate-400">{r.epg_source_name}{r.epg_review > 0 && <span className="ml-1.5 text-amber-300">{r.epg_review} to review</span>}</Go> : <span className="text-[11px] text-slate-600">—</span> },
+        { key: "sort", label: "Sort", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.sort}</span> },
+      ]}
+    />
+  );
+}

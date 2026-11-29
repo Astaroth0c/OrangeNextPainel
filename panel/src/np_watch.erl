@@ -1,0 +1,442 @@
+-module(np_watch).
+-behaviour(gen_server).
+-export([start_link/0, scan_now/1, init/1, handle_call/3, handle_cast/2, handle_info/2, parse/3]).
+
+%% Watch folders, like XC_VM: every minute, folders whose interval is due are scanned on their server (Go /scan).
+%% New files settled for 30 s are read by the engine (Go /sniff: real container, complete or not) and become movies or
+%% episodes matched on TMDB (file name, [tmdbid-N] tag, folder name as fallback). The last result of every file is kept
+%% in watch_logs (Results tab). Also checks provider accounts every 10 min.
+
+-define(RETRY_S, 21600).
+
+start_link() -> gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
+
+scan_now(Id) -> gen_server:cast(?MODULE, {scan, Id}).
+
+init([]) ->
+    erlang:send_after(30000, self(), tick),
+    {ok, #{running => #{}, prov => 0}}.
+
+handle_call(_, _, S) -> {reply, ok, S}.
+
+handle_cast({scan, Id}, S = #{running := R}) ->
+    case maps:is_key(Id, R) of
+        true -> {noreply, S};
+        false ->
+            {Pid, _} = spawn_monitor(fun() -> scan(Id) end),
+            {noreply, S#{running := R#{Id => Pid}}}
+    end.
+
+handle_info(tick, S = #{prov := P}) ->
+    erlang:send_after(60000, self(), tick),
+    Due = catch np_db:rows("SELECT id FROM watch_folders WHERE enabled AND (last_scan IS NULL OR last_scan < now() - make_interval(mins => greatest(scan_minutes, 5)))", []),
+    _ = is_list(Due) andalso [scan_now(Id) || #{<<"id">> := Id} <- Due] =/= x,
+    Now = erlang:system_time(second),
+    P2 = case Now - P > 600 of
+             true -> spawn(fun() -> catch np_providers:check_all() end), Now;
+             false -> P
+         end,
+    {noreply, S#{prov := P2}};
+handle_info({'DOWN', _, process, Pid, Why}, S = #{running := R}) ->
+    Why =/= normal andalso logger:error("watch folder scan crashed: ~p", [Why]),
+    {noreply, S#{running := maps:filter(fun(_, P) -> P =/= Pid end, R)}};
+handle_info(_, S) -> {noreply, S}.
+
+status(Id, Msg) -> np_db:q("UPDATE watch_folders SET last_status = $2 WHERE id = $1", [Id, Msg]).
+
+scan(Id) ->
+    F = np_db:row("SELECT * FROM watch_folders WHERE id = $1", [Id]),
+    #{<<"server_id">> := Srv, <<"path">> := Root} = F,
+    status(Id, <<"scanning">>),
+    case np_cluster:node_call(Srv, "/scan", #{<<"path">> => Root, <<"exts">> => nz(maps:get(<<"extensions">>, F))}, 180000) of
+        {200, B} -> scanned(F, json:decode(B));
+        {error, E} ->
+            np_db:q("UPDATE watch_folders SET last_scan = now(), last_status = $2 WHERE id = $1",
+                    [Id, iolist_to_binary(["Error: server unreachable (", io_lib:format("~0p", [E]), ")"])]);
+        {_, B} ->
+            Err = try maps:get(<<"error">>, json:decode(B)) catch _:_ -> <<"scan failed">> end,
+            np_db:q("UPDATE watch_folders SET last_scan = now(), last_status = $2 WHERE id = $1", [Id, <<"Error: ", Err/binary>>])
+    end.
+
+scanned(F = #{<<"id">> := Id, <<"server_id">> := Srv}, Dec) ->
+    Files = maps:get(<<"files">>, Dec, []),
+    Sizes = maps:from_list([{P, S} || #{<<"path">> := P, <<"size">> := S} <- Files]),
+    Known = sets:from_list([S || #{<<"source">> := S} <- np_db:rows(
+        "SELECT source FROM movies WHERE server_id = $1 UNION ALL SELECT source FROM episodes WHERE server_id = $1", [Srv])], [{version, 2}]),
+    Logs = maps:from_list([{P, L} || L = #{<<"path">> := P} <- np_db:rows(
+        "SELECT path, status, size, extract(epoch FROM now() - updated_at)::int AS age FROM watch_logs WHERE folder_id = $1", [Id])]),
+    Fresh = [Fi || Fi = #{<<"path">> := P} <- Files, not sets:is_element(P, Known)],
+    {Writing, Ready} = lists:partition(fun(Fi) -> maps:get(<<"writing">>, Fi, false) =:= true end, Fresh),
+    [log(F, P, {<<"writing">>, <<>>, null, <<"Still being copied, added once it stops changing">>}, #{size => S}) || #{<<"path">> := P, <<"size">> := S} <- Writing],
+    Due = [P || #{<<"path">> := P, <<"size">> := S} <- Ready, retry(maps:get(P, Logs, undefined), S)],
+    New = case np_util:int(np_db:setting(<<"watch_max_items">>), 0) of M when M > 0 -> lists:sublist(Due, M); _ -> Due end,
+    %% items added before this check (or by an older version): their container is read once from the file
+    Verify = lists:sublist([S || #{<<"source">> := S} <- np_db:rows(
+        "SELECT source FROM movies WHERE watch_folder_id = $1 UNION ALL SELECT source FROM episodes WHERE watch_folder_id = $1", [Id]),
+        maps:is_key(S, Sizes), not maps:is_key(S, Logs)], 2000),
+    Sniff = sniff(Srv, New ++ Verify),
+    Tmdb = maps:get(<<"use_tmdb">>, F) andalso np_tmdb:enabled(),
+    Ctx = #{tmdb => Tmdb, lang => maps:get(<<"language">>, F), genres => genre_map(maps:get(<<"kind">>, F)), sizes => Sizes, sniff => Sniff},
+    Counts = lists:foldl(fun(P, Acc) ->
+        R = case catch add_file(F, P, Ctx) of
+                T = {St, _, _, _} when is_binary(St) -> T;
+                E -> logger:error("watch folder ~p: ~s ~p", [Id, P, E]), {<<"failed">>, <<>>, null, <<"Could not be added (see the panel log)">>}
+            end,
+        log(F, P, R, #{size => maps:get(P, Sizes, 0), container => container(P, Sniff)}),
+        maps:update_with(element(1, R), fun(N) -> N + 1 end, 1, Acc)
+    end, #{}, New),
+    Fixed = verify(F, Verify, Sniff, Sizes),
+    Gone = case maps:get(<<"delete_missing">>, F) andalso Files =/= [] of true -> delete_missing(F, Sizes); false -> 0 end,
+    _ = maps:get(<<"auto_subtitles">>, F) andalso attach_subs(Srv, Files, maps:get(<<"subtitles">>, Dec, [])) =:= ok,
+    _ = maps:get(<<"imported">>, Counts, 0) + maps:get(<<"upgraded">>, Counts, 0) + maps:get(<<"linked">>, Counts, 0) + Fixed + Gone > 0 andalso np_cache:bump() =:= ok,
+    Added = maps:get(<<"imported">>, Counts, 0),
+    Parts = [io_lib:format("~b ~s", [N, label(K)]) || K <- [<<"linked">>, <<"upgraded">>, <<"duplicate">>, <<"no_match">>, <<"no_category">>, <<"incomplete">>, <<"broken">>, <<"failed">>],
+                                                      (N = maps:get(K, Counts, 0)) > 0]
+            ++ [io_lib:format("~b still copying", [length(Writing)]) || Writing =/= []]
+            ++ [io_lib:format("~b removed", [Gone]) || Gone > 0]
+            ++ [io_lib:format("~b waiting (limit per scan)", [length(Due) - length(New)]) || length(Due) > length(New)],
+    Msg = unicode:characters_to_binary([io_lib:format("OK: ~b new", [Added]), [[", ", P] || P <- Parts],
+                            io_lib:format(" · ~b files~s", [length(Files), case Tmdb of true -> ""; false -> " (no TMDB)" end])]),
+    np_db:q("UPDATE watch_folders SET last_scan = now(), last_status = $2, files_added = files_added + $3 WHERE id = $1", [Id, Msg, Added]).
+
+label(<<"no_match">>) -> "no TMDB match";
+label(<<"no_category">>) -> "without category";
+label(<<"duplicate">>) -> "already in the panel";
+label(<<"linked">>) -> "linked to existing items";
+label(K) -> K.
+
+%% a file that gave nothing last time is tried again when it changed, else every 6 h (TMDB is not asked at every scan)
+retry(undefined, _) -> true;
+retry(#{<<"status">> := St, <<"size">> := S0, <<"age">> := Age}, S) ->
+    case lists:member(St, [<<"no_match">>, <<"no_category">>, <<"duplicate">>, <<"failed">>]) of
+        true -> S =/= S0 orelse Age > ?RETRY_S;
+        false -> true
+    end.
+
+%% engine read of the files' headers, by batches (an engine without /sniff answers nothing: names are trusted)
+sniff(_, []) -> #{};
+sniff(Srv, Paths) ->
+    lists:foldl(fun(Batch, Acc) ->
+        case np_cluster:node_call(Srv, "/sniff", #{<<"paths">> => Batch}, 120000) of
+            {200, B} -> maps:merge(Acc, maps:get(<<"files">>, json:decode(B), #{}));
+            _ -> Acc
+        end
+    end, #{}, chunks(Paths, 300)).
+
+chunks([], _) -> [];
+chunks(L, N) when length(L) =< N -> [L];
+chunks(L, N) -> {A, B} = lists:split(N, L), [A | chunks(B, N)].
+
+container(P, Sniff) ->
+    case maps:get(P, Sniff, #{}) of
+        #{<<"container">> := C} when is_binary(C), C =/= <<>> -> C;
+        _ -> ext(P)
+    end.
+
+add_file(F, P, Ctx = #{sniff := Sniff, sizes := Sizes}) ->
+    State = maps:get(<<"state">>, maps:get(P, Sniff, #{}), <<"ok">>),
+    case {maps:get(<<"check_files">>, F), State} of
+        {true, <<"incomplete">>} -> {<<"incomplete">>, <<>>, null, <<"Incomplete file (still downloading or cut): added once it is complete">>};
+        {true, <<"unreadable">>} -> {<<"broken">>, <<>>, null, <<"Not a readable video file">>};
+        _ -> add(F, P, Ctx#{container => container(P, Sniff), size => maps:get(P, Sizes, 0)})
+    end.
+
+add(F = #{<<"kind">> := <<"movie">>}, Path, Ctx = #{tmdb := Tmdb, lang := Lang, container := Cont}) ->
+    {movie, Title, Year} = parse(movie, maps:get(<<"path">>, F), Path),
+    D = case Tmdb of true -> movie_match(F, Path, Title, Year, Lang); false -> undefined end,
+    G = fun(K, Def) -> case D of #{K := V} when V =/= null, V =/= <<>> -> V; _ -> Def end end,
+    Name = G(<<"name">>, Title),
+    Dup = case {G(<<"tmdb_id">>, null), maps:get(<<"duplicate_tmdb">>, F)} of
+              {null, _} -> undefined;
+              {_, true} -> undefined;
+              {Tm, false} -> np_db:row("SELECT id, source, server_id FROM movies WHERE tmdb_id = $1 ORDER BY id LIMIT 1", [Tm])
+          end,
+    {Cat, Bqs} = placement(F, D, Ctx),
+    if
+        Tmdb, D =:= undefined, not map_get(<<"ignore_no_match">>, F) ->
+            {<<"no_match">>, Title, null, no_match_msg(Title, Year)};
+        Dup =/= undefined ->
+            replace_or_keep(<<"movies">>, F, Dup, Path, Ctx, Name);
+        Cat =:= null ->
+            {<<"no_category">>, Name, null, <<"No category: map its genres or set a fallback category">>};
+        true ->
+            case np_db:q("INSERT INTO movies(name, category_id, source, container, poster, plot, year, rating, duration_min, genre, tmdb_id, server_id, watch_folder_id) "
+                         "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT DO NOTHING RETURNING id",
+                         [Name, Cat, Path, Cont, G(<<"poster">>, <<>>), G(<<"plot">>, <<>>),
+                          G(<<"year">>, Year), G(<<"rating">>, null), G(<<"duration_min">>, null), G(<<"genre">>, <<>>), G(<<"tmdb_id">>, null),
+                          maps:get(<<"server_id">>, F), maps:get(<<"id">>, F)]) of
+                {ok, 1, _, [{Mid}]} -> bouquets(<<"movie_ids">>, Mid, Bqs), {<<"imported">>, Name, Mid, <<>>};
+                _ -> {<<"failed">>, Name, null, <<"Could not be added">>}
+            end
+    end;
+add(F, Path, Ctx = #{lang := Lang, container := Cont}) ->
+    case parse(series, maps:get(<<"path">>, F), Path) of
+        {episode, Name, Season, Ep} ->
+            Label = iolist_to_binary(io_lib:format("~s S~2..0bE~2..0b", [Name, Season, Ep])),
+            case series_id(F, Name, Path, Ctx) of
+                no_match -> {<<"no_match">>, Label, null, no_match_msg(Name, null)};
+                no_category -> {<<"no_category">>, Label, null, <<"No category: map its genres or set a fallback category">>};
+                {Sid, TvId, SName} ->
+                    Label2 = iolist_to_binary(io_lib:format("~s S~2..0bE~2..0b", [SName, Season, Ep])),
+                    case np_db:row("SELECT id, source, server_id FROM episodes WHERE series_id = $1 AND season = $2 AND episode = $3", [Sid, Season, Ep]) of
+                        undefined ->
+                            Info = case TvId of
+                                       null -> #{};
+                                       _ ->
+                                           K = {np_season, TvId, Season},
+                                           case get(K) of undefined -> put(K, np_tmdb:season(TvId, Season, Lang)), get(K); M -> M end
+                                   end,
+                            E = maps:get(Ep, Info, #{}),
+                            case np_db:q("INSERT INTO episodes(series_id, season, episode, title, source, container, plot, duration_min, server_id, watch_folder_id) "
+                                         "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING RETURNING id",
+                                         [Sid, Season, Ep, maps:get(<<"title">>, E, <<>>), Path, Cont, maps:get(<<"plot">>, E, <<>>),
+                                          maps:get(<<"duration_min">>, E, null), maps:get(<<"server_id">>, F), maps:get(<<"id">>, F)]) of
+                                {ok, 1, _, [{EId}]} -> {<<"imported">>, Label2, EId, <<>>};
+                                _ -> {<<"failed">>, Label2, null, <<"Could not be added">>}
+                            end;
+                        Old -> replace_or_keep(<<"episodes">>, F, Old, Path, Ctx, Label2)
+                    end
+            end;
+        _ -> {<<"no_match">>, filename:basename(Path), null, <<"No season / episode number in the file name (Show S01E02 or 1x02)">>}
+    end.
+
+no_match_msg(Title, null) -> <<"TMDB found nothing for \"", Title/binary, "\"">>;
+no_match_msg(Title, Y) -> iolist_to_binary(["TMDB found nothing for \"", Title, "\" (", integer_to_binary(Y), ")"]).
+
+%% XC_VM auto upgrade: the same TMDB movie (or the same episode) again in a bigger file of the same server replaces the old file
+%% an item imported without a file on any NexPanel server (e.g. from XC_VM, file on its own server) is linked to this file
+replace_or_keep(Tab, F, #{<<"id">> := Id, <<"source">> := Old, <<"server_id">> := OSrv}, Path, #{sizes := Sizes, size := Size, container := Cont}, Name) ->
+    Srv = maps:get(<<"server_id">>, F),
+    Bigger = case maps:get(Old, Sizes, undefined) of undefined -> true; OS -> Size > OS end,
+    Orphan = OSrv =:= null andalso not maps:is_key(Old, Sizes) andalso binary:first(<<Old/binary, "x">>) =:= $/,
+    Take = fun() -> np_db:q(["UPDATE ", Tab, " SET source = $2, container = $3, server_id = $4, watch_folder_id = $5 WHERE id = $1"],
+                            [Id, Path, Cont, Srv, maps:get(<<"id">>, F)]) end,
+    if
+        Orphan ->
+            Take(), {<<"linked">>, Name, Id, <<"Existing item now played from this file">>};
+        OSrv =:= Srv, Bigger ->
+            case maps:get(<<"auto_upgrade">>, F) of
+                true -> Take(), {<<"upgraded">>, Name, Id, <<"Bigger file: replaces ", (filename:basename(Old))/binary>>};
+                false -> {<<"duplicate">>, Name, Id, <<"Already in the panel as #", (integer_to_binary(Id))/binary>>}
+            end;
+        true ->
+            Why = if OSrv =/= Srv -> <<" (on another server)">>; true -> <<" (this file is not bigger)">> end,
+            {<<"duplicate">>, Name, Id, <<"Already in the panel as #", (integer_to_binary(Id))/binary, Why/binary>>}
+    end.
+
+%% [tmdbid-603] / {tmdb-603} in the path (Radarr / Sonarr names) first, then the title (and year), then the folder name
+movie_match(F, Path, Title, Year, Lang) ->
+    case by_tag(<<"movie">>, Path, Lang) of
+        undefined ->
+            case np_tmdb:best(<<"movie">>, Title, Year, Lang) of
+                undefined ->
+                    Dir = filename:dirname(Path),
+                    case maps:get(<<"fallback_title">>, F) andalso string:trim(Dir, trailing, "/") =/= string:trim(maps:get(<<"path">>, F), trailing, "/") of
+                        true ->
+                            {T2, Y2} = title_year(filename:basename(Dir)),
+                            case {T2, Y2} =:= {Title, Year} orelse T2 =:= <<>> of true -> undefined; false -> np_tmdb:best(<<"movie">>, T2, Y2, Lang) end;
+                        false -> undefined
+                    end;
+                D -> D
+            end;
+        D -> D
+    end.
+
+by_tag(Type, Path, Lang) ->
+    case re:run(Path, "(?i)[\\[{(]tmdb(?:id)?[-=: ]?(\\d+)[\\]})]", [{capture, all_but_first, binary}]) of
+        {match, [Id]} -> try np_tmdb:details(case Type of <<"tv">> -> <<"tv">>; _ -> <<"movie">> end, Id, Lang) catch _:_ -> undefined end;
+        _ -> undefined
+    end.
+
+%% series of this folder (by folder / file name); else, like XC_VM, the series that already has this TMDB show (or this
+%% name, when its TMDB show is not known); else created. One answer per show and scan (TMDB asked once).
+series_id(F, Name, Path, Ctx) ->
+    K = {np_series, string:lowercase(Name)},
+    case get(K) of
+        undefined -> R = series_id0(F, Name, Path, Ctx), put(K, R), R;
+        R -> R
+    end.
+
+series_id0(F, Name, Path, Ctx = #{tmdb := Tmdb, lang := Lang}) ->
+    case np_db:row("SELECT id, tmdb_id, name FROM series WHERE watch_folder_id = $1 AND lower(folder_name) = lower($2) LIMIT 1", [maps:get(<<"id">>, F), Name]) of
+        #{<<"id">> := Id, <<"tmdb_id">> := T, <<"name">> := N} -> {Id, T, N};
+        undefined ->
+            D = case Tmdb of
+                    true ->
+                        case by_tag(<<"tv">>, Path, Lang) of
+                            undefined ->
+                                case np_tmdb:best(<<"tv">>, Name, null, Lang) of
+                                    %% fallback title: the show name written in the file name ("Alertes.S06E13" in a folder "Alerts")
+                                    undefined -> case maps:get(<<"fallback_title">>, F) andalso file_show(Path) of
+                                                     Alt when is_binary(Alt), Alt =/= <<>>, Alt =/= Name -> np_tmdb:best(<<"tv">>, Alt, null, Lang);
+                                                     _ -> undefined
+                                                 end;
+                                    D1 -> D1
+                                end;
+                            D0 -> D0
+                        end;
+                    false -> undefined
+                end,
+            G = fun(K, Def) -> case D of #{K := V} when V =/= null, V =/= <<>> -> V; _ -> Def end end,
+            Same = case {G(<<"tmdb_id">>, null), maps:get(<<"duplicate_tmdb">>, F)} of
+                       {_, true} -> undefined;
+                       {Tm, false} ->
+                           ByTmdb = case Tm of null -> undefined; _ -> np_db:row("SELECT id, tmdb_id, name FROM series WHERE tmdb_id = $1 ORDER BY id LIMIT 1", [Tm]) end,
+                           case ByTmdb of
+                               undefined -> np_db:row("SELECT id, tmdb_id, name FROM series WHERE lower(name) IN (lower($1), lower($2)) AND ($3::int IS NULL OR tmdb_id IS NULL OR tmdb_id = $3) "
+                                                      "ORDER BY (tmdb_id IS NOT NULL) DESC, id LIMIT 1", [Name, G(<<"name">>, Name), Tm]);
+                               Row -> Row
+                           end
+                   end,
+            {Cat, Bqs} = placement(F, D, Ctx),
+            if
+                Same =/= undefined -> #{<<"id">> := Sid, <<"tmdb_id">> := St, <<"name">> := Sn} = Same, {Sid, St, Sn};
+                Tmdb, D =:= undefined, not map_get(<<"ignore_no_match">>, F) -> no_match;
+                Cat =:= null -> no_category;
+                true ->
+                    SName = G(<<"name">>, Name),
+                    {ok, 1, _, [{Id}]} = np_db:q("INSERT INTO series(name, category_id, poster, plot, year, rating, genre, tmdb_id, watch_folder_id, folder_name) "
+                                                 "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
+                                                 [SName, Cat, G(<<"poster">>, <<>>), G(<<"plot">>, <<>>), G(<<"year">>, null),
+                                                  G(<<"rating">>, null), G(<<"genre">>, <<>>), G(<<"tmdb_id">>, null), maps:get(<<"id">>, F), Name]),
+                    bouquets(<<"series_ids">>, Id, Bqs),
+                    {Id, G(<<"tmdb_id">>, null), SName}
+            end
+    end.
+
+%% the real container of items added before (their file is read once); logged as added
+verify(_, [], _, _) -> 0;
+verify(F, Paths, Sniff, Sizes) ->
+    Srv = maps:get(<<"server_id">>, F),
+    lists:foldl(fun(P, N) ->
+        C = container(P, Sniff),
+        {ok, M} = np_db:q("UPDATE movies SET container = $3 WHERE server_id = $1 AND source = $2 AND container <> $3", [Srv, P, C]),
+        {ok, E} = np_db:q("UPDATE episodes SET container = $3 WHERE server_id = $1 AND source = $2 AND container <> $3", [Srv, P, C]),
+        Item = np_db:row("SELECT id, name AS title FROM movies WHERE server_id = $1 AND source = $2 "
+                         "UNION ALL SELECT e.id, s.name || ' S' || lpad(e.season::text, 2, '0') || 'E' || lpad(e.episode::text, 2, '0') FROM episodes e "
+                         "JOIN series s ON s.id = e.series_id WHERE e.server_id = $1 AND e.source = $2 LIMIT 1", [Srv, P]),
+        {Id, T} = case Item of #{<<"id">> := I, <<"title">> := Ti} -> {I, Ti}; _ -> {null, <<>>} end,
+        log(F, P, {<<"imported">>, T, Id, case M + E of 0 -> <<>>; _ -> <<"Container corrected to ", C/binary>> end},
+            #{size => maps:get(P, Sizes, 0), container => C}),
+        N + M + E
+    end, 0, Paths).
+
+%% XC_VM delete_missing: items of this folder whose file is gone are removed (never when the folder looks empty: unmounted disk)
+delete_missing(F = #{<<"id">> := Id}, Sizes) ->
+    Gone = fun(Tab) ->
+        Rows = [R || R = #{<<"source">> := S} <- np_db:rows(["SELECT id, source FROM ", Tab, " WHERE watch_folder_id = $1"], [Id]), not maps:is_key(S, Sizes)],
+        Ids = [I || #{<<"id">> := I} <- Rows],
+        _ = Ids =/= [] andalso np_db:q(["DELETE FROM ", Tab, " WHERE id = ANY($1::bigint[])"], [Ids]) =/= x,
+        [log(F, S, {<<"deleted">>, <<>>, null, <<"File gone: removed from the panel">>}, #{}) || #{<<"source">> := S} <- Rows],
+        length(Rows)
+    end,
+    N = Gone("movies") + Gone("episodes"),
+    np_db:q("DELETE FROM series s WHERE watch_folder_id = $1 AND NOT EXISTS (SELECT 1 FROM episodes e WHERE e.series_id = s.id)", [Id]),
+    N.
+
+log(F, Path, {St, Title, Item, Detail}, Extra) ->
+    np_db:q("INSERT INTO watch_logs(folder_id, kind, path, status, title, detail, item_id, container, size) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) "
+            "ON CONFLICT (folder_id, path) DO UPDATE SET status = $4, title = CASE WHEN $5 = '' THEN watch_logs.title ELSE $5 END, detail = $6, "
+            "item_id = coalesce($7, CASE WHEN $4 IN ('imported', 'upgraded', 'linked', 'duplicate') THEN watch_logs.item_id END), "
+            "container = CASE WHEN $8 = '' THEN watch_logs.container ELSE $8 END, size = CASE WHEN $9 = 0 THEN watch_logs.size ELSE $9 END, updated_at = now()",
+            [maps:get(<<"id">>, F), maps:get(<<"kind">>, F), Path, St, Title, Detail, Item, maps:get(container, Extra, <<>>), maps:get(size, Extra, 0)]).
+
+genre_map(Kind) ->
+    maps:from_list([{G, {C, B}} || #{<<"genre_id">> := G, <<"category_id">> := C, <<"bouquet_ids">> := B}
+                                   <- np_db:rows("SELECT genre_id, category_id, bouquet_ids FROM genre_map WHERE kind = $1", [Kind])]).
+
+%% like XC_VM: forced category, else the first TMDB genre that has a category, else the fallback;
+%% bouquets = the folder's + those of the genres, else the fallback bouquets
+placement(F, D, #{genres := GM}) ->
+    Gs = case D of #{<<"genre_ids">> := L} -> [maps:get(G, GM) || G <- L, maps:is_key(G, GM)]; _ -> [] end,
+    Cat = case maps:get(<<"category_id">>, F) of
+              null -> case [C || {C, _} <- Gs, C =/= null] of [C1 | _] -> C1; [] -> maps:get(<<"fb_category_id">>, F) end;
+              C0 -> C0
+          end,
+    Bqs = lists:usort(nz(maps:get(<<"bouquet_ids">>, F)) ++ lists:append([nz(B) || {_, B} <- Gs])),
+    {Cat, case Bqs of [] -> nz(maps:get(<<"fb_bouquet_ids">>, F)); _ -> Bqs end}.
+
+nz(L) when is_list(L) -> L;
+nz(_) -> [].
+
+bouquets(_, _, []) -> ok;
+bouquets(_, _, null) -> ok;
+bouquets(Col, Id, Bqs) ->
+    np_db:q(["UPDATE bouquets SET ", Col, " = array_append(", Col, ", $1) WHERE id = ANY($2::bigint[]) AND NOT ($1 = ANY(", Col, "))"], [Id, Bqs]).
+
+ext(Path) -> string:lowercase(case filename:extension(Path) of <<".", E/binary>> -> E; _ -> <<"mp4">> end).
+
+-define(JUNK, "(?i)[ \\[\\(]*\\b(2160p|1080p|720p|480p|4k|uhd|hdr|hdr10|bluray|blu-ray|brrip|bdrip|web-?dl|webrip|web|hdtv|dvdrip|x264|x265|h\\.?264|h\\.?265|hevc|avc|aac|ac3|dts|ddp?5\\.1|atmos|remux|proper|repack|multi|truefrench|french|vff|vfq|vostfr|subbed|dubbed)\\b.*$").
+
+clean(B) ->
+    S0 = re:replace(B, "[._]+", " ", [global, {return, binary}, unicode]),
+    S1 = re:replace(S0, ?JUNK, "", [{return, binary}, unicode]),
+    S2 = re:replace(S1, "\\s*[\\[\\(][^\\]\\)]*[\\]\\)]\\s*$", "", [{return, binary}, unicode]),
+    string:trim(re:replace(S2, "\\s+", " ", [global, {return, binary}, unicode]), both, " -").
+
+%% "Title (2021) 1080p" -> {Title, 2021}
+title_year(Base) ->
+    B0 = re:replace(Base, "[._]+", " ", [global, {return, binary}, unicode]),
+    case re:run(B0, "^(.*?)[ \\(\\[-]*((?:19|20)\\d{2})(?:[ \\)\\]]|$)", [{capture, all_but_first, binary}, unicode]) of
+        {match, [T, Y]} when T =/= <<>> -> {clean(T), binary_to_integer(Y)};
+        _ -> {clean(Base), null}
+    end.
+
+%% movie: "Title (2021) 1080p.mkv" -> {movie, Title, 2021}; series: "Show/Season 1/Show S01E02.mkv" -> {episode, Show, 1, 2}
+parse(movie, _Root, Path) ->
+    {T, Y} = title_year(filename:rootname(filename:basename(Path))),
+    {movie, T, Y};
+parse(series, Root, Path) ->
+    Base = filename:rootname(filename:basename(Path)),
+    B0 = re:replace(Base, "[._]+", " ", [global, {return, binary}, unicode]),
+    Rel = case string:prefix(Path, <<(string:trim(Root, trailing, "/"))/binary, "/">>) of nomatch -> filename:basename(Path); R -> R end,
+    Dirs = lists:droplast(filename:split(Rel)),
+    case re:run(B0, "(?i)^(.*?)[ \\-\\[\\(]*(?:s(\\d{1,2})[ ]?e(\\d{1,3})|(\\d{1,2})x(\\d{2,3}))", [{capture, all_but_first, binary}, unicode]) of
+        {match, Groups} ->
+            {Pre, Se, Ep} = case Groups of
+                                [P, S, E] -> {P, S, E};
+                                [P, S, E, <<>>, <<>>] -> {P, S, E};
+                                [P, <<>>, <<>>, S, E] -> {P, S, E}
+                            end,
+            Name = case [D || D <- Dirs, re:run(D, "(?i)^(season|saison|s)\\s*\\d+$") =:= nomatch] of
+                       [Top | _] -> clean(Top);
+                       [] -> clean(Pre)
+                   end,
+            case Name of <<>> -> skip; _ -> {episode, Name, binary_to_integer(Se), binary_to_integer(Ep)} end;
+        _ -> skip
+    end.
+
+file_show(Path) ->
+    B0 = re:replace(filename:rootname(filename:basename(Path)), "[._]+", " ", [global, {return, binary}, unicode]),
+    case re:run(B0, "(?i)^(.*?)[ \\-\\[\\(]*(?:s\\d{1,2}[ ]?e\\d{1,3}|\\d{1,2}x\\d{2,3})", [{capture, all_but_first, binary}, unicode]) of
+        {match, [P]} -> clean(P);
+        _ -> <<>>
+    end.
+
+%% Movie.mkv with Movie.srt, Movie.fr.srt or Movie.french.vtt next to it: subtitles of that movie / episode
+attach_subs(_, _, []) -> ok;
+attach_subs(Srv, Files, Subs) ->
+    Vids = maps:from_list([{filename:rootname(P), P} || #{<<"path">> := P} <- Files]),
+    Found = lists:foldl(fun(#{<<"path">> := S}, Acc) ->
+        Root = filename:rootname(S),
+        Hit = case maps:find(Root, Vids) of
+                  {ok, V} -> {V, <<"und">>};
+                  error ->
+                      case maps:find(filename:rootname(Root), Vids) of
+                          {ok, V} -> {V, string:lowercase(string:trim(filename:extension(Root), leading, "."))};
+                          error -> none
+                      end
+              end,
+        case Hit of
+            none -> Acc;
+            {Video, Lang0} ->
+                Lang = case byte_size(Lang0) of N when N >= 2, N =< 12 -> Lang0; _ -> <<"und">> end,
+                maps:update_with(Video, fun(L) -> [#{<<"lang">> => Lang, <<"label">> => Lang, <<"path">> => S} | L] end,
+                                 [#{<<"lang">> => Lang, <<"label">> => Lang, <<"path">> => S}], Acc)
+        end
+    end, #{}, Subs),
+    maps:foreach(fun(V, L) ->
+        J = np_util:enc(lists:sort(fun(A, B) -> maps:get(<<"lang">>, A) =< maps:get(<<"lang">>, B) end, L)),
+        np_db:q("UPDATE movies SET subtitles = $2::jsonb WHERE source = $1 AND server_id = $3 AND subtitles <> $2::jsonb", [V, J, Srv]),
+        np_db:q("UPDATE episodes SET subtitles = $2::jsonb WHERE source = $1 AND server_id = $3 AND subtitles <> $2::jsonb", [V, J, Srv])
+    end, Found).

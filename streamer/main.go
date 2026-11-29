@@ -1,0 +1,326 @@
+// NexPanel streaming engine: Xtream-compatible edge (live TS/HLS, VOD) in front of the Erlang control plane.
+package main
+
+import (
+	"encoding/json"
+	"log"
+	"net/http"
+	"net/http/httputil"
+	"net/http/pprof"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+var (
+	panelURL = mustEnv("NP_PANEL_URL")
+	key      = mustEnv("NP_INTERNAL_KEY")
+	nodeID   = int64(envInt("NP_NODE_ID", 1))
+	isLB     = os.Getenv("NP_ROLE") == "lb"
+	bytesOut atomic.Int64
+	outMbps  atomic.Value
+)
+
+func mustEnv(k string) string {
+	v := os.Getenv(k)
+	if v == "" {
+		log.Fatalf("missing env %s", k)
+	}
+	return v
+}
+
+func main() {
+	memInit()
+	if isProxy {
+		runProxy()
+		return
+	}
+	outMbps.Store(0.0)
+	loadSettings()
+	go settingsLoop()
+	if isLB {
+		loadReplica()
+		go saveLoop()
+	}
+	go syncLoop()
+	go geoLoop()
+	go heartbeatLoop()
+	go hubJanitor()
+	go rateLoop()
+	go startAlwaysOn()
+	go cfLoop()
+	go floodJanitor()
+	go archiveLoop()
+	go recordLoop()
+
+	ctrl := http.NewServeMux()
+	ctrl.HandleFunc("/stats", localOnly(handleStats))
+	ctrl.HandleFunc("/control", localOnly(handleControl))
+	ctrl.HandleFunc("/scan", localOnly(handleScan))
+	ctrl.HandleFunc("/sniff", localOnly(handleSniff))
+	ctrl.HandleFunc("/fetch", localOnly(handleFetch))
+	ctrl.HandleFunc("/probe", localOnly(handleProbe))
+	ctrl.HandleFunc("/tracks", localOnly(handleTracks))
+	ctrl.HandleFunc("/rec_delete", localOnly(handleRecDelete))
+	ctrl.HandleFunc("/ssl", localOnly(handleSSL))
+	ctrl.HandleFunc("/debug/pprof/", localOnly(pprof.Index))
+	ctrl.HandleFunc("/debug/pprof/profile", localOnly(pprof.Profile))
+	ctrl.HandleFunc("/reload_settings", localOnly(func(w http.ResponseWriter, r *http.Request) { loadSettings(); w.Write([]byte(`{"ok":true}`)) }))
+	ctrlMux = ctrl
+	go func() { log.Fatal(http.ListenAndServe(mustEnv("NP_CTRL_ADDR"), ctrl)) }()
+
+	pu, _ := url.Parse(panelURL)
+	rp := httputil.NewSingleHostReverseProxy(pu)
+	orig := rp.Director
+	rp.Director = func(r *http.Request) {
+		ip := clientIP(r)
+		host := r.Host
+		proto := "http"
+		if r.TLS != nil {
+			proto = "https"
+		}
+		orig(r)
+		r.Header.Set("X-Real-IP", ip)
+		r.Header.Set("X-Forwarded-Host", host)
+		r.Header.Set("X-Forwarded-Proto", proto)
+		if !strings.HasPrefix(r.URL.Path, "/internal/") {
+			r.Header.Del("X-Np-Key")
+		}
+	}
+	handler := edge(rp)
+	initEdge(handler)
+	sslInit()
+	startTLS()
+	serveEdge()
+}
+
+func envInt(k string, d int) int {
+	if v, err := strconv.Atoi(os.Getenv(k)); err == nil {
+		return v
+	}
+	return d
+}
+
+func localOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Np-Key") != key {
+			http.Error(w, "forbidden", 403)
+			return
+		}
+		h(w, r)
+	}
+}
+
+var ctrlMux *http.ServeMux
+
+func onNode(c Content) bool {
+	if len(c.ServerIDs) == 0 {
+		return nodeID == 1
+	}
+	for _, s := range c.ServerIDs {
+		if s == nodeID {
+			return true
+		}
+	}
+	return false
+}
+
+func floodPath(p []string) bool {
+	switch p[0] {
+	case "live", "movie", "series", "player_api.php", "get.php", "xmltv.php", "panel_api.php", "timeshift", "streaming":
+		return true
+	}
+	return len(p) == 3 && !reserved[p[0]]
+}
+
+func devicePath(p []string) bool {
+	switch p[0] {
+	case "c", "stalker_portal", "server", "portal.php", "enigma2", "enigma2.php", "xplugin", "xplugin.php":
+		return true
+	}
+	return false
+}
+
+// edge routes stream URLs to the engine and everything else to the panel
+func edge(panel http.Handler) http.Handler {
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") != "" {
+			http.NewResponseController(rw).SetWriteDeadline(time.Time{})
+			panel.ServeHTTP(rw, r)
+			return
+		}
+		w := &outWriter{ResponseWriter: rw, rc: http.NewResponseController(rw), idle: apiIdle}
+		w.arm()
+		defer w.arm()
+		if strings.HasPrefix(r.URL.Path, acmePrefix) {
+			serveACME(w, r)
+			return
+		}
+		p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		if floodPath(p) && !floodOK(clientIP(r)) {
+			http.Error(w, "too many requests", http.StatusTooManyRequests)
+			return
+		}
+		if (floodPath(p) || devicePath(p)) && blocked(r) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if isLB {
+			switch {
+			case len(p) == 2 && p[0] == "ctrl":
+				r.URL.Path = "/" + p[1]
+				ctrlMux.ServeHTTP(w, r)
+				return
+			case p[0] == "internal":
+				http.Error(w, "forbidden", 403)
+				return
+			case !(streamPath[p[0]] || (len(p) == 3 && !reserved[p[0]])):
+				http.Redirect(w, r, panelAddr()+r.URL.RequestURI(), http.StatusFound)
+				return
+			}
+		}
+		switch {
+		case len(p) == 4 && p[0] == "live":
+			serveLive(w, r, p[1], p[2], p[3])
+		case len(p) == 4 && (p[0] == "movie" || p[0] == "series"):
+			serveVOD(w, r, p[0], p[1], p[2], p[3])
+		case len(p) == 3 && p[0] == "hls":
+			serveSegment(w, r, p[1], p[2])
+		case len(p) == 6 && p[0] == "timeshift":
+			serveTimeshift(w, r, p[1], p[2], p[3], p[4], p[5])
+		case len(p) == 2 && p[0] == "streaming" && p[1] == "timeshift.php":
+			q := r.URL.Query()
+			ext := ".ts"
+			if q.Get("extension") == "m3u8" {
+				ext = ".m3u8"
+			}
+			serveTimeshift(w, r, q.Get("username"), q.Get("password"), q.Get("duration"), q.Get("start"), q.Get("stream")+ext)
+		case (len(p) == 3 || len(p) == 4) && p[0] == "hlsd":
+			serveDashHLS(w, r, p)
+		case len(p) == 3 && p[0] == "tsarc":
+			serveArcSegment(w, r, p[1], p[2])
+		case len(p) == 6 && p[0] == "subtitle":
+			serveSubtitle(w, r, p[1], p[2], p[3], p[4], p[5])
+		case len(p) == 2 && p[0] == "nexvideo":
+			serveVideoFile(w, p[1])
+		case len(p) == 4 && p[0] == "relay":
+			serveRelay(w, r, p[1], p[2], p[3])
+		case len(p) == 3 && !reserved[p[0]] && isNum(strings.TrimSuffix(strings.TrimSuffix(p[2], ".ts"), ".m3u8")):
+			serveLive(w, r, p[0], p[1], p[2])
+		default:
+			panel.ServeHTTP(w, r)
+		}
+	})
+}
+
+var reserved = map[string]bool{"api": true, "assets": true, "internal": true, "live": true, "movie": true, "series": true, "hls": true, "ctrl": true,
+	"timeshift": true, "streaming": true, "tsarc": true, "relay": true, "hlsd": true, "subtitle": true, "nexvideo": true}
+
+// paths a load balancer serves itself (everything else goes to the main panel)
+var streamPath = map[string]bool{"live": true, "movie": true, "series": true, "hls": true, "timeshift": true, "streaming": true, "tsarc": true, "relay": true, "hlsd": true, "subtitle": true}
+
+func isNum(s string) bool {
+	_, err := strconv.ParseInt(s, 10, 64)
+	return err == nil
+}
+
+func rateLoop() {
+	var last int64
+	for range time.Tick(2 * time.Second) {
+		cur := bytesOut.Load()
+		outMbps.Store(float64(cur-last) * 8 / 2 / 1e6)
+		last = cur
+	}
+}
+
+func handleStats(w http.ResponseWriter, r *http.Request) {
+	streams := map[string]any{}
+	hc := hlsCounts()
+	hubsMu.RLock()
+	for id, h := range hubs {
+		streams[strconv.FormatInt(id, 10)] = h.stats(hc[id])
+	}
+	hubsMu.RUnlock()
+	json.NewEncoder(w).Encode(map[string]any{"streams": streams, "out_mbps": outMbps.Load(), "clients": connCount(), "node": nodeID})
+}
+
+func handleControl(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Action string `json:"action"`
+		ID     int64  `json:"id"`
+	}
+	json.NewDecoder(r.Body).Decode(&req)
+	switch req.Action {
+	case "start":
+		if cfg, err := streamCfg(req.ID); err == nil && cfg.Enabled && onNode(cfg) {
+			h := getHub(req.ID, cfg)
+			h.pinned.Store(true)
+		}
+	case "stop":
+		stopHub(req.ID, true)
+	case "restart":
+		if h := findHub(req.ID); h != nil {
+			if cfg, err := streamCfg(req.ID); err == nil {
+				h.setCfg(cfg)
+			}
+			h.restart()
+		} else if cfg, err := streamCfg(req.ID); err == nil && cfg.Enabled && onNode(cfg) {
+			getHub(req.ID, cfg).pinned.Store(true)
+		}
+	case "reload":
+		reloadStream(req.ID)
+	case "reload_all":
+		hubsMu.RLock()
+		ids := make([]int64, 0, len(hubs))
+		for id := range hubs {
+			ids = append(ids, id)
+		}
+		hubsMu.RUnlock()
+		for _, id := range ids {
+			reloadStream(id)
+		}
+	}
+	w.Write([]byte(`{"ok":true}`))
+}
+
+func reloadStream(id int64) {
+	cfg, err := streamCfg(id)
+	if err != nil || !cfg.Enabled || !onNode(cfg) {
+		stopHub(id, true)
+		return
+	}
+	h := findHub(id)
+	if h == nil {
+		if cfg.AlwaysOn {
+			getHub(id, cfg)
+		}
+		return
+	}
+	if h.setCfg(cfg) {
+		h.restart()
+	}
+}
+
+// keeps every 24/7 channel running (also restarts any that were stopped)
+func startAlwaysOn() {
+	for {
+		var ids []int64
+		wait := 30 * time.Second
+		if err := panelGet("/internal/always_on", &ids); err == nil {
+			for _, id := range ids {
+				if findHub(id) != nil {
+					continue
+				}
+				if cfg, err := streamCfg(id); err == nil && cfg.Enabled && onNode(cfg) {
+					getHub(id, cfg)
+				}
+			}
+		} else {
+			wait = 3 * time.Second
+		}
+		time.Sleep(wait)
+	}
+}

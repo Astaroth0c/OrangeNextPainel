@@ -1,0 +1,94 @@
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { api, auth } from "./api";
+import { ToastProvider } from "./ui";
+import Layout from "./Layout";
+import Login from "./pages/Login";
+import Dashboard from "./pages/Dashboard";
+import Connections from "./pages/Connections";
+import { Streams, Movies, Series, Categories } from "./pages/Content";
+import Bouquets from "./pages/Bouquets";
+import Epg from "./pages/Epg";
+import { Lines, Resellers, Packages } from "./pages/Business";
+import ProxiesHub from "./pages/ProxiesHub";
+import Logs from "./pages/Logs";
+import SettingsPage from "./pages/Settings";
+import Servers from "./pages/Servers";
+import WatchFolders from "./pages/WatchFolders";
+import Providers from "./pages/Providers";
+import Recordings from "./pages/Recordings";
+import Import from "./pages/Import";
+import Backups from "./pages/Backups";
+import Updates from "./pages/Updates";
+import { Tickets, Blocks, ResaleAlerts, Devices } from "./pages/Support";
+import { ResellerHome, ResellerLines, ResellerLogs, SubResellers, ResellerContent } from "./pages/Reseller";
+import { Groups, Admins, AccessCodes, MyAccount } from "./pages/Access";
+import { ADMIN_PAGES, can, pageOk } from "./perms";
+
+const Ctx = createContext(null);
+export const useAuth = () => useContext(Ctx);
+
+export default function App() {
+  const [user, setUser] = useState(null);
+  const [ready, setReady] = useState(false);
+  const [info, setInfo] = useState({});
+
+  const refresh = useCallback(() => api("/auth/me").then(setUser).catch(() => setUser(null)), []);
+  useEffect(() => {
+    api("/info").then(setInfo).catch(() => {});
+    (auth.token ? refresh() : Promise.resolve()).finally(() => setReady(true));
+    const out = () => setUser(null);
+    window.addEventListener("np-logout", out);
+    return () => window.removeEventListener("np-logout", out);
+  }, [refresh]);
+
+  const logout = () => { api("/auth/logout", { method: "POST" }).catch(() => {}); auth.set(null); setUser(null); };
+  if (!ready) return null;
+  return (
+    <ToastProvider>
+      <Ctx.Provider value={{ user, setUser, logout, refresh, info }}>
+        <BrowserRouter basename={window.NP_CODE ? `/${window.NP_CODE}` : undefined}>
+          {!user ? <Login /> : user.role === "admin" ? <AdminRoutes user={user} /> : (
+            <Routes>
+              <Route element={<Layout />}>
+                <Route index element={<ResellerHome />} />
+                <Route path="lines" element={<ResellerLines />} />
+                {can(user, "view_connections") && <Route path="connections" element={<Connections />} />}
+                {can(user, "view_content") && <Route path="content" element={<ResellerContent />} />}
+                {(can(user, "create_subresellers") || user.has_children) && <Route path="subresellers" element={<SubResellers />} />}
+                <Route path="logs" element={<ResellerLogs />} />
+                <Route path="devices" element={<Devices />} />
+                <Route path="tickets" element={<Tickets />} />
+                <Route path="*" element={<ResellerHome />} />
+              </Route>
+            </Routes>
+          )}
+        </BrowserRouter>
+      </Ctx.Provider>
+    </ToastProvider>
+  );
+}
+
+const PAGES = {
+  dashboard: <Dashboard />, connections: <Connections admin />, streams: <Streams />, movies: <Movies />, series: <Series />, categories: <Categories />,
+  bouquets: <Bouquets />, epg: <Epg />, lines: <Lines />, resellers: <Resellers />, packages: <Packages />, proxies: <ProxiesHub />, logs: <Logs />,
+  servers: <Servers />, watch_folders: <WatchFolders />, providers: <Providers />, settings: <SettingsPage />, groups: <Groups />, admins: <Admins />,
+  access_codes: <AccessCodes />, recordings: <Recordings />, import: <Import />, backups: <Backups />, updates: <Updates />,
+  tickets: <Tickets admin />, blocks: <Blocks />, alerts: <ResaleAlerts />, devices: <Devices admin />,
+};
+
+// admins only get the pages their group allows (the API checks the same rules)
+function AdminRoutes({ user }) {
+  const allowed = ADMIN_PAGES.filter((p) => pageOk(user, p));
+  const home = can(user, "dashboard") ? <Dashboard /> : <Navigate to={allowed[0]?.path || "/account"} replace />;
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={home} />
+        {allowed.filter((p) => p.path !== "/").map((p) => <Route key={p.key} path={p.path.slice(1)} element={PAGES[p.key]} />)}
+        <Route path="account" element={<MyAccount />} />
+        <Route path="*" element={home} />
+      </Route>
+    </Routes>
+  );
+}

@@ -1,0 +1,166 @@
+-module(np_backup).
+-behaviour(gen_server).
+%% An XC_VM / XUI.one backup sent from the browser, opened in a private MariaDB (socket only, no network, started on demand)
+%% so np_import reads it exactly like a live panel database. Stopped and wiped when closed, replaced or idle for 3 hours.
+-export([start_link/0, state/0, upload/3, open/0, close/0, source/0, client/0, sock/0, tmp/1]).
+-export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
+
+-define(DIR, "/var/lib/nexpanel/importdb").
+-define(BASE, "/opt/nexpanel/mariadb").
+-define(IDLE, 3 * 3600).
+%% only the tables the import reads are restored (logs and stats of the old panel are skipped)
+-define(TABLES, "streams,streams_categories,streams_options,streams_arguments,streams_servers,streams_series,streams_episodes,"
+                "bouquets,users,users_groups,users_packages,lines,source_proxies,epg,providers,servers").
+
+start_link() -> gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
+
+state() -> gen_server:call(?MODULE, state).
+upload(Offset, Name, Data) -> gen_server:call(?MODULE, {upload, Offset, Name, Data}, 60000).
+open() -> gen_server:call(?MODULE, open).
+close() -> gen_server:call(?MODULE, close, 60000).
+source() -> gen_server:call(?MODULE, source).
+
+client() -> ?BASE "/bin/mariadb".
+sock() -> ?DIR "/mysqld.sock".
+tmp(P) -> ?DIR "/" ++ P ++ integer_to_list(erlang:unique_integer([positive])).
+upfile() -> ?DIR "/backup.upload".
+
+init([]) ->
+    process_flag(trap_exit, true),
+    wipe(),
+    erlang:send_after(600000, self(), tick),
+    {ok, #{state => idle}}.
+
+handle_call(state, _, S) -> {reply, public(S), S};
+
+handle_call({upload, _, _, _}, _, S = #{state := restoring}) -> {reply, {error, <<"A backup is being opened, wait for it to finish">>}, S};
+handle_call({upload, _, _, _}, _, S = #{user := _}) -> {reply, {error, <<"An import from the open backup is running">>}, S};
+handle_call({upload, 0, Name, Data}, _, _) ->
+    wipe(),
+    ok = filelib:ensure_dir(upfile()),
+    ok = file:write_file(upfile(), Data),
+    {reply, {ok, byte_size(Data)}, #{state => uploading, name => Name, size => byte_size(Data), last => now_s()}};
+handle_call({upload, Off, _, Data}, _, S = #{state := uploading, size := Size}) when Off =:= Size ->
+    ok = file:write_file(upfile(), Data, [append]),
+    N = Size + byte_size(Data),
+    {reply, {ok, N}, S#{size := N, last := now_s()}};
+handle_call({upload, _, _, _}, _, S = #{state := uploading}) -> {reply, {error, offset}, S};
+handle_call({upload, _, _, _}, _, S) -> {reply, {error, <<"Send the file again from the start">>}, S};
+
+handle_call(open, _, S = #{state := uploading, size := Size}) when Size > 0 ->
+    Me = self(),
+    W = spawn_link(fun() -> Me ! {restored, self(), restore()} end),
+    {reply, ok, S#{state := restoring, started => now_s(), worker => W}};
+handle_call(open, _, S) -> {reply, {error, <<"Send a backup file first">>}, S};
+
+handle_call(close, _, S = #{user := _}) -> {reply, {error, <<"An import from this backup is running">>}, S};
+handle_call(close, _, S) ->
+    case S of #{worker := W} -> unlink(W), exit(W, kill); _ -> ok end,
+    wipe(),
+    {reply, ok, #{state => idle}};
+
+handle_call(source, {Pid, _}, S = #{state := ready, db := Db, ident := I, name := N}) ->
+    erlang:monitor(process, Pid),
+    {reply, {ok, Db, I, N}, S#{user => Pid, last := now_s()}};
+handle_call(source, _, S) -> {reply, {error, <<"Open a backup file first">>}, S}.
+
+handle_cast(_, S) -> {noreply, S}.
+
+handle_info({restored, W, R}, S = #{worker := W}) ->
+    S1 = maps:remove(worker, S),
+    case R of
+        {ok, Db, Ident, Info} -> {noreply, S1#{state := ready, db => Db, ident => Ident, info => Info, last := now_s()}};
+        {error, E} -> wipe(), {noreply, S1#{state := failed, error => E}}
+    end;
+handle_info({'EXIT', W, Why}, S = #{worker := W}) when Why =/= normal ->
+    logger:error("backup restore crashed: ~p", [Why]),
+    wipe(),
+    {noreply, (maps:remove(worker, S))#{state := failed, error => <<"The backup could not be opened (see the panel log)">>}};
+handle_info({'DOWN', _, process, Pid, _}, S = #{user := Pid}) ->
+    {noreply, (maps:remove(user, S))#{last => now_s()}};
+handle_info(tick, S) ->
+    erlang:send_after(600000, self(), tick),
+    Idle = maps:get(state, S) =/= restoring andalso not maps:is_key(user, S) andalso now_s() - maps:get(last, S, now_s()) > ?IDLE,
+    case Idle of
+        true -> wipe(), {noreply, #{state => idle}};
+        false -> {noreply, S}
+    end;
+handle_info(_, S) -> {noreply, S}.
+
+public(S) ->
+    M = maps:with([state, name, size, error, info, db], S),
+    case S of
+        #{state := restoring, started := T} -> M#{elapsed => now_s() - T};
+        _ -> M
+    end.
+
+now_s() -> erlang:system_time(second).
+
+%% ---------- private MariaDB ----------
+restore() ->
+    D = ?DIR,
+    maybe
+        true ?= filelib:is_regular(?BASE "/bin/mariadbd") orelse {error, <<"The backup reader is not installed on this panel server (redeploy the panel)">>},
+        ok ?= run(["rm -rf ", D, "/data && ", ?BASE, "/scripts/mariadb-install-db --no-defaults --basedir=", ?BASE, " --datadir=", D,
+                   "/data --auth-root-authentication-method=normal --skip-test-db --skip-name-resolve >", D, "/install.log 2>&1"],
+                  <<"The backup reader could not be prepared (see install.log in /var/lib/nexpanel/importdb)">>),
+        ok ?= run([?BASE, "/bin/mariadbd --no-defaults --basedir=", ?BASE, " --datadir=", D, "/data --socket=", sock(), " --pid-file=", D,
+                   "/mysqld.pid --log-error=", D, "/mysqld.log --skip-networking --skip-grant-tables --skip-log-bin --character-set-server=utf8mb4 "
+                   "--innodb-buffer-pool-size=2G --innodb-log-file-size=512M --innodb-flush-log-at-trx-commit=0 --innodb-doublewrite=0 "
+                   "--max-allowed-packet=1G </dev/null >/dev/null 2>&1 &"], <<"The backup reader did not start">>),
+        ok ?= wait_ping(90),
+        Db = dump_db(),
+        ok ?= run([client(), " --no-defaults --socket=", sock(), " -uroot -e 'CREATE DATABASE IF NOT EXISTS `", Db, "`'"],
+                  <<"The backup reader did not accept the restore">>),
+        _ = sh(["gzip -dcf ", upfile(), " | awk -v T=", ?TABLES, " ", q(filter()), " | ", client(), " --no-defaults --socket=", sock(),
+                " -uroot --force --max-allowed-packet=1G --default-character-set=utf8mb4 ", Db, " 2>&1 >/dev/null | tail -c 20000 >", D, "/restore.err"]),
+        file:delete(upfile()),
+        np_import:inspect_local()
+    end.
+
+%% restored under its original name ("-- ... Database: xc_vm" in the dump header) so refs match an SSH import of the same panel
+dump_db() ->
+    Head = os:cmd("gzip -dcf " ++ upfile() ++ " 2>/dev/null | head -c 8192"),
+    case re:run(Head, "^-- Host: .*Database: ([A-Za-z0-9_]+)", [multiline, {capture, all_but_first, list}]) of
+        {match, [N]} -> N;
+        nomatch -> "src"
+    end.
+
+run(Cmd, Err) -> case sh(Cmd) of 0 -> ok; _ -> {error, Err} end.
+
+%% keep the statements of the needed tables only; everything else (SET, comments, views, triggers) goes through
+filter() ->
+    ~"""
+    function tn(s) { return match(s, /`[^`]*`/) ? substr(s, RSTART + 1, RLENGTH - 2) : "" }
+    BEGIN { n = split(T, a, ","); for (i = 1; i <= n; i++) w[a[i]] = 1 }
+    c { if (k) print; if ($0 ~ /;[ \t\r]*$/) c = 0; next }
+    /^(CREATE TABLE|INSERT INTO|REPLACE INTO) `/ { k = (tn($0) in w); if (k) print; if ($0 !~ /;[ \t\r]*$/) c = 1; next }
+    /^(DROP TABLE IF EXISTS|LOCK TABLES|\/\*!40000 ALTER TABLE) `/ { if (tn($0) in w) print; next }
+    { print }
+    """.
+
+wait_ping(0) -> {error, <<"The backup reader did not start (see /var/lib/nexpanel/importdb/mysqld.log)">>};
+wait_ping(N) ->
+    case sh([?BASE, "/bin/mariadb-admin --no-defaults --socket=", sock(), " ping >/dev/null 2>&1"]) of
+        0 -> ok;
+        _ -> timer:sleep(1000), wait_ping(N - 1)
+    end.
+
+%% stop our mariadbd (only if the pid really is ours), delete its data and the uploaded file
+wipe() ->
+    sh(["P=$(cat ", ?DIR, "/mysqld.pid 2>/dev/null); if [ -n \"$P\" ] && grep -q importdb /proc/$P/cmdline 2>/dev/null; then kill $P; "
+        "for i in $(seq 60); do kill -0 $P 2>/dev/null || break; sleep 0.5; done; kill -9 $P 2>/dev/null; fi; "
+        "rm -rf ", ?DIR, "/data ", ?DIR, "/mysqld.pid ", ?DIR, "/restore.err ", upfile(), "; mkdir -p ", ?DIR]),
+    ok.
+
+sh(Cmd) ->
+    P = open_port({spawn_executable, "/bin/sh"}, [{args, ["-c", iolist_to_binary(Cmd)]}, exit_status, binary, stderr_to_stdout]),
+    sh_wait(P).
+sh_wait(P) ->
+    receive
+        {P, {data, _}} -> sh_wait(P);
+        {P, {exit_status, S}} -> S
+    after 3600000 -> catch port_close(P), timeout
+    end.
+
+q(S) -> ["'", binary:replace(S, <<"'">>, <<"'\\''">>, [global]), "'"].

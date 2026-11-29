@@ -1,0 +1,64 @@
+name: release
+
+# push a tag like v1.2.78: builds the ready-made files and publishes the GitHub release
+# that install.sh and the panel's Updates page download
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27.2"
+          rebar3-version: "3.24.0"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: streamer/go.mod
+          cache-dependency-path: streamer/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: yarn
+          cache-dependency-path: web/yarn.lock
+
+      - name: Build Valkey
+        run: |
+          curl -fsSL https://github.com/valkey-io/valkey/archive/refs/tags/8.0.2.tar.gz | tar xz
+          make -C valkey-8.0.2 -j"$(nproc)" BUILD_TLS=no valkey-server > /dev/null
+          echo "VALKEY_BIN=$PWD/valkey-8.0.2/src/valkey-server" >> "$GITHUB_ENV"
+
+      - name: Engine tests
+        working-directory: streamer
+        env:
+          NP_PANEL_URL: http://127.0.0.1:1
+          NP_INTERNAL_KEY: ci-test-key-0123456789
+          NP_ARCHIVE_DIR: /tmp/np-archive
+        run: go vet ./... && go test ./...
+
+      - name: Build release files
+        run: deploy/package.sh "${GITHUB_REF_NAME#v}"
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          awk -v v="$V" 'index($0, "## " v) == 1 || index($0, "## [" v "]") == 1 {f = 1; next} /^## / && f {exit} f' CHANGELOG.md > dist/notes.md || true
+          [ -s dist/notes.md ] || echo "NexPanel $V" > dist/notes.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: NexPanel ${{ github.ref_name }}
+          body_path: dist/notes.md
+          files: |
+            dist/nexpanel-linux-amd64.tar.gz
+            dist/SHA256SUMS
+            dist/install.sh

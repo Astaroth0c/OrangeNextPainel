@@ -1,0 +1,44 @@
+const TOKEN = "np_token";
+
+export const auth = {
+  get token() { return localStorage.getItem(TOKEN); },
+  set(t) { t ? localStorage.setItem(TOKEN, t) : localStorage.removeItem(TOKEN); },
+};
+
+export async function api(path, { method = "GET", body, query } = {}) {
+  let url = "/api" + path;
+  if (query) {
+    const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== "" && v !== undefined && v !== null));
+    if ([...q].length) url += "?" + q;
+  }
+  const res = await fetch(url, {
+    method,
+    headers: { "Content-Type": "application/json", ...(auth.token ? { Authorization: "Bearer " + auth.token } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  let data = null;
+  try { data = await res.json(); } catch { /* empty */ }
+  if (res.status === 401 && path !== "/auth/login") {
+    auth.set(null);
+    window.dispatchEvent(new Event("np-logout"));
+  }
+  if (!res.ok) throw new Error((data && data.error) || `Request failed (${res.status})`);
+  return data;
+}
+
+export const fmt = {
+  date(v) { if (!v) return "—"; const d = new Date(v); return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "2-digit" }); },
+  dateTime(v) { if (!v) return "—"; return new Date(v).toLocaleString(undefined, { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" }); },
+  dur(s) { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`; },
+  bytes(b) { if (!b) return "0 B"; const u = ["B", "KB", "MB", "GB", "TB"]; const i = Math.min(4, Math.floor(Math.log(b) / Math.log(1024))); return (b / 1024 ** i).toFixed(i > 1 ? 1 : 0) + " " + u[i]; },
+  mbps(v) { return (Number(v) || 0) >= 1000 ? ((v / 1000).toFixed(2) + " Gb/s") : ((Number(v) || 0).toFixed(1) + " Mb/s"); },
+  kbps(bps) { const k = (bps || 0) / 1000; return k >= 1000 ? (k / 1000).toFixed(1) + " Mb/s" : Math.round(k) + " kb/s"; },
+  credits(v) { return Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 2 }); },
+};
+
+export function lineStatus(l) {
+  if (!l.enabled) return "disabled";
+  if (l.expires_at && new Date(l.expires_at) < new Date()) return "expired";
+  if (l.is_trial) return "trial";
+  return "active";
+}

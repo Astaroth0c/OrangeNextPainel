@@ -1,0 +1,110 @@
+package main
+
+import (
+	"bufio"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func freePort(t *testing.T) int {
+	ln, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// a port change keeps the viewers already connected, new viewers use the new port, a busy port keeps the old one
+func TestPortChangeKeepsViewers(t *testing.T) {
+	t.Setenv("NP_ARCHIVE_DIR", t.TempDir()+"/archive")
+	stream := make(chan struct{})
+	p := &portListener{name: "test", ready: true, srv: newEdgeServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/live" {
+			w.Write([]byte("first\n"))
+			w.(http.Flusher).Flush()
+			<-stream
+			w.Write([]byte("second\n"))
+			return
+		}
+		w.Write([]byte("ok"))
+	}))}
+	a, b := freePort(t), freePort(t)
+	if err := p.set(a); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/live", a))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rd := bufio.NewReader(resp.Body)
+	if l, _ := rd.ReadString('\n'); l != "first\n" {
+		t.Fatalf("first line %q", l)
+	}
+	if err := p.set(b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", a), time.Second); err == nil {
+		t.Fatal("old port still accepts new connections")
+	}
+	r2, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", b))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(r2.Body)
+	r2.Body.Close()
+	if string(body) != "ok" {
+		t.Fatalf("new port answered %q", body)
+	}
+	close(stream)
+	if l, _ := rd.ReadString('\n'); l != "second\n" {
+		t.Fatalf("viewer on the old port was cut: %q", l)
+	}
+	resp.Body.Close()
+
+	busy, _ := net.Listen("tcp", ":0")
+	defer busy.Close()
+	bp := busy.Addr().(*net.TCPAddr).Port
+	if err := p.set(bp); err == nil || !strings.Contains(err.Error(), "already used") {
+		t.Fatalf("busy port: %v", err)
+	}
+	if _, port, e := p.state(); port != b || e == "" {
+		t.Fatalf("after a failed change: port %d err %q", port, e)
+	}
+	if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", b), time.Second); err != nil {
+		t.Fatal("previous port closed after a failed change")
+	} else {
+		c.Close()
+	}
+	p.set(0)
+	if _, port, _ := p.state(); port != 0 {
+		t.Fatal("port 0 must close the listener")
+	}
+}
+
+func TestACMEFromWebroot(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("NP_ACME_WEBROOT", dir)
+	if err := writeAtomic(dir+"/.well-known/acme-challenge/tok_1-A", []byte("answer"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]int{acmePrefix + "tok_1-A": 200, acmePrefix + "..%2fx": 404, acmePrefix + "nope": 404} {
+		w := httptest.NewRecorder()
+		serveACME(w, httptest.NewRequest("GET", "http://x"+path, nil))
+		if w.Code != want {
+			t.Fatalf("%s: %d, want %d", path, w.Code, want)
+		}
+	}
+	acmeTokens.Store(acmePrefix+"mem", "m")
+	w := httptest.NewRecorder()
+	serveACME(w, httptest.NewRequest("GET", "http://x"+acmePrefix+"mem", nil))
+	if w.Body.String() != "m" {
+		t.Fatalf("in-memory token: %q", w.Body.String())
+	}
+}

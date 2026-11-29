@@ -1,0 +1,481 @@
+-module(np_cluster).
+-export([tls_url/1, redirect/1, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay_url/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, node_stats/1, all_node_stats/0, broadcast/2,
+         install/4, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1]).
+
+-define(KEYDIR, "/var/lib/nexpanel/ssh").
+-define(LB_CTRL, "127.0.0.1:25599").
+
+%% ---- server registry (cached 10 s) ----
+servers() ->
+    case np_cache:lget(np_servers) of
+        {Exp, L} -> case erlang:system_time(second) < Exp of true -> L; false -> load() end;
+        _ -> load()
+    end.
+
+load() ->
+    L = np_db:rows("SELECT id, name, role, ip, http_port, https_port, domain, ssl_status, enabled, max_clients, api_key, enable_proxy, parent_ids FROM servers ORDER BY id", []),
+    np_cache:lput(np_servers, {erlang:system_time(second) + 10, L}),
+    L.
+
+invalidate() -> np_cache:ldel(np_servers).
+
+node_by_key(Key, Ip) ->
+    case [I || #{<<"id">> := I, <<"role">> := R, <<"enabled">> := true, <<"api_key">> := K, <<"ip">> := SIp} <- servers(),
+               R =:= <<"lb">> orelse R =:= <<"proxy">>, K =/= <<>>, crypto:hash_equals(crypto:hash(sha256, K), crypto:hash(sha256, Key)), SIp =:= Ip] of
+        [I | _] -> I;
+        [] -> undefined
+    end.
+
+node_stats(Id) ->
+    case np_kv:q(["GET", <<"np:node:", (integer_to_binary(Id))/binary>>]) of
+        B when is_binary(B) -> try json:decode(B) catch _:_ -> undefined end;
+        _ -> undefined
+    end.
+
+all_node_stats() -> maps:from_list([{I, node_stats(I)} || #{<<"id">> := I} <- servers()]).
+
+%% least loaded online server among the channel's servers; main (1) is always considered online
+pick(Sids0) ->
+    Sids = case Sids0 of [] -> [1]; null -> [1]; _ -> Sids0 end,
+    Srv = maps:from_list([{I, S} || S = #{<<"id">> := I} <- servers()]),
+    Cands = lists:filtermap(fun(I) ->
+        case maps:get(I, Srv, undefined) of
+            #{<<"enabled">> := true, <<"max_clients">> := Max} = S ->
+                St = node_stats(I),
+                C = case St of #{<<"clients">> := N} -> N; _ -> 0 end,
+                Up = I =:= 1 orelse St =/= undefined,
+                case Up andalso (Max =< 0 orelse C < Max) of
+                    true -> {true, {C, I, S}};
+                    false -> false
+                end;
+            _ -> false
+        end
+    end, Sids),
+    case lists:sort(Cands) of
+        [{_, I, S} | _] -> {ok, I, S};
+        [] -> none
+    end.
+
+%% URL a child server uses to pull a channel from its parent server (signed with the parent's key)
+relay_url(Parent, Id, Child) ->
+    case [S || S = #{<<"id">> := I, <<"enabled">> := true} <- servers(), I =:= Parent] of
+        [S] ->
+            Key = case Parent of 1 -> list_to_binary(np_util:env("NP_INTERNAL_KEY")); _ -> maps:get(<<"api_key">>, S) end,
+            Tok = binary:encode_hex(crypto:mac(hmac, sha256, Key, io_lib:format("relay:~b:~b", [Id, Child])), lowercase),
+            iolist_to_binary([url(S), "/relay/", integer_to_binary(Id), "/", integer_to_binary(Child), "/", Tok, ".ts"]);
+        [] -> <<>>
+    end.
+
+url(S = #{<<"ip">> := Ip}) -> <<"http://", Ip/binary, ":", (integer_to_binary(live_port(S, <<"http">>, <<"http_port">>)))/binary>>.
+
+%% the port the server's engine really opened (a port chosen in Edit server that failed to open is never handed out)
+live_port(S = #{<<"id">> := I}, K, Col) ->
+    case node_stats(I) of
+        #{<<"ports">> := #{K := P}} when is_integer(P), P > 0 -> P;
+        _ -> maps:get(Col, S)
+    end.
+
+%% ports a server can use (Edit server / Add load balancer, like XC_VM): not the SSH port, not NexPanel's own internal ports
+check_ports(Http, Https, Ssh) ->
+    Own = [5432, 6390, 25500, 25501, 25599],
+    Bad = fun(P) -> not is_integer(P) orelse P < 1 orelse P > 65535 end,
+    if
+        Http =:= undefined; Https =:= undefined -> {error, <<"Ports must be numbers from 1 to 65535">>};
+        true ->
+            case {Bad(Http), Bad(Https)} of
+                {false, false} when Http =:= Https -> {error, <<"The HTTP and HTTPS ports must be different">>};
+                {false, false} ->
+                    case [P || P <- [Http, Https], P =:= Ssh orelse lists:member(P, Own)] of
+                        [] -> ok;
+                        [P | _] when P =:= Ssh -> {error, <<"Port ", (integer_to_binary(P))/binary, " is the server's SSH port">>};
+                        [P | _] -> {error, <<"Port ", (integer_to_binary(P))/binary, " is used by NexPanel itself">>}
+                    end;
+                _ -> {error, <<"Ports must be numbers from 1 to 65535">>}
+            end
+    end.
+
+%% HTTPS address of a server, only once it has a certificate (main: certbot, LB: reported by its engine)
+tls_url(S = #{<<"id">> := 1, <<"domain">> := D, <<"ssl_status">> := <<"active">>}) when D =/= <<>> ->
+    <<"https://", D/binary, ":", (integer_to_binary(live_port(S, <<"https">>, <<"https_port">>)))/binary>>;
+tls_url(S = #{<<"id">> := I}) when I =/= 1 ->
+    case node_stats(I) of
+        #{<<"ssl">> := #{<<"status">> := <<"active">>, <<"domain">> := D}} when D =/= <<>> ->
+            <<"https://", D/binary, ":", (integer_to_binary(live_port(S, <<"https">>, <<"https_port">>)))/binary>>;
+        _ -> <<>>
+    end;
+tls_url(_) -> <<>>.
+
+%% like XUI / XC_VM: a server with "enable proxy" is never handed out; its viewers go to one of its online proxies (at random),
+%% under a secret path segment that tells the proxy which parent to forward to. No proxy online: playback is refused.
+redirect(#{<<"enable_proxy">> := true, <<"id">> := Sid}) ->
+    case [P || P = #{<<"role">> := <<"proxy">>, <<"enabled">> := true, <<"parent_ids">> := Par, <<"id">> := I} <- servers(),
+               lists:member(Sid, Par), node_stats(I) =/= undefined] of
+        [] -> {error, no_proxy};
+        Ps ->
+            P = #{<<"id">> := Pid} = lists:nth(rand:uniform(length(Ps)), Ps),
+            Seg = <<"/", (segment(Pid, Sid))/binary>>,
+            #{<<"redirect">> => <<(url(P))/binary, Seg/binary>>, <<"redirect_tls">> => case tls_url(P) of <<>> -> <<>>; T -> <<T/binary, Seg/binary>> end}
+    end;
+redirect(S) -> #{<<"redirect">> => url(S), <<"redirect_tls">> => tls_url(S)}.
+
+segment(Proxy, Parent) ->
+    Mac = crypto:mac(hmac, sha256, list_to_binary(np_util:env("NP_INTERNAL_KEY")), io_lib:format("proxy route:~b:~b", [Proxy, Parent])),
+    binary:part(binary:encode_hex(Mac, lowercase), 0, 32).
+
+role(Id) ->
+    case [R || #{<<"id">> := I, <<"role">> := R} <- servers(), I =:= Id] of
+        [R] -> R;
+        _ -> undefined
+    end.
+
+%% what each engine must know: the proxies (trusted for the viewer's IP), whether it hides behind proxies, and for a proxy its routes
+proxy_msg(N) ->
+    All = servers(),
+    Me = case [S || S = #{<<"id">> := I} <- All, I =:= N] of [S] -> S; _ -> #{} end,
+    List = [#{<<"id">> => I, <<"ip">> => Ip, <<"parents">> => Par}
+            || #{<<"id">> := I, <<"role">> := <<"proxy">>, <<"enabled">> := true, <<"ip">> := Ip, <<"parent_ids">> := Par} <- All],
+    Routes = case Me of
+                 #{<<"role">> := <<"proxy">>, <<"parent_ids">> := Par} ->
+                     [#{<<"seg">> => segment(N, I), <<"url">> => url(S)} || S = #{<<"id">> := I, <<"enabled">> := true, <<"role">> := R} <- All,
+                      R =/= <<"proxy">>, lists:member(I, Par)];
+                 _ -> []
+             end,
+    %% its own ports (Edit server) and, for a load balancer / proxy, the main server's address (follows the main's port)
+    Ports = case Me of #{<<"http_port">> := H, <<"https_port">> := Hs} -> #{http => H, https => Hs}; _ -> null end,
+    Panel = case [S || S = #{<<"id">> := 1} <- All] of
+                [#{<<"ip">> := MIp, <<"http_port">> := MP}] when N =/= 1, is_binary(MIp), MIp =/= <<>> -> <<"http://", MIp/binary, ":", (integer_to_binary(MP))/binary>>;
+                _ -> <<>>
+            end,
+    #{t => proxies, v => #{list => List, hide => maps:get(<<"enable_proxy">>, Me, false) =:= true, routes => Routes, ports => Ports, panel => Panel}}.
+
+push_proxies() ->
+    invalidate(),
+    [Pid ! {push, proxy_msg(N)} || #{<<"id">> := N} <- servers(), Pid <- pg:get_members(np_links, {node, N})],
+    ok.
+
+sslip(Ip) -> <<(binary:replace(Ip, <<".">>, <<"-">>, [global]))/binary, ".sslip.io">>.
+
+%% ---- SSL for a load balancer: its engine gets the certificate itself (HTTP validation on port 80) ----
+lb_ssl(Id, Mode, Domain0, Test) ->
+    case np_db:rows("SELECT ip, https_port FROM servers WHERE id = $1 AND role = 'lb'", [Id]) of
+        [#{<<"ip">> := Ip, <<"https_port">> := Port}] ->
+            Domain = case Mode of <<"sslip">> -> sslip(Ip); _ -> string:lowercase(string:trim(Domain0)) end,
+            Ok = re:run(Domain, "^([a-z0-9-]{1,63}\\.)+[a-z]{2,63}$") =/= nomatch,
+            Resolves = Mode =:= <<"sslip">> orelse case inet:getaddrs(binary_to_list(Domain), inet) of
+                                                     {ok, As} -> lists:member(binary_to_list(Ip), [inet:ntoa(A) || A <- As]);
+                                                     _ -> false
+                                                 end,
+            if
+                not Ok -> {error, <<"Invalid domain name">>};
+                not Resolves -> {error, <<"This domain does not point to ", Ip/binary, " yet. Create an A record and wait a few minutes.">>};
+                true ->
+                    case node_call(Id, "/ssl", #{<<"domain">> => Domain, <<"port">> => Port, <<"test">> => Test}, 15000) of
+                        {200, _} ->
+                            np_db:q("UPDATE servers SET domain = $2, ssl_status = $3 WHERE id = $1", [Id, Domain, case Test of true -> <<"testing">>; false -> <<"issuing">> end]),
+                            invalidate(),
+                            {ok, Domain};
+                        {Code, B} when is_integer(Code) ->
+                            {error, try maps:get(<<"error">>, json:decode(B)) catch _:_ -> <<"The load balancer refused the request">> end};
+                        _ -> {error, <<"The load balancer is offline or runs an old engine (update it first)">>}
+                    end
+            end;
+        _ -> {error, <<"Load balancer not found">>}
+    end.
+
+%% call one server's engine (main = local control port, LB = /ctrl over its port) -> {HttpCode, Body} | {error, E}
+node_call(Id, Path, Body, Timeout) ->
+    {Url, Key} = case Id of
+                     1 -> {np_util:env("NP_CTRL_URL") ++ Path, np_util:env("NP_INTERNAL_KEY")};
+                     _ ->
+                         case [S || S = #{<<"id">> := I} <- servers(), I =:= Id] of
+                             [S] -> {binary_to_list(url(S)) ++ "/ctrl" ++ Path, binary_to_list(maps:get(<<"api_key">>, S))};
+                             [] -> {undefined, undefined}
+                         end
+                 end,
+    case Url of
+        undefined -> {error, no_server};
+        _ ->
+            case httpc:request(post, {Url, [{"x-np-key", Key}], "application/json", np_util:enc(Body)},
+                               [{timeout, Timeout}, {connect_timeout, 5000}], [{body_format, binary}]) of
+                {ok, {{_, Code, _}, _, RB}} -> {Code, RB};
+                {error, E} -> {error, E}
+            end
+    end.
+
+%% send a control command to every load balancer currently reporting
+broadcast(Path, Body) ->
+    [spawn(fun() ->
+        httpc:request(post, {binary_to_list(url(S)) ++ "/ctrl" ++ Path, [{"x-np-key", binary_to_list(K)}], "application/json", np_util:enc(Body)},
+                      [{timeout, 5000}, {connect_timeout, 3000}], [{body_format, binary}])
+     end) || S = #{<<"id">> := I, <<"role">> := <<"lb">>, <<"enabled">> := true, <<"api_key">> := K} <- servers(), node_stats(I) =/= undefined],
+    ok.
+
+%% ---- boot helpers ----
+ensure_main() ->
+    Ip = list_to_binary(os:getenv("NP_PUBLIC_IP", "")),
+    np_db:q("INSERT INTO servers(id, name, role, ip, http_port, https_port, status) VALUES (1, 'Main server', 'main', $1, $2, $3, 'online') ON CONFLICT (id) DO NOTHING",
+            [Ip, np_util:int(np_db:setting(<<"edge_port">>), 25461), np_util:int(np_db:setting(<<"https_port">>), 25463)]),
+    np_db:q("SELECT setval('servers_id_seq', greatest(1, (SELECT max(id) FROM servers)))", []),
+    invalidate().
+
+ensure_key() ->
+    F = ?KEYDIR ++ "/id_ed25519",
+    case filelib:is_regular(F) of
+        true -> ok;
+        false ->
+            filelib:ensure_dir(F),
+            os:cmd("ssh-keygen -q -t ed25519 -N '' -C nexpanel -f " ++ F)
+    end.
+
+pubkey() ->
+    case file:read_file(?KEYDIR ++ "/id_ed25519.pub") of
+        {ok, B} -> string:trim(B);
+        _ -> <<>>
+    end.
+
+%% ---- installer (SSH, like XUI: root password used once, then the panel key) ----
+log(Id, Msg) ->
+    Line = iolist_to_binary([calendar:system_time_to_rfc3339(erlang:system_time(second), [{offset, "Z"}]), "  ", Msg, "\n"]),
+    np_db:q("UPDATE servers SET install_log = right(install_log || $2, 20000) WHERE id = $1", [Id, Line]).
+
+status(Id, St) -> np_db:q("UPDATE servers SET status = $2 WHERE id = $1", [Id, St]), invalidate().
+
+connect(Id, Ip, Port, User, Pass) ->
+    Base = [{user, binary_to_list(User)}, {user_dir, ?KEYDIR}, {connect_timeout, 15000}, {user_interaction, false}, {save_accepted_host, false}, {quiet_mode, true},
+            {silently_accept_hosts, {sha256, fun(_Peer, Fp) ->
+                np_db:q("UPDATE servers SET ssh_hostkey = $2 WHERE id = $1", [Id, list_to_binary(Fp)]), true end}}],
+    Opts = case Pass of
+               undefined -> [{auth_methods, "publickey"} | Base];
+               _ -> [{auth_methods, "publickey,password"}, {password, binary_to_list(Pass)} | Base]
+           end,
+    ssh:connect(binary_to_list(Ip), Port, Opts, 20000).
+
+run(Conn, Cmd, T) ->
+    {ok, Ch} = ssh_connection:session_channel(Conn, 15000),
+    success = ssh_connection:exec(Conn, Ch, Cmd, 15000),
+    collect(Conn, Ch, <<>>, undefined, T).
+
+%% streamed over one channel (SFTP writes one small block per round trip: minutes for the engine on a distant server)
+put(Conn, Path, Bin) ->
+    {ok, Ch} = ssh_connection:session_channel(Conn, 15000),
+    success = ssh_connection:exec(Conn, Ch, "cat > " ++ Path, 15000),
+    ok = ssh_connection:send(Conn, Ch, Bin, 300000),
+    ok = ssh_connection:send_eof(Conn, Ch),
+    case collect(Conn, Ch, <<>>, undefined, 300000) of
+        {0, _} -> ok;
+        {St, Out} -> throw(iolist_to_binary(["upload of ", Path, " failed (", np_util:bin(St), "): ", Out]))
+    end.
+
+collect(Conn, Ch, Acc, St, T) ->
+    receive
+        {ssh_cm, Conn, {data, Ch, _, D}} -> collect(Conn, Ch, <<Acc/binary, D/binary>>, St, T);
+        {ssh_cm, Conn, {exit_status, Ch, S}} -> collect(Conn, Ch, Acc, S, T);
+        {ssh_cm, Conn, {eof, Ch}} -> collect(Conn, Ch, Acc, St, T);
+        {ssh_cm, Conn, {closed, Ch}} -> {St, Acc}
+    after T -> {timeout, Acc}
+    end.
+
+lb_env(Id, Key, Port, Tls, Role) ->
+    [#{<<"ip">> := MainIp, <<"http_port">> := MainPort}] = np_db:rows("SELECT ip, http_port FROM servers WHERE id = 1", []),
+    iolist_to_binary(["NP_ROLE=", Role, "\nNP_NODE_ID=", integer_to_binary(Id), "\nNP_PANEL_URL=http://", MainIp, ":", integer_to_binary(MainPort),
+                      "\nNP_INTERNAL_KEY=", Key, "\nNP_EDGE_PORT=", integer_to_binary(Port), "\nNP_TLS_PORT=", integer_to_binary(Tls), "\nNP_CTRL_ADDR=", ?LB_CTRL, "\nNP_MEMLIMIT_MB=auto\nNP_ARCHIVE_DIR=/var/lib/nexlb/archive\n",
+                      "NP_TLS_CERT=/var/lib/nexlb/tls/cert.pem\nNP_TLS_KEY=/var/lib/nexlb/tls/key.pem\n"]).
+
+unit() ->
+    <<"[Unit]\nDescription=NexPanel load balancer (Go)\nAfter=network-online.target\nWants=network-online.target\n[Service]\nUser=nexlb\nGroup=nexlb\n"
+      "EnvironmentFile=/etc/nexlb.env\nExecStart=/opt/nexlb/bin/nexstream\nRestart=always\nRestartSec=1\nLimitNOFILE=1000000\n"
+      "AmbientCapabilities=CAP_NET_BIND_SERVICE\n[Install]\nWantedBy=multi-user.target\n">>.
+
+script(Port, Tls) ->
+    Pub = pubkey(),
+    P = integer_to_binary(Port),
+    iolist_to_binary([
+        "set -e\n",
+        "[ \"$(id -u)\" = 0 ] || { echo 'NOT_ROOT'; exit 3; }\n",
+        "command -v systemctl >/dev/null || { echo 'NO_SYSTEMD'; exit 4; }\n",
+        "if ! systemctl is-active -q nexlb-stream 2>/dev/null && ss -Hltn \"sport = :", P, "\" 2>/dev/null | grep -q .; then echo 'PORT_BUSY'; exit 5; fi\n",
+        "id nexlb >/dev/null 2>&1 || useradd -r -s /usr/sbin/nologin -d /opt/nexlb nexlb\n",
+        "mkdir -p /opt/nexlb/bin\n",
+        "install -d -m 750 -o nexlb -g nexlb /var/lib/nexlb /var/lib/nexlb/archive /var/lib/nexlb/tls\n",
+        "if grep -qs certbot-webroot /home/xc_vm/bin/nginx/conf/nginx.conf; then install -d -m 755 -o nexlb -g nexlb /home/xc_vm/certbot-webroot "
+        "/home/xc_vm/certbot-webroot/.well-known /home/xc_vm/certbot-webroot/.well-known/acme-challenge; fi\n",
+        "install -m 755 /tmp/np_nexstream /opt/nexlb/bin/nexstream && rm -f /tmp/np_nexstream\n",
+        "install -m 640 -o root -g nexlb /tmp/np_nexlb.env /etc/nexlb.env && rm -f /tmp/np_nexlb.env\n",
+        "install -m 644 /tmp/np_nexlb.service /etc/systemd/system/nexlb-stream.service && rm -f /tmp/np_nexlb.service\n",
+        "printf 'net.core.somaxconn=65535\\nnet.core.rmem_max=16777216\\nnet.core.wmem_max=16777216\\nnet.ipv4.tcp_rmem=4096 87380 16777216\\n"
+        "net.ipv4.tcp_wmem=4096 65536 16777216\\nfs.file-max=2097152\\n' > /etc/sysctl.d/90-nexlb.conf\n",
+        "sysctl -p /etc/sysctl.d/90-nexlb.conf >/dev/null 2>&1 || true\n",
+        "mkdir -p /root/.ssh && chmod 700 /root/.ssh && touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys\n",
+        "grep -qF '", Pub, "' /root/.ssh/authorized_keys || echo '", Pub, "' >> /root/.ssh/authorized_keys\n",
+        "if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then ufw allow ", P, "/tcp >/dev/null; ufw allow ", integer_to_binary(Tls), "/tcp >/dev/null; echo UFW_OPENED; fi\n",
+        "systemctl daemon-reload\nsystemctl enable nexlb-stream >/dev/null 2>&1\nsystemctl restart nexlb-stream\nsleep 2\n",
+        "systemctl is-active nexlb-stream\n"]).
+
+install(Id, User, Pass, SshPort) ->
+    spawn(fun() ->
+        try do_install(Id, User, Pass, SshPort)
+        catch C:E:St ->
+            logger:error("install ~p ~p:~p ~p", [Id, C, E, St]),
+            log(Id, io_lib:format("Installation failed: ~p", [E])),
+            status(Id, <<"failed">>)
+        end
+    end),
+    ok.
+
+do_install(Id, User, Pass, SshPort) ->
+    [#{<<"ip">> := Ip, <<"http_port">> := Port, <<"https_port">> := Tls, <<"api_key">> := Key, <<"role">> := Role}] =
+        np_db:rows("SELECT ip, http_port, https_port, api_key, role FROM servers WHERE id = $1", [Id]),
+    status(Id, <<"installing">>),
+    log(Id, ["Connecting to ", Ip, ":", integer_to_binary(SshPort), " as ", User, "..."]),
+    case connect(Id, Ip, SshPort, User, Pass) of
+        {error, Why} ->
+            log(Id, ["SSH connection failed: ", np_util:bin(Why)]),
+            status(Id, <<"failed">>);
+        {ok, Conn} ->
+            try
+                {_, Info} = run(Conn, "uname -m; . /etc/os-release 2>/dev/null; echo \"$PRETTY_NAME\"; nproc; free -g | awk '/Mem:/{print $2\" GB RAM\"}'", 20000),
+                log(Id, ["Connected. System: ", binary:replace(string:trim(Info), <<"\n">>, <<" | ">>, [global])]),
+                binary:match(Info, <<"x86_64">>) =:= nomatch andalso throw(<<"Only x86_64 servers are supported">>),
+                {ok, Bin} = file:read_file("/opt/nexpanel/bin/nexstream"),
+                log(Id, "Uploading streaming engine..."),
+                ok = put(Conn, "/tmp/np_nexstream", Bin),
+                ok = put(Conn, "/tmp/np_nexlb.env", lb_env(Id, Key, Port, Tls, Role)),
+                ok = put(Conn, "/tmp/np_nexlb.service", unit()),
+                log(Id, "Installing service, tuning network and adding the panel key..."),
+                case run(Conn, binary_to_list(script(Port, Tls)), 120000) of
+                    {0, Out} ->
+                        binary:match(Out, <<"UFW_OPENED">>) =/= nomatch andalso log(Id, ["Firewall: port ", integer_to_binary(Port), " opened"]),
+                        log(Id, "Service started. Waiting for the first heartbeat..."),
+                        wait_online(Id, 30);
+                    {St, Out} ->
+                        Msg = case Out of
+                                  <<"NOT_ROOT", _/binary>> -> <<"The SSH user must be root">>;
+                                  <<"NO_SYSTEMD", _/binary>> -> <<"systemd is required">>;
+                                  <<"PORT_BUSY", _/binary>> -> <<"Port ", (integer_to_binary(Port))/binary, " is already used on this server (another web server or XC_VM?). Pick another HTTP port and reinstall.">>;
+                                  _ -> string:trim(Out)
+                              end,
+                        log(Id, ["Install script failed (", np_util:bin(St), "): ", Msg]),
+                        status(Id, <<"failed">>)
+                end
+            catch throw:M ->
+                log(Id, ["Installation stopped: ", M]),
+                status(Id, <<"failed">>)
+            after
+                ssh:close(Conn)
+            end
+    end.
+
+wait_online(Id, 0) ->
+    log(Id, "No heartbeat received. Check that the server can reach the main server and that its port is open."),
+    status(Id, <<"offline">>);
+wait_online(Id, N) ->
+    case node_stats(Id) of
+        undefined -> timer:sleep(2000), wait_online(Id, N - 1);
+        _ -> log(Id, "Server is online."), status(Id, <<"online">>)
+    end.
+
+update(Id) -> spawn(fun() -> update_sync(Id) end), ok.
+
+%% push the current engine binary using the panel key
+update_sync(Id) ->
+    [#{<<"ip">> := Ip, <<"ssh_port">> := P}] = np_db:rows("SELECT ip, ssh_port FROM servers WHERE id = $1", [Id]),
+    log(Id, "Updating streaming engine..."),
+    R = case connect(Id, Ip, P, <<"root">>, undefined) of
+            {ok, Conn} ->
+                try
+                    {ok, Bin} = file:read_file("/opt/nexpanel/bin/nexstream"),
+                    ok = put(Conn, "/tmp/np_nexstream", Bin),
+                    case run(Conn, "install -m 755 /tmp/np_nexstream /opt/nexlb/bin/nexstream && rm -f /tmp/np_nexstream && systemctl restart nexlb-stream && systemctl is-active nexlb-stream", 60000) of
+                        {0, _} -> ok;
+                        {St, Out} -> {error, iolist_to_binary(["install failed (", np_util:bin(St), "): ", string:trim(Out)])}
+                    end
+                catch throw:M -> {error, np_util:bin(M)};
+                      _:E -> {error, np_util:bin(E)}
+                after ssh:close(Conn)
+                end;
+            {error, Why} -> {error, <<"SSH: ", (np_util:bin(Why))/binary>>}
+        end,
+    log(Id, case R of ok -> "Update done"; {error, M2} -> ["Update failed, ", M2] end),
+    R.
+
+%% after a port change in Edit server: open the new ports in the server's firewall (ufw, when active), over the panel key
+open_ports(Id) ->
+    spawn(fun() ->
+        case np_db:rows("SELECT ip, ssh_port, http_port, https_port FROM servers WHERE id = $1 AND role IN ('lb', 'proxy')", [Id]) of
+            [#{<<"ip">> := Ip, <<"ssh_port">> := Ssh, <<"http_port">> := H, <<"https_port">> := S}] ->
+                case connect(Id, Ip, Ssh, <<"root">>, undefined) of
+                    {ok, Conn} ->
+                        {_, Out} = run(Conn, binary_to_list(iolist_to_binary(["if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then ufw allow ",
+                                       integer_to_binary(H), "/tcp >/dev/null; ufw allow ", integer_to_binary(S), "/tcp >/dev/null; echo UFW_OPENED; fi"])), 30000),
+                        ssh:close(Conn),
+                        binary:match(Out, <<"UFW_OPENED">>) =/= nomatch andalso
+                            log(Id, ["Firewall: ports ", integer_to_binary(H), " and ", integer_to_binary(S), " opened"]);
+                    {error, Why} -> log(Id, ["Firewall not updated (SSH: ", np_util:bin(Why), ")"])
+                end;
+            _ -> ok
+        end
+    end),
+    ok.
+
+uninstall(Id, Force) ->
+    case np_db:rows("SELECT ip, ssh_port FROM servers WHERE id = $1 AND role IN ('lb', 'proxy')", [Id]) of
+        [] -> {error, <<"Server not found">>};
+        [#{<<"ip">> := Ip, <<"ssh_port">> := P}] -> uninstall(Id, Ip, P, Force)
+    end.
+
+uninstall(Id, Ip, P, Force) ->
+    Pub = pubkey(),
+    Res = Force orelse case connect(Id, Ip, P, <<"root">>, undefined) of
+              {ok, Conn} ->
+                  R = run(Conn, binary_to_list(iolist_to_binary([
+                      "systemctl disable --now nexlb-stream >/dev/null 2>&1; rm -f /etc/systemd/system/nexlb-stream.service /etc/nexlb.env /etc/sysctl.d/90-nexlb.conf; "
+                      "rm -rf /opt/nexlb; userdel nexlb >/dev/null 2>&1; systemctl daemon-reload; "
+                      "grep -vF '", Pub, "' /root/.ssh/authorized_keys > /root/.ssh/ak.tmp; cat /root/.ssh/ak.tmp > /root/.ssh/authorized_keys; rm -f /root/.ssh/ak.tmp; echo REMOVED"])), 60000),
+                  ssh:close(Conn),
+                  case R of {_, Out} -> binary:match(Out, <<"REMOVED">>) =/= nomatch end;
+              _ -> false
+          end,
+    case Res orelse Force of
+        true -> np_db:q("DELETE FROM servers WHERE id = $1 AND role IN ('lb', 'proxy')", [Id]), invalidate(), ok;
+        false -> {error, <<"Could not reach the server over SSH to uninstall it. Use force delete to remove it from the panel only.">>}
+    end.
+
+%% ---- SSL for the main domain (Let's Encrypt, webroot served by the existing port-80 web server) ----
+ssl_issue(Domain, Test, UseInPlaylists) ->
+    [#{<<"ip">> := Ip}] = np_db:rows("SELECT ip FROM servers WHERE id = 1", []),
+    Ok = re:run(Domain, "^([a-zA-Z0-9-]{1,63}\\.)+[a-zA-Z]{2,63}$") =/= nomatch,
+    Resolves = case inet:getaddrs(binary_to_list(Domain), inet) of
+                   {ok, As} -> lists:member(binary_to_list(Ip), [inet:ntoa(A) || A <- As]);
+                   _ -> false
+               end,
+    if
+        not Ok -> {error, <<"Invalid domain name">>};
+        not Resolves -> {error, <<"This domain does not point to ", Ip/binary, " yet. Create an A record and wait a few minutes.">>};
+        true ->
+            np_db:q("UPDATE servers SET domain = $1, ssl_status = $2 WHERE id = 1", [Domain, case Test of true -> <<"testing">>; false -> <<"issuing">> end]),
+            spawn(fun() -> run_cert(Domain, Test, UseInPlaylists) end),
+            ok
+    end.
+
+run_cert(Domain, Test, UseInPlaylists) ->
+    Args = ["-n", "/usr/local/sbin/np-cert.sh", "issue", binary_to_list(Domain)] ++ case Test of true -> ["test"]; false -> [] end,
+    P = open_port({spawn_executable, "/usr/bin/sudo"}, [{args, Args}, exit_status, stderr_to_stdout, binary]),
+    {Code, Out} = port_out(P, <<>>),
+    Last = lists:last([<<>> | [L || L <- binary:split(string:trim(Out), <<"\n">>, [global]), L =/= <<>>]]),
+    case {Code, Test} of
+        {0, true} -> np_db:q("UPDATE servers SET ssl_status = 'Validation OK - ready to issue' WHERE id = 1", []);
+        {0, false} ->
+            Exp = case re:run(Out, "EXPIRES=(.+)", [{capture, all_but_first, binary}]) of {match, [E]} -> string:trim(E); _ -> <<>> end,
+            np_db:q("UPDATE servers SET ssl_status = 'active', ssl_expires = NULLIF($1, '')::timestamptz WHERE id = 1", [Exp]),
+            _ = UseInPlaylists andalso is_tuple(np_db:q("INSERT INTO settings(key, value) VALUES ('public_host', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                                                    [np_util:enc(Domain)])),
+            np_cache:ldel(settings), np_cache:bump();
+        _ -> np_db:q("UPDATE servers SET ssl_status = $1 WHERE id = 1", [<<"failed: ", (binary:part(Last, 0, min(300, byte_size(Last))))/binary>>])
+    end.
+
+port_out(P, Acc) ->
+    receive
+        {P, {data, D}} -> port_out(P, <<Acc/binary, D/binary>>);
+        {P, {exit_status, C}} -> {C, Acc}
+    after 240000 -> catch port_close(P), {timeout, Acc}
+    end.

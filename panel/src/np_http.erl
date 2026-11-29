@@ -1,0 +1,62 @@
+-module(np_http).
+-export([init/2]).
+
+init(Req0, St) ->
+    Path = cowboy_req:path(Req0),
+    Req = try route(Path, Req0)
+          catch Cl:Er:Stk ->
+              logger:error("http ~s ~p:~p ~p", [Path, Cl, Er, Stk]),
+              np_util:err(Req0, 500, <<"internal_error">>)
+          end,
+    {ok, Req, St}.
+
+route(<<"/api/", _/binary>> = P, Req) -> np_api:handle(cowboy_req:method(Req), split(P), Req);
+route(<<"/internal/", _/binary>> = P, Req) -> np_internal:handle(split(P), Req);
+route(<<"/player_api.php">>, Req) -> np_xtream:player_api(Req);
+route(<<"/panel_api.php">>, Req) -> np_xtream:player_api(Req);
+route(<<"/get.php">>, Req) -> np_xtream:m3u(Req);
+route(<<"/xmltv.php">>, Req) -> np_xtream:xmltv(Req);
+route(<<"/enigma2.php">>, Req) -> np_enigma2:menu(Req);
+route(<<"/enigma2">>, Req) -> np_enigma2:menu(Req);
+route(<<"/xplugin.php">>, Req) -> np_enigma2:xplugin(Req);
+route(<<"/xplugin">>, Req) -> np_enigma2:xplugin(Req);
+route(<<"/portal.php">>, Req) -> np_mag:portal(Req);
+route(<<"/c/portal.php">>, Req) -> np_mag:portal(Req);
+route(<<"/server/load.php">>, Req) -> np_mag:portal(Req);
+route(<<"/stalker_portal/server/load.php">>, Req) -> np_mag:portal(Req);
+route(<<"/stalker_portal/c/portal.php">>, Req) -> np_mag:portal(Req);
+route(<<"/favicon.svg">>, Req) -> file(Req, "favicon.svg", <<"image/svg+xml">>);
+route(P, Req) ->
+    case np_access:enforced() of
+        false -> file(Req, "index.html", <<"text/html; charset=utf-8">>);
+        true ->
+            %% like XC_VM: without a valid access code the panel does not exist
+            case split(P) of
+                [Code | _] ->
+                    case np_access:find(Code) of
+                        undefined -> not_found(Req);
+                        _ -> index(Req, Code)
+                    end;
+                [] -> not_found(Req)
+            end
+    end.
+
+not_found(Req) -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req).
+
+%% the SPA learns its base path (and the code sent at login) from this tag
+index(Req, Code) ->
+    case file:read_file(filename:join(np_util:env("NP_WEB_DIR"), "index.html")) of
+        {ok, B} ->
+            Tag = <<"<head><script>window.NP_CODE=\"", Code/binary, "\"</script>">>,
+            cowboy_req:reply(200, #{<<"content-type">> => <<"text/html; charset=utf-8">>, <<"cache-control">> => <<"no-store">>},
+                             binary:replace(B, <<"<head>">>, Tag), Req);
+        _ -> not_found(Req)
+    end.
+
+file(Req, Name, Ct) ->
+    case file:read_file(filename:join(np_util:env("NP_WEB_DIR"), Name)) of
+        {ok, B} -> cowboy_req:reply(200, #{<<"content-type">> => Ct}, B, Req);
+        _ -> cowboy_req:reply(404, #{}, <<"not found">>, Req)
+    end.
+
+split(P) -> [S || S <- binary:split(P, <<"/">>, [global]), S =/= <<>>].

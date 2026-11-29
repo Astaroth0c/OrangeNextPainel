@@ -1,0 +1,403 @@
+-module(np_lines).
+-export([node_content/2, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, banned/1, auth_fail/1, line_sql/0, bans/0, unban/1]).
+
+-define(STALE, 45).
+
+
+deny(Code, Msg) -> {error, Code, Msg}.
+
+%% blocked IPs (too many failed logins) and the failed-login counter
+banned(Ip) -> np_kv:q(["EXISTS", <<"np:ban:", Ip/binary>>]) =:= <<"1">>.
+
+auth_fail(Ip) ->
+    Lim = np_util:si(<<"auth_flood_limit">>, 10),
+    case Lim > 0 andalso not np_util:ip_in(Ip, np_util:ss(<<"flood_ips_exclude">>)) of
+        false -> ok;
+        true ->
+            K = <<"np:af:", Ip/binary>>,
+            [N, _] = np_kv:qp([["INCR", K], ["EXPIRE", K, max(10, np_util:si(<<"auth_flood_seconds">>, 60)), "NX"]]),
+            case np_util:int(N) >= Lim of
+                true -> ban(Ip), np_kv:q(["DEL", K]), ok;
+                false -> ok
+            end
+    end.
+
+%% blocked on every engine at once (the load balancers check bans locally)
+ban(Ip) ->
+    Ttl = 60 * max(1, np_util:si(<<"ban_minutes">>, 15)),
+    np_kv:q(["SET", <<"np:ban:", Ip/binary>>, "1", "EX", Ttl]),
+    np_sync:broadcast(#{t => ban, ip => Ip, ttl => Ttl}).
+
+%% a load balancer saw too many failed logins from this IP while the panel was unreachable
+remote_ban(Ip) when is_binary(Ip), Ip =/= <<>> ->
+    case np_util:ip_in(Ip, np_util:ss(<<"flood_ips_exclude">>)) of
+        true -> ok;
+        false -> ban(Ip)
+    end;
+remote_ban(_) -> ok.
+
+bans() ->
+    Keys = scan(<<"0">>, []),
+    [#{<<"ip">> => binary:part(K, 7, byte_size(K) - 7), <<"ttl">> => np_util:int(T)} || {K, T} <- lists:zip(Keys, np_kv:qp([["TTL", K] || K <- Keys]))].
+
+scan(Cur, Acc) ->
+    case np_kv:q(["SCAN", Cur, "MATCH", "np:ban:*", "COUNT", 500]) of
+        [<<"0">>, Ks] -> Acc ++ Ks;
+        [Next, Ks] -> scan(Next, Acc ++ Ks);
+        _ -> Acc
+    end.
+
+unban(Ip) -> np_kv:qp([["DEL", <<"np:ban:", Ip/binary>>], ["DEL", <<"np:af:", Ip/binary>>]]), np_sync:broadcast(#{t => unban, ip => Ip}), ok.
+
+line_sql() ->
+    W = case np_util:sb(<<"case_sensitive_line">>) of true -> "username = $1"; false -> "lower(username) = lower($1)" end,
+    "SELECT id, username, password, enabled, owner_id, (expires_at IS NULL OR expires_at > now()) AS valid, max_connections, "
+    "bouquet_ids, allowed_formats, lock_ip, lock_ua FROM lines WHERE " ++ W ++ " ORDER BY id LIMIT 1".
+
+%% Body: user, pass, type (live|movie|series), id, ip, ua, fmt, node
+authorize(B) ->
+    Ip0 = maps:get(<<"ip">>, B, <<>>),
+    case banned(Ip0) of
+        true -> deny(403, <<"ip blocked">>);
+        false -> authorize1(B)
+    end.
+
+authorize1(B) ->
+    User = maps:get(<<"user">>, B, <<>>),
+    Pass = maps:get(<<"pass">>, B, <<>>),
+    Type = maps:get(<<"type">>, B, <<"live">>),
+    Cid0 = np_util:int(maps:get(<<"id">>, B, 0)),
+    Ip = maps:get(<<"ip">>, B, <<>>),
+    Ua = maps:get(<<"ua">>, B, <<>>),
+    Fmt = maps:get(<<"fmt">>, B, <<"ts">>),
+    Node = np_util:int(maps:get(<<"node">>, B, 1), 1),
+    put(np_node, Node),
+    put(np_via, np_util:int(maps:get(<<"via">>, B, 0), 0)),
+    put(np_cc, maps:get(<<"cc">>, B, <<>>)),
+    EmptyUa = Ua =:= <<>> andalso np_util:sb(<<"disallow_empty_user_agents">>),
+    FmtOff = Type =:= <<"live">> andalso ((Fmt =:= <<"ts">> andalso np_util:sb(<<"disable_ts">>)) orelse (Fmt =:= <<"m3u8">> andalso np_util:sb(<<"disable_hls">>))),
+    case np_db:row(line_sql(), [User]) of
+        undefined -> auth_fail(Ip), deny(401, <<"invalid credentials">>);
+        #{<<"password">> := P} when P =/= Pass -> auth_fail(Ip), deny(401, <<"invalid credentials">>);
+        _ when EmptyUa -> deny(403, <<"empty user agent">>);
+        _ when FmtOff -> deny(403, <<"output format disabled">>);
+        #{<<"enabled">> := false} -> deny(403, <<"line disabled">>);
+        #{<<"valid">> := false} -> deny(403, <<"line expired">>);
+        #{<<"lock_ip">> := L} when L =/= <<>>, L =/= Ip -> deny(403, <<"ip locked">>);
+        #{<<"lock_ua">> := L} when L =/= <<>>, L =/= Ua -> deny(403, <<"user agent locked">>);
+        #{<<"allowed_formats">> := F} = L when Type =:= <<"live">>, F =/= null, F =/= [] ->
+            case lists:member(Fmt, F) of
+                true -> content(L, Type, Cid0, Ip, Ua, Fmt);
+                false -> deny(403, <<"output format not allowed">>)
+            end;
+        L -> content(L, Type, Cid0, Ip, Ua, Fmt)
+    end.
+
+content(L, Type, Id, Ip, Ua, Fmt) ->
+    Bq = case maps:get(<<"bouquet_ids">>, L) of null -> []; X -> X end,
+    Sql = case Type of
+              T when T =:= <<"live">>; T =:= <<"timeshift">> ->
+                  "SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.server_ids, s.server_tree::text AS server_tree, s.tree_fallback, "
+                  "s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist::text AS playlist, s.tracks::text AS tracks, coalesce(p.url, '') AS proxy FROM streams s "
+                  "LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
+                  "AND EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.live_ids))";
+              <<"movie">> ->
+                  "SELECT s.id, s.name, ARRAY[s.source] AS sources, s.user_agent, s.headers, s.enabled, s.container, s.server_id, "
+                  "ARRAY(SELECT x->>'path' FROM jsonb_array_elements(s.subtitles) x) AS subtitles, coalesce(p.url, '') AS proxy FROM movies s "
+                  "LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
+                  "AND EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.movie_ids))";
+              _ ->
+                  "SELECT e.id, se.name || ' S' || lpad(e.season::text, 2, '0') || 'E' || lpad(e.episode::text, 2, '0') AS name, ARRAY[e.source] AS sources, "
+                  "'' AS user_agent, '' AS headers, e.enabled AND se.enabled AS enabled, e.container, e.server_id, ARRAY(SELECT x->>'path' FROM jsonb_array_elements(e.subtitles) x) AS subtitles, coalesce(p.url, '') AS proxy FROM episodes e JOIN series se ON se.id = e.series_id "
+                  "LEFT JOIN source_proxies p ON p.id = e.proxy_id AND p.enabled WHERE e.id = $1 "
+                  "AND EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND e.series_id = ANY(b.series_ids))"
+          end,
+    case np_db:row(Sql, [Id, Bq]) of
+        undefined -> deny(404, <<"content not available">>);
+        #{<<"enabled">> := false} -> deny(404, <<"content disabled">>);
+        C when Type =:= <<"live">> -> route(L, C, Type, Id, Ip, Ua, Fmt);
+        #{<<"tv_archive">> := false} when Type =:= <<"timeshift">> -> deny(404, <<"timeshift is not enabled for this channel">>);
+        C when Type =:= <<"timeshift">> -> archive_route(L, C, Id, Ip, Ua, Fmt);
+        C -> vod_route(L, C, Type, Id, Ip, Ua, Fmt)
+    end.
+
+%% files from watch folders are delivered by the server that holds them
+vod_route(L, C, Type, Id, Ip, Ua, Fmt) ->
+    Node = get(np_node),
+    case maps:get(<<"server_id">>, C, null) of
+        %% subtitle files do not take a connection slot
+        Sid when (Sid =:= null orelse Sid =:= Node) andalso Fmt =:= <<"sub">> ->
+            {ok, #{<<"conn_id">> => <<>>, <<"line_id">> => maps:get(<<"id">>, L),
+                   <<"content">> => maps:with([<<"id">>, <<"name">>, <<"subtitles">>, <<"user_agent">>, <<"headers">>, <<"proxy">>], C)}};
+        Sid when Sid =:= null; Sid =:= Node -> connect(L, C, Type, Id, Ip, Ua, Fmt);
+        Sid ->
+            case [S || S = #{<<"id">> := I, <<"enabled">> := true} <- np_cluster:servers(), I =:= Sid] of
+                [S] ->
+                    case Sid =:= 1 orelse np_cluster:node_stats(Sid) =/= undefined of
+                        true -> redirect(L, S);
+                        false -> deny(503, <<"the server holding this file is offline">>)
+                    end;
+                _ -> deny(503, <<"the server holding this file is not available">>)
+            end
+    end.
+
+%% catch-up is served by the server that records the channel
+archive_route(L, C, Id, Ip, Ua, Fmt) ->
+    Node = get(np_node),
+    case maps:get(<<"archive_server_id">>, C) of
+        Node -> connect(L, node_content(C, Node), <<"timeshift">>, Id, Ip, Ua, Fmt);
+        Sid ->
+            case [S || S = #{<<"id">> := I, <<"enabled">> := true} <- np_cluster:servers(), I =:= Sid] of
+                [S] when Sid =:= 1 ->
+                    redirect(L, S);
+                [S] ->
+                    case np_cluster:node_stats(Sid) of
+                        undefined -> deny(503, <<"the server recording this channel is offline">>);
+                        _ -> redirect(L, S)
+                    end;
+                _ -> deny(503, <<"no server records this channel">>)
+            end
+    end.
+
+redirect(L, S) ->
+    case np_cluster:redirect(S) of
+        {error, no_proxy} -> deny(503, <<"no proxy online for this server">>);
+        R -> {ok, R#{<<"conn_id">> => <<>>, <<"line_id">> => maps:get(<<"id">>, L), <<"content">> => #{}}}
+    end.
+
+%% this server hides behind proxies and the viewer came straight here: send it through one of them
+via() -> case get(np_via) of V when is_integer(V) -> V; _ -> 0 end.
+
+hidden(Node) ->
+    case via() of
+        0 -> case [S || S = #{<<"id">> := I, <<"enable_proxy">> := true} <- np_cluster:servers(), I =:= Node] of [S] -> {true, S}; _ -> false end;
+        _ -> false
+    end.
+
+%% what one server must pull for a channel: its parent in the server tree (relay) or the source;
+%% the timeshift recording runs only on the chosen server (which then keeps the channel running)
+node_content(C, Node) ->
+    Tree = case maps:get(<<"server_tree">>, C, #{}) of
+               T when is_map(T) -> T;
+               T when is_binary(T) -> try json:decode(T) catch _:_ -> #{} end;
+               _ -> #{}
+           end,
+    Arc = case maps:get(<<"tv_archive">>, C, false) =:= true andalso maps:get(<<"archive_server_id">>, C, null) =:= Node of
+              true -> np_util:int(maps:get(<<"tv_archive_days">>, C, 0), 0);
+              false -> 0
+          end,
+    Relay = case np_util:int(maps:get(integer_to_binary(Node), Tree, 0), 0) of
+                P when P =:= 0; P =:= Node -> <<>>;
+                P -> np_cluster:relay_url(P, maps:get(<<"id">>, C), Node)
+            end,
+    C0 = case maps:get(<<"type">>, C, <<"live">>) of
+             <<"created">> -> C#{<<"sources">> => playlist_sources(maps:get(<<"playlist">>, C, <<"[]">>), Node)};
+             _ -> C
+         end,
+    C1 = maps:without([<<"server_tree">>, <<"tree_fallback">>, <<"tv_archive">>, <<"tv_archive_days">>, <<"archive_server_id">>, <<"playlist">>], C0),
+    C1#{<<"relay">> => Relay, <<"relay_fallback">> => maps:get(<<"tree_fallback">>, C, false) =:= true, <<"tracks">> => tracks(maps:get(<<"tracks">>, C, #{})),
+        <<"archive_days">> => Arc, <<"always_on">> => maps:get(<<"always_on">>, C, false) =:= true orelse Arc > 0}.
+
+%% quality / audio / subtitles chosen by the admin, always in the shape the engine expects
+tracks(T) when is_binary(T) -> tracks(try json:decode(T) catch _:_ -> #{} end);
+tracks(T) when is_map(T) ->
+    Strs = fun(K) -> case maps:get(K, T, []) of L when is_list(L) -> [X || X <- L, is_binary(X)]; _ -> [] end end,
+    #{<<"video">> => case maps:get(<<"video">>, T, <<>>) of V when is_binary(V) -> V; _ -> <<>> end, <<"audio">> => Strs(<<"audio">>), <<"subs">> => Strs(<<"subs">>)};
+tracks(_) -> tracks(#{}).
+
+%% the files a created channel plays on this server, in order (series = all their episodes); files kept on another server are skipped
+playlist_sources(P, Node) ->
+    Pj = case P of B when is_binary(B) -> B; M -> np_util:enc(M) end,
+    Local = "(x.server_id IS NULL OR x.server_id = $2 OR x.source NOT LIKE '/%')",
+    [S || #{<<"src">> := S} <- np_db:rows(
+        ["WITH it AS (SELECT value AS v, ordinality AS o FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY) "
+         "SELECT src FROM ("
+         "SELECT it.o, 0 AS s, 0 AS e, x.source AS src FROM it JOIN movies x ON it.v->>'type' = 'movie' AND x.id = (it.v->>'id')::bigint WHERE x.enabled AND ", Local,
+         " UNION ALL SELECT it.o, x.season, x.episode, x.source FROM it JOIN episodes x ON (it.v->>'type' = 'episode' AND x.id = (it.v->>'id')::bigint) "
+         "OR (it.v->>'type' = 'series' AND x.series_id = (it.v->>'id')::bigint) WHERE x.enabled AND ", Local,
+         " UNION ALL SELECT it.o, 0, 0, it.v->>'path' FROM it WHERE it.v->>'type' = 'file' AND coalesce(it.v->>'path', '') <> '') q ORDER BY o, s, e"],
+        [Pj, Node]), S =/= <<>>].
+
+%% live: the main server sends each viewer to the least loaded server of the channel; a load balancer serves only its own channels
+route(L, C, Type, Id, Ip, Ua, Fmt) ->
+    Node = get(np_node),
+    Sids = case maps:get(<<"server_ids">>, C, []) of null -> []; [] -> []; X -> X end,
+    Mine = (Sids =:= [] andalso Node =:= 1) orelse lists:member(Node, Sids),
+    Cn = node_content(C, Node),
+    case (Node =/= 1 orelse via() > 0) andalso Mine of
+        true -> connect(L, Cn, Type, Id, Ip, Ua, Fmt);
+        false ->
+            case np_cluster:pick(Sids) of
+                {ok, Node, _} -> connect(L, Cn, Type, Id, Ip, Ua, Fmt);
+                {ok, _, S} -> redirect(L, S);
+                none when Mine -> connect(L, Cn, Type, Id, Ip, Ua, Fmt);
+                none -> deny(503, <<"no server available for this channel">>)
+            end
+    end.
+
+other_ip(LidB, Cid, Ip) -> lists:any(fun(X) -> X =/= Ip end, np_live:other_ips(LidB, Cid)).
+
+connect(L, C, Type, Id, Ip, Ua, Fmt) ->
+    case hidden(get(np_node)) of
+        {true, S} -> redirect(L, S);
+        false -> connect_here(L, C, Type, Id, Ip, Ua, Fmt)
+    end.
+
+connect_here(L, C, Type, Id, Ip, Ua, Fmt) ->
+    Lid = maps:get(<<"id">>, L),
+    LidB = integer_to_binary(Lid),
+    Cid = binary:encode_hex(crypto:hash(sha, [LidB, $|, Ip, $|, Type, $|, integer_to_binary(Id)]), lowercase),
+    case np_kv:q(["EXISTS", <<"np:kill:", Cid/binary>>]) of
+        <<"1">> -> deny(403, <<"connection closed by admin">>);
+        _ ->
+            case np_util:sb(<<"disallow_2nd_ip_con">>) andalso other_ip(LidB, Cid, Ip) of
+                true -> deny(403, <<"line already in use from another IP">>);
+                false -> connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, LidB, Cid)
+            end
+    end.
+
+connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, _LidB, Cid) ->
+    case admit(L, Cid, fields(L, Type, Id, maps:get(<<"name">>, C), Ip, Ua, Fmt)) of
+        {<<"0">>, _} -> deny(429, <<"max connections reached">>);
+        {R, Close} ->
+            stats(R, Lid, Ip, Type, Id),
+            {ok, #{<<"conn_id">> => Cid, <<"line_id">> => Lid, <<"close">> => Close,
+                   <<"content">> => maps:with([<<"id">>, <<"name">>, <<"sources">>, <<"user_agent">>, <<"headers">>, <<"proxy">>, <<"container">>, <<"server_ids">>, <<"enabled">>,
+                                            <<"always_on">>, <<"relay">>, <<"relay_fallback">>, <<"archive_days">>, <<"drm_keys">>, <<"type">>, <<"subtitles">>, <<"tracks">>], C)}}
+    end.
+
+fields(L, Type, Id, Name, Ip, Ua, Fmt) ->
+    Owner = case maps:get(<<"owner_id">>, L) of null -> <<>>; O -> integer_to_binary(O) end,
+    #{<<"line_id">> => integer_to_binary(maps:get(<<"id">>, L)), <<"owner_id">> => Owner, <<"type">> => Type, <<"content_id">> => integer_to_binary(Id),
+      <<"node">> => integer_to_binary(get(np_node)), <<"content_name">> => Name, <<"ip">> => Ip, <<"ua">> => Ua,
+      <<"fmt">> => Fmt, <<"started">> => integer_to_binary(np_util:now()), <<"cc">> => cc()}.
+
+cc() -> case get(np_cc) of C when is_binary(C) -> C; _ -> <<>> end.
+
+stats(<<"1">>, Lid, Ip, Type, Id) ->
+    np_resale:seen(Lid, Ip, cc()),
+    spawn(fun() ->
+        np_db:q("UPDATE lines SET last_seen = now(), last_ip = $2 WHERE id = $1", [Lid, Ip]),
+        np_db:q("INSERT INTO watch_stats(kind, content_id) VALUES ($1, $2) ON CONFLICT (kind, content_id, day) "
+                "DO UPDATE SET views = watch_stats.views + 1", [Type, Id])
+    end), ok;
+stats(_, _, _, _, _) -> ok.
+
+%% a load balancer admitted a viewer by itself (local copy): count it like XC_VM (newest wins) and close what must close
+opened(M, Node) ->
+    put(np_node, Node),
+    G = fun(K) -> case maps:get(K, M, <<>>) of V when is_binary(V) -> V; V -> np_util:bin(V) end end,
+    Cid = G(<<"c">>), Ip = G(<<"ip">>), Type = G(<<"type">>), Id = np_util:int(maps:get(<<"id">>, M, 0), 0),
+    put(np_cc, G(<<"cc">>)),
+    case np_db:row("SELECT id, owner_id, max_connections FROM lines WHERE id = $1", [np_util:int(maps:get(<<"l">>, M, 0), 0)]) of
+        undefined -> np_sync:push(Node, #{t => kill, ids => [Cid]});
+        L ->
+            Bad = np_kv:q(["EXISTS", <<"np:kill:", Cid/binary>>]) =:= <<"1">> orelse
+                  (np_util:sb(<<"disallow_2nd_ip_con">>) andalso other_ip(integer_to_binary(maps:get(<<"id">>, L)), Cid, Ip)),
+            case Bad orelse admit(L, Cid, fields(L, Type, Id, G(<<"name">>), Ip, G(<<"ua">>), G(<<"fmt">>))) of
+                true -> np_sync:push(Node, #{t => kill, ids => [Cid]});
+                {<<"0">>, _} -> np_sync:push(Node, #{t => kill, ids => [Cid]});
+                {R, Close} ->
+                    _ = Close =/= [] andalso np_sync:push(Node, #{t => kill, ids => Close}),
+                    stats(R, maps:get(<<"id">>, L), Ip, Type, Id)
+            end
+    end,
+    ok.
+
+%% full line, like XC_VM: the newest connection wins and the oldest close, same device (IP + app) first, then same IP, then any.
+%% Returns {admit result, connections the requesting node must close now}; other nodes close theirs at the next heartbeat.
+admit(L, Cid, F) ->
+    Max = maps:get(<<"max_connections">>, L),
+    case np_live:admit(Max, Cid, F) of
+        <<"0">> when Max > 0 ->
+            Close = make_room(maps:get(<<"line_id">>, F), Max, maps:get(<<"ip">>, F), maps:get(<<"ua">>, F), maps:get(<<"node">>, F)),
+            {np_live:admit(Max, Cid, F), Close};
+        R -> {R, []}
+    end.
+
+make_room(LidB, Max, Ip, Ua, Node) ->
+    Cids = np_live:line_cids(LidB),
+    Ds = np_live:details(Cids),
+    Orphans = Cids -- [C || #{<<"conn_id">> := C} <- Ds],
+    Rank = fun(M) -> {case {maps:get(<<"ip">>, M, <<>>), maps:get(<<"ua">>, M, <<>>)} of {Ip, Ua} -> 0; {Ip, _} -> 1; _ -> 2 end,
+                      np_util:int(maps:get(<<"started">>, M, 0)), maps:get(<<"conn_id">>, M)} end,
+    Victims = lists:sublist([M || {_, M} <- lists:sort([{Rank(M), M} || M <- Ds])], max(0, length(Ds) - Max + 1)),
+    Vids = [C || #{<<"conn_id">> := C} <- Victims],
+    log_closed(Vids, <<"replaced">>),
+    np_live:remove([{C, LidB} || C <- Orphans ++ Vids]),
+    [begin np_live:kill_mark(N, C), np_sync:push(np_util:int(N, 1), #{t => kill, ids => [C]}) end
+     || #{<<"conn_id">> := C, <<"node">> := N} <- Victims, N =/= Node],
+    [C || #{<<"conn_id">> := C} = M <- Victims, maps:get(<<"node">>, M, Node) =:= Node].
+
+%% Go sends alive [{c, l}], closed [{c, l}] and node stats; reply with connections to kill
+heartbeat(B, Node) ->
+    Now = np_util:now(),
+    NodeB = integer_to_binary(Node),
+    Alive = case maps:get(<<"alive">>, B, []) of A when is_list(A) -> A; _ -> [] end,
+    Closed = case maps:get(<<"closed">>, B, []) of Cl when is_list(Cl) -> Cl; _ -> [] end,
+    case maps:get(<<"node_stats">>, B, null) of
+        St when is_map(St) ->
+            np_kv:q(["SET", <<"np:node:", NodeB/binary>>, np_util:enc(St#{<<"ts">> => Now}), "EX", 35]),
+            spawn(fun() -> np_db:q("UPDATE servers SET last_seen = now(), status = 'online', stats = $2::jsonb WHERE id = $1",
+                                   [Node, np_util:enc(maps:without([<<"streams">>], St))]) end);
+        _ -> ok
+    end,
+    log_closed([C || #{<<"c">> := C} <- Closed], <<"closed">>),
+    Kills = np_live:take_kills(Node),
+    np_live:refresh([{C, L} || #{<<"c">> := C, <<"l">> := L} <- Alive, not lists:member(C, Kills)]),
+    np_live:remove([{C, L} || #{<<"c">> := C, <<"l">> := L} <- Closed]),
+    #{<<"kill">> => Kills}.
+
+%% connection history (before the live keys are removed)
+log_closed([], _) -> ok;
+log_closed(Cids, Reason) ->
+    case np_util:sb(<<"save_closed_connections">>) of
+        false -> ok;
+        true ->
+            Rows = np_live:details(Cids),
+            [np_db:q("INSERT INTO connection_log(line_id, node_id, kind, content_id, content_name, ip, ua, fmt, started_at, reason) "
+                     "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9), $10)",
+                     [np_util:int(maps:get(<<"line_id">>, M, 0)), np_util:int(maps:get(<<"node">>, M, 1)), maps:get(<<"type">>, M, <<>>),
+                      np_util:int(maps:get(<<"content_id">>, M, 0)), maps:get(<<"content_name">>, M, <<>>), maps:get(<<"ip">>, M, <<>>),
+                      maps:get(<<"ua">>, M, <<>>), maps:get(<<"fmt">>, M, <<>>), np_util:int(maps:get(<<"started">>, M, np_util:now())), Reason]) || M <- Rows],
+            ok
+    end.
+
+connections(Owner) ->
+    Now = np_util:now(),
+    Live = [M#{<<"duration">> => Now - np_util:int(maps:get(<<"started">>, M, Now))} || M <- np_live:all()],
+    Rows = case Owner of
+               all -> Live;
+               Os when is_list(Os) -> OBs = [integer_to_binary(O) || O <- Os], [M || M = #{<<"owner_id">> := X} <- Live, lists:member(X, OBs)];
+               O -> OB = integer_to_binary(O), [M || M = #{<<"owner_id">> := X} <- Live, X =:= OB]
+           end,
+    Names = names([np_util:int(maps:get(<<"line_id">>, M)) || M <- Rows]),
+    lists:sort(fun(A, B) -> maps:get(<<"duration">>, A) =< maps:get(<<"duration">>, B) end,
+               [M#{<<"username">> => U, <<"line_type">> => T} || M <- Rows, {U, T} <- [maps:get(np_util:int(maps:get(<<"line_id">>, M)), Names, {<<"?">>, <<"direct">>})]]).
+
+%% username + XUI connection type of each line: MAG / Enigma2 box, trial, or direct
+names([]) -> #{};
+names(Ids) ->
+    maps:from_list([{I, {N, case {D, Tr} of {K, _} when is_binary(K) -> K; {_, true} -> <<"trial">>; _ -> <<"direct">> end}}
+                    || #{<<"id">> := I, <<"username">> := N, <<"dev">> := D, <<"is_trial">> := Tr}
+                           <- np_db:rows("SELECT id, username, is_trial, (SELECT kind FROM devices WHERE line_id = lines.id LIMIT 1) AS dev FROM lines WHERE id = ANY($1::bigint[])", [lists:usort(Ids)])]).
+
+kill(Cid) ->
+    Node = case np_live:field(Cid, <<"node">>) of N when is_binary(N), N =/= <<>> -> N; _ -> <<"1">> end,
+    np_live:kill_mark(Node, Cid),
+    np_sync:push(np_util:int(Node, 1), #{t => kill, ids => [Cid], ttl => 15}),
+    np_kv:q(["SET", <<"np:kill:", Cid/binary>>, "1", "EX", 15]),
+    log_closed([Cid], <<"killed">>),
+    np_live:forget(Cid),
+    ok.
+
+kill_line(Lid) ->
+    [kill(C) || C <- np_live:line_cids(Lid)],
+    ok.
+
+%% add live connection counts to a lines list response
+with_active(J) ->
+    M = json:decode(J),
+    Rows = maps:get(<<"rows">>, M, []),
+    Counts = np_live:counts([maps:get(<<"id">>, R) || R <- Rows]),
+    np_util:enc(M#{<<"rows">> => [R#{<<"active_cons">> => C} || {R, C} <- lists:zip(Rows, Counts)]}).

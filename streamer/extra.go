@@ -1,0 +1,175 @@
+package main
+
+import (
+	"encoding/json"
+	"io"
+	"io/fs"
+	"math"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+)
+
+var subExt = map[string]bool{".srt": true, ".vtt": true}
+
+var videoExt = map[string]bool{".mp4": true, ".mkv": true, ".avi": true, ".ts": true, ".m4v": true, ".mov": true, ".webm": true, ".mpg": true, ".mpeg": true, ".wmv": true, ".flv": true, ".3gp": true}
+
+type scanFile struct {
+	Path    string `json:"path"`
+	Size    int64  `json:"size"`
+	Mtime   int64  `json:"mtime"`
+	Writing bool   `json:"writing,omitempty"`
+}
+
+// a file changed in the last 30 s is still being copied or downloaded (XC_VM waits the same)
+const fileStable = 30 * time.Second
+
+// handleScan lists video files under a folder of this server (watch folders); exts = the folder's allowed extensions (empty = all)
+func handleScan(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string   `json:"path"`
+		Exts []string `json:"exts"`
+	}
+	json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
+	allow := videoExt
+	if len(req.Exts) > 0 {
+		allow = map[string]bool{}
+		for _, e := range req.Exts {
+			allow["."+strings.ToLower(strings.TrimPrefix(e, "."))] = true
+		}
+	}
+	root := filepath.Clean(req.Path)
+	if !filepath.IsAbs(root) {
+		jsonErr(w, 400, "path must be absolute")
+		return
+	}
+	st, err := os.Stat(root)
+	if err != nil || !st.IsDir() {
+		jsonErr(w, 404, "folder not found or not readable on this server")
+		return
+	}
+	files, subs := []scanFile{}, []scanFile{}
+	filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") && p != root {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if subExt[strings.ToLower(filepath.Ext(p))] && !strings.HasPrefix(d.Name(), ".") {
+			if info, err := d.Info(); err == nil && info.Size() > 0 && len(subs) < 200000 {
+				subs = append(subs, scanFile{p, info.Size(), info.ModTime().Unix(), false})
+			}
+			return nil
+		}
+		if !allow[strings.ToLower(filepath.Ext(p))] || strings.HasPrefix(d.Name(), ".") {
+			return nil
+		}
+		if info, err := d.Info(); err == nil && info.Size() > 0 {
+			files = append(files, scanFile{p, info.Size(), info.ModTime().Unix(), time.Since(info.ModTime()) < fileStable})
+		}
+		if len(files) >= 200000 {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	json.NewEncoder(w).Encode(map[string]any{"files": files, "subtitles": subs})
+}
+
+// handleFetch downloads a provider URL through the engine (same proxy / user agent logic as sources)
+func handleFetch(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		URL   string `json:"url"`
+		Proxy string `json:"proxy"`
+		UA    string `json:"ua"`
+	}
+	json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
+	if !strings.HasPrefix(req.URL, "http://") && !strings.HasPrefix(req.URL, "https://") {
+		jsonErr(w, 400, "bad url")
+		return
+	}
+	c := &Content{UserAgent: req.UA, Proxy: req.Proxy}
+	up, err := newUpstreamReq("GET", req.URL, c)
+	if err != nil {
+		jsonErr(w, 400, "bad url")
+		return
+	}
+	cl := *client(req.Proxy)
+	cl.Timeout = 120 * time.Second
+	resp, err := cl.Do(up)
+	if err != nil {
+		jsonErr(w, 502, "provider unreachable: "+err.Error())
+		return
+	}
+	defer resp.Body.Close()
+	w.Header().Set("X-Upstream-Status", resp.Status)
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.WriteHeader(resp.StatusCode)
+	io.Copy(w, io.LimitReader(resp.Body, 256<<20))
+}
+
+func jsonErr(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+var netPrev struct {
+	rx, tx uint64
+	t      time.Time
+}
+
+// sysExtra: disk, network rates, uptime and load for the dashboard
+func sysExtra(st map[string]any) {
+	var fsst syscall.Statfs_t
+	if syscall.Statfs("/", &fsst) == nil {
+		total := fsst.Blocks * uint64(fsst.Bsize)
+		st["disk_total"], st["disk_used"] = total, total-fsst.Bavail*uint64(fsst.Bsize)
+	}
+	if b, err := os.ReadFile("/proc/uptime"); err == nil {
+		var up float64
+		if f := strings.Fields(string(b)); len(f) > 0 {
+			up, _ = parseFloat(f[0])
+		}
+		st["uptime_s"] = int64(up)
+	}
+	if b, err := os.ReadFile("/proc/loadavg"); err == nil {
+		if f := strings.Fields(string(b)); len(f) > 2 {
+			st["load"] = strings.Join(f[:3], " ")
+		}
+	}
+	if b, err := os.ReadFile("/proc/net/dev"); err == nil {
+		var rx, tx uint64
+		for _, l := range strings.Split(string(b), "\n")[2:] {
+			name, rest, ok := strings.Cut(l, ":")
+			name = strings.TrimSpace(name)
+			if !ok || name == "lo" || strings.HasPrefix(name, "docker") || strings.HasPrefix(name, "veth") || strings.HasPrefix(name, "br-") || strings.HasPrefix(name, "wg") {
+				continue
+			}
+			f := strings.Fields(rest)
+			if len(f) > 8 {
+				a, _ := parseUint(f[0])
+				b, _ := parseUint(f[8])
+				rx, tx = rx+a, tx+b
+			}
+		}
+		now := time.Now()
+		if !netPrev.t.IsZero() && rx >= netPrev.rx && tx >= netPrev.tx {
+			sec := now.Sub(netPrev.t).Seconds()
+			st["net_in_mbps"] = round1(float64(rx-netPrev.rx) * 8 / sec / 1e6)
+			st["net_out_mbps"] = round1(float64(tx-netPrev.tx) * 8 / sec / 1e6)
+		}
+		netPrev.rx, netPrev.tx, netPrev.t = rx, tx, now
+	}
+}
+
+func parseFloat(s string) (float64, error) { return strconv.ParseFloat(s, 64) }
+func parseUint(s string) (uint64, error)   { return strconv.ParseUint(s, 10, 64) }
+func round1(f float64) float64             { return math.Round(f*10) / 10 }

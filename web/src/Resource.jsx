@@ -1,0 +1,293 @@
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { Search, ChevronRight, ArrowUpDown, Plus, Pencil, Trash2, RefreshCw, X } from "lucide-react";
+import { FilterControl, Pager } from "./Filters";
+
+import { api } from "./api";
+import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Select, Tabs, Textarea, Toggle, cx, useToast } from "./ui";
+
+const toLocal = (v) => (v ? new Date(new Date(v).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "");
+
+export function FormFields({ fields, value, set, lookups }) {
+  return (
+    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      {fields.map((f) => {
+        if (f.show && !f.show(value)) return null;
+        const v = value[f.key];
+        const tid = `field-${f.key}`;
+        const opts = f.optionsFrom ? f.optionsFrom(lookups || {}, value) : f.options || [];
+        let el;
+        switch (f.type) {
+          case "textarea":
+            el = <Textarea data-testid={tid} value={v ?? ""} onChange={(e) => set(f.key, e.target.value)} placeholder={f.placeholder} />;
+            break;
+          case "lines":
+            el = <Textarea data-testid={tid} value={(v || []).join("\n")} rows={3} onChange={(e) => set(f.key, e.target.value.split("\n"))} placeholder={f.placeholder} />;
+            break;
+          case "number":
+            el = <Input data-testid={tid} type="number" step={f.step || "1"} value={v ?? ""} onChange={(e) => set(f.key, e.target.value === "" ? null : Number(e.target.value))} placeholder={f.placeholder} />;
+            break;
+          case "select":
+            el = <Select data-testid={tid} value={v ?? ""} options={opts} placeholder={f.noEmpty ? undefined : f.placeholder ?? "— None —"}
+              onChange={(e) => set(f.key, e.target.value === "" ? null : isNaN(e.target.value) || f.stringValue ? e.target.value : Number(e.target.value))} />;
+            break;
+          case "multiselect":
+            el = (
+              <div data-testid={tid} className="flex flex-wrap gap-1.5 p-2 rounded-md bg-side border border-white/15 min-h-9">
+                {opts.length === 0 && <span className="text-[11px] text-slate-500">Nothing to choose yet</span>}
+                {opts.map((o) => {
+                  const on = (v || []).includes(o.value);
+                  return (
+                    <button type="button" key={o.value} data-testid={`${tid}-opt-${o.value}`}
+                      onClick={() => set(f.key, on ? (v || []).filter((x) => x !== o.value) : [...(v || []), o.value])}
+                      className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>
+                      {o.label}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+            break;
+          case "toggle":
+            el = <div className="h-9 flex items-center"><Toggle testid={tid} checked={!!v} onChange={(x) => set(f.key, x)} label={f.toggleLabel} /></div>;
+            break;
+          case "datetime":
+            el = <Input data-testid={tid} type="datetime-local" value={toLocal(v)} onChange={(e) => set(f.key, e.target.value ? new Date(e.target.value).toISOString() : null)} />;
+            break;
+          case "custom":
+            el = f.render(value, set, lookups);
+            break;
+          default:
+            el = <Input data-testid={tid} type={f.type === "password" ? "password" : "text"} autoComplete={f.type === "password" ? "new-password" : undefined} value={v ?? ""} onChange={(e) => set(f.key, e.target.value)} placeholder={f.placeholder} />;
+        }
+        return <Field key={f.key} label={f.label + (f.required ? " *" : "")} hint={f.hint} className={f.full || ["textarea", "lines", "multiselect", "custom"].includes(f.type) ? "sm:col-span-2" : ""}>{el}</Field>;
+      })}
+    </div>
+  );
+}
+
+export function useLookups(enabled = true) {
+  const [l, setL] = useState({});
+  const load = useCallback(() => { if (enabled) api("/admin/lookups").then(setL).catch(() => {}); }, [enabled]);
+  useEffect(load, [load]);
+  return [l, load];
+}
+
+export function DataTable({ rows, columns, sel, setSel, sort, onSort, rowActions, loading, testid, onRowClick, expand }) {
+  const all = rows.length > 0 && rows.every((r) => sel?.includes(r.id));
+  const [open, setOpen] = useState([]);
+  const toggle = (id) => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
+  const span = columns.length + (setSel ? 1 : 0) + (rowActions ? 1 : 0) + (expand ? 1 : 0);
+  const box = useRef(null);
+  const [boxW, setBoxW] = useState(0);
+  useEffect(() => {
+    if (!expand || !box.current) return undefined;
+    const ro = new ResizeObserver(() => setBoxW(box.current?.clientWidth || 0));
+    ro.observe(box.current);
+    return () => ro.disconnect();
+  }, [expand]);
+  return (
+    <div className="overflow-x-auto" ref={box}>
+      <table className="w-full text-left border-collapse" data-testid={testid}>
+        <thead>
+          <tr>
+            {expand && <th className="w-6 border-b border-white/10 bg-side/80" />}
+            {setSel && (
+              <th className="px-3 py-2.5 w-8 border-b border-white/10 bg-side/80">
+                <input type="checkbox" data-testid="table-select-all" checked={all} onChange={() => setSel(all ? [] : rows.map((r) => r.id))} className="accent-blue-500" />
+              </th>
+            )}
+            {columns.map((c) => (
+              <th key={c.key} onClick={() => c.sort && onSort?.(c.key)}
+                className={cx("px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-white/10 bg-side/80 whitespace-nowrap select-none", c.sort && "cursor-pointer hover:text-slate-200", c.className)}>
+                <span className="inline-flex items-center gap-1">{c.label}{c.sort && <ArrowUpDown className={cx("w-3 h-3", sort?.key === c.key ? "text-blue-400" : "opacity-40")} />}</span>
+              </th>
+            ))}
+            {rowActions && <th className="px-3 py-2.5 border-b border-white/10 bg-side/80 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-400">Actions</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <Fragment key={r.id ?? r.conn_id}>
+            <tr data-testid={`row-${r.id ?? r.conn_id}`} onClick={() => (onRowClick ? onRowClick(r) : expand && toggle(r.id))}
+              className={cx("transition-colors hover:bg-slate-800/60", sel?.includes(r.id) && "bg-blue-500/5", (onRowClick || expand) && "cursor-pointer", open.includes(r.id) && "bg-slate-800/40")}>
+              {expand && (
+                <td className="pl-3 py-2 border-b border-white/5 w-6" data-testid={`row-expand-toggle-${r.id}`}>
+                  <ChevronRight className={cx("w-3.5 h-3.5 text-slate-500 transition-transform duration-200", open.includes(r.id) && "rotate-90 text-blue-400")} />
+                </td>
+              )}
+              {setSel && (
+                <td className="px-3 py-2 border-b border-white/5" onClick={(e) => e.stopPropagation()}>
+                  <input type="checkbox" data-testid={`row-select-${r.id}`} checked={sel.includes(r.id)} onChange={() => setSel(sel.includes(r.id) ? sel.filter((x) => x !== r.id) : [...sel, r.id])} className="accent-blue-500" />
+                </td>
+              )}
+              {columns.map((c) => (
+                <td key={c.key} className={cx("px-3 py-2 text-xs text-slate-200 border-b border-white/5 whitespace-nowrap align-middle", c.className)}>
+                  {c.render ? c.render(r) : r[c.key] ?? "—"}
+                </td>
+              ))}
+              {rowActions && <td className="px-3 py-1.5 border-b border-white/5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>{rowActions(r)}</td>}
+            </tr>
+            {expand && open.includes(r.id) && (
+              <tr data-testid={`row-expand-${r.id}`}><td colSpan={span} className="p-0 border-b border-white/10 bg-black/20"><div className="sticky left-0" style={boxW ? { width: boxW } : undefined}>{expand(r)}</div></td></tr>
+            )}
+            </Fragment>
+          ))}
+          {!rows.length && (
+            <tr><td colSpan={span} className="px-3 py-10 text-center text-xs text-slate-500">{loading ? "Loading…" : "Nothing here yet"}</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+const BULK_LABEL = { enable: "Enable", disable: "Disable", delete: "Delete", extend: "Extend 30 days" };
+
+/* Config-driven CRUD page used by most admin screens */
+export default function ResourcePage(props) {
+  const { title, sub, endpoint, columns, fields, filters = [], bulk = ["enable", "disable", "delete"], defaults = {}, toForm = (r) => r,
+    toBody = (f) => f, rowActions, header, decorate, canCreate = true, canEdit = true, canDelete = true, lookups, createLabel = "Add",
+    testid, perPage = 50, reloadKey, onRowClick, expand, beforeSave, onSaved, onLoad, modalWide, modalFull, baseQuery, compact, urlKeys = [], formTabs, bulkExtra, openNew } = props;
+  const toast = useToast();
+  const [sp, setSp] = useSearchParams();
+  const [data, setData] = useState({ rows: [], total: 0 });
+  const [q, setQ] = useState(sp.get("q") || "");
+  const [fv, setFv] = useState(() => Object.fromEntries([...filters.flatMap((f) => (f.type === "dates" ? ["from", "to"] : [f.key])), ...urlKeys].map((k) => [k, sp.get(k)]).filter(([, v]) => v)));
+  const [page, setPage] = useState(1);
+  const [per, setPer] = useState(perPage);
+  const [sort, setSort] = useState(null);
+  const [sel, setSel] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [edit, setEdit] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [confirm, setConfirm] = useState(null);
+
+  const onLoadRef = useRef(onLoad);
+  onLoadRef.current = onLoad;
+  const load = useCallback(() => {
+    setLoading(true);
+    api(endpoint, { query: { ...baseQuery, q, page, per_page: per, ...Object.fromEntries(Object.entries(fv).filter(([, v]) => v)), ...(sort ? { sort: sort.key, dir: sort.dir } : {}) } })
+      .then((d) => { setData({ rows: d.rows || [], total: d.total || 0 }); onLoadRef.current?.(d.rows || []); })
+      .catch((e) => toast(e.message, "err"))
+      .finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [endpoint, q, page, fv, sort, per, toast, JSON.stringify(baseQuery)]);
+
+  useEffect(() => { const t = setTimeout(load, 200); return () => clearTimeout(t); }, [load, reloadKey]);
+
+  const rows = useMemo(() => (decorate ? decorate(data.rows) : data.rows), [data.rows, decorate]);
+  const filtered = !!q || Object.values(fv).some(Boolean);
+  const set = (k, v) => setEdit((e) => ({ ...e, form: { ...e.form, [k]: v } }));
+  const [ftab, setFtab] = useState(null);
+  const wantTab = useRef(null);
+  const openKey = edit ? edit.id ?? "new" : null;
+  useEffect(() => { setFtab(wantTab.current || formTabs?.[0]?.[0] || null); wantTab.current = null; }, [openKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shown = (f) => !f.show || f.show(edit.form);
+  const tabsShown = edit && formTabs ? formTabs.filter(([k]) => fields.some((f) => f.tab === k && shown(f))) : [];
+  const curTab = tabsShown.some(([k]) => k === ftab) ? ftab : tabsShown[0]?.[0];
+  const empty = (v) => v == null || v === "" || (Array.isArray(v) && !v.some((x) => String(x).trim()));
+
+  const save = async () => {
+    const miss = formTabs && fields.find((f) => f.required && shown(f) && empty(edit.form[f.key]));
+    if (miss) { setFtab(miss.tab); toast(`${miss.label} is required`, "err"); return; }
+    setBusy(true);
+    try {
+      let body = toBody({ ...edit.form });
+      if (beforeSave) body = beforeSave(body, edit);
+      delete body.id; delete body.created_at;
+      if (edit.id) await api(`${endpoint}/${edit.id}`, { method: "PUT", body });
+      else await api(endpoint, { method: "POST", body });
+      toast(edit.id ? "Saved" : "Created");
+      onSaved?.();
+      setEdit(null);
+      load();
+    } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+  };
+
+  const runBulk = async (action, ids = sel) => {
+    setBusy(true);
+    try {
+      const r = await api(`${endpoint}/bulk`, { method: "POST", body: { ids, action } });
+      toast(`${BULK_LABEL[action] || action}: ${r.affected} item(s)`);
+      setSel([]);
+      load();
+    } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+    setConfirm(null);
+  };
+
+  const del = async (r) => {
+    setBusy(true);
+    try { await api(`${endpoint}/${r.id}`, { method: "DELETE" }); toast("Deleted"); load(); } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+    setConfirm(null);
+  };
+
+  useEffect(() => { if (openNew) setEdit({ id: null, form: { ...defaults, ...openNew.form } }); }, [openNew]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const ctx = { reload: load, edit: (r) => setEdit({ id: r.id, form: toForm({ ...r }) }), toast };
+
+  // deep link: ?open=<id> opens the item, ?q= and filter keys preset the list
+  useEffect(() => {
+    const id = sp.get("open");
+    if (!id) return;
+    wantTab.current = sp.get("form_tab");
+    if (canEdit && fields) api(`${endpoint}/${id}`).then((r) => r && ctx.edit(r)).catch(() => {});
+    const n = new URLSearchParams(sp); n.delete("open"); n.delete("form_tab"); setSp(n, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sp, endpoint]);
+
+  return (
+    <div className={cx("space-y-4", !compact && "rise")} data-testid={testid}>
+      <PageHead title={title} sub={sub} small={compact}>
+        {header?.(ctx)}
+        <IconBtn icon={RefreshCw} title="Refresh" onClick={load} data-testid="table-refresh-btn" className="h-8 w-8" />
+        {canCreate && fields && <Button variant="primary" icon={Plus} data-testid="create-btn" onClick={() => setEdit({ id: null, form: { ...defaults } })}>{createLabel}</Button>}
+      </PageHead>
+
+      <Card>
+        <div className="flex flex-wrap items-center gap-2 p-3 border-b border-white/10">
+          <div className="relative flex-1 min-w-[180px] max-w-sm">
+            <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
+            <Input data-testid="table-search-input" placeholder="Search…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} className="pl-8" />
+          </div>
+          {filters.map((f) => <FilterControl key={f.key} f={f} fv={fv} lookups={lookups} set={(x) => { setFv({ ...fv, ...x }); setPage(1); }} />)}
+          {filtered && <Button icon={X} onClick={() => { setQ(""); setFv({}); setPage(1); }} data-testid="filters-clear-btn">Clear</Button>}
+          {sel.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 ml-auto" data-testid="bulk-bar">
+              <span className="text-[11px] text-slate-400 font-mono">{sel.length} selected</span>
+              {bulkExtra?.(sel, () => { setSel([]); load(); })}
+              {bulk.map((b) => (
+                <Button key={b} data-testid={`bulk-${b}-btn`} variant={b === "delete" ? "danger" : b === "enable" ? "success" : "secondary"}
+                  onClick={() => (b === "delete" ? setConfirm({ bulk: b }) : runBulk(b))}>{BULK_LABEL[b] || b}</Button>
+              ))}
+            </div>
+          )}
+        </div>
+        <DataTable testid={`${testid}-table`} rows={rows} columns={columns} loading={loading} onRowClick={onRowClick} expand={expand}
+          sel={bulk.length ? sel : undefined} setSel={bulk.length ? setSel : undefined}
+          sort={sort} onSort={(k) => setSort((s) => ({ key: k, dir: s?.key === k && s.dir === "asc" ? "desc" : "asc" }))}
+          rowActions={(r) => (
+            <div className="inline-flex items-center gap-0.5">
+              {rowActions?.(r, ctx)}
+              {canEdit && fields && <IconBtn icon={Pencil} title="Edit" data-testid={`edit-btn-${r.id}`} onClick={() => ctx.edit(r)} />}
+              {(typeof canDelete === "function" ? canDelete(r) : canDelete) && <IconBtn icon={Trash2} title="Delete" tone="danger" data-testid={`delete-btn-${r.id}`} onClick={() => setConfirm({ row: r })} />}
+            </div>
+          )} />
+        <Pager total={data.total} page={page} per={per} setPage={setPage} setPer={setPer} />
+      </Card>
+
+      <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? `Edit #${edit.id}${formTabs && edit.form.name ? ` · ${edit.form.name}` : ""}` : createLabel} wide={modalWide} full={modalFull} testid="resource-form-modal"
+        top={tabsShown.length > 0 && <Tabs testid="form-tab" value={curTab} onChange={setFtab} tabs={tabsShown} />}
+        footer={<><Button onClick={() => setEdit(null)} data-testid="form-cancel-btn">Cancel</Button><Button variant="primary" loading={busy} onClick={save} data-testid="form-save-btn">Save</Button></>}>
+        {edit && <FormFields fields={formTabs ? fields.filter((f) => f.tab === curTab) : fields} value={edit.form} set={set} lookups={lookups} />}
+      </Modal>
+
+      <Confirm open={!!confirm} busy={busy} title="Please confirm" onCancel={() => setConfirm(null)}
+        message={confirm?.row ? `Delete "${confirm.row.name || confirm.row.username || "#" + confirm.row.id}"? This cannot be undone.` : `Delete ${sel.length} selected item(s)? This cannot be undone.`}
+        onConfirm={() => (confirm.row ? del(confirm.row) : runBulk(confirm.bulk))} />
+    </div>
+  );
+}

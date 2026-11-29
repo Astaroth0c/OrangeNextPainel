@@ -1,0 +1,196 @@
+package main
+
+import (
+	"embed"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+// status videos shown instead of a channel, like XUI: offline channel, banned line, expired line, too many connections
+
+//go:embed videos/*.ts
+var defVideos embed.FS
+
+var videoKinds = []string{"offline", "banned", "expired", "connections"}
+
+type clip struct {
+	ver  int64
+	data []byte
+	dur  time.Duration
+}
+
+var (
+	clipMu   sync.RWMutex
+	custom   = map[string]*clip{}
+	defaults = map[string]*clip{}
+	clipSync sync.Mutex
+)
+
+func init() {
+	for _, k := range videoKinds {
+		b, _ := defVideos.ReadFile("videos/" + k + ".ts")
+		defaults[k] = &clip{data: b, dur: tsDuration(b)}
+	}
+}
+
+// the clip for a situation, nil when the admin turned that video off
+func statusVideo(kind string) *clip {
+	s := cfg()
+	if on, ok := s.Videos[kind]; ok && !on {
+		return nil
+	}
+	clipMu.RLock()
+	defer clipMu.RUnlock()
+	if c := custom[kind]; c != nil && c.ver == s.VideoVer[kind] && s.VideoVer[kind] > 0 {
+		return c
+	}
+	return defaults[kind]
+}
+
+// which video answers a refused request
+func videoFor(err error) string {
+	var he *httpErr
+	if !errors.As(err, &he) {
+		return ""
+	}
+	switch he.msg {
+	case "line disabled":
+		return "banned"
+	case "line expired":
+		return "expired"
+	case "max connections reached", "line already in use from another IP":
+		return "connections"
+	}
+	return ""
+}
+
+// serveVideo plays a status clip: an HLS playlist, a looping TS stream, or the file once (movies)
+func serveVideo(w http.ResponseWriter, r *http.Request, kind, fmtx string) bool {
+	c := statusVideo(kind)
+	if c == nil {
+		return false
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if fmtx == "m3u8" {
+		d := max(1, int(c.dur.Seconds()+0.5))
+		seq := time.Now().Unix() / int64(d)
+		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+		fmt.Fprintf(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:%d\n#EXT-X-MEDIA-SEQUENCE:%d\n", d, seq)
+		for i := 0; i < 3; i++ {
+			fmt.Fprintf(w, "#EXT-X-DISCONTINUITY\n#EXTINF:%d.0,\n/nexvideo/%s.ts\n", d, kind)
+		}
+		return true
+	}
+	w.Header().Set("Content-Type", "video/mp2t")
+	ow := out(w, liveIdle, nil)
+	if fmtx == "vod" {
+		ow.Write(c.data)
+		return true
+	}
+	w.Header().Set("Connection", "close")
+	w.WriteHeader(200)
+	for i := 0; i < 60; i++ { // up to ~10 minutes, then the player reconnects
+		if _, err := ow.Write(c.data); err != nil {
+			return true
+		}
+		ow.Flush()
+		select {
+		case <-r.Context().Done():
+			return true
+		case <-time.After(c.dur - 300*time.Millisecond):
+		}
+	}
+	return true
+}
+
+func serveVideoFile(w http.ResponseWriter, name string) {
+	c := statusVideo(strings.TrimSuffix(name, ".ts"))
+	if c == nil || !strings.HasSuffix(name, ".ts") {
+		http.NotFound(w, nil)
+		return
+	}
+	w.Header().Set("Content-Type", "video/mp2t")
+	w.Header().Set("Cache-Control", "max-age=60")
+	w.Write(c.data)
+}
+
+// syncClips fetches the admin's own videos once per version, kept on disk next to the replica
+func syncClips(ver map[string]int64) {
+	clipSync.Lock()
+	defer clipSync.Unlock()
+	dir := filepath.Join(filepath.Dir(replicaFile()), "videos")
+	os.MkdirAll(dir, 0750)
+	for _, k := range videoKinds {
+		v := ver[k]
+		clipMu.RLock()
+		have := custom[k] != nil && custom[k].ver == v
+		clipMu.RUnlock()
+		if v <= 0 || have {
+			continue
+		}
+		p := filepath.Join(dir, fmt.Sprintf("%s-%d.ts", k, v))
+		b, err := os.ReadFile(p)
+		if err != nil {
+			if b, err = fetchClip(k); err != nil {
+				log.Printf("status video %s: %v", k, err)
+				continue
+			}
+			old, _ := filepath.Glob(filepath.Join(dir, k+"-*.ts"))
+			for _, o := range old {
+				os.Remove(o)
+			}
+			os.WriteFile(p, b, 0640)
+		}
+		clipMu.Lock()
+		custom[k] = &clip{ver: v, data: b, dur: tsDuration(b)}
+		clipMu.Unlock()
+	}
+}
+
+var clipClient = &http.Client{Timeout: 10 * time.Minute}
+
+func fetchClip(kind string) ([]byte, error) {
+	req, _ := http.NewRequest("GET", panelAddr()+"/internal/video/"+kind, nil)
+	req.Header.Set("X-Np-Key", key)
+	resp, err := clipClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil, fmt.Errorf("panel answered %d", resp.StatusCode)
+	}
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	if err == nil && len(b) < 188 {
+		err = errors.New("empty file")
+	}
+	return b, err
+}
+
+// tsDuration reads the first and last PCR of an MPEG-TS file
+func tsDuration(b []byte) time.Duration {
+	first, last := int64(-1), int64(-1)
+	for i := 0; i+188 <= len(b); i += 188 {
+		p := b[i : i+188]
+		if p[0] != 0x47 || p[3]&0x20 == 0 || p[4] < 7 || p[5]&0x10 == 0 {
+			continue
+		}
+		pcr := int64(p[6])<<25 | int64(p[7])<<17 | int64(p[8])<<9 | int64(p[9])<<1 | int64(p[10])>>7
+		if first < 0 {
+			first = pcr
+		}
+		last = pcr
+	}
+	if first < 0 || last <= first {
+		return 10 * time.Second
+	}
+	return max(2*time.Second, time.Duration(last-first)*time.Second/90000)
+}

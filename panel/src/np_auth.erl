@@ -1,0 +1,116 @@
+-module(np_auth).
+-export([login/2, logout/1, user/1, change_pw/2, admin_ip_ok/1, maint_msg/0]).
+
+admin_ip_ok(Req) ->
+    case np_util:ss(<<"allowed_ips_admin">>) of
+        <<>> -> true;
+        L -> np_util:ip_in(np_util:ip(Req), L)
+    end.
+
+maint_msg() ->
+    case np_util:ss(<<"maintenance_message">>) of <<>> -> <<"The panel is under maintenance, please come back later">>; M -> M end.
+
+-define(TTL, 43200).
+
+%% brute force guard: 10 failed attempts / 15 min per IP
+login(Req, Body) ->
+    Ip = np_util:ip(Req),
+    RlKey = <<"np:rl:login:", Ip/binary>>,
+    case np_util:int(np_kv:q(["GET", RlKey])) >= 10 of
+        true -> np_util:err(Req, 429, <<"Too many attempts, try again in 15 minutes">>);
+        false ->
+            U = maps:get(<<"username">>, Body, <<>>),
+            P = maps:get(<<"password">>, Body, <<>>),
+            Code = np_access:find(maps:get(<<"access_code">>, Body, null)),
+            Row = np_db:row("SELECT id, username, password_hash, role, credits::float8 AS credits, max_trials_per_day, enabled, group_id FROM users WHERE username = $1", [U]),
+            case Row =/= undefined andalso maps:get(<<"enabled">>, Row) andalso np_util:check_pw(P, maps:get(<<"password_hash">>, Row)) of
+                true ->
+                    _ = np_util:legacy_pw(maps:get(<<"password_hash">>, Row)) andalso
+                        np_db:q("UPDATE users SET password_hash = $2 WHERE id = $1", [maps:get(<<"id">>, Row), np_util:hash_pw(P)]) =/= x,
+                    case np_access:login_ok(Code, Row, Req) of
+                        false ->
+                            np_kv:qp([["INCR", RlKey], ["EXPIRE", RlKey, 900]]),
+                            np_util:err(Req, 403, <<"This account cannot sign in at this address">>);
+                        true ->
+                            CodeId = case Code of undefined -> null; #{<<"id">> := Ci} -> Ci end,
+                            case maps:get(<<"role">>, Row) of
+                                <<"admin">> -> admin_login(Req, Row, Ip, RlKey, CodeId);
+                                _ -> reseller_login(Req, Row, Ip, RlKey, CodeId)
+                            end
+                    end;
+                false ->
+                    np_kv:qp([["INCR", RlKey], ["EXPIRE", RlKey, 900]]),
+                    np_util:err(Req, 401, <<"Invalid username or password">>)
+            end
+    end.
+
+admin_login(Req, Row, Ip, RlKey, CodeId) ->
+    case admin_ip_ok(Req) of
+        true -> session(Req, Row, Ip, RlKey, CodeId);
+        false -> np_util:err(Req, 403, <<"Your IP address is not allowed to use the admin panel">>)
+    end.
+
+reseller_login(Req, Row, Ip, RlKey, CodeId) ->
+    case np_util:sb(<<"maintenance_mode">>) of
+        true -> np_util:err(Req, 503, maint_msg());
+        false -> session(Req, Row, Ip, RlKey, CodeId)
+    end.
+
+session(Req, Row, Ip, RlKey, CodeId) ->
+    np_kv:q(["DEL", RlKey]),
+    Tok = np_util:rand_str(40),
+    User = maps:without([<<"password_hash">>, <<"enabled">>], Row),
+    np_kv:q(["SET", <<"np:sess:", Tok/binary>>, np_util:enc(User#{<<"code_id">> => CodeId}), "EX", ?TTL]),
+    np_db:q("UPDATE users SET last_login = now() WHERE id = $1", [maps:get(<<"id">>, Row)]),
+    np_log:act(User, Ip, <<"login">>, <<"user">>, maps:get(<<"id">>, Row), #{}),
+    np_util:ok(Req, #{<<"token">> => Tok, <<"user">> => load(maps:get(<<"id">>, Row))}).
+
+%% user + group (permissions) as used by every request
+load(Id) ->
+    np_db:row("SELECT u.id, u.username, u.role, u.credits::float8 AS credits, u.group_id, u.parent_id, g.name AS group_name, "
+              "coalesce(g.permissions, '{}') AS permissions, EXISTS (SELECT 1 FROM users c WHERE c.parent_id = u.id) AS has_children FROM users u LEFT JOIN member_groups g ON g.id = u.group_id WHERE u.id = $1 AND u.enabled", [Id]).
+
+change_pw(Req, U) ->
+    {B, R} = np_util:body(Req),
+    Cur = maps:get(<<"current">>, B, <<>>),
+    New = maps:get(<<"new">>, B, <<>>),
+    Id = maps:get(<<"id">>, U),
+    #{<<"password_hash">> := H} = np_db:row("SELECT password_hash FROM users WHERE id = $1", [Id]),
+    case {np_util:check_pw(Cur, H), is_binary(New) andalso byte_size(New) >= 8} of
+        {false, _} -> np_util:err(R, 400, <<"Current password is incorrect">>);
+        {_, false} -> np_util:err(R, 400, <<"New password must be at least 8 characters">>);
+        _ ->
+            np_db:q("UPDATE users SET password_hash = $2 WHERE id = $1", [Id, np_util:hash_pw(New)]),
+            np_log:act(U, np_util:ip(R), <<"change_password">>, <<"user">>, Id, #{}),
+            np_util:ok(R, #{<<"ok">> => true})
+    end.
+
+logout(Req) ->
+    case token(Req) of
+        undefined -> ok;
+        T -> np_kv:q(["DEL", <<"np:sess:", T/binary>>])
+    end,
+    np_util:ok(Req, #{<<"ok">> => true}).
+
+token(Req) ->
+    case cowboy_req:header(<<"authorization">>, Req) of
+        <<"Bearer ", T/binary>> -> T;
+        _ -> undefined
+    end.
+
+%% session user (refreshed from DB so disabled accounts / credit changes apply at once)
+user(Req) ->
+    case token(Req) of
+        undefined -> undefined;
+        T ->
+            K = <<"np:sess:", T/binary>>,
+            case np_kv:q(["GET", K]) of
+                undefined -> undefined;
+                J ->
+                    S = json:decode(J),
+                    case np_access:session_ok(maps:get(<<"code_id">>, S, null), Req) andalso load(maps:get(<<"id">>, S)) of
+                        U when is_map(U) -> np_kv:q(["EXPIRE", K, ?TTL]), U;
+                        _ -> np_kv:q(["DEL", K]), undefined
+                    end
+            end
+    end.

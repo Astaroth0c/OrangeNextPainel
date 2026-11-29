@@ -1,0 +1,414 @@
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var panelClient = &http.Client{Timeout: 10 * time.Second}
+
+type Content struct {
+	ID        int64    `json:"id"`
+	Name      string   `json:"name"`
+	Sources   []string `json:"sources"`
+	UserAgent string   `json:"user_agent"`
+	Headers   string   `json:"headers"`
+	Proxy     string   `json:"proxy"`
+	Container string   `json:"container"`
+	Enabled   bool     `json:"enabled"`
+	AlwaysOn  bool     `json:"always_on"`
+	ServerIDs []int64  `json:"server_ids"`
+	// server tree: pull from the parent server (relay) instead of the source; fallback = sources after the relay
+	Relay         string   `json:"relay"`
+	RelayFallback bool     `json:"relay_fallback"`
+	ArchiveDays   int      `json:"archive_days"`
+	DRMKeys       string   `json:"drm_keys"`
+	Type          string   `json:"type"` // live | radio | created
+	Subtitles     []string `json:"subtitles"`
+	Tracks        trackSel `json:"tracks"`
+}
+
+// a created channel plays its whole item list as one source
+const playlistSrc = "playlist:"
+
+// srcList: what this node pulls, in order
+func (c Content) srcList() []string {
+	own := c.Sources
+	if c.Type == "created" {
+		own = []string{playlistSrc}
+	}
+	if c.Relay == "" {
+		return own
+	}
+	if c.RelayFallback {
+		return append([]string{c.Relay}, own...)
+	}
+	return []string{c.Relay}
+}
+
+// srcCfg: the relay to the parent server never goes through the source proxy nor uses the source headers
+func (c Content) srcCfg(src string) Content {
+	if src == c.Relay && c.Relay != "" {
+		c.Proxy, c.UserAgent, c.Headers = "", "NexPanel-Relay/"+engineVersion, ""
+	}
+	return c
+}
+
+func (c Content) srcName(idx int) string {
+	if c.Relay == "" {
+		return fmt.Sprintf("source %d", idx+1)
+	}
+	if idx == 0 {
+		return "parent server"
+	}
+	return fmt.Sprintf("source %d", idx)
+}
+
+type AuthResult struct {
+	ConnID      string   `json:"conn_id"`
+	LineID      int64    `json:"line_id"`
+	Content     Content  `json:"content"`
+	Redirect    string   `json:"redirect"`
+	RedirectTLS string   `json:"redirect_tls"`
+	Close       []string `json:"close"` // older connections of the line replaced by this one (zapping on a full line)
+}
+
+type httpErr struct {
+	code int
+	msg  string
+}
+
+func (e *httpErr) Error() string { return e.msg }
+
+func panelPost(path string, body, out any) error {
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest("POST", panelAddr()+path, bytes.NewReader(b))
+	req.Header.Set("X-Np-Key", key)
+	req.Header.Set("Content-Type", "application/json")
+	return doPanel(req, out)
+}
+
+func panelGet(path string, out any) error {
+	req, _ := http.NewRequest("GET", panelAddr()+path, nil)
+	req.Header.Set("X-Np-Key", key)
+	return doPanel(req, out)
+}
+
+func doPanel(req *http.Request, out any) error {
+	resp, err := panelClient.Do(req)
+	if err != nil {
+		return &httpErr{503, "panel unavailable"}
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	if resp.StatusCode != 200 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		json.Unmarshal(data, &e)
+		return &httpErr{resp.StatusCode, e.Error}
+	}
+	if out != nil {
+		return json.Unmarshal(data, out)
+	}
+	return nil
+}
+
+// short-lived cache so HLS playlist reloads and VOD range requests don't hit the panel each time
+type authEntry struct {
+	res *AuthResult
+	exp time.Time
+}
+
+var (
+	authMu    sync.Mutex
+	authCache = map[string]authEntry{}
+)
+
+func authorize(user, pass, typ string, id int64, ip, ua, fmtx string, via int64) (*AuthResult, error) {
+	// load balancer: decided on the local copy (no round trip to the main server); the panel is asked only for what
+	// the copy cannot settle, and while it is unreachable the local answer stands
+	// a server behind proxies sends a direct viewer to the panel, which hands out one of its proxies
+	if isLB && (via > 0 || !hideSelf.Load()) {
+		res, err, ok := localAuthorize(user, pass, typ, id, ip, ua, fmtx)
+		if ok {
+			return res, err
+		}
+		if !wsUp.Load() {
+			return askPanelBriefly(user, pass, typ, id, ip, ua, fmtx, via, err)
+		}
+	}
+	return remoteAuthorize(user, pass, typ, id, ip, ua, fmtx, via)
+}
+
+func remoteAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, via int64) (*AuthResult, error) {
+	k := strings.Join([]string{user, pass, typ, fmt.Sprint(id), ip, fmtx, fmt.Sprint(via)}, "|")
+	authMu.Lock()
+	if e, ok := authCache[k]; ok && time.Now().Before(e.exp) {
+		authMu.Unlock()
+		if !connKilled(e.res.ConnID) {
+			return e.res, nil
+		}
+		authMu.Lock()
+		delete(authCache, k)
+	}
+	authMu.Unlock()
+	var res AuthResult
+	cc, _ := geo(ip)
+	err := panelPost("/internal/authorize", map[string]any{"user": user, "pass": pass, "type": typ, "id": id, "ip": ip, "ua": ua, "fmt": fmtx, "node": nodeID, "cc": cc, "via": via}, &res)
+	if err != nil {
+		return nil, err
+	}
+	if len(res.Close) > 0 {
+		closeConns(res.Close)
+	}
+	authMu.Lock()
+	authCache[k] = authEntry{&res, time.Now().Add(20 * time.Second)}
+	if len(authCache) > 50000 {
+		for kk, e := range authCache {
+			if time.Now().After(e.exp) {
+				delete(authCache, kk)
+			}
+		}
+	}
+	authMu.Unlock()
+	return &res, nil
+}
+
+func authFail(w http.ResponseWriter, r *http.Request, err error, fmtx string) {
+	if k := videoFor(err); k != "" && fmtx != "" && serveVideo(w, r, k, fmtx) {
+		return
+	}
+	var he *httpErr
+	if errors.As(err, &he) {
+		http.Error(w, he.msg, he.code)
+		return
+	}
+	http.Error(w, "error", 500)
+}
+
+func streamCfg(id int64) (Content, error) {
+	var c Content
+	if err := panelGet(fmt.Sprintf("/internal/stream/%d", id), &c); err != nil {
+		return c, err
+	}
+	if c.ID == 0 {
+		return c, errors.New("stream not found")
+	}
+	return c, nil
+}
+
+func streamEvent(id int64, level, msg string) {
+	go panelPost("/internal/stream_event", map[string]any{"id": id, "level": level, "message": msg}, nil)
+}
+
+// settings from the panel
+type Settings struct {
+	IdleTimeout    int    `json:"idle_timeout_s"`
+	ReconnDelay    int    `json:"reconnect_delay_s"`
+	ReconnTries    int    `json:"reconnect_attempts"`
+	StallTimeout   int    `json:"stall_timeout_s"`
+	DefaultUA      string `json:"default_user_agent"`
+	HLSSegment     int    `json:"hls_segment_s"`
+	HLSList        int    `json:"hls_list_size"`
+	OnDemandWait   int    `json:"on_demand_wait_s"`
+	Prebuffer      int    `json:"client_prebuffer_s"`
+	PriorityBackup bool   `json:"priority_backup"`
+	AutoKickHours  int    `json:"user_auto_kick_hours"`
+	Cloudflare     bool   `json:"cloudflare"`
+	FloodLimit     int    `json:"flood_limit"`
+	FloodSeconds   int    `json:"flood_seconds"`
+	FloodExclude   string `json:"flood_ips_exclude"`
+	Timezone       string `json:"timezone"`
+	ArchiveStopPct int    `json:"archive_stop_disk_pct"`
+	// local authorization on load balancers
+	CaseSensitive    bool `json:"case_sensitive_line"`
+	NoEmptyUA        bool `json:"disallow_empty_user_agents"`
+	DisableTS        bool `json:"disable_ts"`
+	DisableHLS       bool `json:"disable_hls"`
+	No2ndIP          bool `json:"disallow_2nd_ip_con"`
+	AuthFloodLimit   int  `json:"auth_flood_limit"`
+	AuthFloodSeconds int  `json:"auth_flood_seconds"`
+	BanMinutes       int  `json:"ban_minutes"`
+	// status videos: which are on, and the version of the admin's own clips
+	Videos   map[string]bool  `json:"status_videos"`
+	VideoVer map[string]int64 `json:"status_video_ver"`
+}
+
+var (
+	setMu sync.RWMutex
+	set   = Settings{IdleTimeout: 60, ReconnDelay: 3, ReconnTries: 3, StallTimeout: 15, DefaultUA: "VLC/3.0.21 LibVLC/3.0.21", HLSSegment: 4,
+		HLSList: 6, OnDemandWait: 20, Prebuffer: 4, PriorityBackup: true, FloodSeconds: 2, ArchiveStopPct: 90, CaseSensitive: true, AuthFloodLimit: 10, AuthFloodSeconds: 60, BanMinutes: 15}
+)
+
+func loadSettings() {
+	var s Settings
+	if err := panelGet("/internal/settings", &s); err == nil {
+		applySettings(s)
+	}
+}
+
+func applySettings(s Settings) {
+	{
+		setMu.Lock()
+		set.CaseSensitive, set.NoEmptyUA, set.DisableTS, set.DisableHLS, set.No2ndIP = s.CaseSensitive, s.NoEmptyUA, s.DisableTS, s.DisableHLS, s.No2ndIP
+		set.AuthFloodLimit, set.AuthFloodSeconds, set.BanMinutes = max(0, s.AuthFloodLimit), max(10, s.AuthFloodSeconds), max(1, s.BanMinutes)
+		if s.IdleTimeout > 0 {
+			set.IdleTimeout = s.IdleTimeout
+		}
+		if s.ReconnDelay > 0 {
+			set.ReconnDelay = s.ReconnDelay
+		}
+		if s.ReconnTries > 0 {
+			set.ReconnTries = s.ReconnTries
+		}
+		if s.StallTimeout > 0 {
+			set.StallTimeout = s.StallTimeout
+		}
+		if s.DefaultUA != "" {
+			set.DefaultUA = s.DefaultUA
+		}
+		if s.HLSSegment > 0 {
+			set.HLSSegment = s.HLSSegment
+		}
+		if s.HLSList >= 3 {
+			set.HLSList = min(s.HLSList, 30)
+		}
+		if s.OnDemandWait > 0 {
+			set.OnDemandWait = s.OnDemandWait
+		}
+		set.Prebuffer = max(0, s.Prebuffer)
+		set.PriorityBackup = s.PriorityBackup
+		set.AutoKickHours = max(0, s.AutoKickHours)
+		set.Cloudflare = s.Cloudflare
+		set.FloodLimit = max(0, s.FloodLimit)
+		set.FloodSeconds = max(1, s.FloodSeconds)
+		set.FloodExclude = s.FloodExclude
+		set.Timezone = s.Timezone
+		set.Videos = s.Videos
+		if fmt.Sprint(set.VideoVer) != fmt.Sprint(s.VideoVer) {
+			set.VideoVer = s.VideoVer
+			go syncClips(s.VideoVer)
+		}
+		if s.ArchiveStopPct > 0 {
+			set.ArchiveStopPct = min(s.ArchiveStopPct, 99)
+		}
+		setMu.Unlock()
+	}
+}
+
+func cfg() Settings {
+	setMu.RLock()
+	defer setMu.RUnlock()
+	return set
+}
+
+func settingsLoop() {
+	for range time.Tick(30 * time.Second) {
+		if !wsUp.Load() {
+			loadSettings()
+		}
+	}
+}
+
+// upstream HTTP clients, one transport per proxy
+var (
+	trMu sync.Mutex
+	trs  = map[string]*http.Client{}
+)
+
+func client(proxy string) *http.Client {
+	trMu.Lock()
+	defer trMu.Unlock()
+	if c, ok := trs[proxy]; ok {
+		return c
+	}
+	// dead links are found in seconds (TCP keepalive, HTTP/2 pings) instead of waiting for a read timeout
+	tr := &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          1024,
+		MaxIdleConnsPerHost:   64,
+		IdleConnTimeout:       90 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+		DisableCompression:    true,
+		HTTP2:                 &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 10 * time.Second},
+	}
+	if proxy != "" {
+		if u, err := url.Parse(proxy); err == nil {
+			tr.Proxy = http.ProxyURL(u)
+		}
+	}
+	c := &http.Client{Transport: tr}
+	trs[proxy] = c
+	return c
+}
+
+func newUpstreamReq(method, u string, c *Content) (*http.Request, error) {
+	req, err := http.NewRequest(method, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	ua := c.UserAgent
+	if ua == "" {
+		ua = cfg().DefaultUA
+	}
+	req.Header.Set("User-Agent", ua)
+	for _, l := range strings.Split(c.Headers, "\n") {
+		if k, v, ok := strings.Cut(l, ":"); ok && strings.TrimSpace(k) != "" {
+			req.Header.Set(strings.TrimSpace(k), strings.TrimSpace(v))
+		}
+	}
+	return req, nil
+}
+
+var panelDownUntil atomic.Int64
+
+// link down: the panel may still answer over HTTP (just added line, content of another server); wait 3 s at most,
+// and after a failure use the local answer for 15 s without asking
+func askPanelBriefly(user, pass, typ string, id int64, ip, ua, fmtx string, via int64, local error) (*AuthResult, error) {
+	if time.Now().Unix() < panelDownUntil.Load() {
+		return nil, local
+	}
+	type out struct {
+		r *AuthResult
+		e error
+	}
+	ch := make(chan out, 1)
+	go func() {
+		r, e := remoteAuthorize(user, pass, typ, id, ip, ua, fmtx, via)
+		ch <- out{r, e}
+	}()
+	select {
+	case o := <-ch:
+		var he *httpErr
+		if o.e != nil && (!errors.As(o.e, &he) || he.code == 503) {
+			panelDownUntil.Store(time.Now().Unix() + 15)
+			return nil, local
+		}
+		return o.r, o.e
+	case <-time.After(3 * time.Second):
+		panelDownUntil.Store(time.Now().Unix() + 15)
+		return nil, local
+	}
+}
+
+// redirectTo: same protocol as the viewer (HTTPS only when the target server has a certificate)
+func redirectTo(r *http.Request, res *AuthResult) string {
+	if res.RedirectTLS != "" && (r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https") {
+		return res.RedirectTLS
+	}
+	return res.Redirect
+}

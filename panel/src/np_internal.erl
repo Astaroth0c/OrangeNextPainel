@@ -1,0 +1,84 @@
+-module(np_internal).
+-export([handle/2, engine_node/1, engine_keys/0]).
+
+-define(ENGINE_KEYS, [<<"idle_timeout_s">>, <<"reconnect_delay_s">>, <<"reconnect_attempts">>, <<"stall_timeout_s">>, <<"default_user_agent">>,
+                      <<"hls_segment_s">>, <<"hls_list_size">>, <<"on_demand_wait_s">>, <<"client_prebuffer_s">>, <<"priority_backup">>,
+                      <<"user_auto_kick_hours">>, <<"cloudflare">>, <<"flood_limit">>, <<"flood_seconds">>, <<"flood_ips_exclude">>,
+                      <<"timezone">>, <<"archive_stop_disk_pct">>,
+                      %% used by the load balancers' local authorization
+                      <<"case_sensitive_line">>, <<"disallow_empty_user_agents">>, <<"disable_ts">>, <<"disable_hls">>, <<"disallow_2nd_ip_con">>,
+                      <<"auth_flood_limit">>, <<"auth_flood_seconds">>, <<"ban_minutes">>,
+                      <<"status_videos">>, <<"status_video_ver">>]).
+
+engine_keys() -> ?ENGINE_KEYS.
+
+%% API for the streaming engines: the local one (node 1) and the load balancers (own key + registered IP)
+handle(Path, Req) ->
+    case engine_node(Req) of
+        undefined -> np_util:err(Req, 403, <<"forbidden">>);
+        N ->
+            %% a proxy server only reads the settings and reports its load
+            case lists:member(Path, [[<<"internal">>, <<"settings">>], [<<"internal">>, <<"heartbeat">>]]) orelse np_cluster:role(N) =/= <<"proxy">> of
+                true -> route(Path, Req, N);
+                false -> np_util:err(Req, 403, <<"forbidden">>)
+            end
+    end.
+
+engine_node(Req) ->
+    {Peer, _} = cowboy_req:peer(Req),
+    Key = cowboy_req:header(<<"x-np-key">>, Req),
+    Local = list_to_binary(np_util:env("NP_INTERNAL_KEY")),
+    case {Peer, cowboy_req:header(<<"x-real-ip">>, Req)} of
+        {{127, 0, 0, 1}, undefined} when Key =:= Local -> 1;
+        {{127, 0, 0, 1}, Ip} when is_binary(Ip), is_binary(Key), byte_size(Key) >= 20 -> np_cluster:node_by_key(Key, Ip);
+        _ -> undefined
+    end.
+
+route([<<"internal">>, <<"authorize">>], Req, Node) ->
+    {B, R} = np_util:body(Req),
+    case np_lines:authorize(B#{<<"node">> => Node}) of
+        {ok, M} -> np_util:ok(R, M);
+        {error, Code, Msg} -> np_util:err(R, Code, Msg)
+    end;
+route([<<"internal">>, <<"heartbeat">>], Req, Node) ->
+    {B, R} = np_util:body(Req),
+    np_util:ok(R, np_lines:heartbeat(B, Node));
+route([<<"internal">>, <<"stream">>, Id], Req, Node) ->
+    {ok, J} = np_db:json("SELECT to_jsonb(x) FROM (SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.server_ids, "
+                         "s.server_tree, s.tree_fallback, s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist, s.tracks, "
+                         "coalesce(p.url, '') AS proxy FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1) x",
+                         [np_util:int(Id)]),
+    case J of
+        <<"null">> -> np_util:ok(Req, J);
+        _ -> np_util:ok(Req, np_lines:node_content(json:decode(J), Node))
+    end;
+route([<<"internal">>, <<"always_on">>], Req, Node) ->
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(id), '[]') FROM streams WHERE enabled AND (always_on OR (tv_archive AND archive_server_id = $1)) "
+                         "AND ($1::bigint = ANY(server_ids) OR (cardinality(server_ids) = 0 AND $1::bigint = 1))", [Node]),
+    np_util:ok(Req, J);
+route([<<"internal">>, <<"video">>, Kind], Req, _Node) ->
+    case np_videos:file(Kind) of
+        {ok, P} -> cowboy_req:reply(200, #{<<"content-type">> => <<"video/mp2t">>}, {sendfile, 0, filelib:file_size(P), P}, Req);
+        _ -> np_util:err(Req, 404, <<"No video">>)
+    end;
+route([<<"internal">>, <<"settings">>], Req, _Node) -> np_util:ok(Req, maps:with(?ENGINE_KEYS, np_db:settings()));
+route([<<"internal">>, <<"stream_event">>], Req, Node) ->
+    {B, R} = np_util:body(Req),
+    Msg = case Node of 1 -> maps:get(<<"message">>, B, <<>>); _ -> <<"[server ", (integer_to_binary(Node))/binary, "] ", (maps:get(<<"message">>, B, <<>>))/binary>> end,
+    np_log:stream(np_util:int(maps:get(<<"id">>, B, 0)), maps:get(<<"level">>, B, <<"error">>), Msg, Node),
+    np_util:ok(R, #{<<"ok">> => true});
+%% recordings this server must run now (or within 2 minutes)
+route([<<"internal">>, <<"recordings">>], Req, Node) ->
+    np_db:q("UPDATE recordings SET status = 'recording' WHERE status = 'scheduled' AND start_at <= now() AND end_at > now() AND coalesce(server_id, 1) = $1", [Node]),
+    np_db:q("UPDATE recordings SET status = 'failed', error = CASE status WHEN 'scheduled' THEN 'the server did not start it' ELSE 'the server did not finish it' END "
+            "WHERE coalesce(server_id, 1) = $1 AND ((status = 'scheduled' AND end_at < now()) OR (status = 'recording' AND end_at < now() - interval '10 minutes'))", [Node]),
+    %% a running recording stays listed a few minutes after its end so the engine closes it as finished (not cancelled)
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(json_build_object('id', id, 'stream_id', stream_id, 'start', extract(epoch FROM start_at)::bigint, "
+                         "'end', extract(epoch FROM end_at)::bigint)), '[]') FROM recordings WHERE coalesce(server_id, 1) = $1 AND start_at < now() + interval '2 minutes' "
+                         "AND ((status = 'scheduled' AND end_at > now()) OR (status = 'recording' AND end_at > now() - interval '10 minutes'))", [Node]),
+    np_util:ok(Req, J);
+route([<<"internal">>, <<"recording_done">>], Req, Node) ->
+    {B, R} = np_util:body(Req),
+    np_recordings:done(B, Node),
+    np_util:ok(R, #{<<"ok">> => true});
+route(_, Req, _) -> np_util:err(Req, 404, <<"not found">>).

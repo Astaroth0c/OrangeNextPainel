@@ -1,0 +1,204 @@
+package main
+
+import (
+	"log"
+	"math"
+	"os"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// connection registry, reported to the panel (which enforces max connections in Valkey)
+type conn struct {
+	id      string
+	line    int64
+	refs    int
+	last    time.Time
+	grace   time.Duration
+	kill    chan struct{}
+	killed  bool
+	kicked  bool
+	started time.Time
+}
+
+var (
+	connMu sync.Mutex
+	conns  = map[string]*conn{}
+)
+
+func acquire(res *AuthResult, grace time.Duration) *conn {
+	connMu.Lock()
+	defer connMu.Unlock()
+	c, ok := conns[res.ConnID]
+	if !ok || c.killed {
+		c = &conn{id: res.ConnID, line: res.LineID, kill: make(chan struct{}), grace: grace, started: time.Now()}
+		conns[res.ConnID] = c
+	}
+	if grace > c.grace {
+		c.grace = grace
+	}
+	c.refs++
+	c.last = time.Now()
+	return c
+}
+
+func (c *conn) release() {
+	connMu.Lock()
+	c.refs--
+	c.last = time.Now()
+	connMu.Unlock()
+}
+
+func (c *conn) touch() {
+	connMu.Lock()
+	c.last = time.Now()
+	connMu.Unlock()
+}
+
+func connKilled(id string) bool {
+	connMu.Lock()
+	defer connMu.Unlock()
+	c, ok := conns[id]
+	return ok && c.killed
+}
+
+func connCount() int {
+	connMu.Lock()
+	defer connMu.Unlock()
+	return len(conns)
+}
+
+type hbItem struct {
+	C string `json:"c"`
+	L int64  `json:"l"`
+}
+
+func heartbeatLoop() {
+	pendingClosed := []hbItem{}
+	for range time.Tick(10 * time.Second) {
+		now := time.Now()
+		alive := []hbItem{}
+		kick := time.Duration(cfg().AutoKickHours) * time.Hour
+		connMu.Lock()
+		for id, c := range conns {
+			if kick > 0 && !c.killed && now.Sub(c.started) > kick {
+				c.killed, c.kicked = true, true
+				close(c.kill)
+			}
+			if c.refs <= 0 && (c.killed || now.Sub(c.last) > c.grace) {
+				delete(conns, id)
+				delete(localOpen, id)
+				if !c.killed || c.kicked {
+					pendingClosed = append(pendingClosed, hbItem{id, c.line})
+				}
+				continue
+			}
+			alive = append(alive, hbItem{id, c.line})
+		}
+		for id, t := range killedRecent {
+			if now.After(t) {
+				delete(killedRecent, id)
+			}
+		}
+		connMu.Unlock()
+		// over the panel link when it is up (kills come back on it), else the HTTP call
+		if wsSend(map[string]any{"t": "hb", "alive": alive, "closed": pendingClosed, "node_stats": nodeStats()}) {
+			pendingClosed = []hbItem{}
+			continue
+		}
+		var resp struct {
+			Kill []string `json:"kill"`
+		}
+		if err := panelPost("/internal/heartbeat", map[string]any{"alive": alive, "closed": pendingClosed, "node_stats": nodeStats()}, &resp); err != nil {
+			log.Printf("heartbeat: %v", err)
+			continue
+		}
+		pendingClosed = []hbItem{}
+		if len(resp.Kill) > 0 {
+			closeConns(resp.Kill)
+		}
+	}
+}
+
+// closeConns ends these viewers now (killed by the admin or replaced by the line's newer connection)
+func closeConns(ids []string) {
+	connMu.Lock()
+	for _, id := range ids {
+		if c, ok := conns[id]; ok && !c.killed {
+			c.killed = true
+			close(c.kill)
+		}
+		delete(localOpen, id)
+	}
+	connMu.Unlock()
+	hlsDropKilled()
+}
+
+// set by the release build: -ldflags "-X main.engineVersion=X.Y.Z"
+var engineVersion = "1.2.78"
+
+var cpuPrev [2]uint64
+
+// nodeStats: load and per-stream state reported to the panel with each heartbeat
+func nodeStats() map[string]any {
+	st := map[string]any{"out_mbps": outMbps.Load(), "clients": clientCount(), "cores": runtime.NumCPU(), "version": engineVersion, "ports": portStats()}
+	if isLB {
+		st["copy"] = copyStats()
+		if s := sslGet(); s.Domain != "" {
+			st["ssl"] = s
+		}
+	}
+	if b, err := os.ReadFile("/proc/stat"); err == nil {
+		f := strings.Fields(strings.SplitN(string(b), "\n", 2)[0])
+		var total, idle uint64
+		for i, v := range f[1:] {
+			n, _ := strconv.ParseUint(v, 10, 64)
+			total += n
+			if i == 3 || i == 4 {
+				idle += n
+			}
+		}
+		if cpuPrev[0] > 0 && total > cpuPrev[0] {
+			st["cpu"] = math.Round(1000*(1-float64(idle-cpuPrev[1])/float64(total-cpuPrev[0]))) / 10
+		}
+		cpuPrev = [2]uint64{total, idle}
+	}
+	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
+		m := map[string]uint64{}
+		for _, l := range strings.Split(string(b), "\n") {
+			if k, v, ok := strings.Cut(l, ":"); ok {
+				n, _ := strconv.ParseUint(strings.Fields(v + " 0")[0], 10, 64)
+				m[k] = n * 1024
+			}
+		}
+		st["mem_total"], st["mem_used"] = m["MemTotal"], m["MemTotal"]-m["MemAvailable"]
+		st["engine_mem"] = memStats()
+	}
+	sysExtra(st)
+	streams := map[string]any{}
+	online := 0
+	hc := hlsCounts()
+	hubsMu.RLock()
+	for id, h := range hubs {
+		hs := h.stats(hc[id])
+		if hs["status"] == "online" {
+			online++
+		}
+		streams[strconv.FormatInt(id, 10)] = hs
+	}
+	hubsMu.RUnlock()
+	st["streams"] = streams
+	st["streams_running"], st["streams_online"] = len(streams), online
+	st["archive"] = archiveStats()
+	return st
+}
+
+func clientCount() int64 {
+	if isProxy {
+		return proxyActive.Load()
+	}
+	return int64(connCount())
+}

@@ -1,0 +1,289 @@
+package main
+
+// Panel link: one WebSocket to the panel (instant kills, bans, settings; heartbeats and locally admitted viewers;
+// on a load balancer, the local copy: snapshot then deltas). Falls back to the HTTP calls while it is down.
+
+import (
+	"context"
+	"encoding/json"
+	"log"
+	"net/http"
+	"runtime/debug"
+	"sort"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+var (
+	wsUp         atomic.Bool
+	wsOut        = make(chan []byte, 4096)
+	localOpen    = map[string]map[string]any{} // viewers admitted here, announced to the panel (connMu)
+	killedRecent = map[string]time.Time{}      // closed by the admin: not re-admitted locally for a while (connMu)
+)
+
+func wsSend(v any) bool {
+	if !wsUp.Load() {
+		return false
+	}
+	b, _ := json.Marshal(v)
+	select {
+	case wsOut <- b:
+		return true
+	default:
+		return false
+	}
+}
+
+func syncLoop() {
+	for delay := time.Second; ; {
+		u := strings.Replace(panelAddr(), "http", "ws", 1) + "/internal/ws"
+		start := time.Now()
+		err := syncSession(u)
+		wsUp.Store(false)
+		log.Printf("panel link down: %v", err)
+		if time.Since(start) > time.Minute {
+			delay = time.Second
+		}
+		time.Sleep(delay)
+		delay = min(delay*2, 10*time.Second)
+	}
+}
+
+func syncSession(u string) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: http.Header{"X-Np-Key": {key}}, CompressionMode: websocket.CompressionContextTakeover})
+	if err != nil {
+		return err
+	}
+	defer c.CloseNow()
+	c.SetReadLimit(64 << 20)
+	staging = nil
+	var since int64
+	repMu.RLock()
+	if rep != nil {
+		since = rep.Seq
+	}
+	repMu.RUnlock()
+	hello, _ := json.Marshal(map[string]any{"t": "hello", "node": nodeID, "replica": isLB, "since": since})
+	if err := c.Write(ctx, websocket.MessageText, hello); err != nil {
+		return err
+	}
+	wsUp.Store(true)
+	log.Printf("panel link up (local copy: %v, since %d)", isLB, since)
+	resendOpens()
+	go func() {
+		t := time.NewTicker(25 * time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case b := <-wsOut:
+				if c.Write(ctx, websocket.MessageText, b) != nil {
+					cancel()
+					return
+				}
+			case <-t.C:
+				pc, pcancel := context.WithTimeout(ctx, 15*time.Second)
+				err := c.Ping(pc)
+				pcancel()
+				if err != nil {
+					cancel()
+					return
+				}
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+	for {
+		_, data, err := c.Read(ctx)
+		if err != nil {
+			return err
+		}
+		handleMsg(data)
+	}
+}
+
+// after a reconnect the panel learns again the viewers admitted here (it may have lost them while unreachable)
+func resendOpens() {
+	connMu.Lock()
+	var l []map[string]any
+	for id, o := range localOpen {
+		if c, ok := conns[id]; !ok || !c.killed {
+			l = append(l, o)
+		}
+	}
+	connMu.Unlock()
+	for _, o := range l {
+		wsSend(o)
+	}
+}
+
+func handleMsg(data []byte) {
+	var m syncMsg
+	if json.Unmarshal(data, &m) != nil {
+		return
+	}
+	now := time.Now()
+	switch m.T {
+	case "settings":
+		var s Settings
+		if json.Unmarshal(m.V, &s) == nil {
+			applySettings(s)
+		}
+	case "blocks":
+		setBlocks(m.V)
+	case "proxies":
+		setProxies(m.V)
+	case "bans":
+		var bl []struct {
+			IP  string `json:"ip"`
+			TTL int64  `json:"ttl"`
+		}
+		json.Unmarshal(m.V, &bl)
+		repMu.Lock()
+		bans = map[string]int64{}
+		for _, b := range bl {
+			bans[b.IP] = now.Unix() + max(b.TTL, 1)
+		}
+		repMu.Unlock()
+	case "ban":
+		repMu.Lock()
+		bans[m.IP] = now.Unix() + max(m.TTL, 60)
+		repMu.Unlock()
+	case "unban":
+		repMu.Lock()
+		delete(bans, m.IP)
+		delete(fails, m.IP)
+		repMu.Unlock()
+	case "kill":
+		var ids []string
+		json.Unmarshal(m.IDs, &ids)
+		if m.TTL > 0 {
+			connMu.Lock()
+			for _, id := range ids {
+				killedRecent[id] = now.Add(time.Duration(m.TTL) * time.Second)
+			}
+			connMu.Unlock()
+		}
+		closeConns(ids)
+	case "snap":
+		staging = newReplica()
+		staging.Seq = m.Seq
+	case "snap_end":
+		if staging != nil {
+			staging.reindex()
+			repMu.Lock()
+			rep, repDirty = staging, true
+			repMu.Unlock()
+			log.Printf("local copy received: %d lines, %d channels, %d movies, %d episodes (seq %d)", len(staging.Lines), len(staging.Streams), len(staging.Movies), len(staging.Episodes), staging.Seq)
+			staging = nil
+			copyState.Lock()
+			copyState.ok, copyState.diff = true, ""
+			copyState.Unlock()
+			go debug.FreeOSMemory()
+		}
+	case "rows", "del", "reset":
+		if staging != nil {
+			applyMsg(staging, m, false)
+			return
+		}
+		repMu.Lock()
+		var revoke []int64
+		if rep != nil {
+			revoke = applyMsg(rep, m, true)
+			repDirty = true
+		}
+		repMu.Unlock()
+		closeLines(revoke)
+	case "check":
+		checkCopy(m.D)
+	case "seq":
+		repMu.Lock()
+		if rep != nil {
+			rep.Seq, repDirty = m.Seq, true
+		}
+		repMu.Unlock()
+	}
+}
+
+func applyMsg(r *replica, m syncMsg, live bool) []int64 {
+	switch m.T {
+	case "rows":
+		return applyRows(r, m.K, m.Rows, live)
+	case "del":
+		var ids []int64
+		json.Unmarshal(m.IDs, &ids)
+		return applyDel(r, m.K, ids)
+	case "reset":
+		if m.K == "streams" {
+			r.Streams = map[int64]*Content{}
+		}
+	}
+	return nil
+}
+
+// stop the viewers of lines that are no longer valid (password changed, disabled, expired, deleted)
+func closeLines(lines []int64) {
+	if len(lines) == 0 {
+		return
+	}
+	var ids []string
+	connMu.Lock()
+	for id, c := range conns {
+		for _, l := range lines {
+			if c.line == l {
+				ids = append(ids, id)
+			}
+		}
+	}
+	connMu.Unlock()
+	closeConns(ids)
+}
+
+// admitLocal: count the viewer here (newest wins, like XC_VM) and announce it; the panel settles the other servers
+func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, no2nd bool) *httpErr {
+	connMu.Lock()
+	if exp, ok := killedRecent[cid]; ok && time.Now().Before(exp) {
+		connMu.Unlock()
+		return deny(403, "connection closed by admin")
+	}
+	if _, ok := localOpen[cid]; ok {
+		if c, ok2 := conns[cid]; !ok2 || !c.killed {
+			connMu.Unlock()
+			return nil
+		}
+	}
+	var same []*conn
+	for _, c := range conns {
+		if c.line != l.ID || c.killed || c.id == cid {
+			continue
+		}
+		if o := localOpen[c.id]; no2nd && o != nil && o["ip"] != ip {
+			connMu.Unlock()
+			return deny(403, "line already in use from another IP")
+		}
+		same = append(same, c)
+	}
+	if l.Max <= 0 {
+		connMu.Unlock()
+		return deny(429, "max connections reached")
+	}
+	var victims []string
+	if len(same) >= l.Max {
+		sort.Slice(same, func(i, j int) bool { return same[i].started.Before(same[j].started) })
+		for _, c := range same[:len(same)-l.Max+1] {
+			victims = append(victims, c.id)
+		}
+	}
+	cc, _ := geo(ip)
+	o := map[string]any{"t": "open", "c": cid, "l": l.ID, "type": typ, "id": id, "name": name, "ip": ip, "ua": ua, "fmt": fmtx, "cc": cc}
+	localOpen[cid] = o
+	connMu.Unlock()
+	closeConns(victims)
+	wsSend(o)
+	return nil
+}

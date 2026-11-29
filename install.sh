@@ -1,0 +1,379 @@
+#!/usr/bin/env bash
+# NexPanel installer and updater: Ubuntu 22.04 / 24.04, x86_64.
+#
+#   curl -fsSL https://raw.githubusercontent.com/Mightyjay396/nexpanel/main/install.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/Mightyjay396/nexpanel/main/install.sh | sudo bash -s -- --http-port 8080
+#
+# Options:
+#   --http-port N      HTTP port for viewers, apps and the panel (default 80)
+#   --https-port N     HTTPS port, used once an SSL certificate is installed (default 443)
+#   --admin-user NAME  first administrator (default admin; a random password is printed at the end)
+#   --version vX.Y.Z   release to install (default: latest)
+#   --file PATH        install from a downloaded nexpanel-linux-amd64.tar.gz instead of GitHub
+#   --update           update an existing installation (automatic when one is found)
+#   --no-backup-reader skip the private MariaDB used to import XC_VM / XUI backup files
+#   -y, --yes          do not ask for confirmation
+# Ports can be changed later in the panel: Servers > Edit server.
+# Updates: Updates page in the panel (one click, load balancers one by one), or run this installer again.
+set -euo pipefail
+
+REPO="${NEXPANEL_REPO:-Mightyjay396/nexpanel}"
+HTTP_PORT=80
+HTTPS_PORT=443
+ADMIN_USER="admin"
+VERSION=latest
+FILE=""
+MODE=install
+BACKUP_READER=1
+YES=0
+ENV_FILE=/etc/nexpanel/nexpanel.env
+ROOT=/opt/nexpanel
+
+say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33mWarning:\033[0m %s\n' "$*" >&2; }
+die() { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --http-port) HTTP_PORT="${2:-}"; shift 2 ;;
+    --https-port) HTTPS_PORT="${2:-}"; shift 2 ;;
+    --admin-user) ADMIN_USER="${2:-}"; shift 2 ;;
+    --version) VERSION="${2:-}"; shift 2 ;;
+    --file) FILE="${2:-}"; shift 2 ;;
+    --update) MODE=update; shift ;;
+    --no-backup-reader) BACKUP_READER=0; shift ;;
+    -y|--yes) YES=1; shift ;;
+    -h|--help) sed -n '2,19p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "unknown option: $1 (see --help)" ;;
+  esac
+done
+
+# ---- checks ----
+[ "$(id -u)" = 0 ] || die "run the installer as root (sudo)"
+[ "$(uname -m)" = x86_64 ] || die "NexPanel needs an x86_64 server (found $(uname -m))"
+command -v systemctl >/dev/null || die "systemd is required"
+. /etc/os-release
+case "${ID:-}:${VERSION_ID:-}" in
+  ubuntu:22.04|ubuntu:24.04) ;;
+  *) die "Ubuntu 22.04 or 24.04 is required (found ${PRETTY_NAME:-unknown})" ;;
+esac
+if [ "$MODE" = install ] && [ -f "$ENV_FILE" ]; then
+  say "NexPanel is already installed on this server: updating it (your ports, data and passwords are kept)"
+  MODE=update
+fi
+
+port_ok() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
+port_busy() { ss -Hltn "sport = :$1" 2>/dev/null | grep -q .; }
+if [ "$MODE" = install ]; then
+  [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.-]{3,32}$ ]] || die "--admin-user: 3 to 32 letters, digits, . _ -"
+  for p in "$HTTP_PORT" "$HTTPS_PORT"; do
+    port_ok "$p" || die "invalid port: $p"
+    case "$p" in 5432|6390|25500|25501) die "port $p is used by NexPanel itself, pick another one" ;; esac
+    if port_busy "$p"; then
+      die "port $p is already used on this server (XC_VM, nginx, apache...). Free it or choose another port, e.g. --http-port 25461 --https-port 25463"
+    fi
+  done
+  [ "$HTTP_PORT" != "$HTTPS_PORT" ] || die "the HTTP and HTTPS ports must be different"
+  if [ "$YES" = 0 ] && [ -t 0 ]; then
+    printf 'Install NexPanel (HTTP port %s, HTTPS port %s, admin "%s")? [Y/n] ' "$HTTP_PORT" "$HTTPS_PORT" "$ADMIN_USER"
+    read -r a; case "$a" in n|N|no|NO) exit 1 ;; esac
+  fi
+fi
+
+T=$(mktemp -d)
+trap 'rm -rf "$T"' EXIT
+
+# ---- release ----
+if [ -n "$FILE" ]; then
+  [ -f "$FILE" ] || die "file not found: $FILE"
+  cp "$FILE" "$T/nexpanel.tar.gz"
+else
+  command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null; }
+  if [ "$VERSION" = latest ]; then BASE="https://github.com/$REPO/releases/latest/download"; else BASE="https://github.com/$REPO/releases/download/$VERSION"; fi
+  say "Downloading NexPanel ($VERSION)"
+  curl -fsSL --retry 3 -o "$T/nexpanel.tar.gz" "$BASE/nexpanel-linux-amd64.tar.gz" || die "download failed: $BASE/nexpanel-linux-amd64.tar.gz"
+  if curl -fsSL --retry 3 -o "$T/SHA256SUMS" "$BASE/SHA256SUMS"; then
+    (cd "$T" && sed 's/nexpanel-linux-amd64.tar.gz/nexpanel.tar.gz/' SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch, download again"
+  fi
+fi
+tar xzf "$T/nexpanel.tar.gz" -C "$T"
+R="$T/nexpanel"
+[ -x "$R/bin/nexstream" ] && [ -d "$R/panel" ] || die "this archive is not a NexPanel release"
+NEW_VERSION=$(cat "$R/VERSION" 2>/dev/null || echo "?")
+
+# ---- system packages ----
+say "Installing system packages (PostgreSQL 17, certbot)"
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq curl ca-certificates gnupg sudo openssl iproute2 certbot logrotate >/dev/null
+if [ ! -x /usr/lib/postgresql/17/bin/postgres ]; then
+  install -d /usr/share/postgresql-common/pgdg
+  curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+  echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt ${VERSION_CODENAME}-pgdg main" > /etc/apt/sources.list.d/pgdg.list
+  apt-get update -qq
+  apt-get install -y -qq postgresql-17 >/dev/null
+fi
+
+# ---- user, folders ----
+id nexpanel >/dev/null 2>&1 || useradd --system --home $ROOT --shell /usr/sbin/nologin nexpanel
+install -d -o nexpanel -g nexpanel $ROOT $ROOT/bin $ROOT/web $ROOT/ministra /var/lib/nexpanel-valkey /var/backups/nexpanel
+install -d -m 750 -o nexpanel -g nexpanel /var/lib/nexpanel
+install -d -m 700 -o nexpanel -g nexpanel /var/lib/nexpanel/ssh
+install -d -m 755 /var/lib/nexpanel/acme /var/lib/nexpanel/acme/.well-known /var/lib/nexpanel/acme/.well-known/acme-challenge
+install -d -m 750 -o root -g nexpanel /etc/nexpanel /etc/nexpanel/tls
+install -d -m 750 -o nexpanel -g nexpanel /var/lib/nexpanel/update
+install -d -m 755 /var/lib/nexpanel-update
+
+gen() { head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
+if [ ! -f "$ENV_FILE" ]; then
+  IP=$(curl -4fs --max-time 5 https://api.ipify.org || true)
+  [ -n "$IP" ] || IP=$(hostname -I | awk '{print $1}')
+  cat > "$ENV_FILE" <<EOF
+NP_DB_HOST=127.0.0.1
+NP_DB_PORT=5432
+NP_DB_NAME=nexpanel
+NP_DB_USER=nexpanel
+NP_DB_PASS=$(gen 32)
+NP_KV_HOST=127.0.0.1
+NP_KV_PORT=6390
+NP_KV_PASS=$(gen 32)
+NP_HTTP_PORT=25500
+NP_PANEL_URL=http://127.0.0.1:25500
+NP_EDGE_PORT=$HTTP_PORT
+NP_TLS_PORT=$HTTPS_PORT
+NP_CTRL_ADDR=127.0.0.1:25501
+NP_CTRL_URL=http://127.0.0.1:25501
+NP_INTERNAL_KEY=$(gen 40)
+NP_WEB_DIR=$ROOT/web
+NP_PUBLIC_IP=$IP
+NP_NODE_ID=1
+NP_ACME_WEBROOT=/var/lib/nexpanel/acme
+NP_ADMIN_USER=$ADMIN_USER
+NP_ADMIN_PASS=$(gen 16)
+NP_MEMLIMIT_MB=auto
+NP_UPDATE_REPO=$REPO
+HOME=$ROOT
+EOF
+  chgrp nexpanel "$ENV_FILE"; chmod 640 "$ENV_FILE"
+fi
+grep -q '^NP_UPDATE_REPO=' "$ENV_FILE" || echo "NP_UPDATE_REPO=$REPO" >> "$ENV_FILE"
+set -a
+# shellcheck source=/dev/null
+. "$ENV_FILE"
+set +a
+COOKIE_FILE=/etc/nexpanel/cookie
+[ -s $COOKIE_FILE ] || { gen 40 > $COOKIE_FILE; chgrp nexpanel $COOKIE_FILE; chmod 640 $COOKIE_FILE; }
+
+# ---- PostgreSQL ----
+say "Preparing the database"
+systemctl enable --now postgresql >/dev/null
+PGV=$(ls /etc/postgresql | sort -n | tail -1)
+CONF=/etc/postgresql/$PGV/main/conf.d/nexpanel.conf
+MEM_MB=$(awk '/MemTotal/{print int($2/1024)}' /proc/meminfo)
+if [ ! -f "$CONF" ]; then
+  SB=$(( MEM_MB / 4 )); [ $SB -gt 8192 ] && SB=8192; [ $SB -lt 128 ] && SB=128
+  cat > "$CONF" <<EOF
+listen_addresses = 'localhost'
+max_connections = 200
+shared_buffers = ${SB}MB
+effective_cache_size = $(( MEM_MB * 3 / 4 ))MB
+work_mem = 16MB
+maintenance_work_mem = 512MB
+wal_compression = on
+random_page_cost = 1.1
+jit = off
+effective_io_concurrency = 200
+max_wal_size = 4GB
+min_wal_size = 512MB
+idle_in_transaction_session_timeout = 60s
+shared_preload_libraries = 'pg_stat_statements'
+pg_stat_statements.track = top
+EOF
+  systemctl restart postgresql
+  sleep 2
+fi
+psql_admin() { sudo -u postgres psql -qtAX "$@"; }
+psql_admin -c "SELECT 1 FROM pg_roles WHERE rolname='nexpanel'" | grep -q 1 || psql_admin -c "CREATE ROLE nexpanel LOGIN PASSWORD '$NP_DB_PASS'"
+psql_admin -c "SELECT 1 FROM pg_database WHERE datname='nexpanel'" | grep -q 1 || psql_admin -c "CREATE DATABASE nexpanel OWNER nexpanel"
+psql_admin -d nexpanel -c "CREATE EXTENSION IF NOT EXISTS pg_trgm" -c "CREATE EXTENSION IF NOT EXISTS pg_stat_statements"
+FRESH_DB=0
+[ "$(PGPASSWORD=$NP_DB_PASS psql -qtAX -h 127.0.0.1 -U nexpanel -d nexpanel -c "SELECT to_regclass('public.servers') IS NULL")" = t ] && FRESH_DB=1
+if ! OUT=$(PGPASSWORD=$NP_DB_PASS psql -q -h 127.0.0.1 -U nexpanel -d nexpanel -v ON_ERROR_STOP=1 -f "$R/db/schema.sql" 2>&1); then
+  echo "$OUT" | grep -vi notice | tail -5
+  die "the database schema could not be applied"
+fi
+if [ "$FRESH_DB" = 1 ]; then
+  # the main server row is created at first start from these settings
+  PGPASSWORD=$NP_DB_PASS psql -q -h 127.0.0.1 -U nexpanel -d nexpanel -c \
+    "INSERT INTO settings(key, value) VALUES ('edge_port', '$NP_EDGE_PORT'::jsonb), ('https_port', '$NP_TLS_PORT'::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value"
+fi
+
+# ---- Valkey (sessions, live connections, cache) ----
+KV_NEW=0
+if ! cmp -s "$R/bin/valkey-server" $ROOT/bin/valkey-server; then
+  install -m 755 "$R/bin/valkey-server" $ROOT/bin/valkey-server.new && mv -f $ROOT/bin/valkey-server.new $ROOT/bin/valkey-server
+  KV_NEW=1
+fi
+KV_MEM=$(( MEM_MB / 8 )); [ $KV_MEM -gt 2048 ] && KV_MEM=2048; [ $KV_MEM -lt 256 ] && KV_MEM=256
+cat > "$T/valkey.conf" <<EOF
+bind 127.0.0.1
+port $NP_KV_PORT
+protected-mode yes
+requirepass $NP_KV_PASS
+dir /var/lib/nexpanel-valkey
+appendonly yes
+appendfsync everysec
+maxmemory ${KV_MEM}mb
+maxmemory-policy volatile-lru
+supervised systemd
+save 300 100
+EOF
+KV_RESTART=0
+cmp -s "$T/valkey.conf" /etc/nexpanel/valkey.conf || { install -m 640 -o root -g nexpanel "$T/valkey.conf" /etc/nexpanel/valkey.conf; KV_RESTART=1; }
+chown nexpanel:nexpanel /var/lib/nexpanel-valkey
+
+# ---- services ----
+cat > /etc/systemd/system/nexpanel-valkey.service <<EOF
+[Unit]
+Description=NexPanel Valkey (in-memory store)
+After=network.target
+[Service]
+Type=notify
+User=nexpanel
+Group=nexpanel
+ExecStart=$ROOT/bin/valkey-server /etc/nexpanel/valkey.conf
+Restart=always
+LimitNOFILE=65536
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/nexpanel-panel.service <<EOF
+[Unit]
+Description=NexPanel control plane (Erlang/OTP)
+After=network.target postgresql.service nexpanel-valkey.service
+Wants=postgresql.service nexpanel-valkey.service
+[Service]
+User=nexpanel
+Group=nexpanel
+EnvironmentFile=$ENV_FILE
+Environment=ERL_EPMD_ADDRESS=127.0.0.1
+ExecStart=$ROOT/panel/bin/nexpanel foreground
+Restart=always
+RestartSec=2
+LimitNOFILE=200000
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/nexpanel-stream.service <<EOF
+[Unit]
+Description=NexPanel streaming engine (Go)
+After=network.target nexpanel-panel.service
+[Service]
+User=nexpanel
+Group=nexpanel
+EnvironmentFile=$ENV_FILE
+ExecStart=$ROOT/bin/nexstream
+Restart=always
+RestartSec=1
+LimitNOFILE=500000
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/nexpanel-cert.service <<'EOF'
+[Unit]
+Description=NexPanel certificate renewal
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/np-cert.sh renew
+EOF
+cat > /etc/systemd/system/nexpanel-cert.timer <<'EOF'
+[Unit]
+Description=NexPanel certificate renewal (daily)
+[Timer]
+OnCalendar=*-*-* 04:17:00
+RandomizedDelaySec=1800
+Persistent=true
+[Install]
+WantedBy=timers.target
+EOF
+install -m 755 -o root -g root "$R/deploy/np-cert.sh" /usr/local/sbin/np-cert.sh
+# one-click updates: the panel drops a request file, systemd starts the updater as root
+install -m 755 -o root -g root "$R/deploy/nexpanel-update.sh" /usr/local/sbin/nexpanel-update
+cat > /etc/systemd/system/nexpanel-update.path <<'EOF'
+[Unit]
+Description=NexPanel update requests from the panel
+[Path]
+PathExists=/var/lib/nexpanel/update/request
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/nexpanel-update.service <<'EOF'
+[Unit]
+Description=NexPanel update
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nexpanel-update
+TimeoutStartSec=45min
+EOF
+echo 'nexpanel ALL=(root) NOPASSWD: /usr/local/sbin/np-cert.sh' > /etc/sudoers.d/nexpanel
+chmod 440 /etc/sudoers.d/nexpanel
+visudo -cf /etc/sudoers.d/nexpanel >/dev/null || die "sudoers check failed"
+printf 'net.core.somaxconn=65535\nnet.core.rmem_max=16777216\nnet.core.wmem_max=16777216\nnet.ipv4.tcp_rmem=4096 87380 16777216\nnet.ipv4.tcp_wmem=4096 65536 16777216\nfs.file-max=2097152\n' > /etc/sysctl.d/90-nexpanel.conf
+sysctl -p /etc/sysctl.d/90-nexpanel.conf >/dev/null 2>&1 || true
+
+# ---- NexPanel files ----
+say "Installing NexPanel $NEW_VERSION"
+rm -rf $ROOT/panel.new && cp -a "$R/panel" $ROOT/panel.new
+VMARGS=$(ls $ROOT/panel.new/releases/*/vm.args 2>/dev/null | head -1)
+if [ -n "$VMARGS" ]; then
+  sed -i "s/^-setcookie .*/-setcookie $(cat $COOKIE_FILE)/" "$VMARGS"
+  grep -q inet_dist_use_interface "$VMARGS" || echo '-kernel inet_dist_use_interface {127,0,0,1}' >> "$VMARGS"
+fi
+chown -R nexpanel:nexpanel $ROOT/panel.new
+rm -rf $ROOT/panel.old
+[ -d $ROOT/panel ] && mv $ROOT/panel $ROOT/panel.old
+mv $ROOT/panel.new $ROOT/panel
+STREAM_CHANGED=1
+if [ -f $ROOT/bin/nexstream ] && cmp -s "$R/bin/nexstream" $ROOT/bin/nexstream; then STREAM_CHANGED=0; fi
+if [ "$STREAM_CHANGED" = 1 ]; then install -o nexpanel -g nexpanel -m 755 "$R/bin/nexstream" $ROOT/bin/nexstream.new && mv -f $ROOT/bin/nexstream.new $ROOT/bin/nexstream; fi
+rm -rf $ROOT/web.new && cp -a "$R/web" $ROOT/web.new && chown -R nexpanel:nexpanel $ROOT/web.new
+rm -rf $ROOT/web.old && mv $ROOT/web $ROOT/web.old && mv $ROOT/web.new $ROOT/web && rm -rf $ROOT/web.old
+for f in profile lang; do
+  [ -f $ROOT/ministra/$f.json ] || install -o nexpanel -g nexpanel -m 644 "$R/deploy/ministra_$f.json" $ROOT/ministra/$f.json
+done
+install -d $ROOT/src/deploy && install -m 755 "$R/deploy/importdb.sh" $ROOT/src/deploy/importdb.sh
+echo "$NEW_VERSION" > $ROOT/VERSION
+
+if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q 'Status: active'; then
+  ufw allow "$NP_EDGE_PORT"/tcp >/dev/null; ufw allow "${NP_TLS_PORT:-443}"/tcp >/dev/null
+  say "Firewall: ports $NP_EDGE_PORT and ${NP_TLS_PORT:-443} opened"
+fi
+
+# ---- start ----
+systemctl daemon-reload
+systemctl enable nexpanel-valkey nexpanel-panel nexpanel-stream nexpanel-cert.timer nexpanel-update.path >/dev/null 2>&1
+if [ "$KV_NEW" = 1 ] || [ "$KV_RESTART" = 1 ] || ! systemctl is-active -q nexpanel-valkey; then systemctl restart nexpanel-valkey; fi
+systemctl start nexpanel-cert.timer nexpanel-update.path
+systemctl restart nexpanel-panel
+for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:25500/api/info" && break; sleep 1; done
+curl -fs -o /dev/null "http://127.0.0.1:25500/api/info" || die "the panel did not start: journalctl -u nexpanel-panel -n 50"
+if [ "$STREAM_CHANGED" = 1 ] || ! systemctl is-active -q nexpanel-stream; then systemctl restart nexpanel-stream; fi
+sleep 2
+systemctl is-active -q nexpanel-stream || die "the streaming engine did not start: journalctl -u nexpanel-stream -n 50"
+
+if [ "$BACKUP_READER" = 1 ]; then
+  say "Installing the backup reader (import of XC_VM / XUI backup files)"
+  bash $ROOT/src/deploy/importdb.sh >/dev/null 2>&1 || warn "backup reader not installed: importing a backup file is unavailable (SSH import still works)"
+fi
+
+PORT_SUFFIX=":$NP_EDGE_PORT"; [ "$NP_EDGE_PORT" = 80 ] && PORT_SUFFIX=""
+echo
+say "NexPanel $NEW_VERSION is running"
+echo "   Panel:     http://${NP_PUBLIC_IP:-<server-ip>}$PORT_SUFFIX/"
+if [ "$MODE" = install ]; then
+  echo "   Login:     $NP_ADMIN_USER"
+  echo "   Password:  $NP_ADMIN_PASS   (change it in My Account; also in $ENV_FILE)"
+fi
+echo "   Ports:     HTTP $NP_EDGE_PORT, HTTPS ${NP_TLS_PORT:-443} (change them in Servers > Edit server)"
+echo "   Updates:   Updates page in the panel (or run this installer again)"

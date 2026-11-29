@@ -1,0 +1,262 @@
+package main
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type hlsSess struct {
+	token string
+	hub   int64
+	c     *conn
+	last  time.Time
+}
+
+var (
+	hlsMu    sync.Mutex
+	hlsByTok = map[string]*hlsSess{}
+	hlsByCid = map[string]*hlsSess{}
+)
+
+func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string) {
+	isHLS := strings.HasSuffix(idext, ".m3u8")
+	id, err := strconv.ParseInt(strings.TrimSuffix(strings.TrimSuffix(idext, ".m3u8"), ".ts"), 10, 64)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	fmtx := "ts"
+	if isHLS {
+		fmtx = "m3u8"
+	}
+	res, err := authorize(user, pass, "live", id, clientIP(r), r.UserAgent(), fmtx, viaOf(r))
+	if err != nil {
+		authFail(w, r, err, fmtx)
+		return
+	}
+	if res.Redirect != "" {
+		http.Redirect(w, r, redirectTo(r, res)+r.URL.RequestURI(), http.StatusFound)
+		return
+	}
+	h := getHub(id, res.Content)
+	h.lastUse.Store(time.Now().Unix())
+	if isHLS {
+		serveHLSPlaylist(w, r, h, res)
+		return
+	}
+	c := acquire(res, 3*time.Second)
+	defer c.release()
+	h.viewers.Add(1)
+	defer h.viewers.Add(-1)
+	w.Header().Set("Content-Type", "video/mp2t")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Connection", "close")
+	if !waitFirst(r, h, c.kill) {
+		if r.Context().Err() == nil && serveVideo(w, r, "offline", "ts") {
+			return
+		}
+		http.Error(w, "stream unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.WriteHeader(200)
+	pumpTS(w, r, h, c.kill)
+}
+
+// waitFirst returns as soon as a keyframe is buffered (the player shows a clean picture at once); a dead channel answers at once
+func waitFirst(r *http.Request, h *Hub, kill <-chan struct{}) bool {
+	deadline := time.After(time.Duration(cfg().OnDemandWait) * time.Second)
+	var first time.Time
+	for {
+		if h.failed() {
+			return false
+		}
+		if h.lastData.Load() != 0 {
+			if first.IsZero() {
+				first = time.Now()
+			}
+			if h.seg.lastKeyOff() > 0 || time.Since(first) > 3*time.Second { // radio / no keyframe: start anyway
+				return true
+			}
+		}
+		select {
+		case <-r.Context().Done():
+			return false
+		case <-kill:
+			return false
+		case <-deadline:
+			return h.lastData.Load() != 0
+		case <-h.wake():
+		case <-time.After(250 * time.Millisecond): // source failures are not writes
+		}
+	}
+}
+
+// waitHLS waits until ready() or the channel is dead; true when ready
+func waitHLS(r *http.Request, h *Hub, deadline time.Time, ready func() bool) bool {
+	for !ready() {
+		if h.failed() || time.Now().After(deadline) {
+			return false
+		}
+		select {
+		case <-r.Context().Done():
+			return false
+		case <-h.wake():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return true
+}
+
+// pumpTS sends the shared live TS from the start offset until the client leaves or is killed
+func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{}) {
+	w := out(rw, liveIdle, kill)
+	if hd := h.seg.header(); len(hd) > 0 {
+		w.Write(hd)
+	}
+	off := h.startOffset()
+	buf := getBuf(188 * 700)
+	defer putBuf(buf)
+	for {
+		n, noff, wait, stopped := h.read(off, buf)
+		if stopped {
+			return
+		}
+		if n == 0 {
+			if err := h.waitData(r.Context(), wait, kill); err != nil {
+				return
+			}
+			continue
+		}
+		off = noff
+		if _, err := w.Write(buf[:n]); err != nil {
+			return
+		}
+		select {
+		case <-kill:
+			return
+		default:
+		}
+	}
+}
+
+func newToken() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func serveHLSPlaylist(w http.ResponseWriter, r *http.Request, h *Hub, res *AuthResult) {
+	c := acquire(res, 30*time.Second)
+	c.release()
+	hlsMu.Lock()
+	s, ok := hlsByCid[res.ConnID]
+	if !ok || s.c != c {
+		s = &hlsSess{token: newToken(), hub: h.id, c: c}
+		hlsByCid[res.ConnID] = s
+		hlsByTok[s.token] = s
+	}
+	s.hub = h.id
+	s.last = time.Now()
+	hlsMu.Unlock()
+	deadline := time.Now().Add(time.Duration(cfg().OnDemandWait+cfg().HLSSegment) * time.Second)
+	// DASH channels: multi-quality HLS with every audio track and subtitles, converted segment by segment
+	if h.isDASHSource() {
+		waitHLS(r, h, deadline, func() bool { return h.dash.Load() != nil })
+	}
+	if ds := h.dash.Load(); ds != nil && len(ds.snapshot()) > 0 {
+		serveDashMaster(w, s.token, ds)
+		return
+	}
+	// like XC_VM: the playlist is answered as soon as the first segment exists
+	if !waitHLS(r, h, deadline, func() bool { return h.seg.count() > 0 }) && r.Context().Err() != nil {
+		return
+	}
+	if h.seg.count() == 0 {
+		if serveVideo(w, r, "offline", "m3u8") {
+			return
+		}
+		http.Error(w, "stream unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	w.Write([]byte(h.seg.playlist("/hls/" + s.token + "/")))
+}
+
+func serveSegment(w http.ResponseWriter, r *http.Request, token, file string) {
+	seq, err := strconv.ParseInt(strings.TrimSuffix(file, ".ts"), 10, 64)
+	hlsMu.Lock()
+	s := hlsByTok[token]
+	if s != nil {
+		s.last = time.Now()
+	}
+	hlsMu.Unlock()
+	if s == nil || err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	if connKilled(s.c.id) {
+		http.Error(w, "connection closed", http.StatusForbidden)
+		return
+	}
+	s.c.touch()
+	h := findHub(s.hub)
+	if h == nil {
+		http.NotFound(w, r)
+		return
+	}
+	h.lastUse.Store(time.Now().Unix())
+	sb := h.seg.get(seq)
+	if sb == nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer sb.unref()
+	w.Header().Set("Content-Type", "video/mp2t")
+	w.Header().Set("Content-Length", strconv.Itoa(len(sb.b)))
+	w.Header().Set("Access-Control-Allow-Origin", "*")
+	out(w, liveIdle, s.c.kill).Write(sb.b)
+}
+
+// hlsCounts: HLS viewers per channel, in one pass (stats of every channel every few seconds)
+func hlsCounts() map[int64]int {
+	hlsMu.Lock()
+	defer hlsMu.Unlock()
+	m := map[int64]int{}
+	for _, s := range hlsByTok {
+		if time.Since(s.last) < 30*time.Second {
+			m[s.hub]++
+		}
+	}
+	return m
+}
+
+func hlsDropKilled() {
+	hlsMu.Lock()
+	defer hlsMu.Unlock()
+	for t, s := range hlsByTok {
+		if s.c.killed || time.Since(s.last) > 2*time.Minute {
+			delete(hlsByTok, t)
+			if hlsByCid[s.c.id] == s {
+				delete(hlsByCid, s.c.id)
+			}
+		}
+	}
+}
+
+func init() {
+	go func() {
+		for range time.Tick(30 * time.Second) {
+			hlsDropKilled()
+		}
+	}()
+}
+
+var errKilled = errors.New("connection closed by admin")

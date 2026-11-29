@@ -1,0 +1,905 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+const ringSize = 16 << 20
+
+// viewers are woken every 64 KB or 25 ms, not on every source read (thousands of viewers on one channel)
+const (
+	wakeBytes = 64 << 10
+	wakeEvery = 25 * time.Millisecond
+)
+
+// rings are reused from channel to channel (zapping starts and stops on-demand channels all the time)
+var ringPool = sync.Pool{New: func() any { b := make([]byte, ringSize); return &b }}
+
+// Hub: one upstream per live stream, shared by every viewer (TS ring + HLS segments)
+type Hub struct {
+	id       int64
+	mu       sync.Mutex // cfg, source state, counters
+	cfg      Content
+	rmu      sync.RWMutex // ring: viewers copy in parallel, the source writes alone
+	buf      []byte
+	w        int64 // total bytes written
+	notify   chan struct{}
+	unread   int64
+	woke     time.Time
+	pend     atomic.Bool
+	stopped  bool
+	seg      *Segmenter
+	cancel   context.CancelFunc
+	done     chan struct{}
+	pinned   atomic.Bool
+	viewers  atomic.Int32
+	relays   atomic.Int32
+	arc      atomic.Pointer[archiver]
+	dash     atomic.Pointer[dashSession]
+	tracks   atomic.Value
+	lastUse  atomic.Int64
+	lastData atomic.Int64
+	bytesIn  atomic.Int64
+	started  time.Time
+	srcIdx   int
+	tries    int
+	lastErr  string
+	bps      float64
+	upSince  time.Time
+	prober   *tsProber
+	kind     atomic.Value // ts | hls | dash | audio | playlist
+	recMu    sync.Mutex
+	recs     []*recorder
+}
+
+func (h *Hub) srcKind() string {
+	if k, ok := h.kind.Load().(string); ok {
+		return k
+	}
+	return ""
+}
+
+var (
+	hubsMu   sync.RWMutex
+	hubs     = map[int64]*Hub{}
+	wakeOnce sync.Once
+)
+
+func findHub(id int64) *Hub {
+	hubsMu.RLock()
+	defer hubsMu.RUnlock()
+	return hubs[id]
+}
+
+// wakeLoop wakes the viewers of a channel whose last data came in under the 64 KB batch
+func wakeLoop() {
+	for range time.Tick(wakeEvery) {
+		hubsMu.RLock()
+		for _, h := range hubs {
+			if h.pend.Load() {
+				h.flushWake()
+			}
+		}
+		hubsMu.RUnlock()
+	}
+}
+
+func (h *Hub) flushWake() {
+	h.rmu.Lock()
+	if h.pend.Swap(false) && !h.stopped {
+		h.wakeLocked()
+	}
+	h.rmu.Unlock()
+}
+
+func (h *Hub) wakeLocked() {
+	close(h.notify)
+	h.notify = make(chan struct{})
+	h.unread, h.woke = 0, time.Now()
+}
+
+func getHub(id int64, c Content) *Hub {
+	hubsMu.Lock()
+	defer hubsMu.Unlock()
+	if h, ok := hubs[id]; ok {
+		return h
+	}
+	wakeOnce.Do(func() { go wakeLoop() })
+	h := &Hub{id: id, cfg: c, buf: *(ringPool.Get().(*[]byte)), notify: make(chan struct{}), started: time.Now()}
+	h.seg = newSegmenter()
+	h.prober = newProber()
+	h.seg.onSeg = func(sb *segBuf, t time.Time) {
+		h.archiveSeg(sb, t)
+		h.recSeg(sb.b, t)
+	}
+	h.setArchive(c.ArchiveDays)
+	h.lastUse.Store(time.Now().Unix())
+	hubs[id] = h
+	h.run()
+	return h
+}
+
+func stopHub(id int64, kick bool) {
+	hubsMu.Lock()
+	h, ok := hubs[id]
+	delete(hubs, id)
+	hubsMu.Unlock()
+	if ok {
+		h.stop()
+	}
+}
+
+func (h *Hub) run() {
+	ctx, cancel := context.WithCancel(context.Background())
+	h.cancel = cancel
+	h.done = make(chan struct{})
+	go h.loop(ctx, h.done)
+}
+
+func (h *Hub) stop() {
+	h.rmu.Lock()
+	h.stopped = true
+	close(h.notify)
+	h.notify = make(chan struct{})
+	ring := h.buf
+	h.buf = nil
+	h.rmu.Unlock()
+	ringPool.Put(&ring)
+	h.cancel()
+	h.stopArchive()
+	h.seg.release()
+}
+
+func (h *Hub) restart() {
+	h.cancel()
+	<-h.done
+	h.mu.Lock()
+	h.tries = 0
+	h.mu.Unlock()
+	h.run()
+}
+
+// setCfg returns true when the upstream must be restarted
+func (h *Hub) setCfg(c Content) bool {
+	h.setArchive(c.ArchiveDays)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	changed := strings.Join(c.Sources, "\n") != strings.Join(h.cfg.Sources, "\n") || c.Proxy != h.cfg.Proxy ||
+		c.UserAgent != h.cfg.UserAgent || c.Headers != h.cfg.Headers || c.Relay != h.cfg.Relay || c.RelayFallback != h.cfg.RelayFallback || c.Type != h.cfg.Type ||
+		c.DRMKeys != h.cfg.DRMKeys || !c.Tracks.same(h.cfg.Tracks)
+	h.cfg = c
+	return changed
+}
+
+func (h *Hub) write(p []byte) {
+	n := int64(len(p))
+	if n > ringSize {
+		p = p[n-ringSize:]
+		n = ringSize
+	}
+	h.rmu.Lock()
+	if h.stopped {
+		h.rmu.Unlock()
+		return
+	}
+	off := h.w % ringSize
+	c := copy(h.buf[off:], p)
+	if int64(c) < n {
+		copy(h.buf, p[c:])
+	}
+	h.w += n
+	h.unread += n
+	if h.unread >= wakeBytes || time.Since(h.woke) >= wakeEvery {
+		h.pend.Store(false)
+		h.wakeLocked()
+	} else {
+		h.pend.Store(true)
+	}
+	h.rmu.Unlock()
+	h.bytesIn.Add(n)
+	h.lastData.Store(time.Now().Unix())
+}
+
+// read copies data at absolute offset off; returns bytes, new offset and a channel to wait on when empty
+func (h *Hub) read(off int64, p []byte) (int, int64, <-chan struct{}, bool) {
+	h.rmu.RLock()
+	defer h.rmu.RUnlock()
+	if h.stopped {
+		return 0, off, nil, true
+	}
+	if off < h.w-ringSize+188*1000 { // reader too slow: jump near live edge on a packet boundary
+		off = h.seg.lastKeyOff()
+		if off < h.w-ringSize+188*1000 {
+			off = h.w - (h.w % 188) - 188*2000
+		}
+	}
+	avail := h.w - off
+	if avail <= 0 {
+		return 0, off, h.notify, false
+	}
+	if int64(len(p)) > avail {
+		p = p[:avail]
+	}
+	start := off % ringSize
+	n := copy(p, h.buf[start:])
+	if n < len(p) {
+		n += copy(p[n:], h.buf)
+	}
+	return n, off + int64(n), nil, false
+}
+
+func (h *Hub) startOffset() int64 {
+	h.rmu.RLock()
+	defer h.rmu.RUnlock()
+	if p := cfg().Prebuffer; p > 0 {
+		if k := h.seg.keyBefore(p, h.w-ringSize+188*2000); k > 0 {
+			return k
+		}
+	}
+	if k := h.seg.lastKeyOff(); k > 0 && k > h.w-ringSize {
+		return k
+	}
+	return h.w - (h.w % 188)
+}
+
+// wake returns a channel closed on the next write to the ring
+func (h *Hub) wake() <-chan struct{} {
+	h.rmu.RLock()
+	defer h.rmu.RUnlock()
+	return h.notify
+}
+
+// failed: every source was tried and nothing plays, so a new viewer is answered at once
+func (h *Hub) failed() bool { return h.status() == "down" }
+
+func (h *Hub) status() string {
+	if time.Now().Unix()-h.lastData.Load() <= 10 {
+		return "online"
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.lastErr != "" && h.tries >= cfg().ReconnTries*max(1, len(h.cfg.srcList())) {
+		return "down"
+	}
+	return "connecting"
+}
+
+func (h *Hub) stats(hls int) map[string]any {
+	st := h.status()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	up := 0.0
+	if st == "online" && !h.upSince.IsZero() {
+		up = time.Since(h.upSince).Seconds()
+	}
+	via := "source"
+	if h.cfg.Relay != "" && h.srcIdx == 0 {
+		via = "parent"
+	}
+	return map[string]any{"status": st, "viewers": int(h.viewers.Load()-h.relays.Load()) + hls, "bps": h.bps, "uptime": int(up),
+		"source": h.srcIdx + 1, "sources": len(h.cfg.srcList()), "error": redact(h.lastErr), "name": h.cfg.Name, "pinned": h.pinned.Load(),
+		"via": via, "relays": int(h.relays.Load()), "recording": h.arc.Load() != nil && !arcPaused.Load(), "tracks": h.tracks.Load(),
+		"info": h.prober.get(), "kind": h.srcKind(), "recordings": h.recCount()}
+}
+
+func (h *Hub) loop(ctx context.Context, done chan struct{}) {
+	defer close(done)
+	go h.meter(ctx)
+	wasOnline := false
+	for ctx.Err() == nil {
+		var upAt time.Time
+		h.mu.Lock()
+		c := h.cfg
+		list := c.srcList()
+		if h.srcIdx >= len(list) {
+			h.srcIdx = 0
+		}
+		idx := h.srcIdx
+		h.mu.Unlock()
+		if len(list) == 0 {
+			h.fail("no source configured")
+			sleepCtx(ctx, 10*time.Second)
+			continue
+		}
+		src := list[idx]
+		sc := c.srcCfg(src)
+		h.seg.reset()
+		pctx, pcancel := context.WithCancel(ctx)
+		var back atomic.Bool
+		if idx > 0 && (cfg().PriorityBackup || c.Relay != "") {
+			go h.probePrimary(pctx, c, pcancel, &back)
+		}
+		err := h.pull(pctx, src, &sc, func() {
+			upAt = time.Now()
+			h.mu.Lock()
+			h.tries, h.lastErr, h.upSince = 0, "", time.Now()
+			h.mu.Unlock()
+			if !wasOnline {
+				wasOnline = true
+				streamEvent(h.id, "info", fmt.Sprintf("online (%s)", c.srcName(idx)))
+			}
+		})
+		pcancel()
+		if ctx.Err() != nil {
+			return
+		}
+		wasOnline = false
+		if back.Load() {
+			h.mu.Lock()
+			h.srcIdx, h.tries = 0, 0
+			h.mu.Unlock()
+			streamEvent(h.id, "info", fmt.Sprintf("%s is back, switching to it", c.srcName(0)))
+			continue
+		}
+		msg := "source ended"
+		if err != nil {
+			msg = err.Error()
+		}
+		h.fail(fmt.Sprintf("%s: %s", c.srcName(idx), msg))
+		// it played for a while and dropped (provider closes, network blip): reconnect at once, viewers keep their connection
+		if !upAt.IsZero() && time.Since(upAt) > 5*time.Second {
+			streamEvent(h.id, "warning", fmt.Sprintf("%s dropped after %s (%s), reconnecting", c.srcName(idx), time.Since(upAt).Round(time.Second), msg))
+			sleepCtx(ctx, 200*time.Millisecond)
+			continue
+		}
+		s := cfg()
+		h.mu.Lock()
+		h.tries++
+		if h.tries%s.ReconnTries == 0 && len(list) > 1 {
+			h.srcIdx = (idx + 1) % len(list)
+			streamEvent(h.id, "warning", fmt.Sprintf("switching to %s after %d failed attempts (%s)", c.srcName(h.srcIdx), s.ReconnTries, msg))
+		} else if h.tries == 1 {
+			streamEvent(h.id, "error", fmt.Sprintf("%s failed: %s", c.srcName(idx), msg))
+		}
+		delay := time.Duration(s.ReconnDelay) * time.Second
+		if h.tries <= 2 && time.Now().Unix()-h.lastData.Load() < 20 {
+			// the channel was playing a moment ago (viewers are waiting on it): ask again within 0.5 s / 1 s
+			delay = min(delay, time.Duration(500<<(h.tries-1))*time.Millisecond)
+		}
+		h.mu.Unlock()
+		sleepCtx(ctx, delay)
+	}
+}
+
+// probePrimary checks source 1 every minute while a backup source is playing
+func (h *Hub) probePrimary(ctx context.Context, c Content, cancel context.CancelFunc, back *atomic.Bool) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			first := c.srcList()[0]
+			fc := c.srcCfg(first)
+			if sourceAlive(ctx, first, &fc) {
+				back.Store(true)
+				cancel()
+				return
+			}
+		}
+	}
+}
+
+func sourceAlive(ctx context.Context, src string, c *Content) bool {
+	rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	req, err := newUpstreamReq("GET", src, c)
+	if err != nil {
+		return false
+	}
+	resp, err := client(c.Proxy).Do(req.WithContext(rctx))
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return false
+	}
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
+	if len(b) > 0 && b[0] == 0x47 {
+		return true
+	}
+	t := string(b)
+	return strings.Contains(t, "#EXTINF") || strings.Contains(t, "#EXT-X-STREAM-INF")
+}
+
+func (h *Hub) isDASHSource() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	l := h.cfg.srcList()
+	return h.srcIdx < len(l) && isDASH(l[h.srcIdx])
+}
+
+func (h *Hub) fail(msg string) {
+	h.mu.Lock()
+	h.lastErr = msg
+	h.mu.Unlock()
+}
+
+func (h *Hub) meter(ctx context.Context) {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	var last int64
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			cur := h.bytesIn.Load()
+			h.mu.Lock()
+			h.bps = float64(cur-last) * 8 / 5
+			h.mu.Unlock()
+			last = cur
+		}
+	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+// pull reads one source until it fails; onData is called once when data flows
+func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) error {
+	if src == playlistSrc {
+		h.kind.Store("playlist")
+		return h.pullPlaylist(ctx, c, onData)
+	}
+	if isDASH(src) {
+		h.kind.Store("dash")
+		return h.pullDASH(ctx, src, c, onData)
+	}
+	if strings.Contains(strings.ToLower(src), ".m3u8") {
+		h.kind.Store("hls")
+		return h.pullHLS(ctx, src, c, onData)
+	}
+	rctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	req, err := newUpstreamReq("GET", src, c)
+	if err != nil {
+		return err
+	}
+	resp, err := client(c.Proxy).Do(req.WithContext(rctx))
+	if err != nil {
+		if strings.Contains(err.Error(), "malformed HTTP") {
+			// old Shoutcast servers answer "ICY 200 OK"
+			h.kind.Store("audio")
+			return h.pullICY(rctx, cancel, src, c, onData)
+		}
+		return shortErr(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return newStatusErr(resp)
+	}
+	br := bufio.NewReaderSize(resp.Body, 64<<10)
+	if peek, _ := br.Peek(7); string(peek) == "#EXTM3U" {
+		h.kind.Store("hls")
+		return h.pullHLS(ctx, resp.Request.URL.String(), c, onData)
+	}
+	if peek, _ := br.Peek(512); strings.Contains(string(peek), "<MPD") {
+		h.kind.Store("dash")
+		return h.pullDASH(ctx, resp.Request.URL.String(), c, onData)
+	}
+	if codec := audioCodec(resp.Header.Get("Content-Type"), br); codec != "" {
+		h.kind.Store("audio")
+		return h.pullAudio(rctx, cancel, br, codec, onData)
+	}
+	h.kind.Store("ts")
+	return h.copyTS(rctx, cancel, br, onData)
+}
+
+// copyTS aligns to 188-byte packets, feeds ring + segmenter, cancels on stall
+func (h *Hub) copyTS(ctx context.Context, cancel context.CancelFunc, r io.Reader, onData func()) error {
+	stall := time.Duration(cfg().StallTimeout) * time.Second
+	timer := time.AfterFunc(stall, cancel)
+	defer timer.Stop()
+	buf := make([]byte, 188*512)
+	var pend []byte
+	first := true
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			timer.Reset(stall)
+			pend = append(pend, buf[:n]...)
+			for len(pend) >= 188 && pend[0] != 0x47 {
+				i := indexSync(pend)
+				if i < 0 {
+					pend = pend[:0]
+					break
+				}
+				pend = pend[i:]
+			}
+			full := len(pend) / 188 * 188
+			if full > 0 {
+				h.feed(pend[:full])
+				pend = append(pend[:0], pend[full:]...)
+				if first {
+					first = false
+					onData()
+				}
+			}
+		}
+		if err != nil {
+			if ctx.Err() != nil && errors.Is(ctx.Err(), context.Canceled) {
+				return errors.New("no data (stalled)")
+			}
+			if err == io.EOF {
+				return nil
+			}
+			return shortErr(err)
+		}
+	}
+}
+
+// feed writes packets: segmenter records keyframe offsets relative to the ring
+func (h *Hub) feed(p []byte) {
+	h.rmu.RLock()
+	base := h.w
+	h.rmu.RUnlock()
+	h.prober.feed(p)
+	h.seg.feed(p, base)
+	h.write(p)
+}
+
+func indexSync(b []byte) int {
+	for i := 0; i+376 < len(b); i++ {
+		if b[i] == 0x47 && b[i+188] == 0x47 && b[i+376] == 0x47 {
+			return i
+		}
+	}
+	return -1
+}
+
+func shortErr(err error) error {
+	s := err.Error()
+	if i := strings.LastIndex(s, ": "); i > 0 && len(s) > 120 {
+		s = s[i+2:]
+	}
+	return errors.New(s)
+}
+
+// HLS input: follow the media playlist, append each new segment to the TS stream.
+// TS or fMP4 segments (EXT-X-MAP), clear or AES-128; fMP4 ClearKey (cenc/cbcs) uses the channel keys.
+func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()) error {
+	cl := client(c.Proxy)
+	get := func(u string) ([]byte, string, error) {
+		req, err := newUpstreamReq("GET", u, c)
+		if err != nil {
+			return nil, "", err
+		}
+		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		resp, err := cl.Do(req.WithContext(rctx))
+		if err != nil {
+			return nil, "", shortErr(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return nil, "", newStatusErr(resp)
+		}
+		b, err := readBody(resp, 64<<20)
+		return b, resp.Request.URL.String(), err
+	}
+	pl, final, err := getRetry(ctx, get, src)
+	if err != nil {
+		return err
+	}
+	if strings.Contains(string(pl), "#EXT-X-STREAM-INF") {
+		v := pickVariant(string(pl), final, c.Tracks.Video)
+		if v == "" {
+			return errors.New("empty master playlist")
+		}
+		src = v
+		if pl, final, err = getRetry(ctx, get, src); err != nil {
+			return err
+		}
+	}
+	keys := map[string][]byte{}
+	inits := map[string]map[uint32]*mp4Track{}
+	ks := parseKeys(c.DRMKeys)
+	var mux *tsMuxer
+	var lastSeq int64 = -1
+	lastNew := time.Now()
+	first := true
+	stall := time.Duration(cfg().StallTimeout) * time.Second
+	for ctx.Err() == nil {
+		body := string(pl)
+		seq, segs, target := parseMedia(body, final)
+		if lastSeq >= 0 && len(segs) > 0 && seq+int64(len(segs)) < lastSeq-int64(len(segs)) {
+			lastSeq = -1 // the provider restarted its numbering: carry on from its live edge
+		}
+		if lastSeq < 0 && len(segs) > 3 {
+			seq += int64(len(segs) - 3)
+			segs = segs[len(segs)-3:]
+		}
+		for i, s := range segs {
+			n := seq + int64(i)
+			if n <= lastSeq {
+				continue
+			}
+			data, _, err := getRetry(ctx, get, s.uri)
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				// a lost segment is skipped (short jump for the viewers) instead of reconnecting the whole channel;
+				// if nothing comes for the stall time the source is declared failed below
+				lastSeq = n
+				if time.Since(lastNew) > stall+time.Duration(target)*time.Second {
+					return fmt.Errorf("segment: %v", err)
+				}
+				continue
+			}
+			switch s.method {
+			case "", "NONE":
+			case "AES-128":
+				key, ok := keys[s.keyURI]
+				if !ok {
+					if key, _, err = getRetry(ctx, get, s.keyURI); err != nil || len(key) != 16 {
+						return fmt.Errorf("AES-128 key: %v", err)
+					}
+					keys[s.keyURI] = key
+				}
+				if data, err = aes128(data, key, s.iv, n); err != nil {
+					return err
+				}
+			default:
+				if s.mapURI == "" {
+					return fmt.Errorf("HLS %s encryption is not supported", s.method)
+				}
+			}
+			if s.mapURI != "" {
+				tracks, ok := inits[s.mapURI]
+				if !ok {
+					ib, _, err := getRetry(ctx, get, s.mapURI)
+					if err != nil {
+						return fmt.Errorf("init segment: %v", err)
+					}
+					if tracks, err = parseInit(ib); err != nil {
+						return err
+					}
+					inits[s.mapURI] = tracks
+					mux = nil
+				}
+				all, err := parseFragment(data, tracks)
+				if err != nil {
+					return err
+				}
+				if mux == nil {
+					mux = newTSMux(selTracks(tracks, c.Tracks))
+					if len(mux.streams) == 0 {
+						return errors.New("no playable track in fMP4 segments")
+					}
+					h.setTracks(selTracks(tracks, c.Tracks), 0)
+				}
+				var batch []muxSample
+				for id, ss := range all {
+					tr := tracks[id]
+					if mux.stream(tr) == nil {
+						continue
+					}
+					if err := decryptSamples(tr, ks, ss); err != nil {
+						return err
+					}
+					batch = appendSamples(batch, mux, &dashRep{ts: tr.timescale}, tr, ss)
+				}
+				mux.write(batch)
+				data = mux.take()
+			} else {
+				data = alignTS(data)
+			}
+			if len(data) == 0 {
+				return errors.New("segment is not MPEG-TS or fMP4")
+			}
+			h.feed(data)
+			lastSeq, lastNew = n, time.Now()
+			if first {
+				first = false
+				onData()
+			}
+		}
+		if strings.Contains(body, "#EXT-X-ENDLIST") {
+			return errors.New("playlist ended")
+		}
+		if time.Since(lastNew) > stall+time.Duration(target)*time.Second {
+			return errors.New("no new segments (stalled)")
+		}
+		sleepCtx(ctx, time.Duration(max(1, target/2))*time.Second)
+		// a playlist that fails to refresh is asked again; the previous one keeps the position meanwhile
+		npl, nfinal, err := getRetry(ctx, get, src)
+		if err != nil {
+			if ctx.Err() != nil || time.Since(lastNew) > stall+time.Duration(target)*time.Second {
+				return fmt.Errorf("playlist: %v", err)
+			}
+			continue
+		}
+		pl, final = npl, nfinal
+	}
+	return nil
+}
+
+func orderTracks(m map[uint32]*mp4Track) []*mp4Track {
+	var v, a []*mp4Track
+	for _, t := range m {
+		if !tsSupported(t.codec) {
+			continue
+		}
+		if t.kind == "vide" {
+			v = append(v, t)
+		} else if t.kind == "soun" {
+			a = append(a, t)
+		}
+	}
+	sort.Slice(a, func(i, j int) bool { return a[i].id < a[j].id })
+	return append(v, a...)
+}
+
+func aes128(b, key, iv []byte, seq int64) ([]byte, error) {
+	if len(b) == 0 || len(b)%16 != 0 {
+		return nil, errors.New("AES-128 segment has a bad size")
+	}
+	if len(iv) != 16 {
+		iv = make([]byte, 16)
+		binary.BigEndian.PutUint64(iv[8:], uint64(seq))
+	}
+	blk, err := aes.NewCipher(key)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]byte, len(b))
+	cipher.NewCBCDecrypter(blk, iv).CryptBlocks(out, b)
+	if p := int(out[len(out)-1]); p > 0 && p <= 16 {
+		out = out[:len(out)-p]
+	}
+	return out, nil
+}
+
+func alignTS(b []byte) []byte {
+	if len(b) >= 188 && b[0] == 0x47 {
+		return b[:len(b)/188*188]
+	}
+	i := indexSync(b)
+	if i < 0 {
+		return nil
+	}
+	b = b[i:]
+	return b[:len(b)/188*188]
+}
+
+func resolve(base, ref string) string {
+	b, err := url.Parse(base)
+	if err != nil {
+		return ref
+	}
+	r, err := url.Parse(strings.TrimSpace(ref))
+	if err != nil {
+		return ref
+	}
+	return b.ResolveReference(r).String()
+}
+
+type hlsSeg struct {
+	uri, method, keyURI, mapURI string
+	iv                          []byte
+}
+
+func hlsAttr(l, k string) string {
+	i := strings.Index(l, k+"=")
+	if i < 0 {
+		return ""
+	}
+	v := l[i+len(k)+1:]
+	if strings.HasPrefix(v, "\"") {
+		if j := strings.Index(v[1:], "\""); j >= 0 {
+			return v[1 : j+1]
+		}
+		return v[1:]
+	}
+	if j := strings.Index(v, ","); j >= 0 {
+		return v[:j]
+	}
+	return v
+}
+
+func parseMedia(pl, base string) (int64, []hlsSeg, int) {
+	var seq int64
+	target := 6
+	var segs []hlsSeg
+	var method, keyURI, mapURI string
+	var iv []byte
+	for _, l := range strings.Split(pl, "\n") {
+		l = strings.TrimSpace(l)
+		switch {
+		case strings.HasPrefix(l, "#EXT-X-MEDIA-SEQUENCE:"):
+			seq, _ = strconv.ParseInt(strings.TrimPrefix(l, "#EXT-X-MEDIA-SEQUENCE:"), 10, 64)
+		case strings.HasPrefix(l, "#EXT-X-TARGETDURATION:"):
+			target, _ = strconv.Atoi(strings.TrimPrefix(l, "#EXT-X-TARGETDURATION:"))
+		case strings.HasPrefix(l, "#EXT-X-KEY:"):
+			method, keyURI, iv = hlsAttr(l, "METHOD"), "", nil
+			if u := hlsAttr(l, "URI"); u != "" {
+				keyURI = resolve(base, u)
+			}
+			if v := hlsAttr(l, "IV"); len(v) > 2 {
+				iv, _ = hex.DecodeString(strings.TrimPrefix(strings.TrimPrefix(v, "0x"), "0X"))
+			}
+		case strings.HasPrefix(l, "#EXT-X-MAP:"):
+			mapURI = resolve(base, hlsAttr(l, "URI"))
+		case l != "" && !strings.HasPrefix(l, "#"):
+			segs = append(segs, hlsSeg{resolve(base, l), method, keyURI, mapURI, iv})
+		}
+	}
+	if target <= 0 {
+		target = 6
+	}
+	return seq, segs, target
+}
+
+// janitor: stop idle on-demand hubs
+func hubJanitor() {
+	for range time.Tick(5 * time.Second) {
+		idle := int64(cfg().IdleTimeout)
+		now := time.Now().Unix()
+		hubsMu.RLock()
+		var stop []int64
+		for id, h := range hubs {
+			if h.viewers.Load() > 0 || h.cfg.AlwaysOn || h.pinned.Load() || h.recCount() > 0 {
+				h.lastUse.Store(now)
+				continue
+			}
+			if now-h.lastUse.Load() > idle {
+				stop = append(stop, id)
+			}
+		}
+		hubsMu.RUnlock()
+		for _, id := range stop {
+			stopHub(id, false)
+		}
+	}
+}
+
+var errStopped = errors.New("stream stopped")
+
+// waitData blocks until data is available at off or the hub stops; while the source reconnects the viewer waits
+// (up to 60 s), it is only let go when every source failed
+func (h *Hub) waitData(ctx context.Context, ch <-chan struct{}, kill <-chan struct{}) error {
+	t := time.NewTimer(time.Duration(cfg().StallTimeout+15) * time.Second)
+	defer t.Stop()
+	limit := time.Now().Add(60 * time.Second)
+	for {
+		select {
+		case <-ch:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-kill:
+			return errStopped
+		case <-t.C:
+			if h.failed() || time.Now().After(limit) {
+				return errors.New("timeout")
+			}
+			t.Reset(5 * time.Second)
+		}
+	}
+}
+
+var _ = http.StatusOK

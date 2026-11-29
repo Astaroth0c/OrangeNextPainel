@@ -1,0 +1,238 @@
+import { useEffect, useRef, useState } from "react";
+import { DatabaseZap, Search, Play, ShieldCheck, AlertTriangle, ChevronDown, Server, FileUp, FileCheck2, X, Loader2 } from "lucide-react";
+import { api, fmt } from "../api";
+import { Button, Card, Field, Input, PageHead, Status, cx, usePoll, useToast } from "../ui";
+import { uploadBackup } from "./importUpload";
+
+const KINDS = [
+  ["categories", "Categories", ["categories"]],
+  ["live", "Live channels & radios", ["live", "radio"]],
+  ["movies", "Movies", ["movies"]],
+  ["created", "Created channels", ["created"]],
+  ["series", "Series", ["series"]],
+  ["episodes", "Episodes", ["episodes"]],
+  ["bouquets", "Bouquets", ["bouquets"]],
+  ["packages", "Packages", ["packages"]],
+  ["groups", "Reseller groups", ["groups"]],
+  ["resellers", "Resellers & sub-resellers", ["resellers"]],
+  ["lines", "Lines", ["lines"]],
+  ["proxies", "Source proxies", ["proxies"]],
+  ["epg", "EPG sources", ["epg"]],
+  ["providers", "Providers", ["providers"]],
+];
+const total = (info, keys) => keys.reduce((n, k) => n + (Number(info?.[k]) || 0), 0);
+
+function SourceForm({ f, set }) {
+  const [adv, setAdv] = useState(false);
+  const v = (k) => (e) => set({ ...f, [k]: e.target.value });
+  return (
+    <div className="space-y-3" data-testid="import-source-form">
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <Field label="Server address"><Input value={f.host} onChange={v("host")} placeholder="203.0.113.10" data-testid="import-host" /></Field>
+        <Field label="SSH port"><Input value={f.port} onChange={v("port")} inputMode="numeric" data-testid="import-port" /></Field>
+        <Field label="SSH user" hint="root, or a user with sudo"><Input value={f.user} onChange={v("user")} placeholder="root" data-testid="import-user" /></Field>
+        <Field label="SSH password" hint="Used for this import only, never saved"><Input type="password" value={f.password} onChange={v("password")} autoComplete="new-password" data-testid="import-password" /></Field>
+      </div>
+      <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+        <span data-testid="import-auto-note">The panel database is found and opened automatically: no database password needed.</span>
+        <button type="button" onClick={() => setAdv(!adv)} className="flex items-center gap-1 text-blue-300 hover:text-blue-200 transition-colors" data-testid="import-advanced-toggle">
+          <ChevronDown className={cx("w-3.5 h-3.5 transition-transform", adv && "rotate-180")} />Advanced
+        </button>
+      </div>
+      {adv && (
+        <div className="grid sm:grid-cols-3 gap-3" data-testid="import-advanced">
+          <Field label="Database name" hint="Empty: found automatically"><Input value={f.db} onChange={v("db")} placeholder="Automatic" data-testid="import-db" /></Field>
+          <Field label="Database user" hint="Only if the automatic access fails"><Input value={f.db_user} onChange={v("db_user")} placeholder="Automatic" data-testid="import-db-user" /></Field>
+          <Field label="Database password"><Input type="password" value={f.db_password} onChange={v("db_password")} autoComplete="new-password" data-testid="import-db-password" /></Field>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Analysis({ info, kinds, setKinds }) {
+  const flip = (k) => setKinds(kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k]);
+  const warn = [
+    info.local_live > 0 && `${info.local_live} channel source(s) point to the old server itself (127.0.0.1): they will not play from NexPanel until you change them.`,
+    info.local_vod > 0 && `${info.local_vod} movie / episode files are stored on the old servers: they are imported with their path but cannot play until the files are reachable from a NexPanel server.`,
+    info.admins > 0 && `${info.admins} administrator account(s) are not imported: NexPanel keeps its own administrators.`,
+    (info.mag > 0 || info.enigma2 > 0) && `${info.mag || 0} MAG and ${info.enigma2 || 0} Enigma2 line(s) are imported as normal lines.`,
+  ].filter(Boolean);
+  return (
+    <div className="space-y-3" data-testid="import-analysis">
+      <div className="text-[11px] text-slate-500" data-testid="import-version">Database found: <span className="font-mono text-slate-300" data-testid="import-db-found">{info.db}</span>{info.access ? <> · access <span className="font-mono text-slate-300">{info.access}</span></> : null} · <span className="font-mono text-slate-300">{info.version}</span>{info.clearkey ? ` · ${info.clearkey} ClearKey channel(s): keys move into each channel's ClearKey field` : ""}</div>
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
+        {KINDS.filter(([k]) => (info.kinds || []).includes(k)).map(([k, label, keys]) => (
+          <label key={k} className={cx("flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 cursor-pointer transition-colors", kinds.includes(k) ? "border-blue-500/40 bg-blue-600/10" : "border-white/10 hover:border-white/20")}>
+            <span className="flex items-center gap-2"><input type="checkbox" className="accent-blue-500" checked={kinds.includes(k)} onChange={() => flip(k)} data-testid={`import-kind-${k}`} /><span className="text-xs">{label}</span></span>
+            <span className="font-mono text-xs text-slate-300" data-testid={`import-count-${k}`}>{total(info, keys).toLocaleString()}</span>
+          </label>
+        ))}
+      </div>
+      {warn.map((w, i) => <div key={i} className="flex gap-2 text-[11px] text-amber-300/90" data-testid={`import-warning-${i}`}><AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />{w}</div>)}
+    </div>
+  );
+}
+
+function JobView({ id, onDone }) {
+  const [j, setJ] = useState(null);
+  const done = useRef(false);
+  useEffect(() => { done.current = false; }, [id]);
+  usePoll(() => {
+    if (done.current) return;
+    api(`/admin/import/jobs/${id}`).then((x) => { setJ(x); if (x.status !== "running") { done.current = true; onDone?.(); } }).catch(() => {});
+  }, 2000, [id]);
+  if (!j) return null;
+  return (
+    <Card className="p-4 space-y-3" data-testid="import-job">
+      <div className="flex flex-wrap items-center gap-3">
+        <Status value={j.status === "done" ? "done" : j.status === "failed" ? "failed" : "recording"} label={j.status === "running" ? "Running" : undefined} testid="import-job-status" />
+        <span className="text-xs text-slate-400">Import #{j.id} · {j.source}</span>
+        {j.status === "running" && j.stage && <span className="text-xs text-blue-300" data-testid="import-job-stage">Importing {j.stage}…</span>}
+      </div>
+      <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
+        {KINDS.filter(([k]) => j.kinds.includes(k)).map(([k, label]) => {
+          const c = j.counts?.[k];
+          return (
+            <div key={k} className="rounded-md border border-white/10 px-2.5 py-2" data-testid={`import-job-count-${k}`}>
+              <div className="text-[10px] uppercase tracking-wider text-slate-500">{label}</div>
+              <div className="font-mono text-xs text-slate-200">{c ? `${c.read.toLocaleString()} read · ${c.new.toLocaleString()} new${c.skipped ? ` · ${c.skipped.toLocaleString()} skipped` : ""}` : j.stage === k ? "…" : "—"}</div>
+            </div>
+          );
+        })}
+      </div>
+      {j.log && <pre className="text-[10px] font-mono text-slate-400 bg-black/30 rounded-md p-2 max-h-48 overflow-auto whitespace-pre-wrap" data-testid="import-job-log">{j.log}</pre>}
+    </Card>
+  );
+}
+
+function SourceTabs({ tab, setTab }) {
+  return (
+    <div className="inline-flex rounded-md border border-white/10 p-0.5" data-testid="import-tabs">
+      {[["server", "From a server", Server], ["backup", "From a backup file", FileUp]].map(([k, label, Icon]) => (
+        <button key={k} type="button" onClick={() => setTab(k)} data-testid={`import-tab-${k}`}
+          className={cx("flex items-center gap-1.5 px-3 py-1.5 rounded text-xs transition-colors", tab === k ? "bg-blue-600/20 text-blue-200" : "text-slate-400 hover:text-slate-200")}>
+          <Icon className="w-3.5 h-3.5" />{label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function BackupPanel({ bk, reload }) {
+  const toast = useToast();
+  const [file, setFile] = useState(null);
+  const [pct, setPct] = useState(null);
+  const send = async () => {
+    setPct(0);
+    try { await uploadBackup(file, setPct); await api("/admin/import/backup/open", { method: "POST", body: {} }); setFile(null); }
+    catch (e) { toast(e.message, "err"); }
+    setPct(null); reload();
+  };
+  const close = async () => {
+    try { await api("/admin/import/backup", { method: "DELETE" }); } catch (e) { toast(e.message, "err"); }
+    reload();
+  };
+  const st = bk?.state || "idle";
+  if (pct !== null) return (
+    <div className="space-y-1.5" data-testid="import-backup-progress">
+      <div className="text-xs text-slate-300">Sending {file?.name}… {pct}%</div>
+      <div className="h-1.5 rounded bg-white/10 overflow-hidden"><div className="h-full bg-blue-500 transition-[width] duration-300" style={{ width: `${pct}%` }} /></div>
+    </div>
+  );
+  if (st === "restoring" || st === "ready") return (
+    <div className="flex flex-wrap items-center gap-3 text-xs" data-testid="import-backup-state">
+      {st === "restoring" ? <Loader2 className="w-4 h-4 text-blue-400 animate-spin" /> : <FileCheck2 className="w-4 h-4 text-emerald-400" />}
+      <span className="font-mono text-slate-200" data-testid="import-backup-name">{bk.name}</span>
+      <span className="text-slate-400">{st === "restoring" ? `Opening the backup… ${fmt.dur(bk.elapsed)} (a few minutes for a big panel)` : "Backup open and ready to import"}</span>
+      <Button icon={X} onClick={close} data-testid="import-backup-close-btn">{st === "restoring" ? "Cancel" : "Close the backup"}</Button>
+    </div>
+  );
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Backup file" hint="XC_VM / XUI panel backup: .sql or .sql.gz">
+          <input type="file" accept=".sql,.gz" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="import-backup-file"
+            className="block text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-xs file:text-slate-200 hover:file:bg-white/15" />
+        </Field>
+        <Button icon={FileUp} disabled={!file} onClick={send} data-testid="import-backup-upload-btn">Send and open</Button>
+      </div>
+      <div className="text-[11px] text-slate-500">The file is compressed in your browser, then opened on the panel server in a private database (logs and statistics of the old panel are skipped).</div>
+      {st === "failed" && <div className="flex gap-2 text-[11px] text-rose-300" data-testid="import-backup-error"><AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />{bk.error}</div>}
+    </div>
+  );
+}
+
+export default function Import() {
+  const toast = useToast();
+  const [tab, setTab] = useState("server");
+  const [f, setF] = useState({ host: "", port: "22", user: "root", password: "", db: "", db_user: "", db_password: "" });
+  const [info, setInfo] = useState(null);
+  const [bk, setBk] = useState(null);
+  const [kinds, setKinds] = useState([]);
+  const [busy, setBusy] = useState("");
+  const [job, setJob] = useState(null);
+  const [jobs, setJobs] = useState([]);
+  const loadJobs = () => api("/admin/import/jobs").then(setJobs).catch(() => {});
+  const loadBk = () => api("/admin/import/backup").then((x) => { setBk(x); return x; }).catch(() => null);
+  useEffect(() => { loadJobs(); }, [job]);
+  useEffect(() => { loadBk().then((x) => { if (x && x.state !== "idle") setTab("backup"); }); }, []);
+  usePoll(() => { if (bk?.state === "restoring") loadBk(); }, 2000, [bk?.state]);
+  const shown = tab === "server" ? info : bk?.state === "ready" ? bk.info : null;
+  useEffect(() => { setKinds(shown?.kinds || []); }, [shown]);
+  const body = () => ({ ...f, port: Number(f.port) || 22 });
+  const analyze = async () => {
+    setBusy("analyze"); setInfo(null);
+    try { setInfo(await api("/admin/import/analyze", { method: "POST", body: body() })); }
+    catch (e) { toast(e.message, "err"); }
+    setBusy("");
+  };
+  const start = async () => {
+    setBusy("start");
+    try {
+      const r = await api("/admin/import/start", { method: "POST", body: tab === "backup" ? { backup: true, kinds } : { ...body(), kinds } });
+      setJob(r.id); toast("Import started");
+    } catch (e) { toast(e.message, "err"); }
+    setBusy("");
+  };
+  return (
+    <div className="space-y-5" data-testid="import-page">
+      <PageHead title="Import a panel" sub="Copy the content, packages, resellers and lines of an XC_VM or XUI.one panel into NexPanel, from the server itself or from one of its backups. The old panel is only read." />
+      <Card className="p-4 space-y-4">
+        <SourceTabs tab={tab} setTab={setTab} />
+        {tab === "server" ? (
+          <>
+            <SourceForm f={f} set={setF} />
+            <div className="flex flex-wrap gap-2 items-center">
+              <Button icon={Search} loading={busy === "analyze"} disabled={!f.host} onClick={analyze} data-testid="import-analyze-btn">Analyze the database</Button>
+              <span className="flex items-center gap-1.5 text-[11px] text-slate-500"><ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />Read only: nothing is changed on the old server</span>
+            </div>
+          </>
+        ) : <BackupPanel bk={bk} reload={loadBk} />}
+        {shown && <Analysis info={shown} kinds={kinds} setKinds={setKinds} />}
+        {shown && (
+          <div className="rounded-md border border-blue-500/20 bg-blue-500/5 p-3 text-[11px] text-slate-300 space-y-1" data-testid="import-rules">
+            <div>Nothing starts: channels are imported on demand with timeshift off (the old number of days is kept), EPG sources and providers are imported disabled.</div>
+            <div>Resellers keep their password and credits. Running the import again updates what was imported before, without duplicates.</div>
+          </div>
+        )}
+        {shown && <Button variant="primary" icon={Play} loading={busy === "start"} disabled={!kinds.length || !!(job && jobs.find((x) => x.id === job)?.status === "running")} onClick={start} data-testid="import-start-btn">Import the selection</Button>}
+      </Card>
+      {job && <JobView id={job} onDone={loadJobs} />}
+      {jobs.length > 0 && (
+        <Card className="p-4" data-testid="import-history">
+          <div className="flex items-center gap-2 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400"><DatabaseZap className="w-3.5 h-3.5 text-blue-400" />Previous imports</div>
+          <div className="divide-y divide-white/5">
+            {jobs.map((x) => (
+              <button key={x.id} type="button" onClick={() => setJob(x.id)} data-testid={`import-history-${x.id}`} className="w-full flex flex-wrap items-center gap-3 py-1.5 text-left text-xs hover:bg-white/5 transition-colors">
+                <span className="font-mono text-slate-500">#{x.id}</span><span className="truncate">{x.source}</span>
+                <Status value={x.status === "running" ? "recording" : x.status} label={x.status === "running" ? "Running" : undefined} />
+                <span className="text-slate-500 font-mono text-[11px]">{fmt.dateTime(x.created_at)}</span>
+              </button>
+            ))}
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}

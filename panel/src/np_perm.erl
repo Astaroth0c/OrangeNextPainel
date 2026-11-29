@@ -1,0 +1,47 @@
+-module(np_perm).
+-export([has/2, admin_allowed/2, admin_keys/0, reseller_keys/0, valid_keys/2]).
+
+%% permissions like XC_VM member groups: admin groups get pages, reseller groups get actions ("*" = everything)
+-define(ADMIN_KEYS, [<<"dashboard">>, <<"connections">>, <<"streams">>, <<"movies">>, <<"series">>, <<"categories">>, <<"bouquets">>, <<"epg">>,
+                     <<"watch_folders">>, <<"providers">>, <<"lines">>, <<"resellers">>, <<"packages">>, <<"groups">>, <<"admins">>,
+                     <<"access_codes">>, <<"servers">>, <<"proxies">>, <<"logs">>, <<"settings">>, <<"recordings">>, <<"import">>, <<"backups">>,
+                     <<"tickets">>, <<"blocks">>, <<"alerts">>, <<"devices">>, <<"updates">>]).
+-define(RESELLER_KEYS, [<<"create_subresellers">>, <<"delete_lines">>, <<"view_connections">>, <<"view_content">>, <<"change_usernames">>,
+                        <<"change_passwords">>, <<"line_restrictions">>, <<"edit_bouquets">>]).
+
+admin_keys() -> ?ADMIN_KEYS.
+reseller_keys() -> ?RESELLER_KEYS.
+
+valid_keys(true, L) -> [K || K <- L, K =:= <<"*">> orelse lists:member(K, ?ADMIN_KEYS)];
+valid_keys(false, L) -> [K || K <- L, lists:member(K, ?RESELLER_KEYS)].
+
+has(U, Key) ->
+    P = case maps:get(<<"permissions">>, U, []) of L when is_list(L) -> L; _ -> [] end,
+    lists:member(<<"*">>, P) orelse lists:member(Key, P).
+
+%% admin API path -> pages that may use it
+admin_allowed(U, Path) ->
+    case need(Path) of
+        any -> true;
+        Keys -> lists:any(fun(K) -> has(U, K) end, Keys)
+    end.
+
+need([<<"lookups">>]) -> any;
+need([<<"dashboard">>]) -> [<<"dashboard">>];
+need([<<"stream_status">>]) -> [<<"streams">>, <<"dashboard">>];
+need([<<"epg">> | _]) -> [<<"epg">>, <<"streams">>, <<"recordings">>];
+need([<<"probe">>]) -> [<<"streams">>];
+need([<<"tracks">>]) -> [<<"streams">>];
+need([<<"epg_sources">> | _]) -> [<<"epg">>];
+need([<<"categories">> | _]) -> [<<"categories">>, <<"epg">>];
+need([<<"episodes">> | _]) -> [<<"series">>];
+need([<<"tmdb">> | _]) -> [<<"movies">>, <<"series">>, <<"watch_folders">>];
+need([<<"genre_map">> | _]) -> [<<"watch_folders">>];
+need([<<"watch_logs">> | _]) -> [<<"watch_folders">>];
+need([<<"content">> | _]) -> [<<"bouquets">>, <<"streams">>, <<"recordings">>];
+need([<<"cache">> | _]) -> [<<"settings">>];
+need([<<"bans">> | _]) -> [<<"settings">>];
+need([<<"videos">> | _]) -> [<<"settings">>];
+need([<<"update">> | _]) -> [<<"updates">>];
+need([R | _]) -> [R];
+need(_) -> [].

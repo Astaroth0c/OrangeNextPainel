@@ -1,0 +1,317 @@
+package main
+
+import (
+	"fmt"
+	"math"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+type segment struct {
+	seq  int64
+	dur  float64
+	disc bool
+	buf  *segBuf
+}
+
+// segment memory is reused: a segment goes back to the pool once it left the HLS list and nobody still sends,
+// archives or records it (one reference each)
+type segBuf struct {
+	b    []byte
+	refs atomic.Int32
+}
+
+func (s *segBuf) ref() { s.refs.Add(1) }
+
+func (s *segBuf) unref() {
+	if s.refs.Add(-1) == 0 {
+		putSegMem(s.b)
+	}
+}
+
+// size classes 256 KB .. 32 MB
+var (
+	segPools  [8]sync.Pool
+	segReused atomic.Int64
+)
+
+func segClass(n int) int {
+	c := 0
+	for c < len(segPools)-1 && (256<<10)<<c < n {
+		c++
+	}
+	return c
+}
+
+func getSegMem(n int) []byte {
+	c := segClass(n)
+	if (256<<10)<<c < n {
+		return make([]byte, 0, n)
+	}
+	if p, ok := segPools[c].Get().(*[]byte); ok {
+		segReused.Add(1)
+		return (*p)[:0]
+	}
+	return make([]byte, 0, (256<<10)<<c)
+}
+
+func putSegMem(b []byte) {
+	c := segClass(cap(b))
+	if cap(b) == (256<<10)<<c {
+		b = b[:0]
+		segPools[c].Put(&b)
+	}
+}
+
+// Segmenter cuts the live TS into HLS segments on keyframes (random access indicator), using PTS for durations.
+type Segmenter struct {
+	mu       sync.Mutex
+	pat, pmt []byte
+	pmtPID   int
+	vidPID   int
+	ptsPID   int
+	cur      []byte
+	curPTS   int64
+	curWall  time.Time
+	segs     []segment
+	nextSeq  int64
+	discSeq  int64
+	disc     bool
+	keyOff   int64
+	keys     []keyMark
+	onSeg    func(seg *segBuf, start time.Time)
+	lastLen  int
+	hlsAt    atomic.Int64
+}
+
+type keyMark struct {
+	off int64
+	t   time.Time
+}
+
+// keyBefore returns the oldest keyframe offset younger than sec seconds and not older than minOff (0 if none)
+func (s *Segmenter) keyBefore(sec int, minOff int64) int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lim := time.Now().Add(-time.Duration(sec) * time.Second)
+	for _, k := range s.keys {
+		if k.off >= minOff && !k.t.Before(lim) {
+			return k.off
+		}
+	}
+	return 0
+}
+
+func newSegmenter() *Segmenter {
+	return &Segmenter{pmtPID: -1, vidPID: -1, ptsPID: -1, curPTS: -1}
+}
+
+func (s *Segmenter) reset() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cur != nil {
+		putSegMem(s.cur)
+	}
+	s.cur = nil
+	s.curPTS = -1
+	s.pmtPID, s.vidPID, s.ptsPID = -1, -1, -1
+	s.pat, s.pmt = nil, nil
+	s.keys = nil
+	s.disc = len(s.segs) > 0
+}
+
+func (s *Segmenter) lastKeyOff() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.keyOff
+}
+
+func (s *Segmenter) header() []byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append(append([]byte{}, s.pat...), s.pmt...)
+}
+
+func pesPTS(pkt []byte, afc byte) (int64, bool) {
+	i := 4
+	if afc&2 != 0 {
+		i += 1 + int(pkt[4])
+	}
+	if afc&1 == 0 || i+14 > len(pkt) {
+		return 0, false
+	}
+	pl := pkt[i:]
+	if pl[0] != 0 || pl[1] != 0 || pl[2] != 1 || pl[7]&0x80 == 0 {
+		return 0, false
+	}
+	p := pl[9:14]
+	return int64(p[0]>>1&7)<<30 | int64(p[1])<<22 | int64(p[2]>>1)<<15 | int64(p[3])<<7 | int64(p[4]>>1), true
+}
+
+func (s *Segmenter) feed(p []byte, base int64) {
+	target := float64(cfg().HLSSegment)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := 0; i+188 <= len(p); i += 188 {
+		pkt := p[i : i+188]
+		pid := int(pkt[1]&0x1f)<<8 | int(pkt[2])
+		pusi := pkt[1]&0x40 != 0
+		afc := pkt[3] >> 4 & 3
+		rai := afc&2 != 0 && pkt[4] > 0 && pkt[5]&0x40 != 0
+		if pid == 0 && pusi {
+			s.pat = append(s.pat[:0], pkt...)
+			ptr := 5 + int(pkt[4])
+			if ptr+12 <= 188 {
+				secLen := int(pkt[ptr+1]&0x0f)<<8 | int(pkt[ptr+2])
+				for j := ptr + 8; j+4 <= ptr+3+secLen-4 && j+4 <= 188; j += 4 {
+					if prog := int(pkt[j])<<8 | int(pkt[j+1]); prog != 0 {
+						s.pmtPID = int(pkt[j+2]&0x1f)<<8 | int(pkt[j+3])
+						break
+					}
+				}
+			}
+		}
+		if pid == s.pmtPID && pusi {
+			s.pmt = append(s.pmt[:0], pkt...)
+		}
+		if rai && s.vidPID < 0 && pid != 0 && pid != s.pmtPID {
+			s.vidPID = pid
+		}
+		var pts int64 = -1
+		if pusi {
+			if v, ok := pesPTS(pkt, afc); ok {
+				if s.ptsPID < 0 || (s.vidPID >= 0 && s.ptsPID != s.vidPID && pid == s.vidPID) {
+					s.ptsPID = pid
+				}
+				if pid == s.ptsPID {
+					pts = v
+				}
+			}
+		}
+		cut := (rai && pid == s.vidPID) || (s.vidPID < 0 && pid == 0 && pusi)
+		if cut {
+			if rai {
+				s.keyOff = base + int64(i)
+				s.keys = append(s.keys, keyMark{s.keyOff, time.Now()})
+				if len(s.keys) > 256 {
+					s.keys = s.keys[len(s.keys)-256:]
+				}
+			}
+			if len(s.cur) > 0 {
+				d := s.curDur(pts)
+				if d >= target || len(s.cur) > 24<<20 {
+					s.finish(d)
+				}
+			}
+		}
+		if len(s.cur) == 0 {
+			if s.cur == nil {
+				s.cur = getSegMem(s.lastLen + s.lastLen/8)
+			}
+			s.cur = append(s.cur, s.pat...)
+			if pid != s.pmtPID {
+				s.cur = append(s.cur, s.pmt...)
+			}
+			s.curPTS = -1
+			s.curWall = time.Now()
+		}
+		if pts >= 0 && s.curPTS < 0 {
+			s.curPTS = pts
+		}
+		s.cur = append(s.cur, pkt...)
+	}
+}
+
+func (s *Segmenter) curDur(pts int64) float64 {
+	if pts >= 0 && s.curPTS >= 0 {
+		d := float64((pts-s.curPTS)&0x1FFFFFFFF) / 90000
+		if d > 0 && d < 60 {
+			return d
+		}
+	}
+	return time.Since(s.curWall).Seconds()
+}
+
+func (s *Segmenter) finish(d float64) {
+	sb := &segBuf{b: s.cur}
+	sb.refs.Store(1)
+	s.segs = append(s.segs, segment{seq: s.nextSeq, dur: d, disc: s.disc, buf: sb})
+	if s.onSeg != nil {
+		s.onSeg(sb, s.curWall)
+	}
+	s.disc = false
+	s.nextSeq++
+	s.lastLen = len(s.cur)
+	s.cur = nil
+	keep := max(8, cfg().HLSList+3)
+	if time.Now().Unix()-s.hlsAt.Load() > 600 {
+		keep = 3 // nobody watches this channel in HLS: just enough for an instant first playlist
+	}
+	for len(s.segs) > keep {
+		if s.segs[0].disc {
+			s.discSeq++
+		}
+		s.segs[0].buf.unref()
+		s.segs[0] = segment{}
+		s.segs = s.segs[1:]
+	}
+}
+
+// release gives the segments back when the channel stops
+func (s *Segmenter) release() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, g := range s.segs {
+		g.buf.unref()
+	}
+	s.segs = nil
+}
+
+func (s *Segmenter) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.segs)
+}
+
+// get returns the segment with a reference the caller gives back with unref
+func (s *Segmenter) get(seq int64) *segBuf {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, g := range s.segs {
+		if g.seq == seq {
+			g.buf.ref()
+			return g.buf
+		}
+	}
+	return nil
+}
+
+func (s *Segmenter) playlist(prefix string) string {
+	s.hlsAt.Store(time.Now().Unix())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	segs := s.segs
+	if n := cfg().HLSList; len(segs) > n {
+		segs = segs[len(segs)-n:]
+	}
+	maxd := 1.0
+	for _, g := range segs {
+		maxd = math.Max(maxd, g.dur)
+	}
+	var b strings.Builder
+	b.WriteString("#EXTM3U\n#EXT-X-VERSION:3\n")
+	fmt.Fprintf(&b, "#EXT-X-TARGETDURATION:%d\n", int(math.Ceil(maxd)))
+	if len(segs) > 0 {
+		fmt.Fprintf(&b, "#EXT-X-MEDIA-SEQUENCE:%d\n", segs[0].seq)
+	}
+	fmt.Fprintf(&b, "#EXT-X-DISCONTINUITY-SEQUENCE:%d\n", s.discSeq)
+	for _, g := range segs {
+		if g.disc {
+			b.WriteString("#EXT-X-DISCONTINUITY\n")
+		}
+		fmt.Fprintf(&b, "#EXTINF:%.3f,\n%s%d.ts\n", g.dur, prefix, g.seq)
+	}
+	return b.String()
+}

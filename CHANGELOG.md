@@ -1,0 +1,63 @@
+# Changelog
+
+All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
+version from its section below.
+
+## 1.2.78
+
+### New
+- **One-click updates** (Updates page, top-bar reminder): checks the GitHub releases every 6 hours, shows the release
+  notes, **Update now** or **Later** (reminder hidden until tomorrow). The main server is updated first by a root
+  updater started by systemd (`nexpanel-update.path`), then the load balancers and proxy servers one at a time, each one
+  back online with the new version before the next starts. A failure stops the rollout (other servers untouched);
+  offline servers are skipped and can be updated later with **Update servers**. New permission `updates`.
+- **Installer** (`install.sh`): installs or updates from the ready-made release files on Ubuntu 22.04 / 24.04 x86_64,
+  default ports **80 / 443**, `--http-port` / `--https-port`, random admin password, firewall (ufw) rules.
+- **Ports from the panel** (Servers > Edit server): HTTP and HTTPS ports of the main server, load balancers and proxies
+  change live. The new port opens before the old one closes and connections already open on the old port keep playing;
+  load balancers follow the main server to its new address. A port that cannot be opened is reported and the old one stays.
+- **Proxy servers** (XUI style): new server role `proxy`, installed over SSH; "Enable proxy" on a server sends its
+  viewers through a random online proxy (refused with 503 when none is online), so the server address is never shown.
+- **Proxies menu**: one page for server protection (VPS proxies) and channel source proxies (SOCKS5 / HTTP).
+- **Bouquet editor** rebuilt for phones and large catalogues: follow categories (new content joins automatically),
+  add a whole category in one click, search, reorder live / movies / series, duplicate a bouquet, bulk "Add to bouquet".
+- Categories page with Live TV / Movies / Series tabs.
+- Ticket notifications in the top bar (unread badge, pop-up for new messages, count in the browser tab).
+- Release workflow (GitHub Actions) building the panel, engine, web interface and Valkey into
+  `nexpanel-linux-amd64.tar.gz`.
+
+### Fixed
+- A fresh install now gives the first administrator the Administrators group (the admin pages were refused until the
+  schema was applied a second time).
+- `np_tmdb:details/3` was not exported (watch folders TMDb lookups by language).
+
+## 1.2.77
+- Tickets, blocks (IP / CIDR, country, ASN, user agent, pushed live to every engine), resale alerts, MAG / Ministra
+  portal, Enigma2, status videos (offline / banned / expired / too many connections), refunds.
+- Per-load-balancer SSL (Let's Encrypt from the engine itself, sslip.io name or own domain).
+- Engine CPU / memory work: fewer allocations, smaller DASH cache, self-adjusting Go memory limit (`NP_MEMLIMIT_MB=auto`).
+- TV guide: prefix / suffix learning for automatic matching, better suggestions, guide search, per-channel guide and
+  language, "Update all guides" queue, days to keep, minute offset.
+- Live stream form in tabs, quality / audio / subtitle map per channel or per category, filters on every list.
+- Watch folders with TMDb genre to category mapping.
+
+## 1.2.76
+- Load balancer link over WebSocket with a local copy of lines and catalogue on each load balancer (commit-safe
+  change feed, fingerprint check and automatic full resync), local authorization in about 1 ms.
+- LB install: engine upload streamed over SSH (seconds instead of minutes).
+- Daily PostgreSQL backups (Backups page), timeshift clean-up when turned off.
+
+## 1.1.x
+- Import from XC_VM / XUI.one: over SSH (the source database is found automatically, read-only) or from a backup file
+  restored into a private MariaDB. Re-running an import updates instead of duplicating.
+- Native media: TS prober (codecs, resolution, languages), radios, created channels, scheduled recordings, VOD
+  subtitles, expandable channel rows with full technical info.
+- Member groups, sub-resellers without depth limit, administrators, access codes, ordered bouquets per line.
+- Per-channel server tree with loopback, timeshift with retention and disk guard, native DASH / ClearKey engine,
+  fast zapping (newest connection wins on a full line).
+
+## 1.0.0 Beta
+- First version: Erlang control plane, Go streaming engine, React interface, PostgreSQL + Valkey.
+- Xtream API (player_api, get.php, xmltv.php), lines, packages, resellers with credits, live / VOD / series,
+  categories, bouquets, EPG import, live connections, settings in tabs, load balancers installed over SSH,
+  Let's Encrypt for the main server, catalogue cache, Redis on / off option.

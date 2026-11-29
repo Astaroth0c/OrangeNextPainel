@@ -1,0 +1,250 @@
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { X, Loader2, Check, Copy, AlertTriangle, ChevronUp, ChevronDown, Plus } from "lucide-react";
+import { Link } from "react-router-dom";
+
+/* in-app link used inside tables and cards: jumps to the related item */
+export function Go({ to, children, testid, className }) {
+  if (!to) return <span className={className}>{children}</span>;
+  return <Link to={to} data-testid={testid} onClick={(e) => e.stopPropagation()}
+    className={cx("hover:underline underline-offset-2 decoration-dotted hover:text-blue-200 transition-colors", className)}>{children}</Link>;
+}
+
+export function Tabs({ tabs, value, onChange, testid }) {
+  return (
+    <div className="flex flex-wrap gap-1" data-testid={testid}>
+      {tabs.map(([k, l, Icon]) => (
+        <button key={k} data-testid={`${testid}-${k}`} onClick={() => onChange(k)}
+          className={cx("inline-flex items-center gap-1.5 px-3 h-8 rounded-md text-xs font-medium transition-colors", value === k ? "bg-blue-600/20 text-blue-200" : "text-slate-400 hover:text-slate-200 hover:bg-white/5")}>
+          {Icon && <Icon className="w-3.5 h-3.5" />}{l}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export const cx = (...a) => a.filter(Boolean).join(" ");
+
+const BTN = {
+  primary: "bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white shadow-sm shadow-blue-500/20",
+  secondary: "bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10",
+  danger: "bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30",
+  success: "bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30",
+  ghost: "hover:bg-white/10 text-slate-300",
+};
+
+export function Button({ variant = "secondary", className, loading, children, icon: Icon, ...p }) {
+  return (
+    <button
+      {...p}
+      disabled={p.disabled || loading}
+      className={cx("inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-md text-xs font-semibold transition-[background-color,transform] duration-150 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none whitespace-nowrap", BTN[variant], className)}
+    >
+      {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : Icon ? <Icon className="w-3.5 h-3.5" /> : null}
+      {children}
+    </button>
+  );
+}
+
+export function IconBtn({ icon: Icon, title, className, tone, ...p }) {
+  const t = { danger: "hover:text-rose-300 hover:bg-rose-500/15", success: "hover:text-emerald-300 hover:bg-emerald-500/15" }[tone] || "hover:text-white hover:bg-white/10";
+  return (
+    <button title={title} aria-label={title} {...p} className={cx("h-7 w-7 inline-flex items-center justify-center rounded text-slate-400 transition-colors", t, className)}>
+      <Icon className="w-3.5 h-3.5" />
+    </button>
+  );
+}
+
+const INPUT = "w-full h-9 px-3 rounded-md bg-side border border-white/15 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors";
+
+export const Input = ({ className, ...p }) => <input {...p} className={cx(INPUT, "font-mono", className)} />;
+export const Textarea = ({ className, ...p }) => <textarea {...p} className={cx(INPUT, "h-auto py-2 font-mono min-h-[72px] disabled:opacity-50 disabled:cursor-not-allowed", className)} />;
+export function Select({ className, options = [], placeholder, ...p }) {
+  return (
+    <select {...p} className={cx(INPUT, "px-2", className)}>
+      {placeholder !== undefined && <option value="">{placeholder}</option>}
+      {options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
+    </select>
+  );
+}
+
+export function Toggle({ checked, onChange, label, testid }) {
+  return (
+    <button type="button" data-testid={testid} onClick={() => onChange(!checked)} className="inline-flex items-center gap-2 text-xs text-slate-300 text-left leading-tight">
+      <span className={cx("relative shrink-0 w-8 h-[18px] rounded-full transition-colors", checked ? "bg-blue-600" : "bg-slate-700")}>
+        <span className={cx("absolute left-0 top-[2px] w-[14px] h-[14px] rounded-full bg-white transition-transform", checked ? "translate-x-[16px]" : "translate-x-[2px]")} />
+      </span>
+      <span className="min-w-0">{label ?? (checked ? "On" : "Off")}</span>
+    </button>
+  );
+}
+
+export const Field = ({ label, hint, children, className }) => (
+  <label className={cx("block", className)}>
+    <span className="block text-[11px] font-medium uppercase tracking-wider text-slate-400 mb-1">{label}</span>
+    {children}
+    {hint && <span className="block text-[11px] text-slate-500 mt-1">{hint}</span>}
+  </label>
+);
+
+const STATUS = {
+  online: ["bg-emerald-500/10 text-emerald-400 border-emerald-500/30", "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)] animate-pulse"],
+  active: ["bg-emerald-500/10 text-emerald-400 border-emerald-500/30", "bg-emerald-400"],
+  enabled: ["bg-emerald-500/10 text-emerald-400 border-emerald-500/30", "bg-emerald-400"],
+  down: ["bg-rose-500/10 text-rose-400 border-rose-500/30", "bg-rose-400"],
+  offline: ["bg-rose-500/10 text-rose-400 border-rose-500/30", "bg-rose-400"],
+  failed: ["bg-rose-500/10 text-rose-400 border-rose-500/30", "bg-rose-400"],
+  scheduled: ["bg-blue-500/10 text-blue-300 border-blue-500/30", "bg-blue-400"],
+  recording: ["bg-rose-500/10 text-rose-300 border-rose-500/30", "bg-rose-400 animate-pulse"],
+  done: ["bg-emerald-500/10 text-emerald-400 border-emerald-500/30", "bg-emerald-400"],
+  installing: ["bg-blue-500/10 text-blue-300 border-blue-500/30", "bg-blue-400 animate-pulse"],
+  pending: ["bg-slate-500/10 text-slate-400 border-slate-500/30", "bg-slate-500"],
+  connecting: ["bg-blue-500/10 text-blue-300 border-blue-500/30", "bg-blue-400 animate-pulse"],
+  trial: ["bg-amber-500/10 text-amber-300 border-amber-500/30", "bg-amber-400"],
+  expired: ["bg-slate-500/10 text-slate-400 border-slate-500/30", "bg-slate-500"],
+  idle: ["bg-slate-500/10 text-slate-400 border-slate-500/30", "bg-slate-500"],
+  disabled: ["bg-purple-500/10 text-purple-300 border-purple-500/30", "bg-purple-400"],
+  stopped: ["bg-purple-500/10 text-purple-300 border-purple-500/30", "bg-purple-400"],
+};
+
+export function Status({ value, label, testid }) {
+  const [b, d] = STATUS[value] || STATUS.idle;
+  return (
+    <span data-testid={testid} className={cx("inline-flex items-center gap-1.5 px-2 py-0.5 rounded border text-[11px] font-medium capitalize", b)}>
+      <span className={cx("w-1.5 h-1.5 rounded-full", d)} />
+      {label || value}
+    </span>
+  );
+}
+
+export const Card = ({ className, children, ...p }) => (
+  <div {...p} className={cx("rounded-lg bg-surface border border-white/10", className)}>{children}</div>
+);
+
+export function Modal({ open, onClose, title, children, footer, wide, testid, top, full }) {
+  useEffect(() => {
+    if (!open) return;
+    const k = (e) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [open, onClose]);
+  if (!open) return null;
+  return (
+    <div className={cx("fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center", full ? "p-0 sm:p-6" : "p-3 sm:p-6")} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div data-testid={testid} className={cx("rise w-full bg-surface border-white/15 shadow-2xl flex flex-col", full ? "h-[100dvh] rounded-none border-0 sm:h-auto sm:max-h-[94vh] sm:rounded-xl sm:border" : "max-h-[92vh] rounded-xl border", wide ? (full ? "max-w-6xl" : "max-w-4xl") : "max-w-xl")}>
+        <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
+          <h3 className="font-mono text-sm font-semibold text-slate-100">{title}</h3>
+          <IconBtn icon={X} title="Close" onClick={onClose} data-testid="modal-close-btn" />
+        </div>
+        {top && <div className="px-4 py-2 border-b border-white/10">{top}</div>}
+        <div className={cx("overflow-y-auto space-y-4 flex-1", full ? "p-3 sm:p-5" : "p-5", top && "min-h-[50vh]")}>{children}</div>
+        {footer && <div className="px-5 py-3 border-t border-white/10 flex justify-end gap-2">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
+const ToastCtx = createContext(() => {});
+export const useToast = () => useContext(ToastCtx);
+
+export function ToastProvider({ children }) {
+  const [items, setItems] = useState([]);
+  const push = useCallback((msg, tone = "ok") => {
+    const id = Math.random();
+    setItems((x) => [...x, { id, msg, tone }]);
+    setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), 3500);
+  }, []);
+  return (
+    <ToastCtx.Provider value={push}>
+      {children}
+      <div className="fixed bottom-4 right-4 z-[60] space-y-2 w-[min(360px,calc(100vw-2rem))]">
+        {items.map((t) => (
+          <div key={t.id} data-testid="toast" className={cx("toast-in flex items-start gap-2 px-3 py-2.5 rounded-lg border text-xs shadow-xl backdrop-blur-md",
+            t.tone === "err" ? "bg-rose-950/90 border-rose-500/40 text-rose-200" : "bg-slate-900/95 border-emerald-500/30 text-slate-100")}>
+            {t.tone === "err" ? <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" /> : <Check className="w-4 h-4 text-emerald-400 shrink-0" />}
+            <span>{t.msg}</span>
+          </div>
+        ))}
+      </div>
+    </ToastCtx.Provider>
+  );
+}
+
+export function useCopy() {
+  const toast = useToast();
+  return (text, what = "Copied") => {
+    const done = () => toast(what + " to clipboard");
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done);
+    else {
+      const t = document.createElement("textarea");
+      t.value = text; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); done();
+    }
+  };
+}
+
+export function CopyBtn({ text, what, testid }) {
+  const copy = useCopy();
+  return <IconBtn icon={Copy} title="Copy" data-testid={testid} onClick={(e) => { e.stopPropagation(); copy(text, what); }} />;
+}
+
+export function Confirm({ open, title, message, onCancel, onConfirm, danger = true, busy }) {
+  return (
+    <Modal open={open} onClose={onCancel} title={title} testid="confirm-dialog"
+      footer={<><Button onClick={onCancel} data-testid="confirm-cancel-btn">Cancel</Button>
+        <Button variant={danger ? "danger" : "primary"} loading={busy} onClick={onConfirm} data-testid="confirm-ok-btn">Confirm</Button></>}>
+      <p className="text-sm text-slate-300">{message}</p>
+    </Modal>
+  );
+}
+
+export function usePoll(fn, ms, deps = []) {
+  const ref = useRef(fn);
+  ref.current = fn;
+  useEffect(() => {
+    let alive = true;
+    const tick = () => alive && ref.current();
+    tick();
+    const t = setInterval(tick, ms);
+    return () => { alive = false; clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, deps);
+}
+
+export const PageHead = ({ title, sub, children, small }) => (
+  <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+    <div>
+      {small ? <h2 className="font-mono text-sm font-semibold text-slate-200">{title}</h2>
+        : <h1 className="font-mono text-xl sm:text-2xl font-bold tracking-tight text-slate-100" data-testid="page-title">{title}</h1>}
+      {sub && <p className="text-xs text-slate-500 mt-1">{sub}</p>}
+    </div>
+    <div className="flex flex-wrap gap-2">{children}</div>
+  </div>
+);
+
+/* ordered bouquet choice: the order is the channel order in apps when "bouquet order" is on */
+export function BouquetOrder({ options = [], value = [], onChange, testid = "bouquet-order" }) {
+  const name = (id) => options.find((o) => o.id === id)?.name || `#${id}`;
+  const sel = (value || []).filter((id) => options.some((o) => o.id === id));
+  const move = (i, d) => { const n = [...sel]; [n[i], n[i + d]] = [n[i + d], n[i]]; onChange(n); };
+  const rest = options.filter((o) => !sel.includes(o.id));
+  return (
+    <div className="rounded-md bg-side border border-white/15 p-2 space-y-2" data-testid={testid}>
+      {sel.length === 0 && <p className="text-[11px] text-slate-500">No bouquet chosen</p>}
+      {sel.map((id, i) => (
+        <div key={id} className="flex items-center gap-1 rounded bg-blue-600/10 border border-blue-500/30 px-2 h-7 text-[11px] text-blue-100" data-testid={`${testid}-sel-${id}`}>
+          <span className="font-mono text-slate-500 w-5">{i + 1}</span><span className="flex-1 truncate">{name(id)}</span>
+          <button type="button" disabled={i === 0} onClick={() => move(i, -1)} className="p-0.5 disabled:opacity-30" data-testid={`${testid}-up-${id}`}><ChevronUp className="w-3.5 h-3.5" /></button>
+          <button type="button" disabled={i === sel.length - 1} onClick={() => move(i, 1)} className="p-0.5 disabled:opacity-30" data-testid={`${testid}-down-${id}`}><ChevronDown className="w-3.5 h-3.5" /></button>
+          <button type="button" onClick={() => onChange(sel.filter((x) => x !== id))} className="p-0.5 hover:text-rose-300" data-testid={`${testid}-remove-${id}`}><X className="w-3.5 h-3.5" /></button>
+        </div>
+      ))}
+      {rest.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 pt-1 border-t border-white/5">
+          {rest.map((o) => (
+            <button type="button" key={o.id} onClick={() => onChange([...sel, o.id])} data-testid={`${testid}-add-${o.id}`}
+              className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border border-white/10 text-slate-400 hover:text-slate-200"><Plus className="w-3 h-3" />{o.name}</button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

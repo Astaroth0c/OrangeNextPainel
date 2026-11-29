@@ -1,0 +1,24 @@
+-module(np_boot).
+-export([start_link/0]).
+
+%% one-shot: create the admin account given at install if none exists
+start_link() ->
+    Pid = spawn_link(fun() -> run(20) end),
+    {ok, Pid}.
+
+run(0) -> ok;
+run(N) ->
+    case catch np_db:val("SELECT count(*) FROM users WHERE role = 'admin'", []) of
+        C0 when is_integer(C0) -> np_cluster:ensure_main(), np_cluster:ensure_key(), np_cache:bump(), admin(C0);
+        _ -> timer:sleep(1000), run(N - 1)
+    end.
+
+admin(C1) ->
+    case C1 of
+        0 ->
+            U = list_to_binary(np_util:env("NP_ADMIN_USER")),
+            P = list_to_binary(np_util:env("NP_ADMIN_PASS")),
+            np_db:q("INSERT INTO users(username, password_hash, role, group_id) VALUES ($1, $2, 'admin', 1)", [U, np_util:hash_pw(P)]),
+            logger:info("admin account ~s created", [U]);
+        _ -> ok
+    end.
