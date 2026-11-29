@@ -60,6 +60,10 @@ type Hub struct {
 	srcIdx   int
 	tries    int
 	lastErr  string
+	lastHard bool          // the last failure was a clear refusal (401, 403, 404, 410, refused, unknown domain)
+	fails    atomic.Int64  // failed attempts, for viewers waiting on a fresh one
+	failAt   atomic.Int64  // unix ms of the last failed attempt
+	kick     chan struct{} // a viewer arrived on a dead channel: try again now
 	bps      float64
 	upSince  time.Time
 	prober   *tsProber
@@ -121,7 +125,7 @@ func getHub(id int64, c Content) *Hub {
 		return h
 	}
 	wakeOnce.Do(func() { go wakeLoop() })
-	h := &Hub{id: id, cfg: c, buf: *(ringPool.Get().(*[]byte)), notify: make(chan struct{}), started: time.Now()}
+	h := &Hub{id: id, cfg: c, buf: *(ringPool.Get().(*[]byte)), notify: make(chan struct{}), started: time.Now(), kick: make(chan struct{}, 1)}
 	h.seg = newSegmenter()
 	h.prober = newProber()
 	h.seg.onSeg = func(sb *segBuf, t time.Time) {
@@ -351,6 +355,10 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		if err != nil {
 			msg = err.Error()
 		}
+		hard := err != nil && hardErr(err)
+		h.mu.Lock()
+		h.lastHard = hard
+		h.mu.Unlock()
 		h.fail(fmt.Sprintf("%s: %s", c.srcName(idx), msg))
 		// it played for a while and dropped (provider closes, network blip): reconnect at once, viewers keep their connection
 		if !upAt.IsZero() && time.Since(upAt) > 5*time.Second {
@@ -359,22 +367,96 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 			continue
 		}
 		s := cfg()
+		rt := max(1, s.ReconnTries)
 		h.mu.Lock()
 		h.tries++
-		if h.tries%s.ReconnTries == 0 && len(list) > 1 {
+		if hard {
+			// a clear refusal counts as every attempt on this source: next source at once, "down" once all refused
+			h.tries = (h.tries + rt - 1) / rt * rt
+		}
+		firstRound := h.tries <= rt*len(list)
+		switch {
+		case h.tries%rt == 0 && len(list) > 1:
 			h.srcIdx = (idx + 1) % len(list)
-			streamEvent(h.id, "warning", fmt.Sprintf("switching to %s after %d failed attempts (%s)", c.srcName(h.srcIdx), s.ReconnTries, msg))
-		} else if h.tries == 1 {
+			if hard && firstRound {
+				streamEvent(h.id, "warning", fmt.Sprintf("switching to %s (%s answered %s)", c.srcName(h.srcIdx), c.srcName(idx), msg))
+			} else if !hard {
+				streamEvent(h.id, "warning", fmt.Sprintf("switching to %s after %d failed attempts (%s)", c.srcName(h.srcIdx), rt, msg))
+			}
+		case h.tries == 1 || hard && h.tries == rt:
 			streamEvent(h.id, "error", fmt.Sprintf("%s failed: %s", c.srcName(idx), msg))
 		}
 		delay := time.Duration(s.ReconnDelay) * time.Second
-		if h.tries <= 2 && time.Now().Unix()-h.lastData.Load() < 20 {
+		switch {
+		case hard && h.tries < rt*len(list):
+			delay = 0 // a backup source has not been tried yet
+		case h.tries <= 2 && time.Now().Unix()-h.lastData.Load() < 20:
 			// the channel was playing a moment ago (viewers are waiting on it): ask again within 0.5 s / 1 s
 			delay = min(delay, time.Duration(500<<(h.tries-1))*time.Millisecond)
 		}
 		h.mu.Unlock()
-		sleepCtx(ctx, delay)
+		h.nap(ctx, delay)
 	}
+}
+
+// nap waits before the next attempt; a viewer arriving on the dead channel cuts it short
+func (h *Hub) nap(ctx context.Context, d time.Duration) {
+	if d <= 0 {
+		return
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	case <-h.kick:
+	}
+}
+
+// recheck: the channel is dead, a viewer arrives: one fresh attempt at once (at most one per second), true when it plays again
+func (h *Hub) recheck(ctx context.Context) bool {
+	if time.Now().UnixMilli()-h.failAt.Load() < 1000 {
+		return !h.failed()
+	}
+	n := h.fails.Load()
+	select {
+	case h.kick <- struct{}{}:
+	default:
+	}
+	t := time.NewTimer(3 * time.Second)
+	defer t.Stop()
+	for h.failed() && h.fails.Load() == n {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-t.C:
+			return false
+		case <-h.wake():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return !h.failed()
+}
+
+// playable: data flows again and a new viewer would get a clean picture at once
+func (h *Hub) playable() bool {
+	if time.Now().Unix()-h.lastData.Load() > 2 {
+		return false
+	}
+	h.mu.Lock()
+	up := h.upSince
+	h.mu.Unlock()
+	return h.seg.lastKeyOff() > 0 || time.Since(up) > 3*time.Second
+}
+
+// hardDown: dead because the sources clearly refuse (not a timeout)
+func (h *Hub) hardDown() bool {
+	if !h.failed() {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lastHard
 }
 
 // probePrimary checks source 1 every minute while a backup source is playing
@@ -431,6 +513,8 @@ func (h *Hub) fail(msg string) {
 	h.mu.Lock()
 	h.lastErr = msg
 	h.mu.Unlock()
+	h.failAt.Store(time.Now().UnixMilli())
+	h.fails.Add(1)
 }
 
 func (h *Hub) meter(ctx context.Context) {
@@ -570,12 +654,21 @@ func indexSync(b []byte) int {
 	return -1
 }
 
+// shortE: a short message for the panel that keeps the original error (refused, unknown domain...)
+type shortE struct {
+	msg string
+	err error
+}
+
+func (e *shortE) Error() string { return e.msg }
+func (e *shortE) Unwrap() error { return e.err }
+
 func shortErr(err error) error {
 	s := err.Error()
 	if i := strings.LastIndex(s, ": "); i > 0 && len(s) > 120 {
 		s = s[i+2:]
 	}
-	return errors.New(s)
+	return &shortE{s, err}
 }
 
 // HLS input: follow the media playlist, append each new segment to the TS stream.

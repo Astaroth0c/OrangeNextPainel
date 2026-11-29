@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -33,10 +35,23 @@ func httpCode(err error) int {
 	return 0
 }
 
+// hardErr: the source clearly refuses or does not exist (401, 403, 404, 410, connection refused, unknown domain)
+func hardErr(err error) bool {
+	switch httpCode(err) {
+	case 401, 403, 404, 410:
+		return true
+	}
+	var de *net.DNSError
+	if errors.As(err, &de) && de.IsNotFound {
+		return true
+	}
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH)
+}
+
 // transient: worth asking again (timeout, reset, overloaded or rate-limited source), not a refused or missing file
 func transient(err error) bool {
 	c := httpCode(err)
-	return c == 0 || c == 408 || c == 425 || c == 429 || c >= 500
+	return !hardErr(err) && (c == 0 || c == 408 || c == 425 || c == 429 || c >= 500)
 }
 
 func backoff(try int, err error) time.Duration {

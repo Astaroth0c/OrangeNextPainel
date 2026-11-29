@@ -58,7 +58,8 @@ func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Connection", "close")
 	if !waitFirst(r, h, c.kill) {
-		if r.Context().Err() == nil && serveVideo(w, r, "offline", "ts") {
+		// the clip ends as soon as the channel plays again: the player reconnects straight to it
+		if r.Context().Err() == nil && serveVideoUntil(w, r, "offline", "ts", h.playable) {
 			return
 		}
 		http.Error(w, "stream unavailable", http.StatusServiceUnavailable)
@@ -70,6 +71,9 @@ func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string)
 
 // waitFirst returns as soon as a keyframe is buffered (the player shows a clean picture at once); a dead channel answers at once
 func waitFirst(r *http.Request, h *Hub, kill <-chan struct{}) bool {
+	if h.failed() && !h.recheck(r.Context()) {
+		return false
+	}
 	deadline := time.After(time.Duration(cfg().OnDemandWait) * time.Second)
 	var first time.Time
 	for {
@@ -165,6 +169,9 @@ func serveHLSPlaylist(w http.ResponseWriter, r *http.Request, h *Hub, res *AuthR
 	s.last = time.Now()
 	hlsMu.Unlock()
 	deadline := time.Now().Add(time.Duration(cfg().OnDemandWait+cfg().HLSSegment) * time.Second)
+	if h.failed() {
+		h.recheck(r.Context())
+	}
 	// DASH channels: multi-quality HLS with every audio track and subtitles, converted segment by segment
 	if h.isDASHSource() {
 		waitHLS(r, h, deadline, func() bool { return h.dash.Load() != nil })

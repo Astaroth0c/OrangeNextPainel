@@ -474,7 +474,7 @@ func (d *dashSession) loadSidx(ctx context.Context, r *dashRep) {
 func (d *dashSession) refresh(ctx context.Context) error {
 	b, final, err := d.get(ctx, d.url, 16<<20)
 	if err != nil {
-		return fmt.Errorf("manifest: %v", err)
+		return fmt.Errorf("manifest: %w", err)
 	}
 	var doc mpdDoc
 	if err := xml.Unmarshal(b, &doc); err != nil {

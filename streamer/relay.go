@@ -39,6 +39,10 @@ func serveRelay(w http.ResponseWriter, r *http.Request, idS, childS, tokS string
 	w.Header().Set("Content-Type", "video/mp2t")
 	w.Header().Set("Cache-Control", "no-store")
 	if !waitFirst(r, h, nil) {
+		if h.hardDown() {
+			http.Error(w, "stream down: the source refuses", http.StatusNotFound)
+			return
+		}
 		http.Error(w, "stream unavailable", http.StatusServiceUnavailable)
 		return
 	}

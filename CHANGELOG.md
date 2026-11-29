@@ -3,6 +3,19 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.82
+
+### Changed
+- Channels whose source gives a clear error, **401, 403, 404, 410, connection refused or unknown domain**: the
+  backup sources are tried at once (no waiting between them), and when every source refuses, viewers get the
+  "channel unavailable" video in under a second (before: about 6 to 9 seconds). Timeouts and 5xx errors keep the
+  normal retries.
+- While the channel is down it is tried again every `reconnect_delay_s` (3 s by default), and at once when a viewer
+  opens it (at most once per second). The "channel unavailable" video stops as soon as the channel plays again, so
+  the player reconnects straight to it (before: the video could run for up to 10 minutes).
+- Server tree: a parent server whose source refuses tells its child servers at once (HTTP 404 instead of 503), so
+  they move to their own fallback right away.
+
 ## 1.2.81
 
 ### Fixed

@@ -74,6 +74,11 @@ func videoFor(err error) string {
 
 // serveVideo plays a status clip: an HLS playlist, a looping TS stream, or the file once (movies)
 func serveVideo(w http.ResponseWriter, r *http.Request, kind, fmtx string) bool {
+	return serveVideoUntil(w, r, kind, fmtx, nil)
+}
+
+// serveVideoUntil: the looping TS clip stops once back() is true (checked every half second)
+func serveVideoUntil(w http.ResponseWriter, r *http.Request, kind, fmtx string, back func() bool) bool {
 	c := statusVideo(kind)
 	if c == nil {
 		return false
@@ -97,15 +102,25 @@ func serveVideo(w http.ResponseWriter, r *http.Request, kind, fmtx string) bool 
 	}
 	w.Header().Set("Connection", "close")
 	w.WriteHeader(200)
+	tick := time.NewTicker(500 * time.Millisecond)
+	defer tick.Stop()
 	for i := 0; i < 60; i++ { // up to ~10 minutes, then the player reconnects
 		if _, err := ow.Write(c.data); err != nil {
 			return true
 		}
 		ow.Flush()
-		select {
-		case <-r.Context().Done():
-			return true
-		case <-time.After(c.dur - 300*time.Millisecond):
+		end := time.After(c.dur - 300*time.Millisecond)
+		for wait := true; wait; {
+			select {
+			case <-r.Context().Done():
+				return true
+			case <-end:
+				wait = false
+			case <-tick.C:
+				if back != nil && back() {
+					return true
+				}
+			}
 		}
 	}
 	return true
