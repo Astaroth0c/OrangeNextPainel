@@ -2,10 +2,12 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -199,4 +201,118 @@ func TestDeadChannelNewViewerRetriesAtOnce(t *testing.T) {
 		t.Fatalf("got %q after %s, want live within 1.5 s", resp.Header.Get("X-Live"), d)
 	}
 	t.Logf("new viewer on a channel that came back: live after %s", d.Round(10*time.Millisecond))
+}
+
+// ClearKey (DASH / HLS fMP4) channels: a refused manifest, init or segments, or a missing key, gives the offline clip at once
+
+const testMPD = `<?xml version="1.0"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:cenc="urn:mpeg:cenc:2013" type="static" mediaPresentationDuration="PT60S" minBufferTime="PT2S" profiles="urn:mpeg:dash:profile:isoff-live:2011">
+ <Period id="1" start="PT0S">
+  <AdaptationSet mimeType="video/mp4" contentType="video" segmentAlignment="true">
+   <ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc" cenc:default_KID="10000000-1000-1000-1000-100000000001"/>
+   <SegmentTemplate timescale="1000" duration="4000" initialization="init-$RepresentationID$.mp4" media="seg-$RepresentationID$-$Number$.m4s" startNumber="1"/>
+   <Representation id="v1" bandwidth="1000000" codecs="avc1.64001f" width="1280" height="720"/>
+  </AdaptationSet>
+  <AdaptationSet mimeType="audio/mp4" contentType="audio" lang="fr">
+   <SegmentTemplate timescale="1000" duration="4000" initialization="init-$RepresentationID$.mp4" media="seg-$RepresentationID$-$Number$.m4s" startNumber="1"/>
+   <Representation id="a1" bandwidth="128000" codecs="mp4a.40.2" audioSamplingRate="48000"/>
+  </AdaptationSet>
+ </Period>
+</MPD>`
+
+func offlineWithin(t *testing.T, id int64, src string, max time.Duration) {
+	t.Helper()
+	h := getHub(id, Content{Sources: []string{src}, Enabled: true, DRMKeys: "10000000100010001000100000000001:00112233445566778899aabbccddeeff"})
+	defer stopHub(id, true)
+	edge := liveEdge(h)
+	defer edge.Close()
+	resp, d := edgeFirst(t, edge.URL)
+	resp.Body.Close()
+	h.mu.Lock()
+	e := h.lastErr
+	h.mu.Unlock()
+	if resp.Header.Get("X-Live") != "offline" || d > max {
+		t.Fatalf("got %q after %s (%s), want the offline clip within %s", resp.Header.Get("X-Live"), d, e, max)
+	}
+	t.Logf("offline clip after %s (%s)", d.Round(time.Millisecond), e)
+}
+
+func TestClearKeyManifestRefused(t *testing.T) {
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "denied", 403) }))
+	defer src.Close()
+	offlineWithin(t, 990301, src.URL+"/live/manifest.mpd", time.Second)
+}
+
+func TestClearKeySegmentsRefused(t *testing.T) {
+	var segHits atomic.Int64
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".mpd") {
+			w.Header().Set("Content-Type", "application/dash+xml")
+			io.WriteString(w, testMPD)
+			return
+		}
+		segHits.Add(1)
+		http.Error(w, "token expired", 403) // manifest still answers, init and segments refused (expired CDN token)
+	}))
+	defer src.Close()
+	offlineWithin(t, 990302, src.URL+"/live/manifest.mpd", time.Second)
+	t.Logf("%d init/segment requests", segHits.Load())
+}
+
+func TestHLSSegmentsRefused(t *testing.T) {
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "index.m3u8"):
+			io.WriteString(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:100\n"+
+				"#EXTINF:4.0,\ns100.ts\n#EXTINF:4.0,\ns101.ts\n#EXTINF:4.0,\ns102.ts\n#EXTINF:4.0,\ns103.ts\n")
+		case strings.HasSuffix(r.URL.Path, "fmp4.m3u8"):
+			io.WriteString(w, "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-MAP:URI=\"init.mp4\"\n"+
+				"#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI=\"data:text/plain;base64,AAAA\",KEYFORMAT=\"org.w3.clearkey\"\n"+
+				"#EXTINF:4.0,\nf7.m4s\n#EXTINF:4.0,\nf8.m4s\n")
+		case strings.HasSuffix(r.URL.Path, ".m4s"):
+			w.Write(make([]byte, 1024))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer src.Close()
+	t.Run("ts segments 404", func(t *testing.T) { offlineWithin(t, 990303, src.URL+"/ch/index.m3u8", time.Second) })
+	t.Run("fmp4 init 404", func(t *testing.T) { offlineWithin(t, 990304, src.URL+"/ch/fmp4.m3u8", time.Second) })
+}
+
+func TestMissingClearKeyIsClear(t *testing.T) {
+	if !hardErr(errNoKey) || !hardErr(fmt.Errorf("video segment: %w", errNoKey)) || transient(errNoKey) {
+		t.Fatal("a missing ClearKey must be a clear error")
+	}
+	if !hardErr(fmt.Errorf("manifest: %w", &statusErr{code: 404})) || !hardErr(fmt.Errorf("video segment: %w", fmt.Errorf("init: %w", &statusErr{code: 403}))) {
+		t.Fatal("wrapped HTTP errors must stay clear errors")
+	}
+}
+
+func TestClearKeyHLSViewerGetsOfflinePlaylist(t *testing.T) {
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".mpd") {
+			io.WriteString(w, testMPD)
+			return
+		}
+		http.Error(w, "token expired", 403)
+	}))
+	defer src.Close()
+	h := getHub(990305, Content{Sources: []string{src.URL + "/live/manifest.mpd"}, Enabled: true})
+	defer stopHub(990305, true)
+	edge := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveHLSPlaylist(w, r, h, &AuthResult{ConnID: "t990305", LineID: 1})
+	}))
+	defer edge.Close()
+	t0 := time.Now()
+	resp, err := http.Get(edge.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if d := time.Since(t0); !strings.Contains(string(b), "/nexvideo/offline.ts") || d > time.Second {
+		t.Fatalf("after %s got playlist:\n%s", d, b)
+	}
+	t.Logf("HLS viewer of a refused ClearKey channel: offline playlist after %s", time.Since(t0).Round(time.Millisecond))
 }

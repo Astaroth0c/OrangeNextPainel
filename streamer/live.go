@@ -96,7 +96,7 @@ func waitFirst(r *http.Request, h *Hub, kill <-chan struct{}) bool {
 		case <-deadline:
 			return h.lastData.Load() != 0
 		case <-h.wake():
-		case <-time.After(250 * time.Millisecond): // source failures are not writes
+		case <-time.After(100 * time.Millisecond): // source failures are not writes
 		}
 	}
 }
@@ -174,9 +174,10 @@ func serveHLSPlaylist(w http.ResponseWriter, r *http.Request, h *Hub, res *AuthR
 	}
 	// DASH channels: multi-quality HLS with every audio track and subtitles, converted segment by segment
 	if h.isDASHSource() {
-		waitHLS(r, h, deadline, func() bool { return h.dash.Load() != nil })
+		// the manifest alone is not enough (ClearKey channels: segments or keys can still be refused)
+		waitHLS(r, h, deadline, func() bool { return h.dash.Load() != nil && time.Now().Unix()-h.lastData.Load() <= 10 })
 	}
-	if ds := h.dash.Load(); ds != nil && len(ds.snapshot()) > 0 {
+	if ds := h.dash.Load(); ds != nil && len(ds.snapshot()) > 0 && !h.failed() {
 		serveDashMaster(w, s.token, ds)
 		return
 	}

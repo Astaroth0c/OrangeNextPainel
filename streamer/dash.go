@@ -591,7 +591,7 @@ func (d *dashSession) segment(ctx context.Context, r *dashRep, s dashSeg) ([]byt
 func (d *dashSession) samples(ctx context.Context, r *dashRep, s dashSeg) (*mp4Track, []mp4Sample, error) {
 	tracks, err := d.initTracks(ctx, r)
 	if err != nil {
-		return nil, nil, fmt.Errorf("init: %v", err)
+		return nil, nil, fmt.Errorf("init: %w", err)
 	}
 	raw, err := d.segment(ctx, r, s)
 	if err != nil {
@@ -660,6 +660,7 @@ func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func(
 		states[i] = &dashTrackState{rep: r, next: -1}
 	}
 	first := true
+	refused := 0
 	startWall := time.Now()
 	var startSec float64 = -1
 	lastRefresh := time.Now()
@@ -706,8 +707,12 @@ func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func(
 			if errors.Is(err, errNoKey) {
 				return err
 			}
-			if time.Since(idle) > time.Duration(cfg().StallTimeout)*time.Second {
-				return fmt.Errorf("video segment: %v", err)
+			// nothing played yet and two segments are refused (403, 404...): the channel is down, no need to wait
+			if hardErr(err) {
+				refused++
+			}
+			if first && refused >= 2 || time.Since(idle) > time.Duration(cfg().StallTimeout)*time.Second {
+				return fmt.Errorf("video segment: %w", err)
 			}
 			lead.next = seg.t + seg.d
 			continue

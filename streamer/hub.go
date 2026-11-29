@@ -714,6 +714,7 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 	var lastSeq int64 = -1
 	lastNew := time.Now()
 	first := true
+	refused := 0
 	stall := time.Duration(cfg().StallTimeout) * time.Second
 	for ctx.Err() == nil {
 		body := string(pl)
@@ -738,8 +739,12 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 				// a lost segment is skipped (short jump for the viewers) instead of reconnecting the whole channel;
 				// if nothing comes for the stall time the source is declared failed below
 				lastSeq = n
-				if time.Since(lastNew) > stall+time.Duration(target)*time.Second {
-					return fmt.Errorf("segment: %v", err)
+				if hardErr(err) {
+					refused++
+				}
+				// nothing played yet and two segments are refused (403, 404...): down at once
+				if first && refused >= 2 || time.Since(lastNew) > stall+time.Duration(target)*time.Second {
+					return fmt.Errorf("segment: %w", err)
 				}
 				continue
 			}
@@ -749,7 +754,7 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 				key, ok := keys[s.keyURI]
 				if !ok {
 					if key, _, err = getRetry(ctx, get, s.keyURI); err != nil || len(key) != 16 {
-						return fmt.Errorf("AES-128 key: %v", err)
+						return fmt.Errorf("AES-128 key: %w", err)
 					}
 					keys[s.keyURI] = key
 				}
@@ -766,7 +771,7 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 				if !ok {
 					ib, _, err := getRetry(ctx, get, s.mapURI)
 					if err != nil {
-						return fmt.Errorf("init segment: %v", err)
+						return fmt.Errorf("init segment: %w", err)
 					}
 					if tracks, err = parseInit(ib); err != nil {
 						return err
@@ -822,7 +827,7 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 		npl, nfinal, err := getRetry(ctx, get, src)
 		if err != nil {
 			if ctx.Err() != nil || time.Since(lastNew) > stall+time.Duration(target)*time.Second {
-				return fmt.Errorf("playlist: %v", err)
+				return fmt.Errorf("playlist: %w", err)
 			}
 			continue
 		}

@@ -35,8 +35,11 @@ func httpCode(err error) int {
 	return 0
 }
 
-// hardErr: the source clearly refuses or does not exist (401, 403, 404, 410, connection refused, unknown domain)
+// hardErr: the source clearly refuses or does not exist (401, 403, 404, 410, connection refused, unknown domain, missing ClearKey)
 func hardErr(err error) bool {
+	if errors.Is(err, errNoKey) {
+		return true // no ClearKey for this content: asking again does not help until the keys are fixed
+	}
 	switch httpCode(err) {
 	case 401, 403, 404, 410:
 		return true

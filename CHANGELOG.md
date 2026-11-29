@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.83
+
+### Changed
+- ClearKey channels (DASH / MPD and HLS fMP4) get the same fast "channel unavailable" as the other channels:
+  - manifest refused (401, 403, 404, 410), init segment refused, or two media segments refused before anything
+    played (expired CDN token): the channel is down at once (before: about 15 s of skipped segments, then retries);
+  - missing ClearKey for the content (KID not in the channel keys) counts as a clear error too;
+  - HLS viewers of a DASH channel get the multi-quality playlist only once the channel really plays, otherwise the
+    "channel unavailable" playlist.
+- A viewer waiting on a channel that just failed is answered within 0.1 s (was 0.25 s).
+
 ## 1.2.82
 
 ### Changed
