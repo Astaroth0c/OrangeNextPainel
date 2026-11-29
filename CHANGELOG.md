@@ -15,6 +15,8 @@ version from its section below.
 - When a load balancer or a proxy opens its new port, every engine is told right away (proxy servers kept relaying to
   the old port until the next server edit).
 - Updates page: after a stopped update, each server keeps its state (failed with the reason, waiting).
+- Installer (update mode) keeps the Valkey already in use when it is the same version or newer (its data files may not
+  open in an older one) and keeps an existing `valkey.conf`. Releases now ship Valkey 8.1.4.
 
 ## 1.2.78
 

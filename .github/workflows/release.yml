@@ -33,9 +33,9 @@ jobs:
 
       - name: Build Valkey
         run: |
-          curl -fsSL https://github.com/valkey-io/valkey/archive/refs/tags/8.0.2.tar.gz | tar xz
-          make -C valkey-8.0.2 -j"$(nproc)" BUILD_TLS=no valkey-server > /dev/null
-          echo "VALKEY_BIN=$PWD/valkey-8.0.2/src/valkey-server" >> "$GITHUB_ENV"
+          curl -fsSL https://github.com/valkey-io/valkey/archive/refs/tags/8.1.4.tar.gz | tar xz
+          make -C valkey-8.1.4 -j"$(nproc)" BUILD_TLS=no valkey-server > /dev/null
+          echo "VALKEY_BIN=$PWD/valkey-8.1.4/src/valkey-server" >> "$GITHUB_ENV"
 
       - name: Engine tests
         working-directory: streamer

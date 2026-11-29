@@ -210,7 +210,14 @@ fi
 
 # ---- Valkey (sessions, live connections, cache) ----
 KV_NEW=0
-if ! cmp -s "$R/bin/valkey-server" $ROOT/bin/valkey-server; then
+KV_BIN=$ROOT/bin/valkey-server
+kv_ver() { "$1" --version 2>/dev/null | sed -n 's/.* v=\([0-9.]*\).*/\1/p'; }
+CUR_KV=$(systemctl cat nexpanel-valkey 2>/dev/null | sed -n 's/^ExecStart=\([^ ]*\).*/\1/p' | head -1)
+CUR_KV_V=""; [ -n "$CUR_KV" ] && [ -x "$CUR_KV" ] && CUR_KV_V=$(kv_ver "$CUR_KV")
+if [ -n "$CUR_KV_V" ] && [ "$(printf '%s\n%s\n' "$CUR_KV_V" "$(kv_ver "$R/bin/valkey-server")" | sort -V | tail -1)" = "$CUR_KV_V" ]; then
+  # keep the Valkey in use when it is the same or newer: its data files may not open in an older version
+  KV_BIN=$CUR_KV
+elif ! cmp -s "$R/bin/valkey-server" $ROOT/bin/valkey-server; then
   install -m 755 "$R/bin/valkey-server" $ROOT/bin/valkey-server.new && mv -f $ROOT/bin/valkey-server.new $ROOT/bin/valkey-server
   KV_NEW=1
 fi
@@ -229,7 +236,8 @@ supervised systemd
 save 300 100
 EOF
 KV_RESTART=0
-cmp -s "$T/valkey.conf" /etc/nexpanel/valkey.conf || { install -m 640 -o root -g nexpanel "$T/valkey.conf" /etc/nexpanel/valkey.conf; KV_RESTART=1; }
+# an existing configuration is kept on update (your own tuning stays)
+[ -f /etc/nexpanel/valkey.conf ] || { install -m 640 -o root -g nexpanel "$T/valkey.conf" /etc/nexpanel/valkey.conf; KV_RESTART=1; }
 chown nexpanel:nexpanel /var/lib/nexpanel-valkey
 
 # ---- services ----
@@ -241,7 +249,7 @@ After=network.target
 Type=notify
 User=nexpanel
 Group=nexpanel
-ExecStart=$ROOT/bin/valkey-server /etc/nexpanel/valkey.conf
+ExecStart=$KV_BIN /etc/nexpanel/valkey.conf
 Restart=always
 LimitNOFILE=65536
 [Install]
