@@ -103,9 +103,29 @@ info() ->
       <<"main_log">> => main_log(Job)}.
 
 server(#{<<"id">> := I, <<"name">> := N, <<"role">> := R}, Cur) ->
-    V = case np_cluster:node_stats(I) of #{<<"version">> := X} -> X; _ -> null end,
+    St = np_cluster:node_stats(I),
+    V = case St of #{<<"version">> := X} -> X; _ -> null end,
     #{<<"id">> => I, <<"name">> => N, <<"role">> => case I of 1 -> <<"main">>; _ -> R end, <<"online">> => V =/= null,
-      <<"version">> => V, <<"outdated">> => I =/= 1 andalso V =/= null andalso newer(Cur, V)}.
+      <<"version">> => V, <<"outdated">> => I =/= 1 andalso V =/= null andalso not same_engine(St, Cur)}.
+
+%% the engine installed on the main server (hash of its sources, written by the installer)
+expected_build() ->
+    case file:read_file("/opt/nexpanel/bin/nexstream.build") of
+        {ok, B} -> case string:trim(B) of <<>> -> undefined; T -> T end;
+        _ -> undefined
+    end.
+
+%% this engine runs the main server's engine build (the engine keeps its own version: an update that does not change
+%% it leaves it running); engines without a build id: version at least V
+same_engine(#{<<"build">> := B} = S, V) when is_binary(B), B =/= <<"dev">> ->
+    case expected_build() of
+        undefined -> version_ok(S, V);
+        Exp -> B =:= Exp
+    end;
+same_engine(S, V) -> version_ok(S, V).
+
+version_ok(#{<<"version">> := Sv}, V) when is_binary(Sv) -> not newer(V, Sv);
+version_ok(_, _) -> false.
 
 last_job() ->
     case np_db:json("SELECT row_to_json(j) FROM (SELECT id, tag, version, status, stage, servers, log, created_by, created_at, finished_at "
@@ -274,7 +294,10 @@ main(#{<<"id">> := Id, <<"version">> := V, <<"age">> := Age}) ->
             case newer(V, Cur) of
                 false ->
                     case wait_version(1, V, 20) of
-                        ok -> jlog(Id, ["Main server updated to ", Cur]), stage(Id, <<"servers">>);
+                        ok ->
+                            jlog(Id, ["Main server updated to ", Cur]),
+                            engine_note(Id),
+                            stage(Id, <<"servers">>);
                         no -> fail(Id, ["The streaming engine of the main server did not come back on ", V])
                     end;
                 true -> fail(Id, ["The main server still runs ", Cur, " after the update"])
@@ -306,12 +329,12 @@ one(Id, V, #{<<"id">> := Sid, <<"name">> := Name}) ->
         undefined ->
             set_srv(Id, Sid, <<"skipped">>, <<"Offline: not updated">>),
             jlog(Id, [Name, ": offline, skipped"]);
-        #{<<"version">> := Sv} = _ when is_binary(Sv) ->
-            case newer(V, Sv) of
-                false ->
-                    set_srv(Id, Sid, <<"done">>, <<"Already on ", Sv/binary>>),
-                    jlog(Id, [Name, ": already on ", Sv]);
-                true -> push(Id, V, Sid, Name)
+        #{<<"version">> := Sv} = St when is_binary(Sv) ->
+            case same_engine(St, V) of
+                true ->
+                    set_srv(Id, Sid, <<"done">>, <<"Same engine (", Sv/binary, "): not touched">>),
+                    jlog(Id, [Name, ": same streaming engine (", Sv, "), not touched: its channels stay connected"]);
+                false -> push(Id, V, Sid, Name)
             end;
         _ -> push(Id, V, Sid, Name)
     end.
@@ -324,6 +347,7 @@ push(Id, V, Sid, Name) ->
     R = np_cluster:update_sync(Sid),
     np_kv:q(["DEL", <<"np:updating:", SidB/binary>>]),
     R =:= {ok, seamless} andalso jlog(Id, [Name, ": engine switched without cutting the viewers"]),
+    R =:= {ok, same} andalso jlog(Id, [Name, ": same streaming engine, nothing restarted"]),
     case case R of {ok, _} -> ok; _ -> R end of
         ok ->
             case wait_version(Sid, V, ?ENGINE_WAIT_S div 3) of
@@ -343,10 +367,16 @@ push(Id, V, Sid, Name) ->
 wait_version(_, _, 0) -> no;
 wait_version(Sid, V, N) ->
     timer:sleep(3000),
-    case np_cluster:node_stats(Sid) of
-        #{<<"version">> := Sv} when is_binary(Sv) ->
-            case newer(V, Sv) of false -> ok; true -> wait_version(Sid, V, N - 1) end;
-        _ -> wait_version(Sid, V, N - 1)
+    case same_engine(np_cluster:node_stats(Sid), V) of
+        true -> ok;
+        false -> wait_version(Sid, V, N - 1)
+    end.
+
+%% tell whether this update replaced the main server's engine (the installer leaves an unchanged engine running)
+engine_note(Id) ->
+    case np_cluster:node_stats(1) of
+        #{<<"version">> := Ev} when is_binary(Ev) -> jlog(Id, ["Streaming engine of the main server: ", Ev]);
+        _ -> ok
     end.
 
 finish(Id, L) ->

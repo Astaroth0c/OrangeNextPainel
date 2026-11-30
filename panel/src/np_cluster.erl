@@ -464,8 +464,10 @@ do_update(Id) ->
                     ok = put(Conn, "/tmp/np_nexlb.service", unit()),
                     case run(Conn, update_cmd(Tmp, Sum), 180000) of
                         {0, Out0} ->
-                            case binary:match(iolist_to_binary(Out0), <<"NP_SEAMLESS">>) of
-                                nomatch -> ok;
+                            O = iolist_to_binary(Out0),
+                            case {binary:match(O, <<"NP_SEAMLESS">>), binary:match(O, <<"NP_SAME">>)} of
+                                {_, {_, _}} -> {ok, same};
+                                {nomatch, _} -> ok;
                                 _ -> {ok, seamless}
                             end;
                         {7, _} -> {error, <<"the new engine did not take over: the previous one keeps serving every viewer">>};
@@ -479,7 +481,8 @@ do_update(Id) ->
                 end;
             {error, Why} -> {error, <<"SSH: ", (np_util:bin(Why))/binary>>}
         end,
-    log(Id, case R of ok -> "Update done"; {ok, seamless} -> "Update done without cutting viewers"; {error, M2} -> ["Update failed, ", M2] end),
+    log(Id, case R of ok -> "Update done"; {ok, seamless} -> "Update done without cutting viewers";
+                     {ok, same} -> "Same streaming engine as the main server: nothing changed, nothing restarted"; {error, M2} -> ["Update failed, ", M2] end),
     R.
 
 %% the running engine hands its viewers to the new binary when it can (marker = its MainPID), else a restart;
@@ -489,6 +492,7 @@ update_cmd(Tmp, Sum) ->
     "set -e; U=/etc/systemd/system/nexlb-stream.service; B=/opt/nexlb/bin/nexstream; T=" ++ Tmp ++ "; "
     "np_up() { for i in $(seq 1 30); do sleep 1; systemctl is-active -q nexlb-stream && ss -Hltn 'sport = :" ++ lb_ctrl_port() ++ "' | grep -q . && return 0; done; return 1; }; "
     "echo '" ++ Sum ++ "  '$T | sha256sum -c --status || { rm -f $T; echo NP_BAD_UPLOAD; exit 8; }; "
+    "if cmp -s $T $B && cmp -s /tmp/np_nexlb.service $U && systemctl is-active -q nexlb-stream; then rm -f $T /tmp/np_nexlb.service; echo NP_SAME; exit 0; fi; "
     "install -m 755 $T $B.new && rm -f $T; "
     "if ! cmp -s /tmp/np_nexlb.service $U; then install -m 644 /tmp/np_nexlb.service $U; systemctl daemon-reload; fi; rm -f /tmp/np_nexlb.service; "
     "MP=$(systemctl show -p MainPID --value nexlb-stream); "

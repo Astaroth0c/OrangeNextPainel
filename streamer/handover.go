@@ -53,11 +53,13 @@ var (
 	edgeH     atomic.Pointer[http.Handler]
 	ctrlLn    net.Listener
 	moved     atomic.Int64
+	snapCfgs  sync.Map // channel -> Content of the previous engine (new engine)
+	moveWait  = 20 * time.Second
 )
 
 type peerSeq struct {
 	next, disc int64
-	at         time.Time
+	at, up     time.Time
 }
 
 type connSt struct {
@@ -73,6 +75,7 @@ type snapChan struct {
 	Cfg     Content `json:"cfg"`
 	NextSeq int64   `json:"next_seq"`
 	DiscSeq int64   `json:"disc_seq"`
+	UpSince int64   `json:"up_since,omitempty"` // unix time it plays since, 0 = not playing
 }
 
 type snapSess struct {
@@ -217,6 +220,7 @@ func listenPeer() error {
 	mux.HandleFunc("/peer/takeover", handleTakeover)
 	mux.HandleFunc("/peer/serving", handleServing)
 	mux.HandleFunc("/peer/release/", handleRelease)
+	mux.HandleFunc("/peer/ready/", handlePeerReady)
 	mux.HandleFunc("/peer/relay/", handlePeerRelay)
 	mux.HandleFunc("/peer/stats", handlePeerStats)
 	mux.HandleFunc("/peer/kill", handlePeerKill)
@@ -460,6 +464,7 @@ func handleServing(w http.ResponseWriter, r *http.Request) {
 	close(handNow)
 	w.Write([]byte(`{"ok":true}`))
 	log.Printf("handover: pid %d serves now; this engine keeps its remaining viewers %s at most", req.PID, drainMax)
+	go readyLoop()
 	go drainLoop()
 }
 
@@ -471,7 +476,15 @@ func buildSnapshot() snapshot {
 		c := h.cfg
 		h.mu.Unlock()
 		next, disc := h.seg.seqs()
-		s.Channels = append(s.Channels, snapChan{ID: id, Cfg: c, NextSeq: next, DiscSeq: disc})
+		sc := snapChan{ID: id, Cfg: c, NextSeq: next, DiscSeq: disc}
+		if h.status() == "online" {
+			h.mu.Lock()
+			if !h.upSince.IsZero() {
+				sc.UpSince = h.upSince.Unix()
+			}
+			h.mu.Unlock()
+		}
+		s.Channels = append(s.Channels, sc)
 	}
 	hubsMu.RUnlock()
 	hlsMu.Lock()
@@ -618,6 +631,88 @@ func handTS(rw http.ResponseWriter, r *http.Request, h *Hub, t *tsHand) bool {
 	}
 	moved.Add(1)
 	return true
+}
+
+// readyLoop (draining engine): the TS viewers of a channel move once the new engine plays it from its own source, so
+// they get no pause; at once when none of them can move, when the new engine cannot play it, or after moveWait
+func readyLoop() {
+	start := time.Now()
+	for {
+		hubsMu.RLock()
+		hs := make([]*Hub, 0, len(hubs))
+		for _, h := range hubs {
+			hs = append(hs, h)
+		}
+		hubsMu.RUnlock()
+		waiting := 0
+		for _, h := range hs {
+			if h.moveGo == nil {
+				continue
+			}
+			select {
+			case <-h.moveGo:
+				continue
+			default:
+			}
+			if h.movable.Load() <= 0 || time.Since(start) > moveWait || childPlays(h.id) {
+				h.openMove()
+				continue
+			}
+			waiting++
+		}
+		if waiting == 0 && time.Since(start) > 3*time.Second {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+// childPlays: the new engine plays the channel from its own source, or cannot (then the viewers move at once)
+func childPlays(id int64) bool {
+	p := childSock.Load()
+	if p == nil {
+		return true
+	}
+	var out struct {
+		Ready  bool `json:"ready"`
+		Failed bool `json:"failed"`
+	}
+	if peerCall(*p, "GET", fmt.Sprintf("/peer/ready/%d", id), nil, &out, 3*time.Second) != nil {
+		return true
+	}
+	return out.Ready || out.Failed
+}
+
+// handlePeerReady (new engine): the previous engine asks whether this engine plays channel id from its own source.
+// The first ask starts it here while the previous engine still serves its viewers (no relay from there).
+func handlePeerReady(w http.ResponseWriter, r *http.Request) {
+	id, _ := strconv.ParseInt(strings.TrimPrefix(r.URL.Path, "/peer/ready/"), 10, 64)
+	h := findHub(id)
+	if h == nil {
+		v, ok := snapCfgs.Load(id)
+		if !ok {
+			w.Write([]byte(`{"failed":true}`))
+			return
+		}
+		h = hubFor(id, v.(Content), true)
+	}
+	h.lastUse.Store(time.Now().Unix())
+	h.mu.Lock()
+	h.peerDone = true
+	stop := h.relayStop
+	h.mu.Unlock()
+	if stop != nil && !h.ownSrc.Load() {
+		stop()
+	}
+	fresh := h.ownSrc.Load() && time.Now().Unix()-h.lastData.Load() <= 3
+	ready := fresh && (h.seg.lastKeyOff() > 0 || h.srcKind() == "audio")
+	failed := !ready && h.fails.Load() > 0
+	if failed && h.viewers.Load() == 0 {
+		// refused while the previous engine holds it (one connection per account): the viewers move first, then this
+		// engine takes the source the usual way (after the previous engine let it go)
+		stopHub(id, false)
+	}
+	json.NewEncoder(w).Encode(map[string]bool{"ready": ready, "failed": failed})
 }
 
 // realViewers: who still needs this channel here (the new engine's relay does not count)
@@ -814,7 +909,12 @@ func takeover() {
 	}
 	cfgs := map[int64]Content{}
 	for _, c := range snap.Channels {
-		peerSeqs.Store(c.ID, peerSeq{c.NextSeq, c.DiscSeq, time.Now()})
+		ps := peerSeq{next: c.NextSeq, disc: c.DiscSeq, at: time.Now()}
+		if c.UpSince > 0 {
+			ps.up = time.Unix(c.UpSince, 0)
+		}
+		peerSeqs.Store(c.ID, ps)
+		snapCfgs.Store(c.ID, c.Cfg)
 		cfgs[c.ID] = c.Cfg
 	}
 	var toks []string
@@ -975,6 +1075,10 @@ func adoptTS(m adoptMsg, nc net.Conn) {
 	}
 	h := getHub(m.Stream, m.Cfg)
 	h.lastUse.Store(time.Now().Unix())
+	select { // waiting before a new attempt: a viewer is here now
+	case h.kick <- struct{}{}:
+	default:
+	}
 	h.viewers.Add(1)
 	defer h.viewers.Add(-1)
 	if m.Relay {
@@ -1086,9 +1190,11 @@ func (h *Hub) pullPeer(ctx context.Context) {
 	}
 	h.kind.Store("ts")
 	h.seg.reset()
+	h.ownSrc.Store(false)
 	h.copyTS(rctx, cancel, resp.Body, func() {
 		h.mu.Lock()
-		h.tries, h.lastErr, h.upSince = 0, "", time.Now()
+		h.tries, h.lastErr = 0, ""
+		h.markUp()
 		h.lastKind, h.failFrom = "", time.Time{}
 		h.mu.Unlock()
 	})

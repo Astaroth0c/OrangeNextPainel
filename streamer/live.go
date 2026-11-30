@@ -132,7 +132,9 @@ func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{
 	}
 	var hand <-chan struct{}
 	if t != nil && r.TLS == nil {
-		hand = handNow
+		hand = h.moveGo // closed on a handover once the new engine plays this channel
+		h.movable.Add(1)
+		defer h.movable.Add(-1)
 	}
 	buf := getBuf(188 * 700)
 	defer putBuf(buf)

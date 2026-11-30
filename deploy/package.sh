@@ -22,8 +22,14 @@ sed -i "s/{release, {nexpanel, \"[^\"]*\"}/{release, {nexpanel, \"$V\"}/" "$OUT/
 (cd "$OUT/panel" && rebar3 as default release)
 cp -a "$OUT/panel/_build/default/rel/nexpanel" "$S/panel"
 
-echo "==> streaming engine $V"
-(cd streamer && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w -X main.engineVersion=$V" -o "$S/bin/nexstream" .)
+# the engine keeps its own version (streamer/conns.go) and a build id = hash of its sources: an update whose engine
+# sources did not change leaves the running engine alone (channels stay connected to their sources)
+EV=$(sed -n 's/^var engineVersion = "\([0-9.]*\)"$/\1/p' streamer/conns.go)
+[ -n "$EV" ] || { echo "engineVersion not found in streamer/conns.go" >&2; exit 1; }
+EB=$(cd streamer && cat go.mod go.sum $(ls *.go | grep -v '_test\.go$' | LC_ALL=C sort) | sha256sum | cut -c1-16)
+echo "==> streaming engine $EV (build $EB)"
+(cd streamer && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags "-s -w -X main.engineBuild=$EB" -o "$S/bin/nexstream" .)
+echo "$EB" > "$S/bin/nexstream.build"
 
 echo "==> web"
 (cd web && yarn install --frozen-lockfile && yarn build)

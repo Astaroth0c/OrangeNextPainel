@@ -3,6 +3,25 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.90
+
+### Changed
+- **Updates that do not change the streaming engine leave it running** (main server and load balancers): the
+  channels stay connected to their sources, nothing restarts. The engine now has its own version (1.2.90) and a
+  build id (hash of its sources); the installer and the panel replace an engine only when its code changed. The
+  update log says "same streaming engine, not touched" for those servers.
+- **Engine switch without a pause for the viewers**: when the engine does change, a viewer watching in TS over HTTP
+  (most IPTV apps, and load balancers pulling from the main server) now moves to the new engine only once the new
+  engine plays the channel from its own source. Local test with a source that takes 4 s to answer: the pause went
+  from 4.5 s to under 0.1 s. If the provider accepts only one connection per account, the previous way applies
+  (a pause of a few seconds while the source reconnects, the viewer stays connected).
+- After an engine switch the channels keep their uptime and no "online" line is added to every channel log.
+
+### Notes
+- The update **to** 1.2.90 is still handled by the 1.2.89 engine: expect the usual short pause once. The next
+  updates use the new behaviour.
+- HTTPS viewers stay on the previous engine until they leave (1 hour at most), as before.
+
 ## 1.2.89
 
 ### Changed

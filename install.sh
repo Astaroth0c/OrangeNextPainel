@@ -397,10 +397,17 @@ chown -R nexpanel:nexpanel $ROOT/panel.new
 rm -rf $ROOT/panel.old
 [ -d $ROOT/panel ] && mv $ROOT/panel $ROOT/panel.old
 mv $ROOT/panel.new $ROOT/panel
+# the engine is replaced only when its code changed (build id = hash of its sources): else it keeps running and its
+# channels stay connected to their sources
 STREAM_CHANGED=1
 if [ -f $ROOT/bin/nexstream ] && cmp -s "$R/bin/nexstream" $ROOT/bin/nexstream; then STREAM_CHANGED=0; fi
-if [ "$STREAM_CHANGED" = 1 ] && [ -f $ROOT/bin/nexstream ]; then cp -p $ROOT/bin/nexstream $ROOT/bin/nexstream.prev; fi
+if [ -f $ROOT/bin/nexstream ] && [ -s "$R/bin/nexstream.build" ] && cmp -s "$R/bin/nexstream.build" $ROOT/bin/nexstream.build; then STREAM_CHANGED=0; fi
+if [ "$STREAM_CHANGED" = 1 ] && [ -f $ROOT/bin/nexstream ]; then
+  cp -p $ROOT/bin/nexstream $ROOT/bin/nexstream.prev
+  if [ -f $ROOT/bin/nexstream.build ]; then cp -p $ROOT/bin/nexstream.build $ROOT/bin/nexstream.build.prev; else rm -f $ROOT/bin/nexstream.build.prev; fi
+fi
 if [ "$STREAM_CHANGED" = 1 ]; then install -o nexpanel -g nexpanel -m 755 "$R/bin/nexstream" $ROOT/bin/nexstream.new && mv -f $ROOT/bin/nexstream.new $ROOT/bin/nexstream; fi
+if [ -s "$R/bin/nexstream.build" ] && { [ "$STREAM_CHANGED" = 1 ] || cmp -s "$R/bin/nexstream" $ROOT/bin/nexstream; }; then install -o nexpanel -g nexpanel -m 644 "$R/bin/nexstream.build" $ROOT/bin/nexstream.build; fi
 rm -rf $ROOT/web.new && cp -a "$R/web" $ROOT/web.new && chown -R nexpanel:nexpanel $ROOT/web.new
 rm -rf $ROOT/web.old && mv $ROOT/web $ROOT/web.old && mv $ROOT/web.new $ROOT/web && rm -rf $ROOT/web.old
 for f in profile lang; do
@@ -426,11 +433,14 @@ if [ "$STREAM_CHANGED" = 1 ] && systemctl is-active -q nexpanel-stream && np_can
   say "Streaming engine: seamless switch (viewers stay connected; the previous engine keeps the others up to 1 h)"
   if ! np_handover nexpanel-stream; then
     [ -f $ROOT/bin/nexstream.prev ] && cp -p $ROOT/bin/nexstream.prev $ROOT/bin/nexstream.new && mv -f $ROOT/bin/nexstream.new $ROOT/bin/nexstream
+    if [ -f $ROOT/bin/nexstream.build.prev ]; then cp -p $ROOT/bin/nexstream.build.prev $ROOT/bin/nexstream.build; else rm -f $ROOT/bin/nexstream.build; fi
     die "the new streaming engine did not take over: the previous one keeps serving every viewer (nothing was cut). journalctl -u nexpanel-stream -n 80"
   fi
 elif [ "$STREAM_CHANGED" = 1 ] || ! systemctl is-active -q nexpanel-stream; then
   [ "$STREAM_CHANGED" = 1 ] && say "Streaming engine: restarted (the next updates switch it without cutting viewers)"
   systemctl restart nexpanel-stream
+else
+  say "Streaming engine: unchanged in this version, left running (channels stay connected to their sources)"
 fi
 sleep 2
 systemctl is-active -q nexpanel-stream || die "the streaming engine did not start: journalctl -u nexpanel-stream -n 50"

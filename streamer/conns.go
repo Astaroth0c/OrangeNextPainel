@@ -179,14 +179,17 @@ func closeConnsLocal(ids []string) {
 	hlsDropKilled()
 }
 
-// set by the release build: -ldflags "-X main.engineVersion=X.Y.Z"
-var engineVersion = "1.2.89"
+// engineVersion: the engine's own version, raised only when the engine code changes (an update that does not change
+// the engine leaves it running, channels stay on their sources). engineBuild: hash of the engine sources, set by the
+// release build (-ldflags "-X main.engineBuild=..."): the panel compares it to know whether an engine must be replaced.
+var engineVersion = "1.2.90"
+var engineBuild = "dev"
 
 var cpuPrev [2]uint64
 
 // nodeStats: load and per-stream state reported to the panel with each heartbeat
 func nodeStats() map[string]any {
-	st := map[string]any{"out_mbps": outMbps.Load(), "clients": clientCount(), "cores": runtime.NumCPU(), "version": engineVersion, "ports": portStats()}
+	st := map[string]any{"out_mbps": outMbps.Load(), "clients": clientCount(), "cores": runtime.NumCPU(), "version": engineVersion, "build": engineBuild, "ports": portStats()}
 	if isLB {
 		st["copy"] = copyStats()
 		if s := sslGet(); s.Domain != "" {

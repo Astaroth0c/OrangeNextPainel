@@ -51,8 +51,14 @@ type Hub struct {
 	pinned     atomic.Bool
 	viewers    atomic.Int32
 	relays     atomic.Int32
-	peerRelays atomic.Int32 // the new engine relaying this channel from here (draining engine)
-	peerDone   bool         // the previous engine let this channel go (new engine)
+	peerRelays atomic.Int32       // the new engine relaying this channel from here (draining engine)
+	peerDone   bool               // the previous engine let this channel go (new engine)
+	relayStop  context.CancelFunc // stops the relay from the previous engine (new engine: it plays the source itself now)
+	ownSrc     atomic.Bool        // the data comes from this engine's own source (not relayed from the previous engine)
+	inheritUp  time.Time          // the channel was online on the previous engine since then (uptime kept, no "online" event)
+	moveGo     chan struct{}      // draining engine: closed when this channel's TS viewers can move to the new engine
+	moveOnce   sync.Once
+	movable    atomic.Int32 // TS viewers here that can move with their socket
 	arc        atomic.Pointer[archiver]
 	dash       atomic.Pointer[dashSession]
 	tracks     atomic.Value
@@ -124,20 +130,27 @@ func (h *Hub) wakeLocked() {
 	h.unread, h.woke = 0, time.Now()
 }
 
-func getHub(id int64, c Content) *Hub {
+func getHub(id int64, c Content) *Hub { return hubFor(id, c, false) }
+
+// hubFor: direct = play the source here at once, never through the previous engine (new engine, see handlePeerReady)
+func hubFor(id int64, c Content, direct bool) *Hub {
 	hubsMu.Lock()
 	defer hubsMu.Unlock()
 	if h, ok := hubs[id]; ok {
 		return h
 	}
 	wakeOnce.Do(func() { go wakeLoop() })
-	h := &Hub{id: id, cfg: c, buf: *(ringPool.Get().(*[]byte)), notify: make(chan struct{}), started: time.Now(), kick: make(chan struct{}, 1)}
+	h := &Hub{id: id, cfg: c, buf: *(ringPool.Get().(*[]byte)), notify: make(chan struct{}), started: time.Now(), kick: make(chan struct{}, 1),
+		peerDone: direct, moveGo: make(chan struct{})}
 	h.seg = newSegmenter()
 	h.prober = newProber()
 	if v, ok := peerSeqs.Load(id); ok {
 		ps := v.(peerSeq)
 		seg := time.Duration(max(1, cfg().HLSSegment)) * time.Second
 		h.seg.seed(ps.next+3+int64(time.Since(ps.at)/seg), ps.disc+1)
+		if !ps.up.IsZero() && time.Since(ps.at) < time.Minute {
+			h.inheritUp = ps.up
+		}
 	}
 	h.seg.onSeg = func(sb *segBuf, t time.Time) {
 		h.archiveSeg(sb, t)
@@ -179,6 +192,22 @@ func (h *Hub) stop() {
 	h.cancel()
 	h.stopArchive()
 	h.seg.release()
+}
+
+// markUp (h.mu held): the channel plays; it keeps the uptime it had on the previous engine (update), true then
+func (h *Hub) markUp() bool {
+	if !h.inheritUp.IsZero() {
+		h.upSince, h.inheritUp = h.inheritUp, time.Time{}
+		return true
+	}
+	h.upSince = time.Now()
+	return false
+}
+
+func (h *Hub) openMove() {
+	if h.moveGo != nil {
+		h.moveOnce.Do(func() { close(h.moveGo) })
+	}
 }
 
 func (h *Hub) restart() {
@@ -397,7 +426,12 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 	for ctx.Err() == nil {
 		if h.peerFirst() {
 			if peerRelease(h.id) {
-				h.pullPeer(ctx)
+				rctx, stop := context.WithCancel(ctx)
+				h.mu.Lock()
+				h.relayStop = stop
+				h.mu.Unlock()
+				h.pullPeer(rctx)
+				stop()
 				if ctx.Err() != nil {
 					return
 				}
@@ -433,13 +467,17 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		}
 		err := h.pull(pctx, src, &sc, func() {
 			upAt = time.Now()
+			h.ownSrc.Store(true)
 			h.mu.Lock()
-			h.tries, h.lastErr, h.upSince = 0, "", time.Now()
+			h.tries, h.lastErr = 0, ""
+			kept := h.markUp()
 			h.lastKind, h.failFrom = "", time.Time{}
 			h.mu.Unlock()
 			if !wasOnline {
 				wasOnline = true
-				streamEvent(h.id, "info", fmt.Sprintf("online (%s)", c.srcName(idx)))
+				if !kept {
+					streamEvent(h.id, "info", fmt.Sprintf("online (%s)", c.srcName(idx)))
+				}
 			}
 		})
 		pcancel()
