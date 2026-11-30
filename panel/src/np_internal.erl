@@ -1,5 +1,5 @@
 -module(np_internal).
--export([handle/2, engine_node/1, engine_keys/0]).
+-export([handle/2, engine_node/1, engine_keys/0, engine_settings/0]).
 
 -define(ENGINE_KEYS, [<<"idle_timeout_s">>, <<"reconnect_delay_s">>, <<"reconnect_attempts">>, <<"stall_timeout_s">>, <<"default_user_agent">>,
                       <<"hls_segment_s">>, <<"hls_list_size">>, <<"on_demand_wait_s">>, <<"client_prebuffer_s">>, <<"priority_backup">>,
@@ -15,9 +15,16 @@
                       <<"expiring_video_days">>, <<"max_vod_conns">>,
                       %% 1.2.97: one IP per line by subnet / up to N connections, ISP lock switch, allowed countries, hosting / VPN blocking
                       <<"ip_subnet_match">>, <<"disallow_2nd_ip_max">>, <<"enable_isp_lock">>, <<"allow_countries">>,
-                      <<"block_streaming_servers">>, <<"block_proxies">>]).
+                      <<"block_streaming_servers">>, <<"block_proxies">>,
+                      %% 1.2.100: Settings > Load balancing (XC VM cluster settings)
+                      <<"lb_heartbeat_s">>, <<"lb_offline_admission">>, <<"lb_partition_tolerance_h">>]).
 
 engine_keys() -> ?ENGINE_KEYS.
+
+%% + the servers whose SSL is turned off: their engine sends HTTPS requests to its HTTP address (like XC VM)
+engine_settings() ->
+    (maps:with(?ENGINE_KEYS, np_db:settings()))#{<<"ssl_off_nodes">> =>
+        [I || #{<<"id">> := I, <<"role">> := R, <<"ssl_enabled">> := E} <- np_cluster:servers(), R =/= <<"proxy">>, E =/= true]}.
 
 %% API for the streaming engines: the local one (node 1) and the load balancers (own key + registered IP)
 handle(Path, Req) ->
@@ -49,6 +56,7 @@ route([<<"internal">>, <<"authorize">>], Req, Node) ->
     end;
 route([<<"internal">>, <<"heartbeat">>], Req, Node) ->
     {B, R} = np_util:body(Req),
+    Node =/= 1 andalso np_lbwatch:link_up(Node),
     np_util:ok(R, np_lines:heartbeat(B, Node));
 route([<<"internal">>, <<"stream">>, Id], Req, Node) ->
     {ok, J} = np_db:json("SELECT to_jsonb(x) FROM (SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.server_ids, "
@@ -68,7 +76,7 @@ route([<<"internal">>, <<"video">>, Kind], Req, _Node) ->
         {ok, P} -> cowboy_req:reply(200, #{<<"content-type">> => <<"video/mp2t">>}, {sendfile, 0, filelib:file_size(P), P}, Req);
         _ -> np_util:err(Req, 404, <<"No video">>)
     end;
-route([<<"internal">>, <<"settings">>], Req, _Node) -> np_util:ok(Req, maps:with(?ENGINE_KEYS, np_db:settings()));
+route([<<"internal">>, <<"settings">>], Req, _Node) -> np_util:ok(Req, engine_settings());
 route([<<"internal">>, <<"stream_event">>], Req, Node) ->
     {B, R} = np_util:body(Req),
     Msg = case Node of 1 -> maps:get(<<"message">>, B, <<>>); _ -> <<"[server ", (integer_to_binary(Node))/binary, "] ", (maps:get(<<"message">>, B, <<>>))/binary>> end,

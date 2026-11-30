@@ -3,8 +3,7 @@
          kill_mark/2, take_kills/1, forget/1, migrate/2]).
 
 %% Live connection store: Redis/Valkey (default) or PostgreSQL when Redis is disabled in Settings.
--define(STALE, 45).
--define(LUA, <<"local now=tonumber(ARGV[1]) redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now-45) "
+-define(LUA, <<"local now=tonumber(ARGV[1]) redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now-tonumber(ARGV[4])) "
                "if redis.call('ZSCORE', KEYS[1], ARGV[2]) then redis.call('ZADD', KEYS[1], now, ARGV[2]) return 2 end "
                "if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then return 0 end "
                "redis.call('ZADD', KEYS[1], now, ARGV[2]) redis.call('EXPIRE', KEYS[1], 3600) return 1">>).
@@ -13,6 +12,11 @@
 -define(PGCOLS, "conn_id, line_id::text, coalesce(owner_id::text, '') AS owner_id, type, content_id::text, node::text, content_name, ip, ua, fmt, started::text, cc, isp").
 
 redis() -> np_db:setting(<<"redis_enabled">>) =/= false.
+
+%% Settings > Load balancing > "Forget the viewers of a silent server after" (XC VM: orphan connection TTL): a connection
+%% no heartbeat refreshed for that long no longer counts; its details are kept twice as long
+stale() -> min(3600, max(30, np_util:si(<<"lb_orphan_conn_ttl_s">>, 45))).
+keep() -> max(90, 2 * stale()).
 
 rq(Cmd) -> np_kv:rq(Cmd).
 rqp(Cmds) -> np_kv:rqp(Cmds).
@@ -23,7 +27,7 @@ admit(Max, Cid, F) -> admit(redis(), Max, Cid, F).
 
 admit(true, Max, Cid, F) ->
     Lid = maps:get(<<"line_id">>, F),
-    case rq(["EVAL", ?LUA, 1, <<"np:lc:", Lid/binary>>, maps:get(<<"started">>, F), Cid, Max]) of
+    case rq(["EVAL", ?LUA, 1, <<"np:lc:", Lid/binary>>, maps:get(<<"started">>, F), Cid, Max, stale()]) of
         <<"0">> -> <<"0">>;
         <<"1">> -> store(true, Cid, F), unkill(true, Cid, F), <<"1">>;
         R -> store(true, Cid, F), R
@@ -33,7 +37,7 @@ admit(false, Max, Cid, F) ->
     Now = binary_to_integer(maps:get(<<"started">>, F)),
     case np_db:tx(fun(C) ->
         np_db:cq(C, "SELECT pg_advisory_xact_lock(7, $1::int)", [Lid]),
-        np_db:cq(C, "DELETE FROM live_conns WHERE line_id = $1 AND last_seen < $2", [Lid, Now - ?STALE]),
+        np_db:cq(C, "DELETE FROM live_conns WHERE line_id = $1 AND last_seen < $2", [Lid, Now - stale()]),
         case np_db:cq(C, "UPDATE live_conns SET last_seen = $2 WHERE conn_id = $1", [Cid, Now]) of
             {ok, 1} -> <<"2">>;
             _ ->
@@ -59,7 +63,7 @@ insert(C, Cid, F, Now) ->
 
 store(true, Cid, F) ->
     CK = <<"np:c:", Cid/binary>>,
-    rqp([["HSET", CK | lists:append([[K, maps:get(K, F, <<>>)] || K <- ?FIELDS])], ["EXPIRE", CK, 90], ["SADD", "np:conns", Cid]]).
+    rqp([["HSET", CK | lists:append([[K, maps:get(K, F, <<>>)] || K <- ?FIELDS])], ["EXPIRE", CK, keep()], ["SADD", "np:conns", Cid]]).
 
 %% a viewer coming back to a channel just replaced must not be closed by the pending kill of the old connection
 unkill(true, Cid, F) -> rq(["SREM", <<"np:kills:", (maps:get(<<"node">>, F, <<"1">>))/binary>>, Cid]).
@@ -68,11 +72,11 @@ other_ips(Lid, Cid) ->
     LidB = b(Lid),
     case redis() of
         true ->
-            Members = case rq(["ZRANGEBYSCORE", <<"np:lc:", LidB/binary>>, np_util:now() - ?STALE, "+inf"]) of M when is_list(M) -> M -- [Cid]; _ -> [] end,
+            Members = case rq(["ZRANGEBYSCORE", <<"np:lc:", LidB/binary>>, np_util:now() - stale(), "+inf"]) of M when is_list(M) -> M -- [Cid]; _ -> [] end,
             case Members of [] -> []; _ -> [I || I <- rqp([["HGET", <<"np:c:", C/binary>>, "ip"] || C <- Members]), is_binary(I)] end;
         false ->
             [I || #{<<"ip">> := I} <- np_db:rows("SELECT ip FROM live_conns WHERE line_id = $1 AND conn_id <> $2 AND last_seen >= $3",
-                                                 [np_util:int(LidB), Cid, np_util:now() - ?STALE])]
+                                                 [np_util:int(LidB), Cid, np_util:now() - stale()])]
     end.
 
 %% heartbeat: [{Cid, Lid}]
@@ -80,7 +84,7 @@ refresh([]) -> ok;
 refresh(Alive) ->
     Now = np_util:now(),
     case redis() of
-        true -> rqp(lists:append([[["ZADD", <<"np:lc:", (b(L))/binary>>, Now, C], ["EXPIRE", <<"np:c:", C/binary>>, 90]] || {C, L} <- Alive]));
+        true -> rqp(lists:append([[["ZADD", <<"np:lc:", (b(L))/binary>>, Now, C], ["EXPIRE", <<"np:c:", C/binary>>, K]] || K <- [keep()], {C, L} <- Alive]));
         false -> np_db:q("UPDATE live_conns SET last_seen = $2 WHERE conn_id = ANY($1::text[])", [[C || {C, _} <- Alive], Now])
     end,
     ok.
@@ -111,7 +115,7 @@ all(true) ->
     Gone = Ids -- [C || #{<<"conn_id">> := C} <- Ds],
     _ = Gone =/= [] andalso rq(["SREM", "np:conns" | Gone]) =/= x,
     Ds;
-all(false) -> np_db:rows("SELECT " ?PGCOLS " FROM live_conns WHERE last_seen >= $1", [np_util:now() - 90]).
+all(false) -> np_db:rows("SELECT " ?PGCOLS " FROM live_conns WHERE last_seen >= $1", [np_util:now() - keep()]).
 
 field(Cid, F) ->
     case redis() of
@@ -128,7 +132,7 @@ line_cids(Lid) ->
 %% active connection count per line id (same order)
 counts([]) -> [];
 counts(Lids) ->
-    Min = np_util:now() - ?STALE,
+    Min = np_util:now() - stale(),
     case redis() of
         true -> [np_util:int(C) || C <- rqp([["ZCOUNT", <<"np:lc:", (b(L))/binary>>, Min, "+inf"] || L <- Lids])];
         false ->
@@ -143,7 +147,7 @@ active(Lid) -> hd(counts([Lid])).
 total() ->
     case redis() of
         true -> np_util:int(rq(["SCARD", "np:conns"]));
-        false -> np_db:val("SELECT count(*) FROM live_conns WHERE last_seen >= $1", [np_util:now() - 90])
+        false -> np_db:val("SELECT count(*) FROM live_conns WHERE last_seen >= $1", [np_util:now() - keep()])
     end.
 
 kill_mark(Node, Cid) ->

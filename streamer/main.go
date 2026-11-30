@@ -191,6 +191,11 @@ func edge(panel http.Handler) http.Handler {
 			return
 		}
 		p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		// SSL turned off for this server, like XC VM: an HTTPS request is sent to the same address over HTTP
+		if r.TLS != nil && p[0] != "internal" && p[0] != "ctrl" && sslOff() {
+			http.Redirect(w, r, httpURL(r), http.StatusFound)
+			return
+		}
 		if floodPath(p) && !floodOK(clientIP(r)) {
 			http.Error(w, "too many requests", http.StatusTooManyRequests)
 			return

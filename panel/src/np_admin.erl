@@ -64,7 +64,8 @@ pcall(Req, F) ->
 
 servers_json() ->
     {ok, J} = np_db:json("SELECT coalesce(json_agg(to_jsonb(s) - 'api_key' - 'install_log' ORDER BY id), '[]') FROM servers s", []),
-    [R#{<<"live">> => case np_cluster:node_stats(I) of
+    [R#{<<"health">> => np_lbwatch:state(I),
+        <<"live">> => case np_cluster:node_stats(I) of
                           undefined -> null;
                           St -> (maps:without([<<"streams">>], St))#{<<"release">> => np_update:release(I, St)}
                       end,
@@ -119,9 +120,10 @@ handle(<<"POST">>, [<<"servers">>], Req, U) ->
 handle(<<"PUT">>, [<<"servers">>, Id], Req, U) ->
     {B, R} = np_util:body(Req),
     I = np_util:int(Id),
-    case server_ports(I, B) of
-        {error, PM} -> np_util:err(R, 400, PM);
-        Ports -> update_server(I, B, Ports, R, U)
+    case {server_ports(I, B), lb_fields(B)} of
+        {{error, PM}, _} -> np_util:err(R, 400, PM);
+        {_, {error, LM}} -> np_util:err(R, 400, LM);
+        {Ports, ok} -> update_server(I, B, Ports, R, U)
     end;
 handle(<<"POST">>, [<<"servers">>, Id, <<"install">>], Req, U) ->
     {B, R} = np_util:body(Req),
@@ -207,6 +209,7 @@ handle(<<"POST">>, [<<"servers">>, <<"1">>, <<"ssl">>], Req, U) ->
     D = string:lowercase(string:trim(maps:get(<<"domain">>, B, <<>>))),
     case np_cluster:ssl_issue(D, maps:get(<<"test">>, B, false) =:= true, maps:get(<<"use_in_playlists">>, B, true) =:= true) of
         ok ->
+            ssl_on(1, maps:get(<<"test">>, B, false) =:= true),
             np_log:act(U, np_util:ip(R), <<"ssl_issue">>, <<"servers">>, 1, #{<<"domain">> => D}),
             np_util:ok(R, #{<<"ok">> => true});
         {error, M} -> np_util:err(R, 400, M)
@@ -216,6 +219,7 @@ handle(<<"POST">>, [<<"servers">>, Id, <<"ssl">>], Req, U) ->
     I = np_util:int(Id),
     case np_cluster:lb_ssl(I, maps:get(<<"mode">>, B, <<"sslip">>), maps:get(<<"domain">>, B, <<>>), maps:get(<<"test">>, B, false) =:= true) of
         {ok, D} ->
+            ssl_on(I, maps:get(<<"test">>, B, false) =:= true),
             np_log:act(U, np_util:ip(R), <<"ssl_issue">>, <<"servers">>, I, #{<<"domain">> => D}),
             np_util:ok(R, #{<<"ok">> => true, <<"domain">> => D});
         {error, M} -> np_util:err(R, 400, M)
@@ -1038,18 +1042,52 @@ update_server(I, B, Ports, R, U) ->
             "notes = coalesce($5, notes), ip = CASE WHEN id = 1 THEN coalesce($6, ip) ELSE ip END, "
             "enable_proxy = CASE WHEN role = 'proxy' THEN false ELSE coalesce($7, enable_proxy) END, "
             "parent_ids = CASE WHEN role = 'proxy' AND $8::bigint[] IS NOT NULL THEN ARRAY(SELECT x.id FROM servers x WHERE x.id = ANY($8::bigint[]) AND x.role <> 'proxy' ORDER BY x.id) ELSE parent_ids END, "
-            "http_port = coalesce($9, http_port), https_port = coalesce($10, https_port) "
+            "http_port = coalesce($9, http_port), https_port = coalesce($10, https_port), "
+            "ssl_enabled = CASE WHEN role = 'proxy' THEN false ELSE coalesce($11, ssl_enabled) END, net_speed_mbps = coalesce($12, net_speed_mbps), "
+            "timeshift_only = CASE WHEN role = 'proxy' THEN false ELSE coalesce($13, timeshift_only) END, geoip_enabled = coalesce($14, geoip_enabled), "
+            "geoip_countries = coalesce($15::text[], geoip_countries), geoip_mode = coalesce($16, geoip_mode), "
+            "private_ip = CASE WHEN role = 'proxy' THEN '' ELSE coalesce($17, private_ip) END "
             "WHERE id = $1",
             [I, maps:get(<<"name">>, B, null), case maps:get(<<"max_clients">>, B, null) of null -> null; M -> np_util:int(M, 0) end,
-             maps:get(<<"enabled">>, B, null), maps:get(<<"notes">>, B, null), maps:get(<<"ip">>, B, null), maps:get(<<"enable_proxy">>, B, null), Parents, Http, Https]),
+             maps:get(<<"enabled">>, B, null), maps:get(<<"notes">>, B, null), maps:get(<<"ip">>, B, null), maps:get(<<"enable_proxy">>, B, null), Parents, Http, Https,
+             maps:get(<<"ssl_enabled">>, B, null), maps:get(<<"net_speed_mbps">>, B, null), maps:get(<<"timeshift_only">>, B, null),
+             maps:get(<<"geoip_enabled">>, B, null), case maps:get(<<"geoip_countries">>, B, null) of Cs when is_list(Cs) -> [string:uppercase(C) || C <- Cs]; _ -> null end,
+             maps:get(<<"geoip_mode">>, B, null), case maps:get(<<"private_ip">>, B, null) of Pi when is_binary(Pi) -> string:trim(Pi); _ -> null end]),
     case Res of
         {error, _} = E -> np_api:db_error(R, E);
         _ ->
             ports_changed(I, Ports),
+            np_cluster:invalidate(),
+            maps:is_key(<<"ssl_enabled">>, B) andalso ctrl_all("/reload_settings", #{}),
             np_cluster:push_proxies(),
             np_log:act(U, np_util:ip(R), <<"update">>, <<"servers">>, I, B),
             np_util:ok(R, server_row(I))
     end.
+
+%% Edit server > Load balancing and Domain & SSL, like XC VM: guaranteed network speed, timeshift only, GeoIP countries + priority
+lb_fields(B) ->
+    G = fun(K) -> maps:get(K, B, null) end,
+    Bool = fun is_boolean/1,
+    Checks = [{G(<<"net_speed_mbps">>), fun(V) -> is_integer(V) andalso V >= 0 andalso V =< 1000000 end, <<"Network speed: a number of Mb/s from 0 to 1000000 (0 = not set)">>},
+              {G(<<"geoip_mode">>), fun(V) -> lists:member(V, [<<"high_priority">>, <<"low_priority">>, <<"strict">>]) end, <<"GeoIP priority: high priority, low priority or strict">>},
+              {G(<<"geoip_countries">>), fun(V) -> is_list(V) andalso lists:all(fun(C) -> is_binary(C) andalso re:run(C, "^[A-Za-z]{2}$") =/= nomatch end, V) end,
+               <<"GeoIP countries: 2-letter country codes separated by commas (e.g. CA, US, FR)">>},
+              {G(<<"ssl_enabled">>), Bool, <<"SSL must be on or off">>}, {G(<<"timeshift_only">>), Bool, <<"Timeshift only must be on or off">>},
+              {G(<<"geoip_enabled">>), Bool, <<"GeoIP load balancing must be on or off">>},
+              {G(<<"private_ip">>), fun(V) -> is_binary(V) andalso (string:trim(V) =:= <<>> orelse inet:parse_strict_address(binary_to_list(string:trim(V))) =/= {error, einval}) end,
+               <<"Private IP: an IP address of the internal network (e.g. 10.0.0.2), or empty">>}],
+    case [M || {V, F, M} <- Checks, V =/= null, not F(V)] of
+        [M | _] -> {error, M};
+        [] when map_get(<<"geoip_enabled">>, B) =:= true, map_get(<<"geoip_countries">>, B) =:= [] -> {error, <<"GeoIP load balancing: add at least one country">>};
+        [] -> ok
+    end.
+
+%% "Get certificate" turns SSL on for that server (a check of the domain does not)
+ssl_on(_, true) -> ok;
+ssl_on(I, false) ->
+    np_db:q("UPDATE servers SET ssl_enabled = true WHERE id = $1 AND NOT ssl_enabled", [I]),
+    np_cluster:invalidate(),
+    ctrl_all("/reload_settings", #{}).
 
 %% main server: playlists and the Xtream API give out its ports (settings); other servers: open the firewall
 ports_changed(_, none) -> ok;

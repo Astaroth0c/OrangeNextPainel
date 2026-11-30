@@ -1,5 +1,5 @@
 -module(np_cluster).
--export([tls_url/1, redirect/1, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay_url/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, node_stats/1, all_node_stats/0, broadcast/2,
+-export([tls_url/1, redirect/1, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay_url/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, all_node_stats/0, broadcast/2,
          install/4, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1,
          action/2, main_action/1, main_action_status/0]).
 
@@ -14,7 +14,8 @@ servers() ->
     end.
 
 load() ->
-    L = np_db:rows("SELECT id, name, role, ip, http_port, https_port, domain, ssl_status, enabled, max_clients, api_key, enable_proxy, parent_ids FROM servers ORDER BY id", []),
+    L = np_db:rows("SELECT id, name, role, ip, http_port, https_port, domain, ssl_status, ssl_enabled, enabled, max_clients, api_key, enable_proxy, parent_ids, "
+                    "net_speed_mbps, timeshift_only, geoip_enabled, geoip_countries, geoip_mode, private_ip FROM servers ORDER BY id", []),
     np_cache:lput(np_servers, {erlang:system_time(second) + 10, L}),
     L.
 
@@ -35,43 +36,87 @@ node_stats(Id) ->
 
 all_node_stats() -> maps:from_list([{I, node_stats(I)} || #{<<"id">> := I} <- servers()]).
 
-%% least loaded online server among the channel's servers; main (1) is always considered online.
-%% Settings > Streaming > Load balancing, like XC VM: fewest connections, lowest % of the server's max clients, or least bandwidth
-pick(Sids0) ->
+%% like XC VM (StreamRedirector): among the channel's servers that are enabled, online (fresh heartbeat, engine link up and viewer
+%% port answering the main: np_lbwatch), not full and not "timeshift only". A server where the channel is down only gets viewers
+%% when no other server can take them. Then GeoIP load balancing of each server (viewer's country: high / low priority, strict),
+%% the servers already playing the channel unless "Treat on-demand servers equal" is on, and the least loaded one
+%% (Settings > Load balancing): fewest connections, lowest % of max clients or of the guaranteed network speed, least bandwidth.
+pick(Sids) -> pick(Sids, #{}).
+
+pick(Sids0, Ctx) ->
     Sids = case Sids0 of [] -> [1]; null -> [1]; _ -> Sids0 end,
     By = np_db:setting(<<"split_by">>),
+    Equal = np_db:setting(<<"ondemand_balance_equal">>) =/= false,
+    Cc = case maps:get(cc, Ctx, <<>>) of C when is_binary(C) -> string:uppercase(C); _ -> <<>> end,
     Srv = maps:from_list([{I, S} || S = #{<<"id">> := I} <- servers()]),
-    Cands = lists:filtermap(fun(I) ->
-        case maps:get(I, Srv, undefined) of
-            #{<<"enabled">> := true, <<"max_clients">> := Max} = S ->
-                St = node_stats(I),
-                C = case St of #{<<"clients">> := N} -> N; _ -> 0 end,
-                Up = I =:= 1 orelse St =/= undefined,
-                Load = case By of
-                           <<"maxclients">> when Max > 0 -> C / Max;
-                           <<"band">> -> case St of #{<<"out_mbps">> := Mb} when is_number(Mb) -> Mb; _ -> 0 end;
-                           _ -> C
-                       end,
-                case Up andalso (Max =< 0 orelse C < Max) of
-                    true -> {true, {Load, I, S}};
-                    false -> false
-                end;
-            _ -> false
-        end
-    end, Sids),
-    Free = [C || {_, I, _} = C <- Cands, np_kv:q(["EXISTS", <<"np:updating:", (integer_to_binary(I))/binary>>]) =/= 1],
-    case lists:sort(case Free of [] -> Cands; _ -> Free end) of
-        [{_, I, S} | _] -> {ok, I, S};
+    C0 = fun(Strict) -> lists:filtermap(fun(I) -> cand(maps:get(I, Srv, undefined), I, By, maps:get(id, Ctx, undefined), Strict) end, Sids) end,
+    %% viewers move only between the servers of the channel: with a single one, a doubt about it (link / port check)
+    %% does not refuse its viewers
+    Cands = case C0(true) of [] -> C0(false); Cs -> Cs end,
+    Playable = case [X || X = {_, _, _, St} <- Cands, St =/= <<"down">>] of [] -> Cands; P -> P end,
+    Free = case [X || X = {_, I, _, _} <- Playable, np_kv:q(["EXISTS", <<"np:updating:", (integer_to_binary(I))/binary>>]) =/= <<"1">>] of
+               [] -> Playable;
+               F -> F
+           end,
+    %% equal load: picked at random, so the viewers arriving between two heartbeats are spread
+    Ranked = [{G + idle_rank(Equal, St), Load, rand:uniform(), I, S} || {Load, I, S, St} <- Free, G <- [geo_rank(S, Cc)], G =/= drop],
+    case lists:sort(Ranked) of
+        [{_, _, _, I, S} | _] -> {ok, I, S};
         [] -> none
     end.
 
-%% URL a child server uses to pull a channel from its parent server (signed with the parent's key)
+cand(#{<<"enabled">> := true, <<"max_clients">> := Max} = S, I, By, Sid, Strict) ->
+    St = node_stats(I),
+    C = case St of #{<<"clients">> := N} when is_number(N) -> N; _ -> 0 end,
+    Up = I =:= 1 orelse (St =/= undefined andalso (not Strict orelse np_lbwatch:healthy(I))),
+    case Up andalso (Max =< 0 orelse C < Max) andalso maps:get(<<"timeshift_only">>, S, false) =/= true of
+        true -> {true, {load(By, S, St, C, Max), I, S, chan_status(St, Sid)}};
+        false -> false
+    end;
+cand(_, _, _, _, _) -> false.
+
+load(<<"maxclients">>, _, _, C, Max) when Max > 0 -> C / Max;
+load(<<"maxclients">>, _, _, C, _) -> C / 1000;
+load(<<"band">>, _, St, _, _) -> mbps(St);
+load(<<"guar_band">>, S, St, _, _) ->
+    mbps(St) / case maps:get(<<"net_speed_mbps">>, S, 0) of G when is_integer(G), G > 0 -> G; _ -> 1000 end;
+load(_, _, _, C, _) -> C.
+
+mbps(#{<<"out_mbps">> := Mb}) when is_number(Mb) -> Mb;
+mbps(_) -> 0.
+
+%% the channel on that server: online, connecting, down (every source failed) or not running (<<>>)
+chan_status(#{<<"streams">> := M}, Sid) when is_map(M), is_integer(Sid) ->
+    case maps:get(integer_to_binary(Sid), M, null) of #{<<"status">> := X} when is_binary(X) -> X; _ -> <<>> end;
+chan_status(_, _) -> <<>>.
+
+idle_rank(true, _) -> 0;
+idle_rank(false, <<"online">>) -> 0;
+idle_rank(false, _) -> 1.
+
+geo_rank(#{<<"geoip_enabled">> := true, <<"geoip_countries">> := Cs, <<"geoip_mode">> := M}, Cc) when is_list(Cs) ->
+    case Cc =/= <<>> andalso lists:member(Cc, Cs) of
+        true -> -10;
+        false when M =:= <<"strict">> -> drop;
+        false when M =:= <<"low_priority">> -> 1;
+        false -> 0
+    end;
+geo_rank(_, _) -> 0.
+
+%% URL a child server uses to pull a channel from its parent server (signed with the parent's key); when both have a
+%% private IP (Edit server, like XC VM), through the internal network
 relay_url(Parent, Id, Child) ->
-    case [S || S = #{<<"id">> := I, <<"enabled">> := true} <- servers(), I =:= Parent] of
+    Srv = servers(),
+    case [S || S = #{<<"id">> := I, <<"enabled">> := true} <- Srv, I =:= Parent] of
         [S] ->
             Key = case Parent of 1 -> list_to_binary(np_util:env("NP_INTERNAL_KEY")); _ -> maps:get(<<"api_key">>, S) end,
             Tok = binary:encode_hex(crypto:mac(hmac, sha256, Key, io_lib:format("relay:~b:~b", [Id, Child])), lowercase),
-            iolist_to_binary([url(S), "/relay/", integer_to_binary(Id), "/", integer_to_binary(Child), "/", Tok, ".ts"]);
+            Priv = [C || C = #{<<"id">> := I, <<"private_ip">> := P} <- Srv, I =:= Child, P =/= <<>>] =/= [],
+            Base = case S of
+                       #{<<"private_ip">> := P} when Priv, P =/= <<>> -> url(S#{<<"ip">> := P});
+                       _ -> url(S)
+                   end,
+            iolist_to_binary([Base, "/relay/", integer_to_binary(Id), "/", integer_to_binary(Child), "/", Tok, ".ts"]);
         [] -> <<>>
     end.
 
@@ -104,9 +149,10 @@ check_ports(Http, Https, Ssh) ->
     end.
 
 %% HTTPS address of a server, only once it has a certificate (main: certbot, LB: reported by its engine)
-tls_url(S = #{<<"id">> := 1, <<"domain">> := D, <<"ssl_status">> := <<"active">>}) when D =/= <<>> ->
+%% and only while SSL is turned on for that server (Servers > Domain & SSL; off by default, like XC VM's "Enable HTTPS")
+tls_url(S = #{<<"id">> := 1, <<"domain">> := D, <<"ssl_status">> := <<"active">>, <<"ssl_enabled">> := true}) when D =/= <<>> ->
     <<"https://", D/binary, ":", (integer_to_binary(live_port(S, <<"https">>, <<"https_port">>)))/binary>>;
-tls_url(S = #{<<"id">> := I}) when I =/= 1 ->
+tls_url(S = #{<<"id">> := I, <<"ssl_enabled">> := true}) when I =/= 1 ->
     case node_stats(I) of
         #{<<"ssl">> := #{<<"status">> := <<"active">>, <<"domain">> := D}} when D =/= <<>> ->
             <<"https://", D/binary, ":", (integer_to_binary(live_port(S, <<"https">>, <<"https_port">>)))/binary>>;
@@ -118,7 +164,7 @@ tls_url(_) -> <<>>.
 %% under a secret path segment that tells the proxy which parent to forward to. No proxy online: playback is refused.
 redirect(#{<<"enable_proxy">> := true, <<"id">> := Sid}) ->
     case [P || P = #{<<"role">> := <<"proxy">>, <<"enabled">> := true, <<"parent_ids">> := Par, <<"id">> := I} <- servers(),
-               lists:member(Sid, Par), node_stats(I) =/= undefined] of
+               lists:member(Sid, Par), node_stats(I) =/= undefined, np_lbwatch:healthy(I)] of
         [] -> {error, no_proxy};
         Ps ->
             P = #{<<"id">> := Pid} = lists:nth(rand:uniform(length(Ps)), Ps),

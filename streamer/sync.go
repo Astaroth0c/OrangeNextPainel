@@ -24,6 +24,43 @@ var (
 	killedRecent = map[string]time.Time{}      // closed by the admin: not re-admitted locally for a while (connMu)
 )
 
+// last answer of the main server (link message or HTTP call)
+var panelSeen atomic.Int64
+
+func init() { panelSeen.Store(time.Now().Unix()) }
+
+// how long the main server has not answered: 0 while it answers, counted after 30 s of silence
+func mainLost() time.Duration {
+	if wsUp.Load() {
+		return 0
+	}
+	if d := time.Since(time.Unix(panelSeen.Load(), 0)); d >= 30*time.Second {
+		return d
+	}
+	return 0
+}
+
+// Settings > Load balancing, like XC VM: a load balancer that cannot reach the main server decides new viewers
+// on its local copy (local), lets them in without the connection limit (allow) or refuses them (deny); past the
+// tolerance (hours, 0 = none) new viewers are refused. Viewers already watching here keep playing.
+func offlineRefused(s Settings, cid string) bool {
+	lost := mainLost()
+	if lost == 0 || !(s.OfflineAdmission == "deny" || (s.PartitionHours > 0 && lost > time.Duration(s.PartitionHours)*time.Hour)) {
+		return false
+	}
+	connMu.Lock()
+	_, here := localOpen[cid]
+	connMu.Unlock()
+	return !here
+}
+
+func hbEvery() time.Duration {
+	if s := cfg().HeartbeatS; s >= 1 && s <= 10 {
+		return time.Duration(s) * time.Second
+	}
+	return 10 * time.Second
+}
+
 func wsSend(v any) bool {
 	if !wsUp.Load() {
 		return false
@@ -73,6 +110,7 @@ func syncSession(u string) error {
 		return err
 	}
 	wsUp.Store(true)
+	panelSeen.Store(time.Now().Unix())
 	log.Printf("panel link up (local copy: %v, since %d)", isLB, since)
 	resendOpens()
 	go func() {
@@ -93,6 +131,7 @@ func syncSession(u string) error {
 					cancel()
 					return
 				}
+				panelSeen.Store(time.Now().Unix())
 			case <-ctx.Done():
 				return
 			}
@@ -103,6 +142,7 @@ func syncSession(u string) error {
 		if err != nil {
 			return err
 		}
+		panelSeen.Store(time.Now().Unix())
 		handleMsg(data)
 	}
 }
@@ -134,6 +174,8 @@ func handleMsg(data []byte) {
 		if json.Unmarshal(m.V, &s) == nil {
 			applySettings(s)
 		}
+	case "lb_down":
+		dropRedirects()
 	case "blocks":
 		setBlocks(m.V)
 	case "proxies":

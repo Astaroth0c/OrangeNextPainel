@@ -66,7 +66,14 @@ const SECTIONS = {
       N("hls_list_size", "HLS playlist size (segments)", "3 to 30"),
     ]],
     ["Load balancing", [
-      S("split_by", "Send new viewers to", [["conn", "The server with the fewest connections"], ["maxclients", "The server with the lowest % of its max clients"], ["band", "The server using the least bandwidth"]], "Among the servers of the channel that are online and not full"),
+      S("split_by", "Send new viewers to", [["conn", "The server with the fewest connections"], ["maxclients", "The server with the lowest % of its max clients"], ["guar_band", "The server with the lowest % of its network speed"], ["band", "The server using the least bandwidth"]], "Among the servers of the channel that are online, answering and not full. Network speed is set in Servers > Edit"),
+      T("ondemand_balance_equal", "Treat on-demand servers equal", "On: viewers are spread over every server of the channel, starting it where needed. Off (XUI): a server already playing the channel is used first"),
+      N("lb_heartbeat_s", "Heartbeat interval (seconds)", "1 to 10. How often each server reports its viewers and load to the main server. Shorter = faster figures, more traffic"),
+      N("lb_offline_after_s", "Mark a server offline after (seconds without heartbeat)", "10 to 300, at least 2 heartbeats. A load balancer whose link drops or whose port stops answering gets no new viewers at once, without waiting for this delay"),
+      N("lb_orphan_conn_ttl_s", "Forget the viewers of a silent server after (seconds)", "30 to 3600, at least 3 heartbeats. Their connections stop counting toward the line's limit"),
+      S("lb_offline_admission", "New viewers while the main server is unreachable", [["local", "Decided by the load balancer (local copy, limits applied)"], ["allow", "Let valid lines in without the connection limit"], ["deny", "Refuse them (viewers already watching keep playing)"]], "On each load balancer, after 30 s without an answer from the main server"),
+      N("lb_partition_tolerance_h", "Keep accepting new viewers without the main server for (hours)", "0 = no limit. Past this delay a load balancer refuses new viewers until the main server answers again"),
+      T("auto_update_lbs", "Update load balancers with the main server", "On: a NexPanel update installs the new streaming engine on each load balancer and proxy, one by one, after the main server. Off: use Update binaries on each server"),
     ]],
     ["On-demand channels", [
       N("idle_timeout_s", "Go offline after (seconds without viewers)"),

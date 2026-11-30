@@ -82,7 +82,9 @@ type hbItem struct {
 
 func heartbeatLoop() {
 	pendingClosed := []hbItem{}
-	for range time.Tick(10 * time.Second) {
+	for {
+		// Settings > Load balancing > heartbeat interval (XC VM: telemetry interval)
+		time.Sleep(hbEvery())
 		now := time.Now()
 		alive := []hbItem{}
 		kick := time.Duration(cfg().AutoKickHours) * time.Hour
@@ -184,7 +186,7 @@ func closeConnsLocal(ids []string) {
 // engineVersion: the engine's own version, raised only when the engine code changes (an update that does not change
 // the engine leaves it running, channels stay on their sources). engineBuild: hash of the engine sources, set by the
 // release build (-ldflags "-X main.engineBuild=..."): the panel compares it to know whether an engine must be replaced.
-var engineVersion = "1.2.97"
+var engineVersion = "1.2.100"
 var engineBuild = "dev"
 
 var cpuPrev [2]uint64

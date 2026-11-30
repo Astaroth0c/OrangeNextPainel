@@ -1,20 +1,30 @@
 -module(np_ws).
 %% One WebSocket per streaming engine (the main one and each load balancer): instant kills, bans and settings from the panel;
 %% heartbeats, new local connections and bans from the engine; the load balancer's local copy (snapshot, then deltas).
--export([init/2, websocket_init/1, websocket_handle/2, websocket_info/2]).
+-export([init/2, websocket_init/1, websocket_handle/2, websocket_info/2, terminate/3]).
 
 init(Req, _) ->
     case np_internal:engine_node(Req) of
         undefined -> {ok, cowboy_req:reply(403, #{}, <<"forbidden">>, Req), undefined};
         Node -> {cowboy_websocket, Req, #{node => Node, replica => false, seq => 0, checked => 0},
-                 #{compress => true, idle_timeout => 90000, max_frame_size => 16000000}}
+                 #{compress => true, idle_timeout => 12000, max_frame_size => 16000000}}
     end.
 
 websocket_init(S = #{node := N}) ->
     ok = pg:join(np_links, nodes, self()),
     ok = pg:join(np_links, {node, N}, self()),
     logger:info("engine ~p linked (websocket)", [N]),
+    N =/= 1 andalso np_lbwatch:link_up(N),
+    erlang:send_after(3000, self(), np_ping),
     {[], S}.
+
+%% the panel pings every 3 s: an engine that stops answering for 12 s (server down, network cut) is unlinked at once
+terminate(_, _, #{node := N}) when N =/= 1 ->
+    case [P || P <- pg:get_members(np_links, {node, N}), P =/= self()] of
+        [] -> np_lbwatch:link_down(N);
+        _ -> ok
+    end;
+terminate(_, _, _) -> ok.
 
 websocket_handle({text, D}, S) ->
     case catch json:decode(D) of
@@ -48,6 +58,7 @@ websocket_info({np_sync, Prev, Cur, Has}, S = #{replica := true, seq := Seq, nod
         true -> {F, Seq2} = np_sync:catch_up(Seq, N), {[{text, B} || B <- F], verify(S#{seq := Seq2})};
         false -> {[], verify(S#{seq := Cur})}
     end;
+websocket_info(np_ping, S) -> erlang:send_after(3000, self(), np_ping), {[ping], S};
 websocket_info({push, M}, S) -> {[text(M)], S};
 websocket_info({frames, F}, S) when is_list(F) -> {[{text, B} || B <- F], S};
 websocket_info(_, S) -> {[], S}.

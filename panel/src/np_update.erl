@@ -254,7 +254,11 @@ prepare(By) ->
     MainNew andalso not filelib:is_regular(?UPDATER) andalso
         throw({error, <<"One-click update is not set up on this server yet: run the installer once (see the Updates page)">>}),
     Target = case MainNew of true -> vsn(Tag); false -> Cur end,
-    Srv = [S#{<<"state">> => <<"pending">>, <<"msg">> => <<>>} || S <- outdated(Target)],
+    %% Settings > Load balancing > "Update load balancers with the main server" (XC VM: auto update LBs)
+    Srv = case MainNew andalso np_db:setting(<<"auto_update_lbs">>) =:= false of
+              true -> [];
+              false -> [S#{<<"state">> => <<"pending">>, <<"msg">> => <<>>} || S <- outdated(Target)]
+          end,
     MainNew orelse Srv =/= [] orelse throw({error, <<"Everything is already up to date">>}),
     MainNew orelse lists:any(fun(#{<<"id">> := I}) -> np_cluster:node_stats(I) =/= undefined end, Srv) orelse
         throw({error, <<"Every online server is up to date. Offline servers can be updated once they are back online">>}),

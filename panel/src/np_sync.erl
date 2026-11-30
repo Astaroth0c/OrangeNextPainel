@@ -16,7 +16,7 @@ start_link() -> gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 push(Node, Msg) -> [P ! {push, Msg} || P <- pg:get_members(?SCOPE, {node, Node})], ok.
 broadcast(Msg) -> [P ! {push, Msg} || P <- pg:get_members(?SCOPE, nodes)], ok.
 
-settings() -> maps:with(np_internal:engine_keys(), np_db:settings()).
+settings() -> np_internal:engine_settings().
 
 init([]) ->
     erlang:send_after(1000, self(), tick),

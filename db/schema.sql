@@ -886,3 +886,21 @@ INSERT INTO settings(key, value) VALUES
   ('playback_limit', '0'), ('tv_channel_default_aspect', '"fit"'), ('allowed_stb_types', '""'),
   ('allowed_stb_types_for_local_recording', '""'), ('test_download_url', '""'), ('mag_disable_ssl', 'false'), ('backup_hour', '4'), ('backup_keep_days', '7')
 ON CONFLICT (key) DO NOTHING;
+
+-- 1.2.100: SSL per server (off by default; servers that already have a domain keep it on) and XC VM load balancing
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'servers' AND column_name = 'ssl_enabled') THEN
+    ALTER TABLE servers ADD COLUMN ssl_enabled boolean NOT NULL DEFAULT false;
+    UPDATE servers SET ssl_enabled = true WHERE domain <> '' OR ssl_status = 'active';
+  END IF;
+END $$;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS net_speed_mbps int NOT NULL DEFAULT 0;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS timeshift_only boolean NOT NULL DEFAULT false;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS geoip_enabled boolean NOT NULL DEFAULT false;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS geoip_countries text[] NOT NULL DEFAULT '{}';
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS geoip_mode text NOT NULL DEFAULT 'high_priority';
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS private_ip text NOT NULL DEFAULT '';
+INSERT INTO settings(key, value) VALUES ('ondemand_balance_equal', 'true'), ('lb_offline_after_s', '30'), ('lb_heartbeat_s', '10'),
+  ('lb_orphan_conn_ttl_s', '45'), ('lb_offline_admission', '"local"'), ('lb_partition_tolerance_h', '0'), ('auto_update_lbs', 'true')
+ON CONFLICT (key) DO NOTHING;

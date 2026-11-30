@@ -3,6 +3,33 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.100
+
+### Added
+- **SSL switch on every server**: the main server and each load balancer have an "Enable SSL (HTTPS)" switch.
+  Off: links use HTTP and HTTPS requests are sent to the HTTP address. New servers and load balancers start with
+  SSL off; servers that already have an active certificate keep SSL on.
+- **Load balancer failover**: a load balancer whose link to the main server drops, or whose viewer port stops
+  answering, gets no new viewers at once. Viewers of a channel assigned to several load balancers are sent to
+  another online load balancer of that same channel (never back to the one that is down). It returns to rotation
+  by itself when it answers again. Channels with a single load balancer are not moved.
+- **Settings > Load balancing** (like XUI): how new viewers are spread (fewest connections, lowest % of max
+  clients, lowest % of network speed, least bandwidth), treat on-demand servers equal, heartbeat interval, mark a
+  server offline after, forget the viewers of a silent server after, new viewers while the main server is
+  unreachable (local decision / allow / refuse), how long to keep accepting without the main server, update load
+  balancers with the main server.
+- **Edit load balancer**: GeoIP load balancing (countries, priority high / low / strict), network speed, private
+  IP, timeshift only. Servers show a health badge when they are out of rotation.
+
+### Fixed
+- Servers with equal load now share new viewers instead of the first server getting all of them.
+- "Lowest % of max clients" compares servers with and without a client limit correctly.
+
+### Notes
+- Invalid values are refused with a clear message naming the field.
+- This update includes a new streaming engine. The engine switch keeps live viewers connected where possible, but
+  some viewers (HTTPS, VOD, catch-up) can reconnect.
+
 ## 1.2.99
 
 ### Changed

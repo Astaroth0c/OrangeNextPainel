@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Server, Plus, RefreshCw, Lock, ScrollText, Download, Pencil, Trash2, Wrench, Globe, ShieldCheck, Shield, Power, RotateCw, Package, Unplug, Hammer } from "lucide-react";
 import { api, fmt } from "../api";
-import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Status, Toggle, Textarea, cx, usePoll, useToast } from "../ui";
+import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Select, Status, Toggle, Textarea, cx, usePoll, useToast } from "../ui";
 
 const pct = (u, t) => (t ? Math.round((100 * u) / t) : 0);
 const online = (s) => !!s.live;
@@ -41,6 +41,33 @@ function Load({ s }) {
 
 const sslip = (ip) => (ip ? `${ip.replace(/\./g, "-")}.sslip.io` : "");
 
+// Domain & SSL on/off for one server, like XC VM's "Enable HTTPS" (off by default; "Get certificate" turns it on)
+function SslSwitch({ s, reload, testid }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const flip = async (on) => {
+    setBusy(true);
+    try { await api(`/admin/servers/${s.id}`, { method: "PUT", body: { ssl_enabled: on } }); toast(on ? "SSL turned on" : "SSL turned off: HTTPS requests now go to HTTP"); reload(); } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+  };
+  return (
+    <div className={cx("flex flex-wrap items-center gap-x-3 gap-y-1", busy && "opacity-60 pointer-events-none")}>
+      <Toggle testid={testid} checked={!!s.ssl_enabled} onChange={flip} label="Enable SSL (HTTPS)" />
+      <span className="text-[11px] text-slate-500" data-testid={`${testid}-help`}>{s.ssl_enabled ? "Viewers and apps get the HTTPS address once the certificate is active." : "Off: links use HTTP and HTTPS requests are sent to the HTTP address."}</span>
+    </div>
+  );
+}
+
+// out of rotation (np_lbwatch): link to the panel lost or viewer port not answering the main
+function HealthBadge({ s }) {
+  if (!s.live || !s.health || s.health === "ok" || !s.enabled) return null;
+  return (
+    <span data-testid={`srv-health-${s.id}`} className="inline-flex items-center gap-1 px-2 h-6 rounded-md border border-rose-500/30 bg-rose-500/10 text-rose-300 text-[11px] font-mono">
+      {s.health === "unreachable" ? "port not answering" : "link lost"} · new viewers sent elsewhere
+    </span>
+  );
+}
+
 function LbSsl({ s, reload }) {
   const toast = useToast();
   const live = s.live?.ssl;
@@ -59,7 +86,7 @@ function LbSsl({ s, reload }) {
   return (
     <div className="space-y-2 border-t border-white/5 pt-3" data-testid={`lb-ssl-${s.id}`}>
       <div className="flex flex-wrap items-center gap-2">
-        <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" /><span className="text-xs font-semibold">Domain & SSL</span>
+        <ShieldCheck className={cx("w-3.5 h-3.5", s.ssl_enabled ? "text-emerald-300" : "text-slate-500")} /><span className="text-xs font-semibold">Domain & SSL</span>
         <div className="ml-auto flex gap-1">
           {[["sslip", "Free address"], ["domain", "My domain"]].map(([k, l]) => (
             <button key={k} type="button" onClick={() => setMode(k)} data-testid={`lb-ssl-mode-${k}-${s.id}`}
@@ -67,6 +94,7 @@ function LbSsl({ s, reload }) {
           ))}
         </div>
       </div>
+      <SslSwitch s={s} reload={reload} testid={`lb-ssl-enabled-toggle-${s.id}`} />
       {mode === "sslip"
         ? <p className="text-[11px] text-slate-500">Works right away, no DNS needed: <span className="font-mono text-slate-300" data-testid={`lb-ssl-sslip-${s.id}`}>{sslip(s.ip)}</span></p>
         : <Input data-testid={`lb-ssl-domain-input-${s.id}`} placeholder={`lb1.example.com → A record to ${s.ip}`} value={domain} onChange={(e) => setDomain(e.target.value.trim())} />}
@@ -77,13 +105,13 @@ function LbSsl({ s, reload }) {
           {st === "issuing" ? "Requesting the certificate…" : st === "testing" ? "Checking the address…" : st || (online(s) ? "No certificate yet" : "Server offline")}
         </span>
       </div>
-      {st === "active" && live?.domain && (
+      {st === "active" && live?.domain && s.ssl_enabled && (
         <div className="flex flex-wrap gap-x-4 text-[11px] font-mono">
           <a className="text-blue-300 hover:underline" href={`https://${live.domain}:${s.https_port}`} target="_blank" rel="noreferrer" data-testid={`lb-ssl-link-${s.id}`}>https://{live.domain}:{s.https_port}</a>
           {live.expires && <span className="text-slate-400" data-testid={`lb-ssl-expires-${s.id}`}>expires {fmt.dateTime(live.expires)}</span>}
         </div>
       )}
-      <p className="text-[10px] text-slate-500">Port 80 of this server must reach it for the free certificate. HTTPS viewers are sent to port {s.https_port}; HTTP viewers keep using port {s.http_port}.</p>
+      <p className="text-[10px] text-slate-500">Port 80 of this server must reach it for the free certificate. {s.ssl_enabled ? `HTTPS viewers are sent to port ${s.https_port}; HTTP viewers keep using port ${s.http_port}.` : `Every viewer uses HTTP on port ${s.http_port}.`}</p>
     </div>
   );
 }
@@ -103,7 +131,8 @@ function SslCard({ main, reload }) {
   const tone = st === "active" ? "text-emerald-300" : st.startsWith("failed") ? "text-rose-300" : "text-slate-400";
   return (
     <div className="space-y-3" data-testid="ssl-card">
-      <h3 className="font-mono text-sm font-semibold flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-emerald-300" />Domain & SSL</h3>
+      <h3 className="font-mono text-sm font-semibold flex items-center gap-2"><ShieldCheck className={cx("w-4 h-4", main.ssl_enabled ? "text-emerald-300" : "text-slate-500")} />Domain & SSL</h3>
+      <SslSwitch s={main} reload={reload} testid="ssl-enabled-toggle" />
       <p className="text-[11px] text-slate-500">Point an A record of your domain to <span className="font-mono text-slate-300">{main.ip || "this server"}</span>, then get a free Let's Encrypt certificate. It renews automatically. No domain? Use the free address <span className="font-mono text-slate-300">{sslip(main.ip)}</span>.</p>
       <div className="grid sm:grid-cols-[1fr_auto_auto] gap-2 items-end">
         <Field label="Domain"><div className="flex gap-2"><Input data-testid="ssl-domain-input" placeholder="tv.example.com" value={domain} onChange={(e) => setDomain(e.target.value.trim())} />
@@ -115,7 +144,7 @@ function SslCard({ main, reload }) {
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-xs">
         <span data-testid="ssl-status" className={cx("font-mono", tone)}>{working ? (st === "testing" ? "Checking the domain…" : "Requesting the certificate…") : st || "No certificate yet"}</span>
         {main.ssl_expires && <span className="font-mono text-slate-400" data-testid="ssl-expires">expires {fmt.dateTime(main.ssl_expires)}</span>}
-        {st === "active" && main.domain && <a className="font-mono text-blue-300 hover:underline" href={`https://${main.domain}:${main.https_port}`} target="_blank" rel="noreferrer" data-testid="ssl-https-link">https://{main.domain}:{main.https_port}</a>}
+        {st === "active" && main.domain && main.ssl_enabled && <a className="font-mono text-blue-300 hover:underline" href={`https://${main.domain}:${main.https_port}`} target="_blank" rel="noreferrer" data-testid="ssl-https-link">https://{main.domain}:{main.https_port}</a>}
       </div>
     </div>
   );
@@ -228,14 +257,48 @@ function AddServer({ open, onClose, onCreated, server, kind = "lb", rows = [] })
   );
 }
 
+const GEO_MODES = [{ value: "high_priority", label: "High priority" }, { value: "low_priority", label: "Low priority" }, { value: "strict", label: "Strict" }];
+
+// Edit server > Load balancing, like XC VM: network speed (Settings > Load balancing "guaranteed speed"), timeshift only, GeoIP
+function LbFields({ f, setF }) {
+  return (
+    <div className="sm:col-span-2 grid sm:grid-cols-2 gap-3 border-t border-white/5 pt-3" data-testid="edit-srv-lb-section">
+      <div className="sm:col-span-2 text-xs font-semibold text-slate-200">Load balancing</div>
+      <Field label="Network speed (Mb/s)" hint="Guaranteed speed of this server, used by Settings > Load balancing. 0 = not set (1000)">
+        <Input data-testid="edit-srv-net-speed-input" type="number" min="0" value={f.net_speed_mbps ?? 0} onChange={(e) => setF({ ...f, net_speed_mbps: e.target.value === "" ? 0 : Number(e.target.value) })} />
+      </Field>
+      <Field label="Private IP" hint="Internal network address. Servers that both have one pull channels from each other through it">
+        <Input data-testid="edit-srv-private-ip-input" value={f.private_ip || ""} placeholder="10.0.0.2" onChange={(e) => setF({ ...f, private_ip: e.target.value.trim() })} />
+      </Field>
+      <div className="flex items-end pb-2"><Toggle testid="edit-srv-timeshift-only-toggle" checked={!!f.timeshift_only} onChange={(x) => setF({ ...f, timeshift_only: x })} label="Timeshift only (no live viewers, archives only)" /></div>
+      <div className="sm:col-span-2"><Toggle testid="edit-srv-geoip-toggle" checked={!!f.geoip_enabled} onChange={(x) => setF({ ...f, geoip_enabled: x })} label="GeoIP load balancing" /></div>
+      {f.geoip_enabled && <>
+        <Field label="GeoIP countries" hint="Country codes separated by commas (e.g. CA, US). Viewers from these countries go to this server first.">
+          <Input data-testid="edit-srv-geoip-countries-input" value={f.geoip_cc || ""} placeholder="CA, US" onChange={(e) => setF({ ...f, geoip_cc: e.target.value })} />
+        </Field>
+        <Field label="GeoIP priority" hint="For viewers from other countries: high = like any server, low = only after the others, strict = never">
+          <Select data-testid="edit-srv-geoip-mode-select" options={GEO_MODES} value={f.geoip_mode || "high_priority"} onChange={(e) => setF({ ...f, geoip_mode: e.target.value })} />
+        </Field>
+      </>}
+    </div>
+  );
+}
+
 function EditServer({ server, onClose, onSaved, rows = [] }) {
   const toast = useToast();
   const [f, setF] = useState({});
-  useEffect(() => { if (server) setF({ name: server.name, max_clients: server.max_clients, enabled: server.enabled, notes: server.notes, ip: server.ip, enable_proxy: !!server.enable_proxy, http_port: server.http_port, https_port: server.https_port, ...(server.role === "proxy" ? { parent_ids: server.parent_ids || [] } : {}) }); }, [server]);
+  useEffect(() => {
+    if (!server) return;
+    const lb = server.role === "proxy" ? { parent_ids: server.parent_ids || [] }
+      : { net_speed_mbps: server.net_speed_mbps ?? 0, private_ip: server.private_ip || "", timeshift_only: !!server.timeshift_only, geoip_enabled: !!server.geoip_enabled, geoip_mode: server.geoip_mode || "high_priority", geoip_cc: (server.geoip_countries || []).join(", ") };
+    setF({ name: server.name, max_clients: server.max_clients, enabled: server.enabled, notes: server.notes, ip: server.ip, enable_proxy: !!server.enable_proxy, http_port: server.http_port, https_port: server.https_port, ...lb });
+  }, [server]);
   const mine = server ? proxiesOf(rows, server.id) : [];
   const save = async () => {
     try {
-      await api(`/admin/servers/${server.id}`, { method: "PUT", body: f });
+      const { geoip_cc, ...body } = f;
+      if (geoip_cc !== undefined && f.geoip_enabled) body.geoip_countries = geoip_cc.split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
+      await api(`/admin/servers/${server.id}`, { method: "PUT", body });
       toast("Saved");
       onSaved();
       const tls = window.location.protocol === "https:";
@@ -256,6 +319,7 @@ function EditServer({ server, onClose, onSaved, rows = [] }) {
           <p className="sm:col-span-2 text-[11px] text-slate-500" data-testid="edit-srv-port-help">Ports are set per server. A new port opens at once and viewers already watching stay connected. {PORT_HELP[server.role] || ""} Ports below 1024 (80, 443) are allowed.</p>
           {server.role !== "main" && <div className="sm:col-span-2"><Toggle testid="edit-srv-enabled-toggle" checked={!!f.enabled} onChange={(x) => setF({ ...f, enabled: x })} label="Receives viewers" /></div>}
           {server.role === "proxy" && <Field label="Protects" className="sm:col-span-2" hint="Servers whose viewers this proxy forwards"><ParentPicker rows={rows} value={f.parent_ids || []} onChange={(v) => setF({ ...f, parent_ids: v })} testid="edit-srv-parents" /></Field>}
+          {server.role !== "proxy" && <LbFields f={f} setF={setF} />}
           {server.role !== "proxy" && (
             <div className="sm:col-span-2 space-y-1.5" data-testid="edit-srv-proxy-section">
               <Toggle testid="edit-srv-enable-proxy-toggle" checked={!!f.enable_proxy} onChange={(x) => setF({ ...f, enable_proxy: x })} label="Enable proxy" />
@@ -433,7 +497,7 @@ export default function Servers({ view, addTick }) {
                 <div className="text-[11px] font-mono text-slate-500" data-testid={`lb-addr-${s.id}`}>{s.ip}:{httpPort(s)} · {s.streams_assigned} channel(s){!s.enabled && " · not receiving viewers"}</div>
                 <PortWarn s={s} />
               </div>
-              <div className="flex items-center gap-2"><ProxyBadge s={s} rows={rows} /><Status value={s.status === "installing" || s.status === "failed" ? s.status : online(s) ? "online" : "offline"} testid={`lb-status-${s.id}`} /></div>
+              <div className="flex items-center gap-2"><HealthBadge s={s} /><ProxyBadge s={s} rows={rows} /><Status value={s.status === "installing" || s.status === "failed" ? s.status : online(s) ? "online" : "offline"} testid={`lb-status-${s.id}`} /></div>
             </div>
             <Load s={s} />
             <LbSsl s={s} reload={load} />
@@ -486,7 +550,7 @@ export default function Servers({ view, addTick }) {
                 <div className="text-[11px] font-mono text-slate-500" data-testid={`proxy-parents-${s.id}`}>{s.ip}:{httpPort(s)} · protects {(s.parent_ids || []).map(nameOf).join(", ") || "nothing"}{!s.enabled && " · not receiving viewers"}</div>
                 <PortWarn s={s} />
               </div>
-              <Status value={s.status === "installing" || s.status === "failed" ? s.status : online(s) ? "online" : "offline"} testid={`proxy-status-${s.id}`} />
+              <div className="flex items-center gap-2"><HealthBadge s={s} /><Status value={s.status === "installing" || s.status === "failed" ? s.status : online(s) ? "online" : "offline"} testid={`proxy-status-${s.id}`} /></div>
             </div>
             <Load s={s} />
             <div className="flex items-center justify-between border-t border-white/5 pt-2">

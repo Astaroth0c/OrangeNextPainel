@@ -135,6 +135,9 @@ func doPanel(req *http.Request, out any) error {
 		return &httpErr{503, "panel unavailable"}
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 500 {
+		panelSeen.Store(time.Now().Unix())
+	}
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode != 200 {
 		var e struct {
@@ -212,8 +215,14 @@ func remoteAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, via 
 	if len(res.Close) > 0 {
 		closeConns(res.Close)
 	}
+	// a viewer sent to another server reconnects through here when that server fails: a short memory, emptied at once
+	// when the panel reports a server out of rotation (lb_down), so it is never sent back to a dead load balancer
+	ttl := 20 * time.Second
+	if res.Redirect != "" {
+		ttl = 5 * time.Second
+	}
 	authMu.Lock()
-	authCache[k] = authEntry{&res, time.Now().Add(20 * time.Second)}
+	authCache[k] = authEntry{&res, time.Now().Add(ttl)}
 	if len(authCache) > 50000 {
 		for kk, e := range authCache {
 			if time.Now().After(e.exp) {
@@ -223,6 +232,17 @@ func remoteAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, via 
 	}
 	authMu.Unlock()
 	return &res, nil
+}
+
+// a load balancer or proxy left the rotation: forget the viewers sent there
+func dropRedirects() {
+	authMu.Lock()
+	defer authMu.Unlock()
+	for k, e := range authCache {
+		if e.res.Redirect != "" {
+			delete(authCache, k)
+		}
+	}
 }
 
 func authFail(w http.ResponseWriter, r *http.Request, err error, fmtx string) {
@@ -304,6 +324,12 @@ type Settings struct {
 	AllowCC      string `json:"allow_countries"`
 	BlockHosting bool   `json:"block_streaming_servers"`
 	BlockVPN     bool   `json:"block_proxies"`
+	// servers whose SSL is turned off in Servers > Domain & SSL
+	SSLOff []int64 `json:"ssl_off_nodes"`
+	// Settings > Load balancing, like XC VM: heartbeat interval, viewers admitted while the main server is unreachable
+	HeartbeatS       int    `json:"lb_heartbeat_s"`
+	OfflineAdmission string `json:"lb_offline_admission"`
+	PartitionHours   int    `json:"lb_partition_tolerance_h"`
 }
 
 var (
@@ -372,6 +398,8 @@ func applySettings(s Settings) {
 		set.AllowCC, set.BlockHosting, set.BlockVPN = s.AllowCC, s.BlockHosting, s.BlockVPN
 		set.DownRetry = max(0, s.DownRetry)
 		set.FastReconnect = s.FastReconnect
+		set.SSLOff = s.SSLOff
+		set.HeartbeatS, set.OfflineAdmission, set.PartitionHours = s.HeartbeatS, s.OfflineAdmission, max(0, s.PartitionHours)
 		set.PrimaryCheck = 60
 		if s.PrimaryCheck > 0 {
 			set.PrimaryCheck = max(10, s.PrimaryCheck)

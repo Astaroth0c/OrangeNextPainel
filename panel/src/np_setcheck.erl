@@ -17,11 +17,14 @@
     <<"reconnect_delay_s">> => {0, 300}, <<"refund_days">> => {0, 3650}, <<"reminders_hour">> => {0, 23},
     <<"resale_extra_ips">> => {0, 100}, <<"resale_max_countries">> => {1, 50}, <<"resale_window_min">> => {1, 10080},
     <<"restreamer_prebuffer_s">> => {0, 120}, <<"stall_timeout_s">> => {3, 600}, <<"user_auto_kick_hours">> => {0, 720},
-    <<"watch_max_items">> => {0, 1000000}, <<"backup_hour">> => {0, 23}, <<"backup_keep_days">> => {1, 365}}).
+    <<"watch_max_items">> => {0, 1000000}, <<"backup_hour">> => {0, 23}, <<"backup_keep_days">> => {1, 365},
+    <<"lb_offline_after_s">> => {10, 300}, <<"lb_heartbeat_s">> => {1, 10}, <<"lb_orphan_conn_ttl_s">> => {30, 3600},
+    <<"lb_partition_tolerance_h">> => {0, 720}}).
 
--define(CHOICES, #{<<"split_by">> => [<<"conn">>, <<"maxclients">>, <<"band">>], <<"mag_container">> => [<<"ts">>, <<"m3u8">>],
+-define(CHOICES, #{<<"split_by">> => [<<"conn">>, <<"maxclients">>, <<"guar_band">>, <<"band">>], <<"mag_container">> => [<<"ts">>, <<"m3u8">>],
                    <<"api_container">> => [<<"ts">>, <<"m3u8">>], <<"channel_order">> => [<<"manual">>, <<"bouquet">>],
-                   <<"tv_channel_default_aspect">> => [<<"fit">>, <<"big">>, <<"opt">>, <<"exp">>, <<"cmb">>]}).
+                   <<"tv_channel_default_aspect">> => [<<"fit">>, <<"big">>, <<"opt">>, <<"exp">>, <<"cmb">>],
+                   <<"lb_offline_admission">> => [<<"local">>, <<"allow">>, <<"deny">>]}).
 
 -define(URLS, [<<"reminders_webhook">>, <<"test_download_url">>]).
 -define(IP_LISTS, [<<"allowed_ips_admin">>, <<"flood_ips_exclude">>]).
@@ -32,6 +35,7 @@ check(B, Old, Ip) when is_map(B) ->
         maps:foreach(fun(K, V) -> one(K, V, Old) end, B),
         admin_ip(maps:get(<<"allowed_ips_admin">>, B, undefined), Ip),
         ports(maps:merge(Old, B)),
+        beats(maps:merge(Old, B)),
         ok
     catch throw:{bad, K, Why} -> {error, K, iolist_to_binary(Why)}
     end;
@@ -125,6 +129,14 @@ admin_ip(L, Ip) when is_binary(L) ->
         T -> np_util:ip_in(Ip, T) orelse bad(<<"allowed_ips_admin">>, [<<"must include your own IP (">>, Ip, <<") or you would be locked out">>])
     end;
 admin_ip(_, _) -> ok.
+
+%% a server is offline / its viewers forgotten only after several missed heartbeats
+beats(M) ->
+    Hb = maps:get(<<"lb_heartbeat_s">>, M, 10),
+    maps:get(<<"lb_offline_after_s">>, M, 30) >= 2 * Hb orelse
+        bad(<<"lb_offline_after_s">>, io_lib:format("must be at least 2 heartbeats (~b s)", [2 * Hb])),
+    maps:get(<<"lb_orphan_conn_ttl_s">>, M, 45) >= 3 * Hb orelse
+        bad(<<"lb_orphan_conn_ttl_s">>, io_lib:format("must be at least 3 heartbeats (~b s)", [3 * Hb])).
 
 ports(M) ->
     case {maps:get(<<"edge_port">>, M, 0), maps:get(<<"https_port">>, M, 1)} of

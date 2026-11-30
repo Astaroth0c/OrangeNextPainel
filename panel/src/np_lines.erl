@@ -275,7 +275,7 @@ route(L, C, Type, Id, Ip, Ua, Fmt) ->
     case (Node =/= 1 orelse via() > 0) andalso Mine andalso (Forced =:= none orelse Forced =:= Node) of
         true -> connect(L, Cn, Type, Id, Ip, Ua, Fmt);
         false ->
-            case pick(Forced, Sids) of
+            case pick(Forced, Sids, #{id => Id, cc => cc()}) of
                 {ok, Node, _} -> connect(L, Cn, Type, Id, Ip, Ua, Fmt);
                 {ok, _, S} -> redirect(L, S);
                 none when Mine -> connect(L, Cn, Type, Id, Ip, Ua, Fmt);
@@ -291,8 +291,8 @@ forced(L, Sids) ->
         _ -> none
     end.
 
-pick(none, Sids) -> np_cluster:pick(Sids);
-pick(F, Sids) -> case np_cluster:pick([F]) of none -> np_cluster:pick(Sids); P -> P end.
+pick(none, Sids, Ctx) -> np_cluster:pick(Sids, Ctx);
+pick(F, Sids, Ctx) -> case np_cluster:pick([F], Ctx) of none -> np_cluster:pick(Sids, Ctx); P -> P end.
 
 %% Lines > Edit > Lock to internet provider: the network (AS) of the first connection is kept, others are refused
 %% (only while Settings > Security > "Enable ISP lock" is on)
@@ -508,7 +508,8 @@ heartbeat(B, Node) ->
     case maps:get(<<"node_stats">>, B, null) of
         St when is_map(St) ->
             Old = np_cluster:node_stats(Node),
-            np_kv:q(["SET", <<"np:node:", NodeB/binary>>, np_util:enc(St#{<<"ts">> => Now}), "EX", 35]),
+            %% Settings > Load balancing > "Mark a server offline after" (XC VM: Offline After)
+            np_kv:q(["SET", <<"np:node:", NodeB/binary>>, np_util:enc(St#{<<"ts">> => Now}), "EX", min(300, max(10, np_util:si(<<"lb_offline_after_s">>, 30)))]),
             ports_moved(Node, Old, St),
             spawn(fun() -> np_db:q("UPDATE servers SET last_seen = now(), status = 'online', stats = $2::jsonb WHERE id = $1",
                                    [Node, np_util:enc(maps:without([<<"streams">>], St))]) end);

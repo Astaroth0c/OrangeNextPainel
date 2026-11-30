@@ -3,8 +3,12 @@ package main
 import (
 	"crypto/tls"
 	"log"
+	"net"
 	"net/http"
 	"os"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,6 +49,16 @@ func loadCert() bool {
 	tlsCert.Store(&c)
 	tlsMod.Store(st.ModTime().UnixNano())
 	return true
+}
+
+func sslOff() bool { return slices.Contains(cfg().SSLOff, nodeID) }
+
+func httpURL(r *http.Request) string {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	return "http://" + net.JoinHostPort(strings.Trim(host, "[]"), strconv.Itoa(edgeHTTP.saved())) + r.URL.RequestURI()
 }
 
 // startTLS opens the HTTPS port once a certificate exists (checked now, then every 30 s)

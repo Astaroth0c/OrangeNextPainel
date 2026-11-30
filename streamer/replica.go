@@ -370,7 +370,16 @@ func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res 
 		return nil, deny(403, "line expiring soon"), true
 	}
 	cid := connID(l.ID, ip, typ, id)
-	if e := admitLocal(l, cid, ip, ua, typ, id, fmtx, name, s.no2nd(l)); e != nil {
+	if offlineRefused(s, cid) {
+		return nil, deny(503, "main server unreachable"), true
+	}
+	lim := l
+	if s.OfflineAdmission == "allow" && mainLost() > 0 {
+		cp := *l
+		cp.Max = 1 << 20
+		lim = &cp
+	}
+	if e := admitLocal(lim, cid, ip, ua, typ, id, fmtx, name, s.no2nd(l)); e != nil {
 		return nil, e, true
 	}
 	return &AuthResult{ConnID: cid, LineID: l.ID, Content: *c, Restreamer: l.Rs}, nil, true
