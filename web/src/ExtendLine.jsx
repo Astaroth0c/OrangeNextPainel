@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowRight, CalendarCheck, Check } from "lucide-react";
 import { api, fmt } from "./api";
 import { Button, Modal, cx } from "./ui";
 
-const left = (q) => (q.days_left >= 1 ? `${q.days_left} day${q.days_left > 1 ? "s" : ""} left` : q.hours_left > 0 ? `${q.hours_left} h left` : "expired");
+const left = (q) => (!q.current_expires_at ? "never expires" : q.days_left >= 1 ? `${q.days_left} day${q.days_left > 1 ? "s" : ""} left` : q.hours_left > 0 ? `${q.hours_left} h left` : "expired");
 const conn = (n) => `${n} connection${n > 1 ? "s" : ""}`;
 
 function PackageCard({ p, on, line, cost, pick }) {
@@ -38,6 +38,13 @@ function Result({ q, cost }) {
           <div className="font-mono text-xs text-emerald-300" data-testid="extend-new-expiry">{fmt.date(q.new_expires_at)}</div>
           <div className="text-[11px] text-slate-500">{conn(q.conn_to)} · +{q.days} days</div></div>
       </div>
+      {!q.current_expires_at && (
+        <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 flex gap-2 text-xs text-amber-100" data-testid="extend-never-warning">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
+          <div><div className="font-semibold">This line never expires today</div>
+            <div>After this renewal it gets a fixed expiry date: <b>{fmt.date(q.new_expires_at)}</b>. To keep it without an end date, cancel and leave it as it is.</div></div>
+        </div>
+      )}
       {q.carried && q.days_left > 0 && (
         <p className="text-[11px] text-emerald-300/90 flex items-center gap-1.5" data-testid="extend-carry-info"><CalendarCheck className="w-3.5 h-3.5" />Same number of connections: the {q.days_left} days left are kept and the {q.days} days are added.</p>
       )}

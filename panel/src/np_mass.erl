@@ -340,7 +340,12 @@ impact(Pl, T, W, P, Count) ->
                             end,
                  [{warn, <<(N(Cnt("t.enabled")))/binary, " line(s) can no longer connect">>} || Set(enabled) =:= {ok, false}]
                  ++ [{warn, <<(N(Watching))/binary, " connection(s) watching now are cut">>} || Watching > 0]
-                 ++ renew_impact(Rn, T, W, P);
+                 ++ renew_impact(Rn, T, W, P)
+                 ++ case Rn =/= none orelse maps:get(ext, Pl) > 0 of
+                        true -> Never = Cnt("t.expires_at IS NULL"),
+                                [{warn, <<(N(Never))/binary, " line(s) never expire today: they get a fixed expiry date">>} || Never > 0];
+                        false -> []
+                    end;
              _ -> []
          end,
     [#{<<"level">> => atom_to_binary(Lv), <<"text">> => Tx} || {Lv, Tx} <- L1 ++ L2].

@@ -180,7 +180,7 @@ func closeConnsLocal(ids []string) {
 }
 
 // set by the release build: -ldflags "-X main.engineVersion=X.Y.Z"
-var engineVersion = "1.2.88"
+var engineVersion = "1.2.89"
 
 var cpuPrev [2]uint64
 

@@ -10,7 +10,8 @@
 -define(UPDATER, "/usr/local/sbin/nexpanel-update").
 -define(K_LATEST, <<"np:update:latest">>).
 -define(K_LATER, <<"np:update:later">>).
--define(CHECK_MS, 6 * 3600 * 1000).
+-define(CHECK_MS, 30 * 60 * 1000).
+-define(STALE_S, 900).
 -define(MAIN_MAX_S, 1800).
 -define(START_MAX_S, 90).
 -define(ENGINE_WAIT_S, 150).
@@ -81,6 +82,7 @@ handle(_, _, Req, _U) -> np_util:err(Req, 404, <<"Not found">>).
 info() ->
     Cur = np_api:version(),
     L = latest(),
+    fresh(L),
     Tag = maps:get(<<"tag">>, L, undefined),
     New = Tag =/= undefined andalso newer(Tag, Cur),
     Srv = [server(S, Cur) || S <- np_db:rows("SELECT id, name, role FROM servers ORDER BY id <> 1, role = 'proxy', id", [])],
@@ -125,6 +127,13 @@ main_log(#{<<"id">> := Id}) ->
         _ -> <<>>
     end;
 main_log(_) -> <<>>.
+
+%% an admin has the panel open: ask GitHub again when the last answer is older than 15 min (at most once per 10 min)
+fresh(L) ->
+    case np_util:now() - maps:get(<<"checked_at">>, L, 0) > ?STALE_S andalso np_kv:q(["SET", <<"np:update:checking">>, <<"1">>, "NX", "EX", 600]) =:= <<"OK">> of
+        true -> spawn(fun() -> catch check() end);
+        false -> ok
+    end.
 
 %% ---- GitHub releases ----
 repo() ->

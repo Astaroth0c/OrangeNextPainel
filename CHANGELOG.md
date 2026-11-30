@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.89
+
+### Changed
+- **Update notice on every admin page**: a bar right under the top bar (it pushes the page down, it never covers
+  it) as soon as a new NexPanel version is published, while an update runs, and when servers are left on an older
+  version. "Later" now only makes the bar smaller until the next day instead of hiding it.
+- The panel asks GitHub for new versions every 30 minutes (was 6 hours), and again when an admin has the panel open
+  and the last answer is older than 15 minutes.
+- **Renew box**: clear notice when the line never expires today (it gets a fixed expiry date after the renewal).
+  Mass Edit warns the same way for lines that never expire when you renew them or add days.
+
 ## 1.2.88
 
 ### Changed

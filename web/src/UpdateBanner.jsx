@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { CircleArrowUp, Clock, Loader2 } from "lucide-react";
+import { CircleArrowUp, Clock, Loader2, Server } from "lucide-react";
 import { api } from "./api";
-import { Button, usePoll, useToast } from "./ui";
+import { Button, cx, usePoll, useToast } from "./ui";
 
-// notice at the top of every page: a new NexPanel release (until "Later") or an update in progress
+// bar under the top bar of every admin page (it pushes the page down, never covers it): new release, update in
+// progress, or servers left on an older version. "Later" only makes it smaller for a day.
 export function UpdateBanner() {
   const [d, setD] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -13,26 +14,37 @@ export function UpdateBanner() {
   const { pathname } = useLocation();
   const running = d?.job?.status === "running";
   const load = useCallback(() => api("/admin/update").then(setD).catch(() => {}), []);
-  usePoll(load, running ? 5000 : 300000, [load, running]);
-  useEffect(() => { window.addEventListener("np:update", load); return () => window.removeEventListener("np:update", load); }, [load]);
-  if (!d || pathname === "/updates" || (!running && (!d.update_available || d.snoozed))) return null;
+  usePoll(load, running ? 5000 : 120000, [load, running]);
+  useEffect(() => {
+    const vis = () => document.visibilityState === "visible" && load();
+    window.addEventListener("np:update", load);
+    document.addEventListener("visibilitychange", vis);
+    return () => { window.removeEventListener("np:update", load); document.removeEventListener("visibilitychange", vis); };
+  }, [load]);
+  if (!d || pathname === "/updates") return null;
+  const behind = !d.update_available && d.servers_behind > 0;
+  if (!running && !d.update_available && !behind) return null;
+  const small = !running && d.snoozed;
   const later = () => {
     setBusy(true);
-    api("/admin/update/later", { method: "POST" }).then((x) => { setD(x); toast("We'll remind you tomorrow"); })
+    api("/admin/update/later", { method: "POST" }).then((x) => { setD(x); toast("Reminder made smaller until tomorrow"); })
       .catch((e) => toast(e.message, "err")).finally(() => setBusy(false));
   };
+  const Icon = running ? Loader2 : behind ? Server : CircleArrowUp;
   return (
-    <div className="rise border-b border-blue-500/30 bg-blue-500/10 px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-blue-100" data-testid="update-banner">
-      {running ? <Loader2 className="w-4 h-4 animate-spin text-blue-300 shrink-0" /> : <CircleArrowUp className="w-4 h-4 text-blue-300 shrink-0" />}
+    <div className={cx("shrink-0 border-b border-blue-500/30 bg-blue-500/10 px-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-blue-100", small ? "py-1" : "py-2")}
+      data-testid="update-banner" data-state={running ? "running" : behind ? "servers" : small ? "snoozed" : "available"}>
+      <Icon className={cx("w-4 h-4 text-blue-300 shrink-0", running && "animate-spin")} />
       <span className="flex-1 min-w-[180px]" data-testid="update-banner-text">
         {running ? <>Update to NexPanel <b>{d.job.version}</b> in progress: servers are updated one at a time.</>
-          : <>NexPanel <b>{d.latest.version}</b> is available (installed: {d.current}).</>}
+          : behind ? <><b>{d.servers_behind}</b> server(s) still run an older version than the panel ({d.current}).</>
+            : <>NexPanel <b>{d.latest.version}</b> is available (installed: {d.current}).</>}
       </span>
       <div className="flex gap-2">
-        <Button variant="primary" icon={running ? null : CircleArrowUp} onClick={() => nav("/updates")} data-testid="update-banner-open-btn">
-          {running ? "Follow the update" : "See what's new and update"}
+        <Button variant={small ? undefined : "primary"} className={small ? "h-6 px-2" : undefined} icon={running ? null : CircleArrowUp} onClick={() => nav("/updates")} data-testid="update-banner-open-btn">
+          {running ? "Follow the update" : behind ? "Update the servers" : small ? "Update" : "See what's new and update"}
         </Button>
-        {!running && <Button icon={Clock} loading={busy} onClick={later} data-testid="update-banner-later-btn">Later</Button>}
+        {!running && !behind && !small && <Button icon={Clock} loading={busy} onClick={later} data-testid="update-banner-later-btn">Later</Button>}
       </div>
     </div>
   );
