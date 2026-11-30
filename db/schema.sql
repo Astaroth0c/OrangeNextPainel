@@ -811,3 +811,18 @@ CREATE TABLE IF NOT EXISTS update_jobs (
   finished_at timestamptz
 );
 CREATE UNIQUE INDEX IF NOT EXISTS update_jobs_one_running ON update_jobs ((true)) WHERE status = 'running';
+
+-- Mass edit undo: the previous values of the changed columns (and bouquets) of each mass edit, kept 2 days
+CREATE TABLE IF NOT EXISTS mass_undo (
+  id bigserial PRIMARY KEY,
+  res text NOT NULL,
+  actor_id bigint,
+  actor_name text NOT NULL DEFAULT '',
+  count int NOT NULL DEFAULT 0,
+  cols text[] NOT NULL DEFAULT '{}',
+  rows jsonb NOT NULL DEFAULT '[]',
+  bouquets jsonb NOT NULL DEFAULT '{}',
+  undone boolean NOT NULL DEFAULT false,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS mass_undo_res ON mass_undo (res, id DESC);

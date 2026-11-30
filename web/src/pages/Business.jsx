@@ -5,6 +5,7 @@ import { useAuth } from "../App";
 import ResourcePage, { useLookups } from "../Resource";
 import { BouquetOrder, Button, CopyBtn, Field, Go, IconBtn, Input, Modal, Status, useCopy, useToast } from "../ui";
 import { RefundBtn } from "./Support";
+import { ExtendModal } from "../ExtendLine";
 
 export const FORMATS = [{ value: "ts", label: "MPEG-TS" }, { value: "m3u8", label: "HLS" }];
 export const m3uUrl = (base, l) => `${base}/get.php?username=${encodeURIComponent(l.username)}&password=${encodeURIComponent(l.password)}&type=m3u_plus&output=ts`;
@@ -27,10 +28,9 @@ export function Lines() {
   const [lk] = useLookups();
   const copy = useCopy();
   const toast = useToast();
-  const extend = async (r, reload) => {
-    try { await api("/admin/lines/bulk", { method: "POST", body: { ids: [r.id], action: "extend", days: 30 } }); toast(`${r.username} extended by 30 days`); reload(); } catch (e) { toast(e.message, "err"); }
-  };
+  const [ext, setExt] = useState(null);
   return (
+    <>
     <ResourcePage testid="lines-page" title="Lines" sub="Subscriber accounts used in TiviMate, IPTV Smarters and other Xtream apps" endpoint="/admin/lines"
       lookups={lk} createLabel="Add line" modalWide bulk={["enable", "disable", "extend", "delete"]}
       defaults={{ enabled: true, is_trial: false, max_connections: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [] }}
@@ -56,11 +56,13 @@ export function Lines() {
       rowActions={(r, ctx) => (
         <>
           <IconBtn icon={Link2} title="Copy M3U link" data-testid={`copy-m3u-${r.id}`} onClick={() => copy(m3uUrl(info.public_url, r), "M3U link")} />
-          <IconBtn icon={CalendarPlus} title="Extend 30 days" tone="success" data-testid={`extend-line-${r.id}`} onClick={() => extend(r, ctx.reload)} />
+          <IconBtn icon={CalendarPlus} title="Renew with a package" tone="success" data-testid={`extend-line-${r.id}`} onClick={() => setExt({ line: r, reload: ctx.reload })} />
           {r.owner_id && !r.is_trial && <RefundBtn line={r} base="/admin" onDone={ctx.reload} />}
         </>
       )}
     />
+    <ExtendModal line={ext?.line} base="/admin" packages={lk.packages} toast={toast} onClose={() => setExt(null)} onDone={() => { ext.reload(); setExt(null); }} />
+    </>
   );
 }
 

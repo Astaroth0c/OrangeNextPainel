@@ -1,8 +1,10 @@
 -module(np_mass).
--export([apply/4, page/1]).
+-export([apply/4, page/1, last_undo/1, undo/4]).
 
-%% Mass edit (XUI style, only the ticked fields change): one UPDATE for every selected row, or for every row matching
-%% the list filters, then one reload message per server for the channels that changed.
+%% Mass edit (XUI style): only the chosen changes are written, in one UPDATE for every selected row or every row
+%% of the list filters. "preview" runs the same UPDATE on 5 rows inside a transaction that is rolled back (exact
+%% before / after) and counts what the change will cause. Each edit keeps the previous values of the columns it
+%% changes for 24 h, so it can be undone.
 
 page(<<"episodes">>) -> <<"series">>;
 page(R) -> R.
@@ -21,13 +23,28 @@ fields(<<"lines">>) ->
      {expires_at, "timestamptz"}, {allowed_formats, "text[]"}, {lock_ip, "text"}, {lock_ua, "text"}, {notes, "text"}];
 fields(_) -> [].
 
+%% relative changes: numbers go up or down (never below the minimum), notes get one more line
+rel(<<"lines">>, <<"max_connections">>) -> {max_connections, {int, 1}};
+rel(<<"streams">>, <<"tv_archive_days">>) -> {tv_archive_days, {int, 0}};
+rel(R, <<"notes">>) when R =:= <<"lines">>; R =:= <<"streams">> -> {notes, text};
+rel(_, _) -> none.
+
+label(<<"episodes">>) -> title;
+label(<<"lines">>) -> username;
+label(_) -> name.
+
 bouquet_col(<<"streams">>) -> "live_ids";
 bouquet_col(<<"movies">>) -> "movie_ids";
 bouquet_col(<<"series">>) -> "series_ids";
 bouquet_col(_) -> none.
 
+%% changes that make a channel restart on its servers
+playback(C) -> lists:member(C, [enabled, always_on, proxy_id, user_agent, headers, tv_archive, tv_archive_days, archive_server_id, tree_fallback]).
+
 ints(L) when is_list(L) -> [I || I <- [np_util:int(X, 0) || X <- L], I > 0];
 ints(_) -> [].
+
+err(M) -> throw({mass, M}).
 
 %% only ids that exist (bouquets, servers that carry channels), in the order given
 op(B, K) ->
@@ -41,26 +58,61 @@ op(B, K) ->
         _ -> none
     end.
 
+deltas(Res, B) ->
+    D = case maps:get(<<"delta">>, B, #{}) of M when is_map(M) -> M; _ -> #{} end,
+    lists:map(fun({K, O}) ->
+        case {rel(Res, K), O} of
+            {{C, {int, Min}}, #{<<"op">> := Op, <<"value">> := V}} when (Op =:= <<"add">> orelse Op =:= <<"sub">>), is_integer(V), V >= 0 -> {C, {int, Min}, Op, V};
+            {{_, {int, _}}, _} -> err(<<K/binary, " must be a whole number">>);
+            {{C, text}, #{<<"op">> := <<"append">>, <<"value">> := V}} when is_binary(V), V =/= <<>> -> {C, text, <<"append">>, V};
+            _ -> err(<<"This relative change is not available: ", K/binary>>)
+        end
+    end, maps:to_list(D)).
+
+renew(<<"lines">>, B) ->
+    case np_util:int(maps:get(<<"renew_package_id">>, B, 0), 0) of
+        0 -> none;
+        Pid -> case np_renew:admin_pkg(Pid) of
+                   {ok, P} -> P;
+                   {error, M} -> err(M)
+               end
+    end;
+renew(_, _) -> none.
+
+%% the whole request, checked
+plan(Res, B) ->
+    Fs = fields(Res),
+    Fs =:= [] andalso err(<<"Mass edit is not available here">>),
+    Set = case maps:get(<<"set">>, B, #{}) of M when is_map(M) -> M; _ -> #{} end,
+    Cols = [{C, Cast, maps:get(atom_to_binary(C), Set)} || {C, Cast} <- Fs, maps:is_key(atom_to_binary(C), Set)],
+    [err(<<(atom_to_binary(C))/binary, " must be a whole number">>) || {C, "int", V} <- Cols, not (is_integer(V) orelse V =:= null)],
+    [err(<<"Max connections must be at least 1">>) || {max_connections, _, V} <- Cols, not (is_integer(V) andalso V >= 1)],
+    Ds = deltas(Res, B),
+    [err(<<(atom_to_binary(C))/binary, " is changed twice">>) || {C, _, _, _} <- Ds, lists:keymember(C, 1, Cols)],
+    Bq = op(B, <<"bouquets">>),
+    Srv = case Res of <<"streams">> -> op(B, <<"servers">>); _ -> none end,
+    Ext = case Res of <<"lines">> -> max(0, np_util:int(maps:get(<<"extend_days">>, B, 0), 0)); _ -> 0 end,
+    Rn = renew(Res, B),
+    Rn =/= none andalso (Bq =/= none orelse Ext > 0 orelse
+                         lists:any(fun(C) -> lists:keymember(C, 1, Cols) orelse lists:keymember(C, 1, Ds) end,
+                                   [package_id, max_connections, allowed_formats, expires_at, is_trial]))
+        andalso err(<<"Renew with a package already sets the package, connections, formats, bouquets and expiry: remove those changes">>),
+    (Cols =:= [] andalso Ds =:= [] andalso Bq =:= none andalso Srv =:= none andalso Ext =:= 0 andalso Rn =:= none)
+        andalso err(<<"Choose at least one change">>),
+    #{res => Res, cols => Cols, deltas => Ds, bq => Bq, srv => Srv, ext => Ext, renew => Rn}.
+
 apply(Res, B, U, Ip) ->
-    case fields(Res) of
-        [] -> {error, <<"Mass edit is not available here">>};
-        Fs ->
-            Set = case maps:get(<<"set">>, B, #{}) of M when is_map(M) -> M; _ -> #{} end,
-            Cols = [{C, Cast, maps:get(atom_to_binary(C), Set)} || {C, Cast} <- Fs, maps:is_key(atom_to_binary(C), Set)],
-            Bq = op(B, <<"bouquets">>),
-            Srv = case Res of <<"streams">> -> op(B, <<"servers">>); _ -> none end,
-            Ext = case Res of <<"lines">> -> np_util:int(maps:get(<<"extend_days">>, B, 0), 0); _ -> 0 end,
-            case Cols =:= [] andalso Bq =:= none andalso Srv =:= none andalso Ext =< 0 of
-                true -> {error, <<"Tick at least one field to change">>};
-                false ->
-                    case target(Res, B) of
-                        {error, _} = E -> E;
-                        {W, P} -> run(Res, W, P, Cols, Bq, Srv, Ext, {U, Ip})
-                    end
-            end
+    try
+        Pl = plan(Res, B),
+        {W, P} = case target(Res, B) of {error, M} -> err(M); X -> X end,
+        case maps:get(<<"preview">>, B, false) of
+            true -> preview(Pl, W, P);
+            _ -> run(Pl, W, P, U, Ip)
+        end
+    catch throw:{mass, Msg} -> {error, Msg}
     end.
 
-%% selected ids, or every row of the list filters ("select all N results")
+%% selected ids, or every row of the list filters ("everything that matches")
 target(Res, B) ->
     case {ints(maps:get(<<"ids">>, B, [])), maps:get(<<"all">>, B, false)} of
         {[_ | _] = Ids, _} -> {"t.id = ANY($1::bigint[])", [Ids]};
@@ -71,53 +123,66 @@ target(Res, B) ->
         _ -> {error, <<"Select at least one row">>}
     end.
 
-run(Res, W, P, Cols, Bq, Srv, Ext, {U, Ip}) ->
-    T = maps:get(t, np_crud:spec(Res)),
-    {Sets, Params} = sets(Res, Cols, Bq, Srv, Ext, length(P)),
-    Sql = case Sets of
-              [] -> ["SELECT t.id FROM ", T, " t WHERE ", W];
-              _ -> ["UPDATE ", T, " t SET ", lists:join(", ", Sets), " FROM jsonb_populate_record(NULL::", T, ", $", integer_to_list(length(P) + 1),
-                    "::jsonb) r WHERE ", W, " RETURNING t.id"]
-          end,
-    case np_db:q(iolist_to_binary(Sql), case Sets of [] -> P; _ -> P ++ Params end) of
-        {error, _} = E -> E;
-        R ->
-            Ids = [I || {I} <- rows(R)],
-            BqN = case {bouquet_col(Res), Bq} of {none, _} -> 0; {_, none} -> 0; {Col, {M, Bs}} -> bouquets(Col, M, Ids, Bs) end,
-            after_edit(Res, Ids, Cols),
-            np_log:act(U, Ip, <<"mass_edit">>, Res, null,
-                       #{<<"count">> => length(Ids), <<"fields">> => [atom_to_binary(C) || {C, _, _} <- Cols],
-                         <<"bouquets">> => opj(Bq), <<"servers">> => opj(Srv), <<"extend_days">> => Ext}),
-            {ok, #{<<"updated">> => length(Ids), <<"bouquets_changed">> => BqN}}
-    end.
+tbl(Res) -> maps:get(t, np_crud:spec(Res)).
 
-rows({ok, _, Rows}) -> Rows;
-rows({ok, _, _, Rows}) -> Rows;
-rows(_) -> [].
+%% columns whose previous values are kept (undo) and shown (preview)
+snap_cols(#{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext := Ext, renew := Rn}) ->
+    lists:usort([C || {C, _, _} <- Cols] ++ [C || {C, _, _, _} <- Ds]
+                ++ [bouquet_ids || Res =:= <<"lines">>, Bq =/= none]
+                ++ lists:append([[server_ids, server_tree] || Srv =/= none])
+                ++ [expires_at || Ext > 0]
+                ++ lists:append([[package_id, max_connections, allowed_formats, is_trial, bouquet_ids, expires_at] || Rn =/= none])).
 
-opj(none) -> null;
-opj({M, Ids}) -> #{<<"mode">> => M, <<"ids">> => Ids}.
+snap_sql(T, Cs, W) ->
+    ["SELECT coalesce(jsonb_agg(jsonb_build_object('id', t.id", [[", '", atom_to_list(C), "', t.", atom_to_list(C)] || C <- Cs], ") ORDER BY t.id), '[]'::jsonb) "
+     "FROM ", T, " t WHERE ", W].
+
+update_sql(Pl, W, N0) ->
+    #{res := Res} = Pl,
+    T = tbl(Res),
+    {Sets, Params} = sets(Pl, N0),
+    {["UPDATE ", T, " t SET ", lists:join(", ", Sets), " FROM jsonb_populate_record(NULL::", T, ", $", integer_to_list(N0 + 1),
+      "::jsonb) r WHERE ", W, " RETURNING t.id"], Params}.
+
+has_sets(#{cols := Cols, deltas := Ds, srv := Srv, ext := Ext, renew := Rn, res := Res, bq := Bq}) ->
+    Cols =/= [] orelse Ds =/= [] orelse Srv =/= none orelse Ext > 0 orelse Rn =/= none orelse (Res =:= <<"lines">> andalso Bq =/= none).
 
 ph(N) -> "$" ++ integer_to_list(N).
 
-%% the ticked values go through jsonb_populate_record (same typing as a normal save); $N0+1 = that record
-sets(Res, Cols, Bq, Srv, Ext, N0) ->
+%% $N0+1 = the record of the set values (same typing as a normal save), then one parameter per list / relative change
+sets(#{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext := Ext, renew := Rn}, N0) ->
     Rec = maps:from_list([{atom_to_binary(C), V} || {C, _, V} <- Cols]),
-    %% expiry date and extend ticked together: the extend applies on top of the new date
-    S1 = [[atom_to_list(C), " = r.", atom_to_list(C)] || {C, _, _} <- Cols, not (C =:= expires_at andalso Ext > 0)],
-    {S2, P2, N2} = case {Res, Bq} of
-                       {<<"lines">>, {M, Bs}} -> {S1 ++ [array_set("bouquet_ids", M, ph(N0 + 2))], [Bs], N0 + 2};
-                       _ -> {S1, [], N0 + 1}
-                   end,
-    {S3, P3} = case Srv of
-                   none -> {S2, P2};
-                   {M2, Ss} -> {S2 ++ [array_set("server_ids", M2, ph(N2 + 1)), tree_set(M2, ph(N2 + 1))], P2 ++ [Ss]}
-               end,
-    S4 = case Ext > 0 of
-             true -> S3 ++ ["expires_at = greatest(now(), coalesce(r.expires_at, t.expires_at, now())) + make_interval(days => " ++ integer_to_list(Ext) ++ ")"];
-             false -> S3
+    S0 = [[atom_to_list(C), " = r.", atom_to_list(C)] || {C, _, _} <- Cols, not (C =:= expires_at andalso Ext > 0)],
+    Add = fun(V, {S, P, N}, F) -> {S ++ F(ph(N + 1)), P ++ [V], N + 1} end,
+    A0 = {S0, [np_util:enc(Rec)], N0 + 1},
+    A1 = lists:foldl(fun({C, Kind, Op, V}, A) -> Add(V, A, fun(Ph) -> [delta_sql(atom_to_list(C), Kind, Op, Ph)] end) end, A0, Ds),
+    A2 = case {Res, Bq} of
+             {<<"lines">>, {M, Bs}} -> Add(Bs, A1, fun(Ph) -> [array_set("bouquet_ids", M, Ph)] end);
+             _ -> A1
          end,
-    {S4, [np_util:enc(Rec) | P3]}.
+    A3 = case Srv of
+             none -> A2;
+             {M2, Ss} -> Add(Ss, A2, fun(Ph) -> [array_set("server_ids", M2, Ph), tree_set(M2, Ph)] end)
+         end,
+    A4 = case Ext > 0 of
+             true -> Add(Ext, A3, fun(Ph) -> ["expires_at = greatest(now(), coalesce(r.expires_at, t.expires_at, now())) + make_interval(days => " ++ Ph ++ "::int)"] end);
+             false -> A3
+         end,
+    {S5, P5, _} = case Rn of
+                      none -> A4;
+                      #{<<"id">> := Pid, <<"duration_days">> := D, <<"max_connections">> := MC, <<"bouquet_ids">> := RB, <<"allowed_formats">> := RF} ->
+                          {S, P, N} = A4,
+                          [Pp, Pd, Pm, Pb, Pf] = [ph(N + I) || I <- lists:seq(1, 5)],
+                          {S ++ [["expires_at = ", np_renew:exp_sql(Pm, Pd)], ["package_id = ", Pp, "::bigint"], ["max_connections = ", Pm, "::int"],
+                                 ["bouquet_ids = ", np_renew:bq_sql(Pp, Pb)], ["allowed_formats = ", Pf, "::text[]"], "is_trial = false"],
+                           P ++ [Pid, D, MC, RB, RF], N + 5}
+                  end,
+    {S5, P5}.
+
+delta_sql(C, {int, Min}, Op, Ph) ->
+    [C, " = greatest(", integer_to_list(Min), ", coalesce(t.", C, ", 0) ", case Op of <<"add">> -> "+"; _ -> "-" end, " ", Ph, "::int)"];
+delta_sql(C, text, <<"append">>, Ph) ->
+    [C, " = CASE WHEN coalesce(t.", C, ", '') = '' THEN ", Ph, "::text ELSE t.", C, " || E'\\n' || ", Ph, "::text END"].
 
 %% order kept: added ids go at the end, removed ids leave the others in place
 array_set(Col, <<"add">>, Ph) ->
@@ -133,22 +198,78 @@ tree_set(<<"remove">>, Ph) ->
     ["server_tree = coalesce((SELECT jsonb_object_agg(k, v) FROM jsonb_each(t.server_tree) e(k, v) WHERE NOT k::bigint = ANY(", Ph,
      "::bigint[]) AND NOT coalesce(nullif(v #>> '{}', ''), '0')::bigint = ANY(", Ph, "::bigint[])), '{}'::jsonb)"].
 
-bouquets(_, _, [], _) -> 0;
-bouquets(Col, <<"replace">>, Ids, Bs) ->
-    {ok, A} = np_db:q(iolist_to_binary(["UPDATE bouquets SET ", Col, " = ARRAY(SELECT x FROM unnest(", Col, ") WITH ORDINALITY u(x, i) WHERE NOT x = ANY($1::bigint[]) ORDER BY i) "
-                                        "WHERE NOT id = ANY($2::bigint[]) AND ", Col, " && $1::bigint[]"]), [Ids, Bs]),
-    A + bouquets(Col, <<"add">>, Ids, Bs);
-bouquets(_, _, _, []) -> 0;
-bouquets(Col, M, Ids, Bs) ->
+rows({ok, _, Rows}) -> Rows;
+rows({ok, _, _, Rows}) -> Rows;
+rows(_) -> [].
+
+one(R) -> case rows(R) of [{V}] -> V; _ -> null end.
+
+%% ---- apply ------------------------------------------------------------------------------------------------------
+
+run(Pl, W, P, U, Ip) ->
+    #{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext := Ext, renew := Rn} = Pl,
+    T = tbl(Res),
+    Cs = snap_cols(Pl),
+    R = np_db:tx(fun(C) ->
+        Snap = case Cs of [] -> <<"[]">>; _ -> one(np_db:cq(C, snap_sql(T, Cs, W), P)) end,
+        Ids = case has_sets(Pl) of
+                  true -> {Sql, Ps} = update_sql(Pl, W, length(P)), [I || {I} <- rows(np_db:cq(C, Sql, P ++ Ps))];
+                  false -> [I || {I} <- rows(np_db:cq(C, ["SELECT t.id FROM ", T, " t WHERE ", W], P))]
+              end,
+        {BqN, BqSnap} = case {bouquet_col(Res), Bq} of
+                            {none, _} -> {0, <<"{}">>};
+                            {_, none} -> {0, <<"{}">>};
+                            {Col, {M, Bs}} -> bouquets(C, Col, M, Ids, Bs)
+                        end,
+        np_db:cq(C, "DELETE FROM mass_undo WHERE created_at < now() - interval '2 days'", []),
+        UndoId = case Ids of
+                     [] -> null;
+                     _ -> one(np_db:cq(C, "INSERT INTO mass_undo(res, actor_id, actor_name, count, cols, rows, bouquets) "
+                                          "VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb) RETURNING id",
+                                       [Res, maps:get(<<"id">>, U, null), maps:get(<<"username">>, U, <<>>), length(Ids),
+                                        [atom_to_binary(X) || X <- Cs], Snap, BqSnap]))
+                 end,
+        {Ids, BqN, UndoId}
+    end),
+    case R of
+        {error, E} -> {error, E};
+        {Ids, BqN, UndoId} ->
+            after_edit(Res, Ids, Cols, Srv),
+            np_log:act(U, Ip, <<"mass_edit">>, Res, null,
+                       #{<<"count">> => length(Ids), <<"fields">> => [atom_to_binary(C) || {C, _, _} <- Cols] ++ [atom_to_binary(C) || {C, _, _, _} <- Ds],
+                         <<"bouquets">> => opj(Bq), <<"servers">> => opj(Srv), <<"extend_days">> => Ext,
+                         <<"renew_package_id">> => case Rn of none -> null; #{<<"id">> := Pid} -> Pid end}),
+            {ok, #{<<"updated">> => length(Ids), <<"bouquets_changed">> => BqN, <<"undo_id">> => UndoId}}
+    end.
+
+opj(none) -> null;
+opj({M, Ids}) -> #{<<"mode">> => M, <<"ids">> => Ids}.
+
+%% the bouquets touched, with their content before the change (undo)
+bouquets(_, _, _, [], _) -> {0, <<"{}">>};
+bouquets(C, Col, M, Ids, Bs) ->
+    Touched = case M of <<"replace">> -> ["id = ANY($2::bigint[]) OR ", Col, " && $1::bigint[]"]; _ -> "id = ANY($2::bigint[])" end,
+    Snap = one(np_db:cq(C, ["SELECT coalesce(jsonb_object_agg(id, to_jsonb(", Col, ")), '{}'::jsonb) FROM bouquets WHERE ", Touched], [Ids, Bs])),
+    {bq_update(C, Col, M, Ids, Bs), Snap}.
+
+count({ok, N}) -> N;
+count({ok, N, _, _}) -> N;
+count(_) -> 0.
+
+bq_update(C, Col, <<"replace">>, Ids, Bs) ->
+    A = count(np_db:cq(C, ["UPDATE bouquets SET ", Col, " = ARRAY(SELECT x FROM unnest(", Col, ") WITH ORDINALITY u(x, i) WHERE NOT x = ANY($1::bigint[]) ORDER BY i) "
+                           "WHERE NOT id = ANY($2::bigint[]) AND ", Col, " && $1::bigint[]"], [Ids, Bs])),
+    A + bq_update(C, Col, <<"add">>, Ids, Bs);
+bq_update(_, _, _, _, []) -> 0;
+bq_update(C, Col, M, Ids, Bs) ->
     Set = case M of
               <<"remove">> -> [Col, " = ARRAY(SELECT x FROM unnest(", Col, ") WITH ORDINALITY u(x, i) WHERE NOT x = ANY($1::bigint[]) ORDER BY i)"];
               _ -> [Col, " = ", Col, " || ARRAY(SELECT x FROM unnest($1::bigint[]) WITH ORDINALITY u(x, i) WHERE NOT x = ANY(", Col, ") ORDER BY i)"]
           end,
-    {ok, N} = np_db:q(iolist_to_binary(["UPDATE bouquets SET ", Set, " WHERE id = ANY($2::bigint[])"]), [Ids, Bs]),
-    N.
+    count(np_db:cq(C, ["UPDATE bouquets SET ", Set, " WHERE id = ANY($2::bigint[])"], [Ids, Bs])).
 
-after_edit(_, [], _) -> ok;
-after_edit(Res, Ids, Cols) ->
+after_edit(_, [], _, _) -> ok;
+after_edit(Res, Ids, Cols, _Srv) ->
     _ = lists:member(Res, [<<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>]) andalso np_cache:bump() =:= ok,
     case Res of
         <<"streams">> -> spawn(fun() -> np_admin:ctrl_ids(<<"reload">>, Ids) end);
@@ -160,3 +281,125 @@ after_edit(Res, Ids, Cols) ->
         _ -> ok
     end,
     ok.
+
+%% ---- preview ----------------------------------------------------------------------------------------------------
+
+preview(Pl, W, P) ->
+    #{res := Res} = Pl,
+    T = tbl(Res),
+    Count = one(np_db:q(["SELECT count(*) FROM ", T, " t WHERE ", W], P)),
+    Sample = [I || {I} <- rows(np_db:q(["SELECT t.id FROM ", T, " t WHERE ", W, " ORDER BY t.id LIMIT 5"], P))],
+    Cs = lists:usort([label(Res) | snap_cols(Pl)]),
+    SW = "t.id = ANY($1::bigint[])",
+    Rows = case {Sample, has_sets(Pl)} of
+               {[], _} -> [];
+               {_, false} -> B0 = json:decode(one(np_db:q(snap_sql(T, Cs, SW), [Sample]))), pair(B0, B0, Res);
+               {_, true} ->
+                   %% the real UPDATE on the sample, rolled back: exactly what applying will write
+                   case np_db:tx(fun(C) ->
+                            Before = one(np_db:cq(C, snap_sql(T, Cs, SW), [Sample])),
+                            {Sql, Ps} = update_sql(Pl, SW, 1),
+                            np_db:cq(C, Sql, [Sample | Ps]),
+                            After = one(np_db:cq(C, snap_sql(T, Cs, SW), [Sample])),
+                            throw({db, {preview, Before, After}})
+                        end) of
+                       {error, {preview, B, A}} -> pair(json:decode(B), json:decode(A), Res);
+                       {error, E} -> err(np_util:bin(io_lib:format("~p", [E])))
+                   end
+           end,
+    {ok, #{<<"count">> => Count, <<"sample">> => Rows, <<"impact">> => impact(Pl, T, W, P, Count)}}.
+
+pair(Before, After, Res) ->
+    L = atom_to_binary(label(Res)),
+    Am = maps:from_list([{maps:get(<<"id">>, A), A} || A <- After]),
+    [#{<<"id">> => Id, <<"label">> => maps:get(L, B, null), <<"before">> => maps:remove(L, B), <<"after">> => maps:remove(L, maps:get(Id, Am, B))}
+     || #{<<"id">> := Id} = B <- Before].
+
+%% what the change causes, in plain words (warn = people notice it)
+impact(Pl, T, W, P, Count) ->
+    #{res := Res, cols := Cols, deltas := Ds, srv := Srv, renew := Rn} = Pl,
+    Set = fun(C) -> case lists:keyfind(C, 1, Cols) of {C, _, V} -> {ok, V}; false -> none end end,
+    Cnt = fun(Cond) -> one(np_db:q(["SELECT count(*) FROM ", T, " t WHERE (", W, ") AND ", Cond], P)) end,
+    N = fun(X) -> integer_to_binary(X) end,
+    L1 = [{warn, <<"This changes ", (N(Count))/binary, " items at once">>} || Count >= 1000],
+    L2 = case Res of
+             <<"streams">> ->
+                 Play = lists:any(fun({C, _, _}) -> playback(C) end, Cols) orelse lists:any(fun({C, _, _, _}) -> playback(C) end, Ds) orelse Srv =/= none,
+                 Enabled = Cnt("t.enabled"),
+                 [{warn, <<(N(Enabled))/binary, " enabled channel(s) are reloaded: the ones whose source settings change restart and their viewers reconnect by themselves">>} || Play, Enabled > 0]
+                 ++ [{info, <<"Only the listing changes: no channel restarts">>} || not Play]
+                 ++ [{warn, <<(N(Cnt("t.enabled")))/binary, " channel(s) stop and leave the playlists">>} || Set(enabled) =:= {ok, false}]
+                 ++ [{warn, <<(N(Cnt("t.always_on")))/binary, " channel(s) become on demand: they stop until someone watches">>} || Set(always_on) =:= {ok, false}]
+                 ++ [{warn, <<"Channels stop on the servers they leave">>} || Srv =/= none, element(1, Srv) =/= <<"add">>];
+             R when R =:= <<"movies">>; R =:= <<"series">>; R =:= <<"episodes">> ->
+                 [{warn, <<(N(Cnt("t.enabled")))/binary, " item(s) are hidden from the apps">>} || Set(enabled) =:= {ok, false}];
+             <<"lines">> ->
+                 Watching = case Set(enabled) =:= {ok, false} andalso Count =< 20000 of
+                                true -> lists:sum(np_live:counts([I || {I} <- rows(np_db:q(["SELECT t.id FROM ", T, " t WHERE (", W, ") AND t.enabled"], P))]));
+                                false -> 0
+                            end,
+                 [{warn, <<(N(Cnt("t.enabled")))/binary, " line(s) can no longer connect">>} || Set(enabled) =:= {ok, false}]
+                 ++ [{warn, <<(N(Watching))/binary, " connection(s) watching now are cut">>} || Watching > 0]
+                 ++ renew_impact(Rn, T, W, P);
+             _ -> []
+         end,
+    [#{<<"level">> => atom_to_binary(Lv), <<"text">> => Tx} || {Lv, Tx} <- L1 ++ L2].
+
+renew_impact(none, _, _, _) -> [];
+renew_impact(#{<<"max_connections">> := M, <<"duration_days">> := D, <<"name">> := Name}, T, W, P) ->
+    K = integer_to_list(length(P) + 1),
+    [#{<<"lost">> := Lost, <<"lost_days">> := LD, <<"kept">> := Kept}] =
+        np_db:rows(["SELECT count(*) FILTER (WHERE t.max_connections IS DISTINCT FROM $", K, "::int AND t.expires_at > now() + interval '1 day') AS lost, "
+                    "coalesce(sum(floor(extract(epoch FROM t.expires_at - now()) / 86400)) FILTER (WHERE t.max_connections IS DISTINCT FROM $", K,
+                    "::int AND t.expires_at > now() + interval '1 day'), 0)::int AS lost_days, "
+                    "count(*) FILTER (WHERE t.max_connections IS NOT DISTINCT FROM $", K, "::int) AS kept FROM ", T, " t WHERE ", W], P ++ [M]),
+    N = fun(X) -> integer_to_binary(X) end,
+    [{info, <<"Renewed with ", Name/binary, ": ", (N(D))/binary, " days, ", (N(M))/binary, " connection(s)">>}]
+    ++ [{info, <<(N(Kept))/binary, " line(s) keep their connection count: their days left are added">>} || Kept > 0]
+    ++ [{warn, <<(N(Lost))/binary, " line(s) change connection count: their days left are NOT carried over (", (N(LD))/binary,
+                 " days in total), the new period starts today">>} || Lost > 0].
+
+%% ---- undo -------------------------------------------------------------------------------------------------------
+
+%% the latest edit of this list that can still be undone (24 h)
+last_undo(Res) ->
+    np_db:json("SELECT to_json(x) FROM (SELECT id, res, actor_name, count, cols, created_at FROM mass_undo "
+               "WHERE res = $1 AND NOT undone AND created_at > now() - interval '24 hours' ORDER BY id DESC LIMIT 1) x", [Res]).
+
+undo(Res, Id, U, Ip) ->
+    T = tbl(Res),
+    R = np_db:tx(fun(C) ->
+        case rows(np_db:cq(C, "SELECT cols, rows::text, bouquets::text, (id = (SELECT max(id) FROM mass_undo WHERE res = $2 AND NOT undone)), count "
+                              "FROM mass_undo WHERE id = $1 AND res = $2 AND NOT undone AND created_at > now() - interval '24 hours' FOR UPDATE", [Id, Res])) of
+            [{_, _, _, false, _}] -> throw({db, {biz, <<"Undo the most recent mass edit first">>}});
+            [{Cs, Rows, Bqs, true, N}] ->
+                Ids = case [binary_to_existing_atom(X) || X <- Cs] of
+                          [] -> [];
+                          Cols -> [I || {I} <- rows(np_db:cq(C, ["UPDATE ", T, " t SET ", lists:join(", ", [[atom_to_list(X), " = r.", atom_to_list(X)] || X <- Cols]),
+                                                                " FROM jsonb_populate_recordset(NULL::", T, ", $1::jsonb) r WHERE t.id = r.id RETURNING t.id"], [Rows]))]
+                      end,
+                case bouquet_col(Res) of
+                    none -> ok;
+                    Col -> np_db:cq(C, ["UPDATE bouquets b SET ", Col, " = ARRAY(SELECT jsonb_array_elements_text(v)::bigint) "
+                                        "FROM jsonb_each($1::jsonb) e(k, v) WHERE b.id = k::bigint"], [Bqs])
+                end,
+                np_db:cq(C, "UPDATE mass_undo SET undone = true WHERE id = $1", [Id]),
+                {Ids, Cs, Rows, N};
+            _ -> throw({db, {biz, <<"This mass edit can no longer be undone">>}})
+        end
+    end),
+    case R of
+        {error, {biz, M}} -> {error, M};
+        {error, E} -> {error, E};
+        {Ids, Cs, Rows, N} ->
+            _ = lists:member(Res, [<<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>]) andalso np_cache:bump() =:= ok,
+            case Res of
+                <<"streams">> -> spawn(fun() -> np_admin:ctrl_ids(<<"reload">>, Ids) end);
+                <<"lines">> ->
+                    lists:member(<<"enabled">>, Cs) andalso
+                        spawn(fun() -> [catch np_lines:kill_line(I) || #{<<"id">> := I, <<"enabled">> := false} <- json:decode(Rows)] end);
+                _ -> ok
+            end,
+            np_log:act(U, Ip, <<"mass_undo">>, Res, Id, #{<<"count">> => N}),
+            {ok, #{<<"restored">> => N}}
+    end.

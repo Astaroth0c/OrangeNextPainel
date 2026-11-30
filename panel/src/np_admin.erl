@@ -161,6 +161,32 @@ handle(<<"POST">>, [<<"servers">>, Id, <<"action">>], Req, U) ->
         {error, M} -> np_util:err(R, 400, np_util:bin(M))
     end;
 handle(<<"POST">>, [<<"quick_tools">>, Key], Req, U) -> res(Req, np_tools:run(Key, U, np_util:ip(Req)));
+handle(<<"GET">>, [<<"mass">>, Res, <<"undo">>], Req, U) ->
+    case np_perm:has(U, np_mass:page(Res)) of
+        false -> np_util:err(Req, 403, <<"Your group cannot edit this content">>);
+        true -> {ok, J} = np_mass:last_undo(Res), np_util:ok(Req, J)
+    end;
+handle(<<"POST">>, [<<"mass">>, Res, <<"undo">>, Id], Req, U) ->
+    case np_perm:has(U, np_mass:page(Res)) of
+        false -> np_util:err(Req, 403, <<"Your group cannot edit this content">>);
+        true ->
+            case np_mass:undo(Res, np_util:int(Id), U, np_util:ip(Req)) of
+                {ok, X} -> np_util:ok(Req, X);
+                {error, M} when is_binary(M) -> np_util:err(Req, 400, M);
+                E -> np_api:db_error(Req, E)
+            end
+    end;
+handle(<<"GET">>, [<<"lines">>, Id, <<"extend">>], Req, _U) ->
+    res(Req, np_renew:admin_quote(np_util:int(Id), np_util:int(maps:get(<<"package_id">>, np_util:qs(Req), 0), 0)));
+handle(<<"POST">>, [<<"lines">>, Id, <<"extend">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    Pid = np_util:int(maps:get(<<"package_id">>, B, 0), 0),
+    case np_renew:admin_extend(np_util:int(Id), Pid) of
+        {ok, L} ->
+            np_log:act(U, np_util:ip(R), <<"extend">>, <<"lines">>, np_util:int(Id), #{<<"package_id">> => Pid}),
+            np_util:ok(R, L);
+        E -> res(R, E)
+    end;
 handle(<<"POST">>, [<<"mass">>, Res], Req, U) ->
     {B, R} = np_util:body(Req),
     case np_perm:has(U, np_mass:page(Res)) of
@@ -416,7 +442,8 @@ handle(<<"GET">>, [<<"lookups">>], Req, U) ->
         "'categories', coalesce((SELECT json_agg(json_build_object('id', id, 'kind', kind, 'name', name) ORDER BY kind, sort, name) FROM categories), '[]'),"
         "'bouquets', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY id) FROM bouquets), '[]'),"
         "'proxies', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY id) FROM source_proxies), '[]'),"
-        "'packages', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'is_trial', is_trial, 'credit_cost', credit_cost) ORDER BY id) FROM packages), '[]'),"
+        "'packages', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'is_trial', is_trial, 'credit_cost', credit_cost, 'enabled', enabled, "
+        "'duration_days', duration_days, 'trial_hours', trial_hours, 'max_connections', max_connections) ORDER BY id) FROM packages), '[]'),"
         "'resellers', coalesce((SELECT json_agg(json_build_object('id', id, 'name', username, 'parent_id', parent_id) ORDER BY username) FROM users WHERE role = 'reseller'), '[]'),"
         "'groups', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'is_admin', is_admin) ORDER BY is_admin DESC, id) FROM member_groups), '[]'),"
         "'servers', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'role', role) ORDER BY id) FROM servers WHERE role <> 'proxy'), '[]'),"

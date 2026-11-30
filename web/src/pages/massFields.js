@@ -1,0 +1,178 @@
+import { Radio, Film, Clapperboard, ListVideo, Users } from "lucide-react";
+import { fmt } from "../api";
+import { FORMATS, LINE_STATUS } from "./Business";
+
+const CONTAINERS = ["mp4", "mkv", "avi", "ts", "m4v", "mov", "webm"].map((v) => ({ value: v, label: v }));
+const STATES = [["online", "Online"], ["down", "Down"], ["stopped", "Stopped"], ["starting", "Starting"], ["on_demand", "On demand"], ["timeshift", "Timeshift"]]
+  .map(([value, label]) => ({ value, label }));
+const ENABLED = [{ value: "true", label: "Enabled" }, { value: "false", label: "Disabled" }];
+const opts = (list) => (list || []).map((x) => ({ value: x.id, label: x.name }));
+const cats = (kind) => (l) => opts((l.categories || []).filter((c) => c.kind === kind));
+const yes = (r) => (r.enabled ? "yes" : "no");
+
+// type: bool | int | text | notes | select | formats | list | expiry ; rel = can go up / down ; none = label of the empty choice
+const F = {
+  cat: (kind) => ({ key: "category_id", label: "Category", type: "select", options: cats(kind), none: "No category" }),
+  enabled: (what) => ({ key: "enabled", label: "Enabled", type: "bool", hint: `Disabled ${what} cannot be watched`, on: "Enabled", off: "Disabled" }),
+  proxy: { key: "proxy_id", label: "Source proxy", type: "select", options: (l) => opts(l.proxies), none: "No proxy (direct)" },
+  ua: { key: "user_agent", label: "Source user agent", type: "text", hint: "Empty = default user agent" },
+  headers: { key: "headers", label: "Source HTTP headers", type: "notes", hint: "One header per line" },
+  server: { key: "server_id", label: "Server", type: "select", options: (l) => opts(l.servers), none: "None" },
+  container: { key: "container", label: "Container", type: "select", options: () => CONTAINERS },
+  year: { key: "year", label: "Year", type: "int" },
+  genre: { key: "genre", label: "Genre", type: "text" },
+  bouquets: { key: "bouquets", label: "Bouquets", type: "list", options: (l) => opts(l.bouquets) },
+};
+
+export const KINDS = {
+  streams: {
+    label: "Live channels", one: "channel", icon: Radio, page: "streams",
+    groups: ["General", "Playback", "Distribution", "Timeshift", "Guide (EPG)"],
+    cols: [{ key: "name", label: "Channel" }, { key: "category_name", label: "Category" },
+      { key: "server_ids", label: "Servers", render: (r, l) => (r.server_ids || []).map((i) => (l.servers || []).find((s) => s.id === i)?.name || `#${i}`).join(", ") || "—" },
+      { key: "always_on", label: "Mode", render: (r) => (r.always_on ? "24/7" : "On demand") }, { key: "enabled", label: "Enabled", render: yes }],
+    filters: (l) => [["category_id", "All categories", [{ value: "none", label: "No category" }, ...cats("live")(l)]],
+      ["server_id", "All servers", [{ value: "none", label: "No server" }, ...opts(l.servers)]], ["state", "Any status", STATES], ["enabled", "Enabled or not", ENABLED]],
+    fields: [
+      { ...F.cat("live"), group: "General" }, { ...F.enabled("channels"), group: "General" }, { key: "notes", label: "Notes", type: "notes", rel: true, group: "General" },
+      { key: "always_on", label: "Always on (24/7)", type: "bool", group: "Playback", hint: "Off = on demand: starts with the first viewer", on: "24/7", off: "On demand" },
+      { ...F.proxy, group: "Playback" }, { ...F.ua, group: "Playback" }, { ...F.headers, group: "Playback" },
+      { key: "tree_fallback", label: "Fallback to the source when the parent server is down", type: "bool", group: "Playback" },
+      { ...F.bouquets, group: "Distribution" }, { key: "servers", label: "Servers", type: "list", options: (l) => opts(l.servers), group: "Distribution", hint: "Servers that broadcast the channel" },
+      { key: "tv_archive", label: "Timeshift (catch-up)", type: "bool", group: "Timeshift" }, { key: "tv_archive_days", label: "Timeshift days", type: "int", rel: true, group: "Timeshift" },
+      { key: "archive_server_id", label: "Timeshift server", type: "select", options: (l) => opts(l.servers), none: "None", group: "Timeshift" },
+      { key: "epg_source_id", label: "Guide source", type: "select", options: (l) => opts(l.epg_sources), none: "No guide source", group: "Guide (EPG)" },
+      { key: "epg_lang", label: "Guide language", type: "text", group: "Guide (EPG)", hint: "e.g. fr, en" },
+    ],
+  },
+  movies: {
+    label: "Movies", one: "movie", icon: Film, page: "movies",
+    groups: ["General", "Source", "Distribution"],
+    cols: [{ key: "name", label: "Movie" }, { key: "year", label: "Year" }, { key: "category_name", label: "Category" }, { key: "container", label: "Container" }, { key: "enabled", label: "Enabled", render: yes }],
+    filters: (l) => [["category_id", "All categories", [{ value: "none", label: "No category" }, ...cats("movie")(l)]], ["server_id", "All servers", opts(l.servers)], ["enabled", "Enabled or not", ENABLED]],
+    fields: [{ ...F.cat("movie"), group: "General" }, { ...F.enabled("movies"), group: "General" }, { ...F.year, group: "General" }, { ...F.genre, group: "General" },
+      { ...F.proxy, group: "Source" }, { ...F.ua, group: "Source" }, { ...F.headers, group: "Source" }, { ...F.container, group: "Source" }, { ...F.server, group: "Source" },
+      { ...F.bouquets, group: "Distribution" }],
+  },
+  series: {
+    label: "Series", one: "series", icon: Clapperboard, page: "series",
+    groups: ["General", "Distribution"],
+    cols: [{ key: "name", label: "Series" }, { key: "year", label: "Year" }, { key: "category_name", label: "Category" }, { key: "episode_count", label: "Episodes" }, { key: "enabled", label: "Enabled", render: yes }],
+    filters: (l) => [["category_id", "All categories", [{ value: "none", label: "No category" }, ...cats("series")(l)]], ["enabled", "Enabled or not", ENABLED]],
+    fields: [{ ...F.cat("series"), group: "General" }, { ...F.enabled("series"), group: "General" }, { ...F.year, group: "General" }, { ...F.genre, group: "General" },
+      { ...F.bouquets, group: "Distribution" }],
+  },
+  episodes: {
+    label: "Episodes", one: "episode", icon: ListVideo, page: "series", series: true,
+    groups: ["General", "Source"],
+    cols: [{ key: "title", label: "Episode" }, { key: "season", label: "Season" }, { key: "episode", label: "Ep." }, { key: "container", label: "Container" }, { key: "enabled", label: "Enabled", render: yes }],
+    filters: () => [],
+    fields: [{ ...F.enabled("episodes"), group: "General" }, { ...F.container, group: "Source" }, { ...F.proxy, group: "Source" }, { ...F.server, group: "Source" }],
+  },
+  lines: {
+    label: "Lines", one: "line", icon: Users, page: "lines",
+    groups: ["Subscription", "Account", "Access"],
+    cols: [{ key: "username", label: "Username" }, { key: "owner_name", label: "Owner", render: (r) => r.owner_name || "Admin" }, { key: "package_name", label: "Package", render: (r) => r.package_name || "—" },
+      { key: "max_connections", label: "Conn." }, { key: "expires_at", label: "Expires", render: (r) => (r.expires_at ? fmt.date(r.expires_at) : "Never") }],
+    filters: (l) => [["status", "Any status", LINE_STATUS], ["owner_id", "All owners", [{ value: "none", label: "Admin" }, ...opts(l.resellers)]], ["package_id", "All packages", opts(l.packages)]],
+    fields: [
+      { key: "expiry", label: "Expiry / renewal", type: "expiry", group: "Subscription", hint: "Set a date, never expire, add days or renew with a package" },
+      { key: "max_connections", label: "Max connections", type: "int", rel: true, min: 1, group: "Subscription" },
+      { key: "package_id", label: "Package (label only)", type: "select", options: (l) => opts(l.packages), none: "No package", group: "Subscription", hint: "Only the label: use Renew to apply a package" },
+      { ...F.enabled("lines"), group: "Account" }, { key: "is_trial", label: "Trial", type: "bool", group: "Account", on: "Trial", off: "Paid" },
+      { key: "owner_id", label: "Owner (reseller)", type: "select", options: (l) => opts(l.resellers), none: "Admin", group: "Account" },
+      { key: "notes", label: "Notes", type: "notes", rel: true, group: "Account" },
+      { ...F.bouquets, group: "Access" }, { key: "allowed_formats", label: "Allowed formats", type: "formats", group: "Access" },
+      { key: "lock_ip", label: "Locked IP", type: "text", group: "Access", hint: "Empty = no IP lock" }, { key: "lock_ua", label: "Locked app (user agent)", type: "text", group: "Access", hint: "Empty = no app lock" },
+    ],
+  },
+};
+
+export const fieldOf = (kind, key) => KINDS[kind].fields.find((f) => f.key === key);
+
+// a package renewal sets these itself
+export const RENEW_SETS = ["package_id", "max_connections", "allowed_formats", "bouquets", "is_trial"];
+export const renewing = (changes) => changes.some((c) => c.key === "expiry" && c.mode === "renew");
+
+export function newChange(f) {
+  switch (f.type) {
+    case "bool": return { key: f.key, value: true };
+    case "int": return { key: f.key, mode: "set", value: "" };
+    case "notes": return { key: f.key, mode: "set", value: "" };
+    case "formats": return { key: f.key, value: ["ts", "m3u8"] };
+    case "list": return { key: f.key, mode: "add", value: [] };
+    case "expiry": return { key: f.key, mode: "extend", value: 30 };
+    case "text": return { key: f.key, value: "" };
+    default: return { key: f.key, value: undefined };
+  }
+}
+
+// what is still missing in a change (null = ready)
+export function missing(c, f) {
+  const num = (v, min = 0) => v !== "" && v !== null && v !== undefined && Number.isInteger(Number(v)) && Number(v) >= min;
+  switch (f.type) {
+    case "int": return num(c.value, c.mode === "set" ? f.min ?? 0 : 0) ? null : `Enter a whole number${c.mode === "set" && f.min ? ` (at least ${f.min})` : ""}`;
+    case "select": return c.value === undefined ? "Choose a value" : null;
+    case "list": return c.mode !== "replace" && !c.value.length ? "Pick at least one" : null;
+    case "formats": return c.value.length ? null : "Keep at least one format";
+    case "notes": return c.mode === "append" && !c.value ? "Enter the line to add" : null;
+    case "expiry": return { date: c.value ? null : "Pick a date", never: null, extend: Number(c.value) > 0 ? null : "Enter a number of days", renew: c.value ? null : "Choose a package" }[c.mode];
+    default: return null;
+  }
+}
+
+export function buildBody(kind, changes) {
+  const set = {}, delta = {}, body = {};
+  changes.forEach((c) => {
+    const f = fieldOf(kind, c.key);
+    if (f.type === "list") body[c.key] = { mode: c.mode, ids: c.value };
+    else if (f.type === "expiry") {
+      if (c.mode === "date") set.expires_at = c.value;
+      else if (c.mode === "never") set.expires_at = null;
+      else if (c.mode === "extend") body.extend_days = Number(c.value);
+      else body.renew_package_id = Number(c.value);
+    } else if (f.type === "int") {
+      if (c.mode === "set") set[c.key] = Number(c.value); else delta[c.key] = { op: c.mode, value: Number(c.value) };
+    } else if (f.type === "notes" && c.mode === "append") delta[c.key] = { op: "append", value: c.value };
+    else set[c.key] = c.value ?? null;
+  });
+  if (Object.keys(set).length) body.set = set;
+  if (Object.keys(delta).length) body.delta = delta;
+  return body;
+}
+
+// one sentence per change, for the summary
+export function sentence(kind, c, l) {
+  const f = fieldOf(kind, c.key);
+  const v = (x) => show(c.key === "bouquets" ? "bouquet_ids" : c.key === "servers" ? "server_ids" : c.key, x, l);
+  switch (f.type) {
+    case "list": return `${{ add: "Add to", remove: "Remove from", replace: "Only in" }[c.mode]} ${f.label.toLowerCase()}: ${v(c.value) || "none"}`;
+    case "expiry": return { date: `Expiry set to ${fmt.dateTime(c.value)}`, never: "Never expires", extend: `Expiry +${c.value} days`, renew: `Renew with ${(l.packages || []).find((p) => p.id === Number(c.value))?.name || "a package"}` }[c.mode];
+    case "int": return c.mode === "set" ? `${f.label} = ${c.value}` : `${f.label} ${c.mode === "add" ? "+" : "−"}${c.value}`;
+    case "notes": return c.mode === "append" ? `${f.label}: add “${c.value}”` : c.value ? `${f.label} replaced` : `${f.label} cleared`;
+    case "bool": return `${f.label}: ${c.value ? f.on || "Yes" : f.off || "No"}`;
+    default: return `${f.label} = ${v(c.value)}`;
+  }
+}
+
+const LOOK = { category_id: "categories", proxy_id: "proxies", server_id: "servers", archive_server_id: "servers", epg_source_id: "epg_sources", owner_id: "resellers", package_id: "packages" };
+const NAMES = { bouquet_ids: "Bouquets", server_ids: "Servers", expires_at: "Expiry", package_id: "Package", max_connections: "Max connections", allowed_formats: "Formats", is_trial: "Trial", enabled: "Enabled" };
+export const keyLabel = (kind, k) => fieldOf(kind, k)?.label || NAMES[k] || k;
+
+export function show(k, v, l) {
+  if (v === null || v === undefined || v === "") return k === "owner_id" ? "Admin" : k === "expires_at" ? "Never" : "—";
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (LOOK[k]) return (l[LOOK[k]] || []).find((x) => x.id === v)?.name || `#${v}`;
+  if (k === "bouquet_ids" || k === "server_ids") return v.map((i) => (l[k === "bouquet_ids" ? "bouquets" : "servers"] || []).find((x) => x.id === i)?.name || `#${i}`).join(", ") || "none";
+  if (k === "allowed_formats") return v.map((x) => FORMATS.find((o) => o.value === x)?.label || x).join(", ");
+  if (k === "expires_at") return `${fmt.date(v)} ${new Date(v).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  const s = String(v).replace(/\n/g, " ⏎ ");
+  return s.length > 44 ? `${s.slice(0, 43)}…` : s;
+}
+
+export function ago(iso) {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  return `${Math.floor(s / 3600)} h ago`;
+}

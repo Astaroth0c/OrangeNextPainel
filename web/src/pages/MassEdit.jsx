@@ -1,236 +1,350 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Radio, Film, Clapperboard, ListVideo, Users, Search, Check, X } from "lucide-react";
-import { api, fmt } from "../api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Check, Info, ListChecks, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
+import { api } from "../api";
 import { useAuth } from "../App";
 import { can } from "../perms";
 import { DataTable, useLookups } from "../Resource";
 import { LookupSelect, Pager } from "../Filters";
-import { Button, Card, Confirm, Input, PageHead, Select, Tabs, Textarea, Toggle, cx, useToast } from "../ui";
-import { FORMATS, LINE_STATUS } from "./Business";
+import { Button, Card, Confirm, Input, PageHead, Select, Tabs, Textarea, cx, useToast } from "../ui";
+import { FORMATS } from "./Business";
+import { KINDS, RENEW_SETS, ago, buildBody, fieldOf, keyLabel, missing, newChange, renewing, sentence, show } from "./massFields";
 
-const CONTAINERS = ["mp4", "mkv", "avi", "ts", "m4v", "mov", "webm"].map((v) => ({ value: v, label: v }));
-const STATES = [["online", "Online"], ["down", "Down"], ["stopped", "Stopped"], ["starting", "Starting"], ["on_demand", "On demand"], ["timeshift", "Timeshift"]]
-  .map(([value, label]) => ({ value, label }));
-const ENABLED = [{ value: "true", label: "Enabled" }, { value: "false", label: "Disabled" }];
-const opts = (list) => (list || []).map((x) => ({ value: x.id, label: x.name }));
-const cats = (kind) => (l) => opts((l.categories || []).filter((c) => c.kind === kind));
+const withLive = (kind, f) => (kind === "streams" && !f.stream_type ? { ...f, stream_type: "live" } : f);
 
-// [field, label, editor, options(lookups)] — only ticked fields are sent
-const F = {
-  cat: (kind) => ["category_id", "Category", "select", cats(kind)],
-  enabled: ["enabled", "Enabled", "bool"],
-  proxy: ["proxy_id", "Source proxy", "select", (l) => opts(l.proxies)],
-  ua: ["user_agent", "Source user agent", "text"],
-  headers: ["headers", "Source HTTP headers", "textarea"],
-  server: ["server_id", "Server", "select", (l) => opts(l.servers)],
-  container: ["container", "Container", "select", () => CONTAINERS],
-  year: ["year", "Year", "int"],
-  genre: ["genre", "Genre", "text"],
-};
-
-const KINDS = {
-  streams: {
-    label: "Live channels", icon: Radio, page: "streams", bouquets: true, servers: true,
-    cols: [{ key: "name", label: "Channel" }, { key: "category_name", label: "Category" },
-      { key: "server_ids", label: "Servers", render: (r, l) => (r.server_ids || []).map((i) => (l.servers || []).find((s) => s.id === i)?.name || `#${i}`).join(", ") },
-      { key: "always_on", label: "Mode", render: (r) => (r.always_on ? "24/7" : "On demand") }, { key: "enabled", label: "Enabled", render: (r) => (r.enabled ? "yes" : "no") }],
-    filters: (l) => [["category_id", "All categories", [{ value: "none", label: "No category" }, ...cats("live")(l)]],
-      ["server_id", "All servers", [{ value: "none", label: "No server" }, ...opts(l.servers)]], ["state", "Any status", STATES], ["enabled", "Enabled or not", ENABLED]],
-    fields: [F.cat("live"), F.enabled, ["always_on", "Always on (24/7)", "bool", null, "Off = on demand: starts with the first viewer"], F.proxy, F.ua, F.headers,
-      ["tv_archive", "Timeshift (catch-up)", "bool"], ["tv_archive_days", "Timeshift days", "int"], ["archive_server_id", "Timeshift server", "select", (l) => opts(l.servers)],
-      ["tree_fallback", "Fallback to the source when the parent server is down", "bool"], ["epg_source_id", "Guide source", "select", (l) => opts(l.epg_sources)],
-      ["epg_lang", "Guide language", "text"], ["notes", "Notes", "textarea"]],
-  },
-  movies: {
-    label: "Movies", icon: Film, page: "movies", bouquets: true,
-    cols: [{ key: "name", label: "Movie" }, { key: "year", label: "Year" }, { key: "category_name", label: "Category" }, { key: "container", label: "Container" },
-      { key: "enabled", label: "Enabled", render: (r) => (r.enabled ? "yes" : "no") }],
-    filters: (l) => [["category_id", "All categories", [{ value: "none", label: "No category" }, ...cats("movie")(l)]], ["server_id", "All servers", opts(l.servers)], ["enabled", "Enabled or not", ENABLED]],
-    fields: [F.cat("movie"), F.enabled, F.proxy, F.ua, F.headers, F.container, F.server, F.year, F.genre],
-  },
-  series: {
-    label: "Series", icon: Clapperboard, page: "series", bouquets: true,
-    cols: [{ key: "name", label: "Series" }, { key: "year", label: "Year" }, { key: "category_name", label: "Category" }, { key: "episode_count", label: "Episodes" },
-      { key: "enabled", label: "Enabled", render: (r) => (r.enabled ? "yes" : "no") }],
-    filters: (l) => [["category_id", "All categories", [{ value: "none", label: "No category" }, ...cats("series")(l)]], ["enabled", "Enabled or not", ENABLED]],
-    fields: [F.cat("series"), F.enabled, F.year, F.genre],
-  },
-  episodes: {
-    label: "Episodes", icon: ListVideo, page: "series", series: true,
-    cols: [{ key: "title", label: "Episode" }, { key: "season", label: "Season" }, { key: "episode", label: "Ep." }, { key: "container", label: "Container" },
-      { key: "enabled", label: "Enabled", render: (r) => (r.enabled ? "yes" : "no") }],
-    filters: () => [],
-    fields: [F.enabled, F.container, F.proxy, F.server],
-  },
-  lines: {
-    label: "Lines", icon: Users, page: "lines", bouquets: true, extend: true,
-    cols: [{ key: "username", label: "Username" }, { key: "owner_name", label: "Owner", render: (r) => r.owner_name || "Admin" }, { key: "package_name", label: "Package" },
-      { key: "max_connections", label: "Conn." }, { key: "expires_at", label: "Expires", render: (r) => (r.expires_at ? fmt.dateTime(r.expires_at) : "never") }],
-    filters: (l) => [["status", "Any status", LINE_STATUS], ["owner_id", "All owners", [{ value: "none", label: "Admin" }, ...opts(l.resellers)]], ["package_id", "All packages", opts(l.packages)]],
-    fields: [F.enabled, ["is_trial", "Trial", "bool"], ["max_connections", "Max connections", "int"], ["owner_id", "Owner (reseller)", "select", (l) => opts(l.resellers), "Empty = admin"],
-      ["package_id", "Package", "select", (l) => opts(l.packages)], ["expires_at", "Expiry date", "datetime", null, "Empty = never expires"],
-      ["allowed_formats", "Allowed formats", "formats"], ["lock_ip", "Locked IP", "text", null, "Empty = no IP lock"], ["lock_ua", "Locked app (user agent)", "text", null, "Empty = no app lock"],
-      ["notes", "Notes", "textarea"]],
-  },
-};
-
-function Editor({ f, value, set, lookups }) {
-  const [key, , type, options] = f;
-  const tid = `mass-value-${key}`;
-  switch (type) {
-    case "bool": return <Toggle testid={tid} checked={!!value} onChange={set} label={value ? "Yes" : "No"} />;
-    case "int": return <Input data-testid={tid} type="number" value={value ?? ""} onChange={(e) => set(e.target.value === "" ? null : Number(e.target.value))} />;
-    case "textarea": return <Textarea data-testid={tid} rows={2} value={value ?? ""} onChange={(e) => set(e.target.value)} />;
-    case "select": return <Select data-testid={tid} value={value ?? ""} placeholder="— None —" options={options(lookups)} onChange={(e) => set(e.target.value === "" ? null : isNaN(e.target.value) ? e.target.value : Number(e.target.value))} />;
-    case "datetime": return <Input data-testid={tid} type="datetime-local" value={value ? new Date(new Date(value).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ""} onChange={(e) => set(e.target.value ? new Date(e.target.value).toISOString() : null)} />;
-    case "formats": return (
-      <div className="flex gap-1.5" data-testid={tid}>
-        {FORMATS.map((o) => { const on = (value || []).includes(o.value); return (
-          <button type="button" key={o.value} data-testid={`${tid}-${o.value}`} onClick={() => set(on ? (value || []).filter((x) => x !== o.value) : [...(value || []), o.value])}
-            className={cx("px-2 py-0.5 rounded text-[11px] border", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400")}>{o.label}</button>); })}
-      </div>);
-    default: return <Input data-testid={tid} value={value ?? ""} onChange={(e) => set(e.target.value)} />;
-  }
-}
-
-const DEFAULTS = { bool: false, formats: ["ts", "m3u8"] };
-
-function FieldRow({ f, on, toggle, value, set, lookups }) {
+function StepHead({ n, title, sub, done }) {
   return (
-    <div className={cx("grid grid-cols-[auto_minmax(140px,220px)_1fr] items-center gap-3 px-3 py-2 rounded-md transition-colors", on ? "bg-blue-500/5" : "opacity-70 hover:opacity-100")} data-testid={`mass-field-${f[0]}`}>
-      <input type="checkbox" className="accent-blue-500" checked={on} onChange={toggle} data-testid={`mass-tick-${f[0]}`} />
-      <div className="text-xs"><div className="text-slate-200">{f[1]}</div>{f[4] && <div className="text-[10px] text-slate-500">{f[4]}</div>}</div>
-      <div className={cx(!on && "pointer-events-none")} onClick={() => !on && toggle()}><Editor f={f} value={value} set={set} lookups={lookups} /></div>
+    <div className="flex items-start gap-3">
+      <span className={cx("w-6 h-6 shrink-0 rounded-full grid place-items-center text-[11px] font-bold font-mono transition-colors", done ? "bg-emerald-500/20 text-emerald-300" : "bg-blue-600/25 text-blue-200")}>
+        {done ? <Check className="w-3.5 h-3.5" /> : n}
+      </span>
+      <div className="min-w-0"><h2 className="font-mono text-sm font-semibold text-slate-100">{title}</h2>{sub && <p className="text-[11px] text-slate-500 mt-0.5">{sub}</p>}</div>
     </div>
   );
 }
 
-function ListOp({ title, testid, op, setOp, options }) {
+function Segmented({ value, options, onChange, testid }) {
   return (
-    <div className={cx("grid grid-cols-[auto_minmax(140px,220px)_1fr] items-start gap-3 px-3 py-2 rounded-md", op.on ? "bg-blue-500/5" : "opacity-70 hover:opacity-100")} data-testid={testid}>
-      <input type="checkbox" className="accent-blue-500 mt-2" checked={op.on} onChange={() => setOp({ ...op, on: !op.on })} data-testid={`${testid}-tick`} />
-      <div className="text-xs pt-1.5 text-slate-200">{title}</div>
-      <div className="space-y-2">
-        <Select value={op.mode} onChange={(e) => setOp({ ...op, mode: e.target.value, on: true })} data-testid={`${testid}-mode`}
-          options={[{ value: "add", label: "Add to" }, { value: "remove", label: "Remove from" }, { value: "replace", label: "Replace with (only these)" }]} />
-        <div className="flex flex-wrap gap-1.5 p-2 rounded-md bg-side border border-white/15 min-h-9">
-          {options.length === 0 && <span className="text-[11px] text-slate-500">Nothing to choose yet</span>}
-          {options.map((o) => { const on = op.ids.includes(o.value); return (
-            <button type="button" key={o.value} data-testid={`${testid}-opt-${o.value}`} onClick={() => setOp({ ...op, on: true, ids: on ? op.ids.filter((x) => x !== o.value) : [...op.ids, o.value] })}
-              className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{o.label}</button>); })}
-        </div>
+    <div className="inline-flex flex-wrap rounded-md border border-white/10 bg-side p-0.5" data-testid={testid}>
+      {options.map(([v, l]) => (
+        <button type="button" key={String(v)} onClick={() => onChange(v)} data-testid={`${testid}-${v}`}
+          className={cx("px-2.5 h-7 rounded text-[11px] font-medium transition-colors", value === v ? "bg-blue-600/30 text-blue-100" : "text-slate-400 hover:text-slate-200")}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+function Chips({ options, value, onChange, testid }) {
+  if (!options.length) return <p className="text-[11px] text-slate-500">Nothing to choose yet</p>;
+  return (
+    <div className="flex flex-wrap gap-1.5" data-testid={testid}>
+      {options.map((o) => { const on = value.includes(o.value); return (
+        <button type="button" key={o.value} data-testid={`${testid}-opt-${o.value}`} onClick={() => onChange(on ? value.filter((x) => x !== o.value) : [...value, o.value])}
+          className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{o.label}</button>); })}
+    </div>
+  );
+}
+
+const MODES = {
+  int: [["set", "Set to"], ["add", "Increase by"], ["sub", "Decrease by"]],
+  notes: [["set", "Replace with"], ["append", "Add a line"]],
+  list: [["add", "Add to"], ["remove", "Remove from"], ["replace", "Only these"]],
+  expiry: [["extend", "Add days"], ["renew", "Renew with a package"], ["date", "Set a date"], ["never", "Never expires"]],
+};
+
+function ExpiryEditor({ c, set, lookups, tid }) {
+  const pk = (lookups.packages || []).filter((p) => !p.is_trial && p.enabled !== false);
+  if (c.mode === "extend") return <div className="flex items-center gap-2"><Input type="number" min="1" className="w-28" value={c.value} onChange={(e) => set({ value: e.target.value })} data-testid={`${tid}-days`} /><span className="text-[11px] text-slate-400">days, from today for expired lines</span></div>;
+  if (c.mode === "date") return <Input type="datetime-local" data-testid={`${tid}-date`} value={c.value ? new Date(new Date(c.value).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ""} onChange={(e) => set({ value: e.target.value ? new Date(e.target.value).toISOString() : null })} />;
+  if (c.mode === "never") return <p className="text-[11px] text-slate-400">The lines never expire.</p>;
+  return (
+    <div className="space-y-1.5">
+      <Select data-testid={`${tid}-package`} value={c.value || ""} placeholder="Choose a package…" onChange={(e) => set({ value: e.target.value ? Number(e.target.value) : null })}
+        options={pk.map((p) => ({ value: p.id, label: `${p.name} — ${p.duration_days} days · ${p.max_connections} conn.` }))} />
+      <p className="text-[11px] text-slate-500">Sets the package, connections, formats and bouquets. Days left are kept only for lines that keep the same number of connections; the others start today.</p>
+    </div>
+  );
+}
+
+function ChangeEditor({ kind, c, set, lookups }) {
+  const f = fieldOf(kind, c.key);
+  const tid = `mass-value-${c.key}`;
+  const modes = f.type === "expiry" || f.type === "list" || (f.rel && MODES[f.type]) ? MODES[f.type] : null;
+  return (
+    <div className="space-y-2">
+      {modes && <Segmented value={c.mode} options={modes} onChange={(mode) => set({ mode, ...(f.type === "expiry" ? { value: { extend: 30, date: null, never: null, renew: null }[mode] } : {}) })} testid={`${tid}-mode`} />}
+      {f.type === "bool" && <Segmented value={c.value} options={[[true, f.on || "Yes"], [false, f.off || "No"]]} onChange={(value) => set({ value })} testid={tid} />}
+      {f.type === "int" && <Input type="number" min={f.min ?? 0} className="w-32" value={c.value} onChange={(e) => set({ value: e.target.value })} data-testid={tid} />}
+      {f.type === "text" && <Input value={c.value} onChange={(e) => set({ value: e.target.value })} placeholder="Empty = clear" data-testid={tid} />}
+      {f.type === "notes" && <Textarea rows={2} value={c.value} onChange={(e) => set({ value: e.target.value })} placeholder={c.mode === "append" ? "Line added at the end" : "Empty = clear"} data-testid={tid} />}
+      {f.type === "select" && <Select data-testid={tid} value={c.value === undefined ? "" : c.value === null ? "__none" : c.value} placeholder="Choose…"
+        options={[...(f.none ? [{ value: "__none", label: f.none }] : []), ...f.options(lookups)]}
+        onChange={(e) => set({ value: e.target.value === "" ? undefined : e.target.value === "__none" ? null : Number.isNaN(Number(e.target.value)) ? e.target.value : Number(e.target.value) })} />}
+      {f.type === "formats" && <Chips options={FORMATS} value={c.value} onChange={(value) => set({ value })} testid={tid} />}
+      {f.type === "list" && <Chips options={f.options(lookups)} value={c.value} onChange={(value) => set({ value })} testid={tid} />}
+      {f.type === "list" && c.mode === "replace" && <p className="text-[11px] text-amber-300/90">Removed from every other {f.label.toLowerCase().replace(/s$/, "")}{c.value.length ? "" : " (none picked: removed from all)"}.</p>}
+      {f.type === "expiry" && <ExpiryEditor c={c} set={set} lookups={lookups} tid={tid} />}
+    </div>
+  );
+}
+
+function ChangeCard({ kind, c, set, remove, lookups }) {
+  const f = fieldOf(kind, c.key);
+  const miss = missing(c, f);
+  return (
+    <div className={cx("rounded-md border p-3 space-y-2 rise", miss ? "border-amber-500/40 bg-amber-500/[0.04]" : "border-white/10 bg-side/60")} data-testid={`mass-change-${c.key}`}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0"><div className="text-[10px] uppercase tracking-wider text-slate-500">{f.group}</div><div className="text-xs font-semibold text-slate-100">{f.label}</div>
+          {f.hint && <div className="text-[11px] text-slate-500">{f.hint}</div>}</div>
+        <button type="button" onClick={remove} title="Remove this change" className="text-slate-500 hover:text-rose-300 transition-colors" data-testid={`mass-remove-${c.key}`}><Trash2 className="w-3.5 h-3.5" /></button>
+      </div>
+      <ChangeEditor kind={kind} c={c} set={set} lookups={lookups} />
+      {miss && <p className="text-[11px] text-amber-300" data-testid={`mass-missing-${c.key}`}>{miss}</p>}
+    </div>
+  );
+}
+
+function AddChange({ kind, changes, add }) {
+  const K = KINDS[kind];
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const taken = changes.map((c) => c.key);
+  const renew = renewing(changes);
+  const list = K.fields.filter((f) => !taken.includes(f.key) && (!q || `${f.label} ${f.group} ${f.hint || ""}`.toLowerCase().includes(q.toLowerCase())));
+  if (!open) return <Button icon={Plus} onClick={() => setOpen(true)} className="w-full h-9 border-dashed" data-testid="mass-add-change-btn">Add a change</Button>;
+  return (
+    <div className="rounded-md border border-blue-500/30 bg-side p-2 space-y-2 rise" data-testid="mass-add-change-panel" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+      <div className="flex items-center gap-2">
+        <div className="relative flex-1"><Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
+          <Input autoFocus className="pl-8" placeholder="What do you want to change?" value={q} onChange={(e) => setQ(e.target.value)} data-testid="mass-add-change-search" /></div>
+        <button type="button" onClick={() => { setOpen(false); setQ(""); }} className="text-slate-500 hover:text-slate-200" data-testid="mass-add-change-close"><X className="w-4 h-4" /></button>
+      </div>
+      <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+        {K.groups.map((g) => { const items = list.filter((f) => f.group === g); return items.length > 0 && (
+          <div key={g}>
+            <div className="px-1 text-[10px] uppercase tracking-wider text-slate-500 mb-1">{g}</div>
+            {items.map((f) => { const off = renew && RENEW_SETS.includes(f.key); return (
+              <button type="button" key={f.key} disabled={off} onClick={() => { add(f); setOpen(false); setQ(""); }} data-testid={`mass-add-${f.key}`}
+                className="w-full text-left px-2 py-1.5 rounded hover:bg-white/5 disabled:opacity-40 disabled:hover:bg-transparent transition-colors">
+                <div className="text-xs text-slate-200">{f.label}</div>
+                <div className="text-[10px] text-slate-500">{off ? "Set by the package renewal" : f.hint || "\u00a0"}</div>
+              </button>); })}
+          </div>); })}
+        {!list.length && <p className="text-[11px] text-slate-500 px-1 py-2">Nothing matches.</p>}
       </div>
     </div>
   );
 }
 
-function useList(kind, filter, page, per) {
-  const [data, setData] = useState({ total: 0, rows: [] });
-  const [loading, setLoading] = useState(false);
-  const load = useCallback(() => {
-    if (kind === "episodes" && !filter.series_id) { setData({ total: 0, rows: [] }); return; }
-    setLoading(true);
-    api(`/admin/${kind}`, { query: { ...filter, page, per_page: per, ...(kind === "streams" && !filter.stream_type ? { stream_type: "live" } : {}) } })
-      .then(setData).catch(() => setData({ total: 0, rows: [] })).finally(() => setLoading(false));
-  }, [kind, filter, page, per]);
-  useEffect(load, [load]);
-  return [data, loading, load];
-}
-
-const EMPTY_OP = { on: false, mode: "add", ids: [] };
-
-function KindEditor({ kind, lookups }) {
-  const toast = useToast();
-  const K = KINDS[kind];
+function useItems(kind) {
   const [q, setQ] = useState("");
   const [filter, setFilter] = useState({});
   const [page, setPage] = useState(1);
   const [per, setPer] = useState(50);
   const [sel, setSel] = useState([]);
   const [all, setAll] = useState(false);
-  const [on, setOn] = useState([]);
-  const [vals, setVals] = useState({});
-  const [bq, setBq] = useState(EMPTY_OP);
-  const [srv, setSrv] = useState(EMPTY_OP);
-  const [ext, setExt] = useState({ on: false, days: 30 });
-  const [confirm, setConfirm] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [data, loading, reload] = useList(kind, filter, page, per);
+  const [data, setData] = useState({ total: 0, rows: [] });
+  const [loading, setLoading] = useState(false);
+  const load = useCallback(() => {
+    if (kind === "episodes" && !filter.series_id) { setData({ total: 0, rows: [] }); return; }
+    setLoading(true);
+    api(`/admin/${kind}`, { query: { ...withLive(kind, filter), page, per_page: per } }).then(setData).catch(() => setData({ total: 0, rows: [] })).finally(() => setLoading(false));
+  }, [kind, filter, page, per]);
+  useEffect(load, [load]);
   useEffect(() => {
     if ((filter.q || "") === q) return undefined;
     const t = setTimeout(() => { setFilter((f) => ({ ...f, q })); setPage(1); }, 350);
     return () => clearTimeout(t);
   }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { setSel([]); setAll(false); }, [filter]);
+  useEffect(() => { setSel([]); }, [filter]);
   const setF = (k, v) => { setFilter((f) => ({ ...f, [k]: v })); setPage(1); };
   const count = all ? data.total : sel.length;
-  const changes = on.length + (bq.on ? 1 : 0) + (srv.on ? 1 : 0) + (ext.on ? 1 : 0);
-  const tick = (f) => {
-    if (on.includes(f[0])) return setOn(on.filter((x) => x !== f[0]));
-    setOn([...on, f[0]]);
-    if (vals[f[0]] === undefined && DEFAULTS[f[2]] !== undefined) setVals({ ...vals, [f[0]]: DEFAULTS[f[2]] });
+  const target = all ? { all: true, filter: withLive(kind, filter) } : { ids: sel };
+  return { q, setQ, filter, setF, page, setPage, per, setPer, sel, setSel, all, setAll, data, loading, load, count, target };
+}
+
+// header checkbox adds / removes this page only: the selection is kept across pages
+const pageSel = (sel, rows, setSel) => (next) => {
+  const ids = rows.map((r) => r.id);
+  if (next.length === 0) return setSel(sel.filter((x) => !ids.includes(x)));
+  if (next.length === ids.length && next.every((x, i) => x === ids[i])) return setSel([...new Set([...sel, ...ids])]);
+  return setSel(next);
+};
+
+function StepItems({ kind, it, lookups }) {
+  const K = KINDS[kind];
+  const cols = K.cols.map((c) => (c.render ? { ...c, render: (r) => c.render(r, lookups) } : c));
+  return (
+    <Card className="overflow-hidden" data-testid={`mass-list-${kind}`}>
+      <div className="p-4 space-y-3 border-b border-white/10">
+        <StepHead n={1} title={`Choose the ${K.label.toLowerCase()}`} done={it.count > 0} sub="Tick them in the list, or take everything that matches the filters" />
+        <Segmented value={it.all ? "all" : "pick"} onChange={(v) => it.setAll(v === "all")} testid="mass-scope"
+          options={[["pick", `Ticked in the list (${it.sel.length})`], ["all", `Everything matching the filters (${it.data.total})`]]} />
+        <div className="flex flex-wrap gap-2">
+          <div className="relative w-56"><Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
+            <Input className="pl-8" placeholder="Search" value={it.q} onChange={(e) => it.setQ(e.target.value)} data-testid="mass-search" /></div>
+          {K.series && <LookupSelect className="w-64" endpoint="/admin/series" placeholder="Pick a series" value={it.filter.series_id || ""} onChange={(x) => it.setF("series_id", x)} testid="mass-filter-series" />}
+          {K.filters(lookups).map(([k, label, options]) => (
+            <div key={k} className="w-44"><Select value={it.filter[k] || ""} placeholder={label} options={options} onChange={(e) => it.setF(k, e.target.value)} data-testid={`mass-filter-${k}`} /></div>
+          ))}
+        </div>
+      </div>
+      <div className="px-4 py-2 flex flex-wrap items-center gap-3 text-[11px] border-b border-white/5 bg-blue-500/[0.03]" data-testid="mass-selection-bar">
+        <span className="font-mono text-slate-200" data-testid="mass-selected-count">{it.all ? `All ${it.data.total} matching items` : `${it.sel.length} ticked`}</span>
+        {it.all && <span className="text-slate-500">including the ones on other pages</span>}
+        {!it.all && it.sel.length > 0 && <span className="text-slate-500">kept when you change page</span>}
+        {!it.all && it.sel.length > 0 && <button className="text-slate-400 hover:text-slate-200 inline-flex items-center gap-1" onClick={() => it.setSel([])} data-testid="mass-clear-selection"><X className="w-3 h-3" />Clear</button>}
+        {kind === "episodes" && !it.filter.series_id && <span className="text-amber-300">Pick a series to list its episodes</span>}
+      </div>
+      <DataTable rows={it.data.rows} columns={cols} sel={it.all ? undefined : it.sel} setSel={it.all ? undefined : pageSel(it.sel, it.data.rows, it.setSel)} loading={it.loading} testid="mass-table" />
+      <Pager total={it.data.total} page={it.page} per={it.per} setPage={it.setPage} setPer={it.setPer} testid="mass-table" />
+    </Card>
+  );
+}
+
+function StepChanges({ kind, changes, setChanges, lookups, toast }) {
+  const add = (f) => setChanges([...changes, newChange(f)]);
+  const update = (key, patch) => {
+    let next = changes.map((c) => (c.key === key ? { ...c, ...patch } : c));
+    if (key === "expiry" && patch.mode === "renew") {
+      const gone = next.filter((c) => RENEW_SETS.includes(c.key));
+      if (gone.length) { next = next.filter((c) => !RENEW_SETS.includes(c.key)); toast(`Removed ${gone.map((c) => fieldOf(kind, c.key).label).join(", ")}: the package sets them`); }
+    }
+    setChanges(next);
   };
+  return (
+    <Card className="p-4 space-y-3" data-testid={`mass-changes-${kind}`}>
+      <StepHead n={2} title="Choose what to change" done={changes.length > 0} sub="Only these changes are written: everything else stays as it is" />
+      {changes.length === 0 && <p className="text-[11px] text-slate-500 rounded-md border border-dashed border-white/10 px-3 py-4 text-center" data-testid="mass-no-change">No change yet. Click “Add a change”, for example {fieldOf(kind, KINDS[kind].fields[0].key).label.toLowerCase()}.</p>}
+      {changes.map((c) => <ChangeCard key={c.key} kind={kind} c={c} lookups={lookups} set={(p) => update(c.key, p)} remove={() => setChanges(changes.filter((x) => x.key !== c.key))} />)}
+      <AddChange kind={kind} changes={changes} add={add} />
+    </Card>
+  );
+}
+
+function Impact({ items }) {
+  if (!items?.length) return null;
+  return (
+    <div className="space-y-1.5" data-testid="mass-impact">
+      {items.map((x, i) => (
+        <div key={i} className={cx("flex gap-2 rounded-md border px-3 py-2 text-[11px]", x.level === "warn" ? "border-amber-500/30 bg-amber-500/[0.07] text-amber-100" : "border-white/10 bg-side text-slate-300")} data-testid={`mass-impact-${i}`}>
+          {x.level === "warn" ? <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-300 mt-px" /> : <Info className="w-3.5 h-3.5 shrink-0 text-slate-400 mt-px" />}<span>{x.text}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Sample({ kind, pv, lookups }) {
+  if (!pv?.sample?.length) return null;
+  const diff = (s) => Object.keys(s.after).filter((k) => k !== "id" && k !== "server_tree" && JSON.stringify(s.before[k]) !== JSON.stringify(s.after[k]));
+  return (
+    <div className="rounded-md border border-white/10 overflow-hidden" data-testid="mass-sample">
+      <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-slate-500 bg-side/80 border-b border-white/10">Before → after{pv.count > pv.sample.length ? ` · first ${pv.sample.length} of ${pv.count}` : ""}</div>
+      {pv.sample.map((s) => { const ks = diff(s); return (
+        <div key={s.id} className="px-3 py-2 border-b border-white/5 last:border-0 text-[11px]" data-testid={`mass-sample-${s.id}`}>
+          <div className="font-mono text-blue-300 truncate">{s.label || `#${s.id}`}</div>
+          {ks.length === 0 && <div className="text-slate-500">{kind === "lines" ? "Already like this" : "No column change (bouquets are updated separately)"}</div>}
+          {ks.map((k) => (
+            <div key={k} className="grid grid-cols-[110px_1fr] gap-2"><span className="text-slate-500 truncate">{keyLabel(kind, k)}</span>
+              <span className="min-w-0 truncate"><span className="text-slate-400 line-through decoration-slate-600">{show(k, s.before[k], lookups)}</span><span className="text-slate-500 mx-1.5">→</span><span className="text-emerald-300">{show(k, s.after[k], lookups)}</span></span></div>
+          ))}
+        </div>); })}
+    </div>
+  );
+}
+
+function StepCheck({ kind, it, changes, lookups, pv, pvBusy, apply }) {
+  const K = KINDS[kind];
+  const incomplete = changes.filter((c) => missing(c, fieldOf(kind, c.key))).length;
+  const block = !it.count ? "Choose the items in step 1" : !changes.length ? "Add at least one change in step 2" : incomplete ? `Complete the highlighted change${incomplete > 1 ? "s" : ""} in step 2` : null;
+  return (
+    <Card className="p-4 space-y-3" data-testid={`mass-check-${kind}`}>
+      <StepHead n={3} title="Check and apply" sub="You can undo a mass edit for 24 hours" />
+      {block ? <p className="text-[11px] text-slate-500" data-testid="mass-check-blocked">{block}</p> : (
+        <>
+          <div className="text-xs text-slate-200" data-testid="mass-summary"><b className="font-mono">{changes.length}</b> change{changes.length > 1 ? "s" : ""} on <b className="font-mono">{it.count}</b> {it.count > 1 ? K.label.toLowerCase() : K.one}</div>
+          <ul className="space-y-0.5 text-[11px] text-slate-400 list-disc pl-4" data-testid="mass-summary-list">{changes.map((c) => <li key={c.key}>{sentence(kind, c, lookups)}</li>)}</ul>
+          {pvBusy && !pv && <p className="text-[11px] text-slate-500">Checking…</p>}
+          {pv?.error && <p className="text-[11px] text-rose-300" data-testid="mass-preview-error">{pv.error}</p>}
+          {pv && !pv.error && <><Impact items={pv.impact} /><Sample kind={kind} pv={pv} lookups={lookups} /></>}
+        </>
+      )}
+      <Button variant="primary" icon={ListChecks} className="w-full h-9" disabled={!!block || !pv || !!pv.error || pvBusy} onClick={apply} data-testid="mass-apply-btn">
+        Apply to {it.count} {it.count === 1 ? K.one : K.label.toLowerCase()}
+      </Button>
+    </Card>
+  );
+}
+
+function UndoBar({ kind, version, onDone, toast }) {
+  const [u, setU] = useState(null);
+  const [ask, setAsk] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api(`/admin/mass/${kind}/undo`).then(setU).catch(() => setU(null)); }, [kind, version]);
+  if (!u) return null;
+  const go = async () => {
+    setBusy(true);
+    try { const r = await api(`/admin/mass/${kind}/undo/${u.id}`, { method: "POST" }); toast(`${r.restored} item(s) put back as they were`); setAsk(false); onDone(); } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-3 rounded-lg border border-white/10 bg-surface px-4 py-2.5 text-[11px]" data-testid="mass-undo-bar">
+      <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
+      <span className="text-slate-300">Last mass edit: <b className="font-mono">{u.count}</b> item(s) · {(u.cols || []).map((k) => keyLabel(kind, k)).join(", ") || "bouquets"} · by {u.actor_name || "admin"}, {ago(u.created_at)}</span>
+      <Button className="ml-auto h-7" icon={RotateCcw} onClick={() => setAsk(true)} data-testid="mass-undo-btn">Undo</Button>
+      <Confirm open={ask} danger={false} busy={busy} title="Undo the last mass edit" onCancel={() => setAsk(false)} onConfirm={go}
+        message={`The ${u.count} item(s) get back the values they had before. Items edited since then also get these older values back.`} />
+    </div>
+  );
+}
+
+function KindEditor({ kind, lookups }) {
+  const toast = useToast();
+  const K = KINDS[kind];
+  const it = useItems(kind);
+  const [changes, setChanges] = useState([]);
+  const [pv, setPv] = useState(null);
+  const [pvBusy, setPvBusy] = useState(false);
+  const [confirm, setConfirm] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [version, setVersion] = useState(0);
+  const seq = useRef(0);
+  const ready = changes.length > 0 && changes.every((c) => !missing(c, fieldOf(kind, c.key)));
+  const body = useMemo(() => (ready ? buildBody(kind, changes) : null), [kind, changes, ready]);
+  const key = JSON.stringify([body, it.target, version]);
+  useEffect(() => {
+    setPv(null);
+    if (!body || !it.count) return undefined;
+    const n = ++seq.current;
+    const t = setTimeout(() => {
+      setPvBusy(true);
+      api(`/admin/mass/${kind}`, { method: "POST", body: { ...body, ...it.target, preview: true } })
+        .then((r) => n === seq.current && setPv(r)).catch((e) => n === seq.current && setPv({ error: e.message })).finally(() => n === seq.current && setPvBusy(false));
+    }, 450);
+    return () => clearTimeout(t);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const apply = async () => {
     setBusy(true);
-    const set = Object.fromEntries(on.map((k) => [k, vals[k] ?? (K.fields.find((f) => f[0] === k)[2] === "text" || K.fields.find((f) => f[0] === k)[2] === "textarea" ? "" : null)]));
-    const body = { set, ...(all ? { all: true, filter: { ...filter, ...(kind === "streams" && !filter.stream_type ? { stream_type: "live" } : {}) } } : { ids: sel }) };
-    if (bq.on) body.bouquets = { mode: bq.mode, ids: bq.ids };
-    if (srv.on) body.servers = { mode: srv.mode, ids: srv.ids };
-    if (ext.on) body.extend_days = Number(ext.days) || 0;
     try {
-      const r = await api(`/admin/mass/${kind}`, { method: "POST", body });
-      toast(`${r.updated} item(s) updated${r.bouquets_changed ? `, ${r.bouquets_changed} bouquet(s) changed` : ""}`);
-      setConfirm(false); setSel([]); setAll(false); reload();
+      const r = await api(`/admin/mass/${kind}`, { method: "POST", body: { ...body, ...it.target } });
+      toast(`${r.updated} ${r.updated === 1 ? K.one : K.label.toLowerCase()} updated${r.bouquets_changed ? ` · ${r.bouquets_changed} bouquet(s) changed` : ""}`);
+      setConfirm(false); setChanges([]); it.setSel([]); it.setAll(false); it.load(); setVersion((v) => v + 1);
     } catch (e) { toast(e.message, "err"); }
     setBusy(false);
   };
-  const cols = K.cols.map((c) => (c.render ? { ...c, render: (r) => c.render(r, lookups) } : c));
+  const warns = (pv?.impact || []).filter((x) => x.level === "warn");
   return (
-    <div className="grid xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)] gap-4 items-start">
-      <Card className="overflow-hidden" data-testid={`mass-list-${kind}`}>
-        <div className="p-3 flex flex-wrap gap-2 border-b border-white/10">
-          <div className="relative w-56"><Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
-            <Input className="pl-8" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} data-testid="mass-search" /></div>
-          {K.series && <LookupSelect className="w-64" endpoint="/admin/series" placeholder="Pick a series" value={filter.series_id || ""} onChange={(x) => setF("series_id", x)} testid="mass-filter-series" />}
-          {K.filters(lookups).map(([k, label, options]) => (
-            <div key={k} className="w-44"><Select value={filter[k] || ""} placeholder={label} options={options} onChange={(e) => setF(k, e.target.value)} data-testid={`mass-filter-${k}`} /></div>
-          ))}
+    <div className="space-y-4">
+      <UndoBar kind={kind} version={version} toast={toast} onDone={() => { it.load(); setVersion((v) => v + 1); }} />
+      <div className="grid xl:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] gap-4 items-start">
+        <StepItems kind={kind} it={it} lookups={lookups} />
+        <div className="space-y-4">
+          <StepChanges kind={kind} changes={changes} setChanges={setChanges} lookups={lookups} toast={toast} />
+          <StepCheck kind={kind} it={it} changes={changes} lookups={lookups} pv={pv} pvBusy={pvBusy} apply={() => setConfirm(true)} />
         </div>
-        <div className="px-3 py-2 flex flex-wrap items-center gap-3 text-[11px] font-mono border-b border-white/5 bg-blue-500/[0.03]" data-testid="mass-selection-bar">
-          <span className="text-slate-300" data-testid="mass-selected-count">{all ? `All ${data.total} matching` : `${sel.length} selected`}</span>
-          {data.total > 0 && !all && <button className="text-blue-300 hover:text-blue-200" onClick={() => { setAll(true); setSel([]); }} data-testid="mass-select-all-matching">Select all {data.total} matching</button>}
-          {(all || sel.length > 0) && <button className="text-slate-400 hover:text-slate-200 inline-flex items-center gap-1" onClick={() => { setAll(false); setSel([]); }} data-testid="mass-clear-selection"><X className="w-3 h-3" />Clear</button>}
-          {kind === "episodes" && !filter.series_id && <span className="text-amber-300">Pick a series to list its episodes</span>}
-        </div>
-        <div className={cx(all && "opacity-60 pointer-events-none")}>
-          <DataTable rows={data.rows} columns={cols} sel={sel} setSel={setSel} loading={loading} testid="mass-table" />
-        </div>
-        <Pager total={data.total} page={page} per={per} setPage={setPage} setPer={setPer} testid="mass-table" />
-      </Card>
-      <Card className="p-4 space-y-3 xl:sticky xl:top-20" data-testid={`mass-changes-${kind}`}>
-        <div className="flex items-center justify-between">
-          <h2 className="font-mono text-sm font-semibold">Changes</h2>
-          <span className="text-[11px] text-slate-500">Only the ticked fields change</span>
-        </div>
-        <div className="space-y-1 max-h-[60vh] overflow-y-auto pr-1">
-          {K.fields.map((f) => <FieldRow key={f[0]} f={f} on={on.includes(f[0])} toggle={() => tick(f)} value={vals[f[0]]} set={(x) => setVals({ ...vals, [f[0]]: x })} lookups={lookups} />)}
-          {K.bouquets && <ListOp title="Bouquets" testid="mass-bouquets" op={bq} setOp={setBq} options={opts(lookups.bouquets)} />}
-          {K.servers && <ListOp title="Servers" testid="mass-servers" op={srv} setOp={setSrv} options={opts(lookups.servers)} />}
-          {K.extend && (
-            <div className={cx("grid grid-cols-[auto_minmax(140px,220px)_1fr] items-center gap-3 px-3 py-2 rounded-md", ext.on ? "bg-blue-500/5" : "opacity-70")} data-testid="mass-extend">
-              <input type="checkbox" className="accent-blue-500" checked={ext.on} onChange={() => setExt({ ...ext, on: !ext.on })} data-testid="mass-extend-tick" />
-              <div className="text-xs text-slate-200">Extend by (days)<div className="text-[10px] text-slate-500">From today for expired lines</div></div>
-              <Input type="number" value={ext.days} onChange={(e) => setExt({ on: true, days: e.target.value })} data-testid="mass-extend-days" />
-            </div>
-          )}
-        </div>
-        <div className="flex items-center justify-between border-t border-white/10 pt-3">
-          <span className="text-[11px] font-mono text-slate-400" data-testid="mass-summary">{changes} change(s) · {count} item(s)</span>
-          <Button variant="primary" icon={Check} disabled={!count || !changes} onClick={() => setConfirm(true)} data-testid="mass-apply-btn">Apply to {count}</Button>
-        </div>
-      </Card>
-      <Confirm open={confirm} danger={false} busy={busy} title="Apply the changes" onCancel={() => setConfirm(false)} onConfirm={apply}
-        message={`${changes} change(s) will be applied to ${count} ${K.label.toLowerCase()}. Channels that change restart on their servers.`} />
+      </div>
+      <Confirm open={confirm} danger={warns.length > 0} busy={busy} title={`Apply to ${it.count} ${it.count === 1 ? K.one : K.label.toLowerCase()}`} onCancel={() => setConfirm(false)} onConfirm={apply}
+        message={`${changes.map((c) => sentence(kind, c, lookups)).join(" · ")}.${warns.length ? ` ${warns.map((w) => w.text).join(". ")}.` : ""} You can undo it from this page for 24 hours.`} />
     </div>
   );
 }
@@ -242,9 +356,10 @@ export default function MassEdit() {
   const [kind, setKind] = useState(kinds[0]);
   return (
     <div className="space-y-4 rise" data-testid="mass-edit-page">
-      <PageHead title="Mass Edit" sub="Pick items (or every item of a filter), tick what to change, apply: one save for all of them." />
+      <PageHead title="Mass Edit" sub="Change many items at once: 1. choose them, 2. choose the changes, 3. check and apply." />
       {kinds.length === 0 ? <Card className="p-6 text-xs text-slate-400" data-testid="mass-no-access">Your group cannot edit content or lines.</Card> : <>
-        <Card className="p-2"><Tabs testid="mass-tab" value={kind} onChange={setKind} tabs={kinds.map((k) => [k, KINDS[k].label, KINDS[k].icon])} /></Card>
+        <Card className="p-2 flex flex-wrap items-center gap-3"><span className="px-2 text-[11px] uppercase tracking-wider text-slate-500">What do you want to edit?</span>
+          <Tabs testid="mass-tab" value={kind} onChange={setKind} tabs={kinds.map((k) => [k, KINDS[k].label, KINDS[k].icon])} /></Card>
         <KindEditor key={kind} kind={kind} lookups={lookups} />
       </>}
     </div>

@@ -148,6 +148,8 @@ handle(<<"DELETE">>, [<<"lines">>, Id], Req, U) ->
                 E -> np_api:db_error(Req, E)
             end
     end;
+handle(<<"GET">>, [<<"lines">>, Id, <<"extend">>], Req, U) ->
+    res(Req, quote_line(U, grp(U), np_util:int(Id), np_util:int(maps:get(<<"package_id">>, np_util:qs(Req), 0), 0)));
 handle(<<"POST">>, [<<"lines">>, Id, <<"extend">>], Req, U) ->
     {B, R} = np_util:body(Req),
     case extend_line(U, grp(U), np_util:int(Id), np_util:int(maps:get(<<"package_id">>, B, 0))) of
@@ -363,17 +365,27 @@ line_changes(U, G, Id, B0) ->
         _ -> B
     end.
 
+%% what a renewal costs and does (days left carried over only when the connection count stays the same)
+quote_line(U, G, Id, Pid) ->
+    case np_db:tx(fun(C) -> pkg(C, G, Pid) end) of
+        {error, {biz, M}} -> {error, M};
+        {error, _} = E -> E;
+        {_, true, _, _, _, _, _, _} -> {error, <<"A trial package cannot be used to extend">>};
+        {Cost, false, Days, _H, MaxC, _, _, PName} ->
+            case np_renew:quote(Id, {tree, uid(U)}, {Days, MaxC}) of
+                {ok, Q} ->
+                    Credits = np_db:val("SELECT credits::float8 FROM users WHERE id = $1", [uid(U)]),
+                    {ok, Q#{<<"package_name">> => PName, <<"cost">> => Cost, <<"credits">> => Credits, <<"credits_after">> => Credits - Cost}};
+                E -> E
+            end
+    end.
+
 extend_line(U, G, Id, Pid) ->
     Uid = uid(U),
     np_db:tx(fun(C) ->
         {Cost, Trial, Days, _H, MaxC, Bq, Fmts, PName} = pkg(C, G, Pid),
         Trial andalso biz(<<"A trial package cannot be used to extend">>),
-        %% same package again: keep the bouquets chosen for this line (still limited to the package)
-        Keep = "CASE WHEN package_id = $4 AND cardinality(bouquet_ids) > 0 THEN "
-               "coalesce((SELECT array_agg(x ORDER BY o) FROM unnest(bouquet_ids) WITH ORDINALITY AS u(x, o) WHERE x = ANY($6)), $6) ELSE $6 END",
-        case np_db:cq(C, ["UPDATE lines SET expires_at = greatest(now(), coalesce(expires_at, now())) + make_interval(days => $3), package_id = $4, "
-                          "max_connections = $5, bouquet_ids = ", Keep, ", allowed_formats = $7, is_trial = false "
-                          "WHERE id = $1 AND owner_id IN (SELECT id FROM np_tree($2)) RETURNING username, to_jsonb(lines.*)"], [Id, Uid, Days, Pid, MaxC, Bq, Fmts]) of
+        case np_renew:update(C, Id, {tree, Uid}, {Pid, Days, MaxC, Bq, Fmts}) of
             {ok, 1, _, [{User, J}]} ->
                 _ = Cost > 0 andalso is_tuple(np_db:cq(C, "SELECT np_credit($1, $2::numeric, $3, $1, $4)", [Uid, -Cost, <<"Extend ", User/binary, " (", PName/binary, ")">>, Id])),
                 {ok, json:decode(J)};

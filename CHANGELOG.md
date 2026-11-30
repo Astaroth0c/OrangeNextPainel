@@ -3,6 +3,31 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.88
+
+### Changed
+- **Mass Edit redone in 3 clear steps** on one page: 1. choose the items (ticked in the list, kept across pages,
+  or everything matching the filters), 2. choose the changes with an "Add a change" button (search, grouped by
+  theme; only the chosen changes are written), 3. check and apply.
+  - **Before / after preview** on the first items, computed by the real update in a transaction that is rolled
+    back, so it shows exactly what will be written.
+  - **Impact warnings** in plain words: channels that restart, channels that stop or become on demand, lines that
+    can no longer connect and connections cut, lines that lose their days left on a renewal, very large edits.
+  - **Relative changes**: max connections and timeshift days up / down, notes "add a line".
+  - **Renew lines with a package** in Mass Edit (same rule as the Renew button below).
+  - **Undo the last mass edit** for 24 hours (values and bouquet membership put back).
+- **Renew button (admin Lines and reseller My Lines)** opens a box to choose the package to apply. It shows the
+  current and new expiry, the cost and balance for resellers, and an **alert when the connection count changes**
+  (for example 1 to 2 connections, or back).
+
+### Business rule
+- Renewing with a package that has **another number of connections** than the line now starts the new period
+  **today**: the days left on the current plan are **not carried over**. Same number of connections: the days left
+  are kept and the package days are added (as before).
+
+### Fixed
+- Mass Edit: max connections can no longer be set below 1; decimal numbers get a clear message.
+
 ## 1.2.87
 
 ### Fixed

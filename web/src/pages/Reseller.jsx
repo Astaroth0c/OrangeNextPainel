@@ -12,6 +12,7 @@ import { LINE_STATUS, lineCols, m3uUrl } from "./Business";
 import { LogTable, activityCols, creditCols } from "./Logs";
 import { useBranchOwners } from "../Filters";
 import { PasswordCard } from "./Settings";
+import { ExtendModal } from "../ExtendLine";
 
 function usePackages() {
   const [p, setP] = useState([]);
@@ -136,29 +137,9 @@ function PackageList() {
   );
 }
 
-function ExtendModal({ line, onClose, onDone }) {
-  const toast = useToast();
-  const { refresh } = useAuth();
-  const pk = usePackages().filter((p) => !p.is_trial);
-  const [pid, setPid] = useState("");
-  const [busy, setBusy] = useState(false);
-  const go = async () => {
-    if (!pid) return toast("Choose a package", "err");
-    setBusy(true);
-    try { await api(`/reseller/lines/${line.id}/extend`, { method: "POST", body: { package_id: Number(pid) } }); toast(`${line.username} renewed`); refresh(); onDone(); } catch (e) { toast(e.message, "err"); }
-    setBusy(false);
-  };
-  return (
-    <Modal open={!!line} onClose={onClose} title={`Renew · ${line?.username}`} testid="extend-modal"
-      footer={<><Button onClick={onClose} data-testid="extend-cancel-btn">Cancel</Button><Button variant="primary" loading={busy} onClick={go} data-testid="extend-confirm-btn">Renew</Button></>}>
-      <p className="text-xs text-slate-400">Current expiry: <span className="font-mono text-slate-200">{line?.expires_at ? fmt.dateTime(line.expires_at) : "never"}</span>. The new period is added from today or from the current expiry, whichever is later.</p>
-      <Field label="Package"><Select data-testid="extend-package-select" value={pid} placeholder="Choose a package…" options={pk.map((p) => ({ value: p.id, label: pkgLabel(p) }))} onChange={(e) => setPid(e.target.value)} /></Field>
-    </Modal>
-  );
-}
-
 export function ResellerLines() {
-  const { info, user } = useAuth();
+  const { info, user, refresh } = useAuth();
+  const toast = useToast();
   const copy = useCopy();
   const pk = usePackages();
   const [newOpen, setNewOpen] = useState(false);
@@ -196,7 +177,7 @@ export function ResellerLines() {
       <Modal open={newOpen} onClose={() => setNewOpen(false)} title="New line" testid="new-line-modal">
         <NewLineForm onCreated={(l) => { setNewOpen(false); setCreated(l); setRk((x) => x + 1); }} />
       </Modal>
-      <ExtendModal line={ext} onClose={() => setExt(null)} onDone={() => { setExt(null); setRk((x) => x + 1); }} />
+      <ExtendModal line={ext} base="/reseller" packages={pk} cost toast={toast} onClose={() => setExt(null)} onDone={() => { setExt(null); refresh(); setRk((x) => x + 1); }} />
       <Created line={created} onClose={() => setCreated(null)} />
     </>
   );
