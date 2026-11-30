@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.99
+
+### Changed
+- **Live streams**: the Source column shows **Direct Source** for ClearKey channels (instead of a provider name).
+
+### Notes
+- Panel-only update: the streaming engine is not restarted (channels keep playing).
+
 ## 1.2.98
 
 ### Added
