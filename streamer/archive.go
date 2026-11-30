@@ -40,6 +40,10 @@ func (h *Hub) stopArchive() {
 
 // setArchive follows the channel settings; timeshift turned off marks the stream's recordings for deletion (.days = 0)
 func (h *Hub) setArchive(days int) {
+	if draining.Load() { // the new engine records
+		h.stopArchive()
+		return
+	}
 	if days <= 0 {
 		h.stopArchive()
 		p := filepath.Join(archiveDir, strconv.FormatInt(h.id, 10), ".days")

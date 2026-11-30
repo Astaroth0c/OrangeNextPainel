@@ -16,6 +16,8 @@ type hlsSess struct {
 	hub   int64
 	c     *conn
 	last  time.Time
+	peer  bool // came from the previous engine (its segment numbers are served by it)
+	moved bool // taken by the new engine (draining engine)
 }
 
 var (
@@ -66,7 +68,7 @@ func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string)
 		return
 	}
 	w.WriteHeader(200)
-	pumpTS(w, r, h, c.kill)
+	pumpTS(w, r, h, c.kill, &tsHand{c: c})
 }
 
 // waitFirst returns as soon as a keyframe is buffered (the player shows a clean picture at once); a dead channel answers at once
@@ -118,21 +120,37 @@ func waitHLS(r *http.Request, h *Hub, deadline time.Time, ready func() bool) boo
 }
 
 // pumpTS sends the shared live TS from the start offset until the client leaves or is killed
-func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{}) {
+// t: the viewer can move to a new engine with its socket on a handover (nil: never)
+func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{}, t *tsHand) {
 	w := out(rw, liveIdle, kill)
 	if hd := h.seg.header(); len(hd) > 0 {
 		w.Write(hd)
 	}
 	off := h.startOffset()
+	if k := h.seg.lastKeyOff(); t != nil && t.latest && k > 0 {
+		off = k
+	}
+	var hand <-chan struct{}
+	if t != nil && r.TLS == nil {
+		hand = handNow
+	}
 	buf := getBuf(188 * 700)
 	defer putBuf(buf)
 	for {
+		select {
+		case <-hand:
+			if handTS(rw, r, h, t) {
+				return
+			}
+			hand = nil
+		default:
+		}
 		n, noff, wait, stopped := h.read(off, buf)
 		if stopped {
 			return
 		}
 		if n == 0 {
-			if err := h.waitData(r.Context(), wait, kill); err != nil {
+			if err := h.waitData(r.Context(), wait, kill, hand); err != nil && err != errHandover {
 				return
 			}
 			continue
@@ -207,6 +225,10 @@ func serveSegment(w http.ResponseWriter, r *http.Request, token, file string) {
 	}
 	hlsMu.Unlock()
 	if s == nil || err != nil {
+		if s == nil && err == nil && peerAlive.Load() && !fromPeer(r) {
+			proxyToPeer(w, r)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -223,6 +245,10 @@ func serveSegment(w http.ResponseWriter, r *http.Request, token, file string) {
 	h.lastUse.Store(time.Now().Unix())
 	sb := h.seg.get(seq)
 	if sb == nil {
+		if s.peer && peerAlive.Load() && !fromPeer(r) {
+			proxyToPeer(w, r)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -239,7 +265,7 @@ func hlsCounts() map[int64]int {
 	defer hlsMu.Unlock()
 	m := map[int64]int{}
 	for _, s := range hlsByTok {
-		if time.Since(s.last) < 30*time.Second {
+		if !s.moved && time.Since(s.last) < 30*time.Second {
 			m[s.hub]++
 		}
 	}

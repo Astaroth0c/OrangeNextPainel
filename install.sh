@@ -32,6 +32,23 @@ ROOT=/opt/nexpanel
 say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mWarning:\033[0m %s\n' "$*" >&2; }
 die() { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+# seamless engine switch: the running engine (its MainPID wrote the marker) hands its viewers to the new binary
+np_can_handover() { local mp; mp=$(systemctl show -p MainPID --value "$1"); [ -n "$mp" ] && [ "$mp" != 0 ] && [ "$(cat "/run/$1/handover.pid" 2>/dev/null)" = "$mp" ]; }
+np_handover() {
+  local u=$1 old new i
+  old=$(systemctl show -p MainPID --value "$u")
+  systemctl reload "$u" || return 1
+  for i in $(seq 1 90); do
+    sleep 1
+    new=$(systemctl show -p MainPID --value "$u")
+    if [ "$new" != "$old" ] && [ "$new" != 0 ] && [ "$(cat "/run/$u/handover.pid" 2>/dev/null)" = "$new" ]; then
+      sleep 5
+      [ "$(systemctl show -p MainPID --value "$u")" = "$new" ] && systemctl is-active -q "$u"
+      return
+    fi
+  done
+  return 1
+}
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -290,6 +307,9 @@ EnvironmentFile=$ENV_FILE
 ExecStart=$ROOT/bin/nexstream
 Restart=always
 RestartSec=1
+NotifyAccess=all
+ExecReload=/bin/kill -USR2 \$MAINPID
+RuntimeDirectory=nexpanel-stream
 LimitNOFILE=500000
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 [Install]
@@ -361,6 +381,7 @@ rm -rf $ROOT/panel.old
 mv $ROOT/panel.new $ROOT/panel
 STREAM_CHANGED=1
 if [ -f $ROOT/bin/nexstream ] && cmp -s "$R/bin/nexstream" $ROOT/bin/nexstream; then STREAM_CHANGED=0; fi
+if [ "$STREAM_CHANGED" = 1 ] && [ -f $ROOT/bin/nexstream ]; then cp -p $ROOT/bin/nexstream $ROOT/bin/nexstream.prev; fi
 if [ "$STREAM_CHANGED" = 1 ]; then install -o nexpanel -g nexpanel -m 755 "$R/bin/nexstream" $ROOT/bin/nexstream.new && mv -f $ROOT/bin/nexstream.new $ROOT/bin/nexstream; fi
 rm -rf $ROOT/web.new && cp -a "$R/web" $ROOT/web.new && chown -R nexpanel:nexpanel $ROOT/web.new
 rm -rf $ROOT/web.old && mv $ROOT/web $ROOT/web.old && mv $ROOT/web.new $ROOT/web && rm -rf $ROOT/web.old
@@ -383,7 +404,16 @@ systemctl start nexpanel-cert.timer nexpanel-update.path
 systemctl restart nexpanel-panel
 for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" && break; sleep 1; done
 curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" || die "the panel did not start: journalctl -u nexpanel-panel -n 50"
-if [ "$STREAM_CHANGED" = 1 ] || ! systemctl is-active -q nexpanel-stream; then systemctl restart nexpanel-stream; fi
+if [ "$STREAM_CHANGED" = 1 ] && systemctl is-active -q nexpanel-stream && np_can_handover nexpanel-stream; then
+  say "Streaming engine: seamless switch (viewers stay connected; the previous engine keeps the others up to 1 h)"
+  if ! np_handover nexpanel-stream; then
+    [ -f $ROOT/bin/nexstream.prev ] && cp -p $ROOT/bin/nexstream.prev $ROOT/bin/nexstream.new && mv -f $ROOT/bin/nexstream.new $ROOT/bin/nexstream
+    die "the new streaming engine did not take over: the previous one keeps serving every viewer (nothing was cut). journalctl -u nexpanel-stream -n 80"
+  fi
+elif [ "$STREAM_CHANGED" = 1 ] || ! systemctl is-active -q nexpanel-stream; then
+  [ "$STREAM_CHANGED" = 1 ] && say "Streaming engine: restarted (the next updates switch it without cutting viewers)"
+  systemctl restart nexpanel-stream
+fi
 sleep 2
 systemctl is-active -q nexpanel-stream || die "the streaming engine did not start: journalctl -u nexpanel-stream -n 50"
 

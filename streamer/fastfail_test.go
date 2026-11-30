@@ -73,7 +73,7 @@ func liveEdge(h *Hub) *httptest.Server {
 		}
 		w.Header().Set("X-Live", "live")
 		w.WriteHeader(200)
-		pumpTS(w, r, h, nil)
+		pumpTS(w, r, h, nil, nil)
 	}))
 }
 

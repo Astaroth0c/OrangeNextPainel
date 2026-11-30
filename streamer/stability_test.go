@@ -36,7 +36,7 @@ func watch(t *testing.T, h *Hub, d time.Duration) viewerReport {
 			return
 		}
 		w.WriteHeader(200)
-		pumpTS(w, r, h, nil)
+		pumpTS(w, r, h, nil, nil)
 	})
 	edge := httptest.NewServer(mux)
 	defer edge.Close()

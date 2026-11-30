@@ -21,12 +21,14 @@ type conn struct {
 	kill    chan struct{}
 	killed  bool
 	kicked  bool
+	moved   bool // served by the other engine since a handover: neither alive nor closed here
 	started time.Time
 }
 
 var (
-	connMu sync.Mutex
-	conns  = map[string]*conn{}
+	connMu      sync.Mutex
+	conns       = map[string]*conn{}
+	extraClosed []hbItem // closed viewers of the draining engine, reported here (connMu)
 )
 
 func acquire(res *AuthResult, grace time.Duration) *conn {
@@ -83,7 +85,16 @@ func heartbeatLoop() {
 		alive := []hbItem{}
 		kick := time.Duration(cfg().AutoKickHours) * time.Hour
 		connMu.Lock()
+		pendingClosed = append(pendingClosed, extraClosed...)
+		extraClosed = nil
 		for id, c := range conns {
+			if c.moved {
+				if c.refs <= 0 && now.Sub(c.last) > c.grace {
+					delete(conns, id)
+					delete(localOpen, id)
+				}
+				continue
+			}
 			if kick > 0 && !c.killed && now.Sub(c.started) > kick {
 				c.killed, c.kicked = true, true
 				close(c.kill)
@@ -104,6 +115,23 @@ func heartbeatLoop() {
 			}
 		}
 		connMu.Unlock()
+		// replaced engine: keeps its viewers alive, closed ones go through the new engine, no server report
+		if draining.Load() {
+			sendClosed(pendingClosed)
+			pendingClosed = []hbItem{}
+			if !wsSend(map[string]any{"t": "hb", "alive": alive, "closed": []hbItem{}}) {
+				var resp struct {
+					Kill []string `json:"kill"`
+				}
+				if panelPost("/internal/heartbeat", map[string]any{"alive": alive, "closed": []hbItem{}}, &resp) == nil && len(resp.Kill) > 0 {
+					closeConns(resp.Kill)
+				}
+			}
+			continue
+		}
+		if !isReady() {
+			continue
+		}
 		// over the panel link when it is up (kills come back on it), else the HTTP call
 		if wsSend(map[string]any{"t": "hb", "alive": alive, "closed": pendingClosed, "node_stats": nodeStats()}) {
 			pendingClosed = []hbItem{}
@@ -125,6 +153,20 @@ func heartbeatLoop() {
 
 // closeConns ends these viewers now (killed by the admin or replaced by the line's newer connection)
 func closeConns(ids []string) {
+	closeConnsLocal(ids)
+	if len(ids) == 0 {
+		return
+	}
+	// the same viewer may be served by the other engine during a handover
+	if peerAlive.Load() {
+		go peerCall(peerPath, "POST", "/peer/kill", ids, nil, 3*time.Second)
+	}
+	if p := childSock.Load(); p != nil && draining.Load() {
+		go peerCall(*p, "POST", "/peer/kill", ids, nil, 3*time.Second)
+	}
+}
+
+func closeConnsLocal(ids []string) {
 	connMu.Lock()
 	for _, id := range ids {
 		if c, ok := conns[id]; ok && !c.killed {
@@ -138,7 +180,7 @@ func closeConns(ids []string) {
 }
 
 // set by the release build: -ldflags "-X main.engineVersion=X.Y.Z"
-var engineVersion = "1.2.84"
+var engineVersion = "1.2.85"
 
 var cpuPrev [2]uint64
 
@@ -190,6 +232,7 @@ func nodeStats() map[string]any {
 		streams[strconv.FormatInt(id, 10)] = hs
 	}
 	hubsMu.RUnlock()
+	mergePeerStats(st, streams)
 	st["streams"] = streams
 	st["streams_running"], st["streams_online"] = len(streams), online
 	st["archive"] = archiveStats()

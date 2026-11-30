@@ -53,7 +53,7 @@ func (p *portListener) start() error {
 }
 
 func (p *portListener) apply() error {
-	if p.srv == nil || !p.ready || p.want == p.port && (p.ln != nil || p.want == 0) {
+	if p.srv == nil || !p.ready || draining.Load() || p.want == p.port && (p.ln != nil || p.want == 0) {
 		return nil
 	}
 	if p.want <= 0 {
@@ -63,7 +63,7 @@ func (p *portListener) apply() error {
 		p.ln, p.port, p.err = nil, 0, ""
 		return nil
 	}
-	ln, err := net.Listen("tcp", ":"+strconv.Itoa(p.want))
+	ln, err := listenTCP(p.name, ":"+strconv.Itoa(p.want))
 	if err != nil {
 		p.err = portErr(p.want, err)
 		log.Printf("%s: %s", p.name, p.err)
@@ -72,6 +72,7 @@ func (p *portListener) apply() error {
 	old := p.ln
 	p.ln, p.port, p.err = ln, p.want, ""
 	go func(srv *http.Server, ln net.Listener, tls bool) {
+		<-ready // a new engine serves once the previous one hands over
 		var err error
 		if tls {
 			err = srv.ServeTLS(ln, "", "")
@@ -187,6 +188,9 @@ func serveEdge() {
 		if env == 0 || env == b.HTTP || edgeHTTP.set(env) != nil {
 			log.Fatal(err)
 		}
+	}
+	if peerPath != "" {
+		go takeover()
 	}
 	select {}
 }

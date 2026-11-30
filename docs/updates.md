@@ -45,3 +45,26 @@ Load balancers are then updated from **Servers** (Update on each server) or from
 
 Run the installer once on the main server: it adds the updater, `NP_UPDATE_REPO` and the systemd path unit, and keeps
 your data, ports and passwords. Until then the Updates page explains this and the **Update now** button is disabled.
+
+## Seamless engine switch
+
+From 1.2.85 an update never reboots the server and never restarts the streaming engine. When the engine binary
+changes, the installer runs `systemctl reload nexpanel-stream` (`nexlb-stream` on a load balancer):
+
+1. The new engine starts next to the running one and receives its listening ports (no port is ever closed, so
+   new viewers are never refused).
+2. It takes the list of current viewers, then the old engine stops accepting new connections.
+3. Live TS viewers on plain HTTP are moved with their connection to the new engine. HLS and DASH-as-HLS sessions
+   continue on the new engine (a segment the new engine does not have yet is fetched from the old one).
+4. Viewers the old engine cannot hand over (HTTPS, VOD / series, catch-up) stay on it until they leave, one hour at
+   most. While they watch, the new engine takes that channel from the old engine: the provider still sees a single
+   connection per channel.
+5. The old engine stops when its last viewer leaves. Connection counts and the line connection limits stay correct
+   during the switch.
+
+If the new engine does not take over within 90 seconds, the installer puts the previous binary back and stops the
+update with an error; the running engine keeps every viewer. `systemctl restart nexpanel-stream` still performs a
+full restart when you need one.
+
+Updating to 1.2.85 itself restarts the engine one last time: the engine already running (1.2.84 or older) does not
+know how to hand over.

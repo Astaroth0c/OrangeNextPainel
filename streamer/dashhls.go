@@ -214,8 +214,13 @@ func dashSessFor(tok string) (*hlsSess, *Hub, *dashSession) {
 
 // /hlsd/<tok>/<rid>.m3u8  and  /hlsd/<tok>/<rid>/<num>_<t>.ts|.vtt
 func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
-	_, _, ds := dashSessFor(p[1])
+	s, _, ds := dashSessFor(p[1])
+	toPeer := (s == nil || s.peer) && peerAlive.Load() && !fromPeer(r)
 	if ds == nil {
+		if toPeer {
+			proxyToPeer(w, r)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -226,6 +231,10 @@ func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
 	}
 	rep := ds.rep(string(key))
 	if rep == nil || !ds.allowed(rep) {
+		if toPeer {
+			proxyToPeer(w, r)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
@@ -246,6 +255,10 @@ func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
 		return
 	}
 	data, err := ds.rendition(r, rep, dashSeg{t: t, num: num})
+	if err != nil && toPeer {
+		proxyToPeer(w, r)
+		return
+	}
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return

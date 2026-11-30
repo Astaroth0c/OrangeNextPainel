@@ -122,6 +122,19 @@ func (s *Segmenter) reset() {
 	s.disc = len(s.segs) > 0
 }
 
+// seqs / seed: HLS numbering continued across an engine handover (higher numbers, discontinuity)
+func (s *Segmenter) seqs() (int64, int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nextSeq, s.discSeq
+}
+
+func (s *Segmenter) seed(next, disc int64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nextSeq, s.discSeq, s.disc = max(s.nextSeq, next), max(s.discSeq, disc), true
+}
+
 func (s *Segmenter) lastKeyOff() int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()

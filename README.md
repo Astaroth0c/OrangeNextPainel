@@ -96,6 +96,8 @@ When a new release is published here, a notice appears at the top of every page 
 **See what's new and update** opens the **Updates** page (release notes, **Update now**), **Later** hides the notice until tomorrow. The main server is updated
 first, then each load balancer and proxy server **one at a time**: the next one starts only when the previous
 one is back online with the new version; a failure stops the rollout and leaves the other servers untouched.
+**Viewers stay connected during an update**: the server is never rebooted, and a new streaming engine takes over
+from the running one without dropping the people who are watching (see [Seamless engine switch](docs/updates.md#seamless-engine-switch)).
 Running the installer again also updates. See [docs/updates.md](docs/updates.md).
 
 ## Features

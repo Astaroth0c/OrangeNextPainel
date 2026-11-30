@@ -2,8 +2,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/http/pprof"
@@ -34,6 +37,7 @@ func mustEnv(k string) string {
 
 func main() {
 	memInit()
+	handoverInit()
 	if isProxy {
 		runProxy()
 		return
@@ -50,11 +54,11 @@ func main() {
 	go heartbeatLoop()
 	go hubJanitor()
 	go rateLoop()
-	go startAlwaysOn()
+	go func() { <-ready; startAlwaysOn() }()
 	go cfLoop()
 	go floodJanitor()
 	go archiveLoop()
-	go recordLoop()
+	go func() { <-ready; recordLoop() }()
 
 	ctrl := http.NewServeMux()
 	ctrl.HandleFunc("/stats", localOnly(handleStats))
@@ -70,7 +74,17 @@ func main() {
 	ctrl.HandleFunc("/debug/pprof/profile", localOnly(pprof.Profile))
 	ctrl.HandleFunc("/reload_settings", localOnly(func(w http.ResponseWriter, r *http.Request) { loadSettings(); w.Write([]byte(`{"ok":true}`)) }))
 	ctrlMux = ctrl
-	go func() { log.Fatal(http.ListenAndServe(mustEnv("NP_CTRL_ADDR"), ctrl)) }()
+	cl, err := listenTCP("ctrl", mustEnv("NP_CTRL_ADDR"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctrlLn = cl
+	go func() {
+		<-ready
+		if err := http.Serve(cl, ctrl); err != nil && !errors.Is(err, net.ErrClosed) {
+			log.Fatal(err)
+		}
+	}()
 
 	pu, _ := url.Parse(panelURL)
 	rp := httputil.NewSingleHostReverseProxy(pu)
@@ -90,7 +104,9 @@ func main() {
 			r.Header.Del("X-Np-Key")
 		}
 	}
+	rp.Transport = panelRetry{http.DefaultTransport}
 	handler := edge(rp)
+	edgeH.Store(&handler)
 	initEdge(handler)
 	sslInit()
 	startTLS()
@@ -148,10 +164,18 @@ func devicePath(p []string) bool {
 func edge(panel http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Upgrade") != "" {
+			// links of load balancers: closed on a handover so they reconnect to the new engine at once
+			ctx, cancel := context.WithCancel(r.Context())
+			k := new(byte)
+			upgrades.Store(k, cancel)
+			defer upgrades.Delete(k)
+			defer cancel()
 			http.NewResponseController(rw).SetWriteDeadline(time.Time{})
-			panel.ServeHTTP(rw, r)
+			panel.ServeHTTP(rw, r.WithContext(ctx))
 			return
 		}
+		inflight.Add(1)
+		defer inflight.Add(-1)
 		w := &outWriter{ResponseWriter: rw, rc: http.NewResponseController(rw), idle: apiIdle}
 		w.arm()
 		defer w.arm()
@@ -272,6 +296,12 @@ func handleControl(w http.ResponseWriter, r *http.Request) {
 		}
 	case "reload":
 		reloadStream(req.ID)
+	}
+	// a channel stopped or changed also concerns the viewers the previous engine still serves
+	if req.Action != "start" && peerAlive.Load() && !fromPeer(r) {
+		go peerCall(peerPath, "POST", "/peer/control", req, nil, 5*time.Second)
+	}
+	switch req.Action {
 	case "reload_all":
 		hubsMu.RLock()
 		ids := make([]int64, 0, len(hubs))
@@ -306,7 +336,7 @@ func reloadStream(id int64) {
 
 // keeps every 24/7 channel running (also restarts any that were stopped)
 func startAlwaysOn() {
-	for {
+	for !draining.Load() {
 		var ids []int64
 		wait := 30 * time.Second
 		if err := panelGet("/internal/always_on", &ids); err == nil {

@@ -127,7 +127,7 @@ func saveLoop() {
 		repMu.RLock()
 		r, dirty := rep, repDirty
 		repMu.RUnlock()
-		if r == nil || !dirty {
+		if r == nil || !dirty || draining.Load() {
 			continue
 		}
 		repMu.Lock()

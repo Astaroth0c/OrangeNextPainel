@@ -51,7 +51,8 @@ pick(Sids0) ->
             _ -> false
         end
     end, Sids),
-    case lists:sort(Cands) of
+    Free = [C || {_, I, _} = C <- Cands, np_kv:q(["EXISTS", <<"np:updating:", (integer_to_binary(I))/binary>>]) =/= 1],
+    case lists:sort(case Free of [] -> Cands; _ -> Free end) of
         [{_, I, S} | _] -> {ok, I, S};
         [] -> none
     end.
@@ -284,6 +285,7 @@ lb_env(Id, Key, Port, Tls, Role) ->
 unit() ->
     <<"[Unit]\nDescription=NexPanel load balancer (Go)\nAfter=network-online.target\nWants=network-online.target\n[Service]\nUser=nexlb\nGroup=nexlb\n"
       "EnvironmentFile=/etc/nexlb.env\nExecStart=/opt/nexlb/bin/nexstream\nRestart=always\nRestartSec=1\nLimitNOFILE=1000000\n"
+      "NotifyAccess=all\nExecReload=/bin/kill -USR2 $MAINPID\nRuntimeDirectory=nexlb-stream\n"
       "AmbientCapabilities=CAP_NET_BIND_SERVICE\n[Install]\nWantedBy=multi-user.target\n">>.
 
 script(Port, Tls) ->
@@ -385,8 +387,14 @@ update_sync(Id) ->
                 try
                     {ok, Bin} = file:read_file("/opt/nexpanel/bin/nexstream"),
                     ok = put(Conn, "/tmp/np_nexstream", Bin),
-                    case run(Conn, "install -m 755 /tmp/np_nexstream /opt/nexlb/bin/nexstream && rm -f /tmp/np_nexstream && systemctl restart nexlb-stream && systemctl is-active nexlb-stream", 60000) of
-                        {0, _} -> ok;
+                    ok = put(Conn, "/tmp/np_nexlb.service", unit()),
+                    case run(Conn, update_cmd(), 180000) of
+                        {0, Out0} ->
+                            case binary:match(iolist_to_binary(Out0), <<"NP_SEAMLESS">>) of
+                                nomatch -> ok;
+                                _ -> {ok, seamless}
+                            end;
+                        {7, _} -> {error, <<"the new engine did not take over: the previous one keeps serving every viewer">>};
                         {St, Out} -> {error, iolist_to_binary(["install failed (", np_util:bin(St), "): ", string:trim(Out)])}
                     end
                 catch throw:M -> {error, np_util:bin(M)};
@@ -395,8 +403,23 @@ update_sync(Id) ->
                 end;
             {error, Why} -> {error, <<"SSH: ", (np_util:bin(Why))/binary>>}
         end,
-    log(Id, case R of ok -> "Update done"; {error, M2} -> ["Update failed, ", M2] end),
+    log(Id, case R of ok -> "Update done"; {ok, seamless} -> "Update done without cutting viewers"; {error, M2} -> ["Update failed, ", M2] end),
     R.
+
+%% the running engine hands its viewers to the new binary when it can (marker = its MainPID), else a restart;
+%% a failed handover puts the previous binary back (the previous engine kept serving)
+update_cmd() ->
+    "set -e; U=/etc/systemd/system/nexlb-stream.service; B=/opt/nexlb/bin/nexstream; "
+    "install -m 755 /tmp/np_nexstream $B.new && rm -f /tmp/np_nexstream; "
+    "if ! cmp -s /tmp/np_nexlb.service $U; then install -m 644 /tmp/np_nexlb.service $U; systemctl daemon-reload; fi; rm -f /tmp/np_nexlb.service; "
+    "MP=$(systemctl show -p MainPID --value nexlb-stream); "
+    "if systemctl is-active -q nexlb-stream && [ \"$MP\" != 0 ] && [ \"$(cat /run/nexlb-stream/handover.pid 2>/dev/null)\" = \"$MP\" ]; then "
+    "cp -p $B $B.prev; mv -f $B.new $B; systemctl reload nexlb-stream; "
+    "for i in $(seq 1 90); do sleep 1; N=$(systemctl show -p MainPID --value nexlb-stream); "
+    "if [ \"$N\" != \"$MP\" ] && [ \"$N\" != 0 ] && [ \"$(cat /run/nexlb-stream/handover.pid 2>/dev/null)\" = \"$N\" ]; then "
+    "sleep 5; if systemctl is-active -q nexlb-stream; then echo NP_SEAMLESS; exit 0; fi; fi; done; "
+    "cp -p $B.prev $B.new && mv -f $B.new $B; echo NP_HANDOVER_FAILED; exit 7; "
+    "else mv -f $B.new $B; systemctl restart nexlb-stream; systemctl is-active nexlb-stream; echo NP_RESTARTED; fi".
 
 %% after a port change in Edit server: open the new ports in the server's firewall (ufw, when active), over the panel key
 open_ports(Id) ->

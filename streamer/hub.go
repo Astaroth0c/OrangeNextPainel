@@ -34,46 +34,48 @@ var ringPool = sync.Pool{New: func() any { b := make([]byte, ringSize); return &
 
 // Hub: one upstream per live stream, shared by every viewer (TS ring + HLS segments)
 type Hub struct {
-	id       int64
-	mu       sync.Mutex // cfg, source state, counters
-	cfg      Content
-	rmu      sync.RWMutex // ring: viewers copy in parallel, the source writes alone
-	buf      []byte
-	w        int64 // total bytes written
-	notify   chan struct{}
-	unread   int64
-	woke     time.Time
-	pend     atomic.Bool
-	stopped  bool
-	seg      *Segmenter
-	cancel   context.CancelFunc
-	done     chan struct{}
-	pinned   atomic.Bool
-	viewers  atomic.Int32
-	relays   atomic.Int32
-	arc      atomic.Pointer[archiver]
-	dash     atomic.Pointer[dashSession]
-	tracks   atomic.Value
-	lastUse  atomic.Int64
-	lastData atomic.Int64
-	bytesIn  atomic.Int64
-	started  time.Time
-	srcIdx   int
-	tries    int
-	lastErr  string
-	lastHard bool                // the last failure was a clear refusal (401, 403, 404, 410, refused, unknown domain)
-	lastKind string              // refused | gone | unreachable | no_key (see failKind), "" for other failures
-	failFrom time.Time           // first failure since the channel last played
-	kids     map[[16]byte]string // ClearKey KIDs met in the content -> track ("video", "audio fra")
-	fails    atomic.Int64        // failed attempts, for viewers waiting on a fresh one
-	failAt   atomic.Int64        // unix ms of the last failed attempt
-	kick     chan struct{}       // a viewer arrived on a dead channel: try again now
-	bps      float64
-	upSince  time.Time
-	prober   *tsProber
-	kind     atomic.Value // ts | hls | dash | audio | playlist
-	recMu    sync.Mutex
-	recs     []*recorder
+	id         int64
+	mu         sync.Mutex // cfg, source state, counters
+	cfg        Content
+	rmu        sync.RWMutex // ring: viewers copy in parallel, the source writes alone
+	buf        []byte
+	w          int64 // total bytes written
+	notify     chan struct{}
+	unread     int64
+	woke       time.Time
+	pend       atomic.Bool
+	stopped    bool
+	seg        *Segmenter
+	cancel     context.CancelFunc
+	done       chan struct{}
+	pinned     atomic.Bool
+	viewers    atomic.Int32
+	relays     atomic.Int32
+	peerRelays atomic.Int32 // the new engine relaying this channel from here (draining engine)
+	peerDone   bool         // the previous engine let this channel go (new engine)
+	arc        atomic.Pointer[archiver]
+	dash       atomic.Pointer[dashSession]
+	tracks     atomic.Value
+	lastUse    atomic.Int64
+	lastData   atomic.Int64
+	bytesIn    atomic.Int64
+	started    time.Time
+	srcIdx     int
+	tries      int
+	lastErr    string
+	lastHard   bool                // the last failure was a clear refusal (401, 403, 404, 410, refused, unknown domain)
+	lastKind   string              // refused | gone | unreachable | no_key (see failKind), "" for other failures
+	failFrom   time.Time           // first failure since the channel last played
+	kids       map[[16]byte]string // ClearKey KIDs met in the content -> track ("video", "audio fra")
+	fails      atomic.Int64        // failed attempts, for viewers waiting on a fresh one
+	failAt     atomic.Int64        // unix ms of the last failed attempt
+	kick       chan struct{}       // a viewer arrived on a dead channel: try again now
+	bps        float64
+	upSince    time.Time
+	prober     *tsProber
+	kind       atomic.Value // ts | hls | dash | audio | playlist
+	recMu      sync.Mutex
+	recs       []*recorder
 }
 
 func (h *Hub) srcKind() string {
@@ -132,6 +134,11 @@ func getHub(id int64, c Content) *Hub {
 	h := &Hub{id: id, cfg: c, buf: *(ringPool.Get().(*[]byte)), notify: make(chan struct{}), started: time.Now(), kick: make(chan struct{}, 1)}
 	h.seg = newSegmenter()
 	h.prober = newProber()
+	if v, ok := peerSeqs.Load(id); ok {
+		ps := v.(peerSeq)
+		seg := time.Duration(max(1, cfg().HLSSegment)) * time.Second
+		h.seg.seed(ps.next+3+int64(time.Since(ps.at)/seg), ps.disc+1)
+	}
 	h.seg.onSeg = func(sb *segBuf, t time.Time) {
 		h.archiveSeg(sb, t)
 		h.recSeg(sb.b, t)
@@ -388,6 +395,20 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 	go h.meter(ctx)
 	wasOnline := false
 	for ctx.Err() == nil {
+		if h.peerFirst() {
+			if peerRelease(h.id) {
+				h.pullPeer(ctx)
+				if ctx.Err() != nil {
+					return
+				}
+				sleepCtx(ctx, 200*time.Millisecond)
+				continue
+			}
+			h.mu.Lock()
+			h.peerDone = true
+			h.mu.Unlock()
+			sleepCtx(ctx, 500*time.Millisecond) // the provider sees the previous connection closed first
+		}
 		var upAt time.Time
 		h.mu.Lock()
 		c := h.cfg
@@ -1045,6 +1066,9 @@ func parseMedia(pl, base string) (int64, []hlsSeg, int) {
 // janitor: stop idle on-demand hubs
 func hubJanitor() {
 	for range time.Tick(5 * time.Second) {
+		if draining.Load() {
+			continue
+		}
 		idle := int64(cfg().IdleTimeout)
 		now := time.Now().Unix()
 		hubsMu.RLock()
@@ -1065,11 +1089,14 @@ func hubJanitor() {
 	}
 }
 
-var errStopped = errors.New("stream stopped")
+var (
+	errStopped  = errors.New("stream stopped")
+	errHandover = errors.New("moving to the new engine")
+)
 
 // waitData blocks until data is available at off or the hub stops; while the source reconnects the viewer waits
 // (up to 60 s), it is only let go when every source failed
-func (h *Hub) waitData(ctx context.Context, ch <-chan struct{}, kill <-chan struct{}) error {
+func (h *Hub) waitData(ctx context.Context, ch <-chan struct{}, kill <-chan struct{}, hand <-chan struct{}) error {
 	t := time.NewTimer(time.Duration(cfg().StallTimeout+15) * time.Second)
 	defer t.Stop()
 	limit := time.Now().Add(60 * time.Second)
@@ -1081,6 +1108,8 @@ func (h *Hub) waitData(ctx context.Context, ch <-chan struct{}, kill <-chan stru
 			return ctx.Err()
 		case <-kill:
 			return errStopped
+		case <-hand:
+			return errHandover
 		case <-t.C:
 			if h.failed() || time.Now().After(limit) {
 				return errors.New("timeout")

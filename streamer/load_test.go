@@ -99,7 +99,7 @@ func TestLoad(t *testing.T) {
 			return
 		}
 		w.WriteHeader(200)
-		pumpTS(w, r, h, nil)
+		pumpTS(w, r, h, nil, nil)
 	})
 	mux.HandleFunc("/pl", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(h.seg.playlist("/seg/"))) })
 	mux.HandleFunc("/seg/", func(w http.ResponseWriter, r *http.Request) {

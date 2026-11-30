@@ -47,5 +47,5 @@ func serveRelay(w http.ResponseWriter, r *http.Request, idS, childS, tokS string
 		return
 	}
 	w.WriteHeader(200)
-	pumpTS(w, r, h, nil)
+	pumpTS(w, r, h, nil, &tsHand{relay: true})
 }

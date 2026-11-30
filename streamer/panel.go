@@ -104,6 +104,30 @@ func panelGet(path string, out any) error {
 	return doPanel(req, out)
 }
 
+func panelDown(err error) bool {
+	var he *httpErr
+	return errors.As(err, &he) && he.code == 503 && he.msg == "panel unavailable"
+}
+
+// panelRetry: API and pages proxied to the panel wait while it restarts (connection refused), instead of a 502
+type panelRetry struct{ base http.RoundTripper }
+
+func (t panelRetry) RoundTrip(r *http.Request) (*http.Response, error) {
+	end := time.Now().Add(12 * time.Second)
+	for {
+		resp, err := t.base.RoundTrip(r)
+		var oe *net.OpError
+		if err == nil || !errors.As(err, &oe) || oe.Op != "dial" || (r.Body != nil && r.Body != http.NoBody) || time.Now().After(end) {
+			return resp, err
+		}
+		select {
+		case <-r.Context().Done():
+			return nil, err
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
+}
+
 func doPanel(req *http.Request, out any) error {
 	resp, err := panelClient.Do(req)
 	if err != nil {
@@ -165,7 +189,13 @@ func remoteAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, via 
 	authMu.Unlock()
 	var res AuthResult
 	cc, _ := geo(ip)
-	err := panelPost("/internal/authorize", map[string]any{"user": user, "pass": pass, "type": typ, "id": id, "ip": ip, "ua": ua, "fmt": fmtx, "node": nodeID, "cc": cc, "via": via}, &res)
+	body := map[string]any{"user": user, "pass": pass, "type": typ, "id": id, "ip": ip, "ua": ua, "fmt": fmtx, "node": nodeID, "cc": cc, "via": via}
+	err := panelPost("/internal/authorize", body, &res)
+	// the panel restarts (update): the viewer waits a few seconds instead of an error
+	for end := time.Now().Add(12 * time.Second); panelDown(err) && time.Now().Before(end); {
+		time.Sleep(300 * time.Millisecond)
+		err = panelPost("/internal/authorize", body, &res)
+	}
 	if err != nil {
 		return nil, err
 	}

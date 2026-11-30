@@ -3,6 +3,30 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.85
+
+### Added
+- **Seamless engine switch during updates**: the server is not rebooted and the streaming engine is no longer
+  restarted. The new engine starts next to the running one, takes over the ports, and:
+  - live TS viewers on HTTP (Xtream `.ts`, M3U) are moved to the new engine on the same connection: playback goes
+    on with a short jump of a fraction of a second;
+  - HLS and DASH-as-HLS players keep their session: their next playlist and segments come from the new engine;
+  - viewers on HTTPS, VOD / series downloads and catch-up stay on the old engine until they finish (1 hour at most, then their player reconnects to the new engine);
+    meanwhile the new engine takes the channel from the old one instead of opening a 2nd connection to the provider.
+  - always-on channels, recordings and catch-up recording switch once the new engine is ready.
+- Load balancers and proxy servers updated from the panel use the same switch; while a server updates, new viewers
+  are sent to another server of the group when there is one.
+
+### Changed
+- Engine service: `systemctl reload nexpanel-stream` (or `nexlb-stream`) now does the seamless switch; `restart`
+  still does a full restart.
+- If the new engine does not take over within 90 s, the previous binary is put back and the old engine keeps
+  serving: no viewer is cut, the update reports the error.
+
+### Notes
+- Updating **to** 1.2.85 still restarts the engine once (the running 1.2.84 engine cannot hand over). Every
+  update after 1.2.85 uses the seamless switch.
+
 ## 1.2.84
 
 ### Added

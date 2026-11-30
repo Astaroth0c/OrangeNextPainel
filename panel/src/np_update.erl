@@ -309,8 +309,13 @@ one(Id, V, #{<<"id">> := Sid, <<"name">> := Name}) ->
 
 push(Id, V, Sid, Name) ->
     set_srv(Id, Sid, <<"updating">>, <<"Installing the new streaming engine">>),
-    jlog(Id, [Name, ": updating the streaming engine"]),
-    case np_cluster:update_sync(Sid) of
+    jlog(Id, [Name, ": updating the streaming engine (new viewers go to the other servers meanwhile)"]),
+    SidB = integer_to_binary(Sid),
+    np_kv:q(["SET", <<"np:updating:", SidB/binary>>, <<"1">>, "EX", 300]),
+    R = np_cluster:update_sync(Sid),
+    np_kv:q(["DEL", <<"np:updating:", SidB/binary>>]),
+    R =:= {ok, seamless} andalso jlog(Id, [Name, ": engine switched without cutting the viewers"]),
+    case case R of {ok, _} -> ok; _ -> R end of
         ok ->
             case wait_version(Sid, V, ?ENGINE_WAIT_S div 3) of
                 ok ->

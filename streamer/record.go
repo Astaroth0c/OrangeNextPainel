@@ -76,7 +76,7 @@ func (r *recorder) write(d []byte) {
 
 func recordLoop() {
 	os.MkdirAll(recDir, 0o755)
-	for {
+	for !draining.Load() {
 		var jobs []recJob
 		if err := panelGet("/internal/recordings", &jobs); err == nil {
 			now := time.Now().Unix()
