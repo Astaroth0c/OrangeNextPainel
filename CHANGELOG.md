@@ -3,6 +3,16 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.96
+
+### Changed
+- **"Refuse hidden restreamers" is now off by default** (Settings > Restreamers). Hidden restreamers are still detected
+  and raise a resale alert; their connections are refused only if you turn this option on. Servers that installed
+  1.2.95 get it turned off once by this update.
+
+### Notes
+- Panel-only release: same streaming engine as 1.2.95, the update leaves it running.
+
 ## 1.2.95
 
 ### Added

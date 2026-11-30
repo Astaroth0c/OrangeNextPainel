@@ -860,6 +860,9 @@ ALTER TABLE lines ADD COLUMN IF NOT EXISTS contact text NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS dns text NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS package_prices jsonb NOT NULL DEFAULT '{}';
 INSERT INTO settings(key, value) VALUES
-  ('detect_restream', 'true'), ('restream_deny', 'true'), ('detect_restream_disable_line', 'false'), ('detect_restream_block_ip', 'false'),
+  ('detect_restream', 'true'), ('restream_deny', 'false'), ('detect_restream_disable_line', 'false'), ('detect_restream_block_ip', 'false'),
   ('detect_restream_ports', '"80,8080,8000,8880,25461,2082,2086"'), ('expiring_video_days', '3'), ('max_vod_conns', '0')
 ON CONFLICT (key) DO NOTHING;
+-- 1.2.96: "Refuse hidden restreamers" is off by default (1.2.95 turned it on): set it off once on servers that installed 1.2.95
+WITH m AS (INSERT INTO settings(key, value) VALUES ('restream_deny_default_off', 'true') ON CONFLICT (key) DO NOTHING RETURNING key)
+UPDATE settings SET value = 'false' WHERE key = 'restream_deny' AND EXISTS (SELECT 1 FROM m);
