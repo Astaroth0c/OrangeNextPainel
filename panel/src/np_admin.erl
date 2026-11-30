@@ -64,7 +64,10 @@ pcall(Req, F) ->
 
 servers_json() ->
     {ok, J} = np_db:json("SELECT coalesce(json_agg(to_jsonb(s) - 'api_key' - 'install_log' ORDER BY id), '[]') FROM servers s", []),
-    [R#{<<"live">> => case np_cluster:node_stats(I) of undefined -> null; St -> maps:without([<<"streams">>], St) end,
+    [R#{<<"live">> => case np_cluster:node_stats(I) of
+                          undefined -> null;
+                          St -> (maps:without([<<"streams">>], St))#{<<"release">> => np_update:release(I, St)}
+                      end,
         <<"streams_assigned">> => np_db:val("SELECT count(*) FROM streams WHERE $1::bigint = ANY(server_ids)", [I])}
      || R = #{<<"id">> := I} <- json:decode(J)].
 

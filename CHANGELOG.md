@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.92
+
+### Fixed
+- **Server versions on the dashboard and the Updates page.** A server showed its streaming engine's own version
+  (e.g. v1.2.90) after an update that left the engine running, as if it had not been updated. It now shows the
+  NexPanel version it runs (the main server's version when it has the same engine); the engine version is shown
+  next to it ("engine 1.2.90") or on hover when it differs.
+
+### Notes
+- Panel-only release: same streaming engine as 1.2.90/1.2.91, the update leaves it running everywhere.
+
 ## 1.2.91
 
 ### Added

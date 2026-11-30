@@ -1,6 +1,6 @@
 -module(np_update).
 -behaviour(gen_server).
--export([start_link/0, handle/4, newer/2, check/0]).
+-export([start_link/0, handle/4, newer/2, check/0, release/2]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 %% one-click updates from the GitHub releases: the main server first (root updater started by systemd),
@@ -106,7 +106,19 @@ server(#{<<"id">> := I, <<"name">> := N, <<"role">> := R}, Cur) ->
     St = np_cluster:node_stats(I),
     V = case St of #{<<"version">> := X} -> X; _ -> null end,
     #{<<"id">> => I, <<"name">> => N, <<"role">> => case I of 1 -> <<"main">>; _ -> R end, <<"online">> => V =/= null,
-      <<"version">> => V, <<"outdated">> => I =/= 1 andalso V =/= null andalso not same_engine(St, Cur)}.
+      <<"version">> => release(I, St, Cur), <<"engine">> => V,
+      <<"outdated">> => I =/= 1 andalso V =/= null andalso not same_engine(St, Cur)}.
+
+%% the NexPanel version a server runs: the main's when it has the main's engine (an update that leaves the engine
+%% alone still brings the server to that version), else its engine's own version
+release(I, St) -> release(I, St, np_api:version()).
+
+release(I, #{<<"version">> := V} = St, Cur) ->
+    case I =:= 1 orelse same_engine(St, Cur) of
+        true -> Cur;
+        false -> V
+    end;
+release(_, _, _) -> null.
 
 %% the engine installed on the main server (hash of its sources, written by the installer)
 expected_build() ->

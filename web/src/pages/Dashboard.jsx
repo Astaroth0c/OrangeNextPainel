@@ -79,7 +79,7 @@ function ServerCard({ s }) {
             </div>
           )}
           <div className="flex justify-between text-[10px] font-mono text-slate-500 border-t border-white/5 pt-2">
-            <span>up {upFor(l.uptime_s)}</span><span>v{l.version || "?"}</span>
+            <span>up {upFor(l.uptime_s)}</span><span title={l.version && l.version !== l.release ? `Streaming engine ${l.version} (unchanged since that version)` : undefined} data-testid={`dash-server-${s.id}-version`}>v{l.release || l.version || "?"}</span>
           </div>
         </>
       ) : <p className="text-[11px] text-slate-500">Not reporting{s.last_seen ? ` since ${fmt.dateTime(s.last_seen)}` : ""}.</p>}

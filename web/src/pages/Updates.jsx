@@ -223,7 +223,10 @@ function Servers({ servers, job }) {
             <div key={s.id} className="px-4 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" data-testid={`updates-server-${s.id}`}>
               <span className="flex-1 min-w-[140px] text-slate-200 font-medium">{s.name}<span className="ml-2 text-[11px] text-slate-500">{ROLE[s.role] || s.role}</span></span>
               <Status value={s.online ? "online" : "offline"} testid={`updates-server-${s.id}-online`} />
-              <span className={cx("w-20 font-mono", s.outdated ? "text-amber-300" : "text-slate-400")} data-testid={`updates-server-${s.id}-version`}>{s.version || "—"}</span>
+              <span className={cx("w-36 font-mono", s.outdated ? "text-amber-300" : "text-slate-400")} data-testid={`updates-server-${s.id}-version`}>
+                {s.version || "—"}
+                {s.engine && s.engine !== s.version && <span className="ml-1.5 text-[10px] text-slate-500" data-testid={`updates-server-${s.id}-engine`}>engine {s.engine}</span>}
+              </span>
               <span className="w-56 text-[11px] text-slate-500 truncate" title={j?.msg}>{j ? <Status value={js} label={jl} testid={`updates-server-${s.id}-state`} /> : s.outdated ? "Older engine" : ""}{j?.msg ? ` ${j.msg}` : ""}</span>
             </div>
           );
