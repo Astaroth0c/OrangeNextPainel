@@ -1,5 +1,5 @@
 -module(np_blocks).
--export([list/0, add/3, delete/1, engine/0]).
+-export([list/0, add/3, delete/1, engine/0, push/0]).
 
 %% admin blocks checked by every engine before any client request: IP or range, app (user agent), network (ASN), country
 list() ->

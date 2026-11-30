@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -271,49 +272,115 @@ func handleStats(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"streams": streams, "out_mbps": outMbps.Load(), "clients": connCount(), "node": nodeID})
 }
 
+type ctrlReq struct {
+	Action string  `json:"action"`
+	ID     int64   `json:"id"`
+	IDs    []int64 `json:"ids,omitempty"`   // the same action for many channels (mass edit, quick tools)
+	Which  string  `json:"which,omitempty"` // restart_where: all | online | down | codecs
+}
+
 func handleControl(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Action string `json:"action"`
-		ID     int64  `json:"id"`
-	}
+	var req ctrlReq
 	json.NewDecoder(r.Body).Decode(&req)
+	ids := req.IDs
+	if len(ids) == 0 && req.ID != 0 {
+		ids = []int64{req.ID}
+	}
+	n := 0
 	switch req.Action {
-	case "start":
-		if cfg, err := streamCfg(req.ID); err == nil && cfg.Enabled && onNode(cfg) {
-			h := getHub(req.ID, cfg)
-			h.pinned.Store(true)
+	case "start", "stop", "restart", "reload":
+		for _, id := range ids {
+			controlOne(req.Action, id)
 		}
-	case "stop":
-		stopHub(req.ID, true)
-	case "restart":
-		if h := findHub(req.ID); h != nil {
-			if cfg, err := streamCfg(req.ID); err == nil {
-				h.setCfg(cfg)
-			}
-			h.restart()
-		} else if cfg, err := streamCfg(req.ID); err == nil && cfg.Enabled && onNode(cfg) {
-			getHub(req.ID, cfg).pinned.Store(true)
-		}
-	case "reload":
-		reloadStream(req.ID)
+		n = len(ids)
+	case "restart_where":
+		n = restartWhere(req.Which)
 	}
 	// a channel stopped or changed also concerns the viewers the previous engine still serves
 	if req.Action != "start" && peerAlive.Load() && !fromPeer(r) {
 		go peerCall(peerPath, "POST", "/peer/control", req, nil, 5*time.Second)
 	}
-	switch req.Action {
-	case "reload_all":
+	if req.Action == "reload_all" {
 		hubsMu.RLock()
-		ids := make([]int64, 0, len(hubs))
+		all := make([]int64, 0, len(hubs))
 		for id := range hubs {
-			ids = append(ids, id)
+			all = append(all, id)
 		}
 		hubsMu.RUnlock()
-		for _, id := range ids {
+		for _, id := range all {
 			reloadStream(id)
 		}
+		n = len(all)
 	}
-	w.Write([]byte(`{"ok":true}`))
+	fmt.Fprintf(w, `{"ok":true,"count":%d}`, n)
+}
+
+func controlOne(action string, id int64) {
+	switch action {
+	case "start":
+		if cfg, err := streamCfg(id); err == nil && cfg.Enabled && onNode(cfg) {
+			getHub(id, cfg).pinned.Store(true)
+		}
+	case "stop":
+		stopHub(id, true)
+	case "restart":
+		if h := findHub(id); h != nil {
+			if cfg, err := streamCfg(id); err == nil {
+				h.setCfg(cfg)
+			}
+			h.restart()
+		} else if cfg, err := streamCfg(id); err == nil && cfg.Enabled && onNode(cfg) {
+			getHub(id, cfg).pinned.Store(true)
+		}
+	case "reload":
+		reloadStream(id)
+	}
+}
+
+// restartWhere restarts the channels of this server in the given state (quick tools): a healthy copy on another server is not touched
+func restartWhere(which string) int {
+	hubsMu.RLock()
+	list := make([]*Hub, 0, len(hubs))
+	for _, h := range hubs {
+		list = append(list, h)
+	}
+	hubsMu.RUnlock()
+	n := 0
+	for _, h := range list {
+		if h.matches(which) {
+			h.restart()
+			n++
+		}
+	}
+	return n
+}
+
+func (h *Hub) matches(which string) bool {
+	st := h.status()
+	switch which {
+	case "all":
+		return true
+	case "online":
+		return st == "online"
+	case "down":
+		h.mu.Lock()
+		failing := h.lastErr != ""
+		h.mu.Unlock()
+		return st == "down" || st == "connecting" && failing
+	case "codecs":
+		h.mu.Lock()
+		up := !h.upSince.IsZero() && time.Since(h.upSince) > 20*time.Second
+		h.mu.Unlock()
+		if st != "online" || !up {
+			return false
+		}
+		in := h.prober.get()
+		if h.srcKind() == "audio" {
+			return in == nil || len(in.Audio) == 0
+		}
+		return in == nil || in.Video == "" || len(in.Audio) == 0
+	}
+	return false
 }
 
 func reloadStream(id int64) {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Server, Plus, RefreshCw, Lock, ScrollText, Download, Pencil, Trash2, Wrench, Globe, ShieldCheck, Shield } from "lucide-react";
+import { Server, Plus, RefreshCw, Lock, ScrollText, Download, Pencil, Trash2, Wrench, Globe, ShieldCheck, Shield, Power, RotateCw, Package, Unplug, Hammer } from "lucide-react";
 import { api, fmt } from "../api";
 import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Status, Toggle, Textarea, cx, usePoll, useToast } from "../ui";
 
@@ -272,6 +272,71 @@ function EditServer({ server, onClose, onSaved, rows = [] }) {
   );
 }
 
+// Server tools (like XUI): [action, label, what happens, icon, roles]
+const SERVER_TOOLS = [
+  ["restart_services", "Restart services", { main: "Restarts Valkey, the streaming engine and the panel. Viewers of this server reconnect, the panel is back in a few seconds.",
+    lb: "Restarts the streaming engine of this server. Its viewers reconnect within a few seconds." }, RotateCw, ["main", "lb", "proxy"]],
+  ["reboot", "Reboot server", { main: "Reboots the whole machine. The panel and every viewer of this server are cut for about a minute.",
+    lb: "Reboots the whole machine. Its viewers are cut for about a minute; the engine starts again by itself." }, Power, ["main", "lb", "proxy"]],
+  ["update_binaries", "Update binaries", { lb: "Copies the main server's streaming engine to this server. Viewers stay connected when the engine can hand over." }, Package, ["lb", "proxy"]],
+  ["reinstall", "Reinstall server", { main: "Runs the installer of the installed version again (repairs files and services). Data, settings and viewers are kept.",
+    lb: "Installs everything again over SSH (root password needed)." }, Hammer, ["main", "lb", "proxy"]],
+  ["restart_streams", "Restart all channels", { main: "Every channel running on this server restarts.", lb: "Every channel running on this server restarts." }, RefreshCw, ["main", "lb"]],
+  ["kill_connections", "Disconnect everyone", { main: "Every viewer of this server is disconnected; players reconnect by themselves.",
+    lb: "Every viewer of this server is disconnected; players reconnect by themselves." }, Unplug, ["main", "lb", "proxy"]],
+];
+
+function MainActionLog() {
+  const [st, setSt] = useState(null);
+  usePoll(() => api("/admin/servers/1/action").then(setSt).catch(() => {}), 3000);
+  if (!st || (!st.status && !st.pending)) return null;
+  const s = st.status || {};
+  return (
+    <div className="space-y-1.5" data-testid="main-action-status">
+      <div className="text-[11px] font-mono text-slate-400">{st.pending ? "Waiting for the server helper…" : `Last tool: ${s.action || "?"} · ${s.state || "?"}${s.at ? ` · ${fmt.dateTime(s.at * 1000)}` : ""}`}{s.error ? ` · ${s.error}` : ""}</div>
+      {st.log && <pre className="max-h-48 overflow-y-auto rounded-md bg-black/40 border border-white/10 p-2 text-[10px] font-mono text-slate-300 whitespace-pre-wrap" data-testid="main-action-log">{st.log}</pre>}
+    </div>
+  );
+}
+
+function ServerTools({ server, onClose, onReinstall, onLog }) {
+  const toast = useToast();
+  const [ask, setAsk] = useState(null);
+  const [busy, setBusy] = useState(false);
+  if (!server) return null;
+  const role = server.role === "main" ? "main" : "lb";
+  const tools = SERVER_TOOLS.filter((t) => t[4].includes(server.role));
+  const run = async (t) => {
+    if (t[0] === "reinstall" && role !== "main") { setAsk(null); onClose(); onReinstall(server); return; }
+    setBusy(true);
+    try {
+      const r = await api(`/admin/servers/${server.id}/action`, { method: "POST", body: { action: t[0] } });
+      toast(r.message || "Done");
+      if (role !== "main" && ["restart_services", "reboot", "update_binaries"].includes(t[0])) { onClose(); onLog(server.id); }
+    } catch (e) { toast(e.message, "err"); }
+    setBusy(false); setAsk(null);
+  };
+  return (
+    <Modal open onClose={onClose} title={`Server tools · ${server.name}`} testid="server-tools-modal">
+      <div className="grid sm:grid-cols-2 gap-2">
+        {tools.map((t) => {
+          const Icon = t[3];
+          return (
+            <button key={t[0]} onClick={() => setAsk(t)} data-testid={`server-tool-${t[0]}`}
+              className="text-left p-3 rounded-md border border-white/10 hover:border-blue-400/40 hover:bg-blue-500/5 transition-colors">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-200"><Icon className="w-3.5 h-3.5 text-blue-300" />{t[1]}</div>
+              <div className="mt-1 text-[11px] text-slate-500 leading-snug">{t[2][role] || t[2].lb}</div>
+            </button>
+          );
+        })}
+      </div>
+      {role === "main" && <div className="mt-4"><MainActionLog /></div>}
+      <Confirm open={!!ask} title={ask?.[1] || ""} busy={busy} onCancel={() => setAsk(null)} onConfirm={() => run(ask)}
+        message={`${server.name}: ${ask ? ask[2][role] || ask[2].lb : ""}`} />
+    </Modal>
+  );
+}
+
 function LogModal({ id, onClose }) {
   const [s, setS] = useState(null);
   const box = useRef(null);
@@ -294,7 +359,19 @@ export default function Servers({ view, addTick }) {
   const [edit, setEdit] = useState(null);
   const [log, setLog] = useState(null);
   const [del, setDel] = useState(null);
+  const [tools, setTools] = useState(null);
+  const [allAct, setAllAct] = useState(null);
+  const [allBusy, setAllBusy] = useState(false);
   const load = () => api("/admin/servers").then(setRows).catch((e) => toast(e.message, "err"));
+  const runAll = async () => {
+    setAllBusy(true);
+    try {
+      const r = await api("/admin/servers/all/action", { method: "POST", body: { action: allAct } });
+      const mainErr = r.main && r.main !== "ok";
+      toast(`${allAct === "update_binaries" ? "Update" : "Restart"} started on ${r.servers} server(s)${mainErr ? ` · main: ${r.main}` : ""}`, mainErr ? "err" : undefined);
+    } catch (e) { toast(e.message, "err"); }
+    setAllBusy(false); setAllAct(null);
+  };
   usePoll(load, 4000);
   const main = rows.find((r) => r.role === "main");
   const lbs = rows.filter((r) => r.role === "lb");
@@ -311,6 +388,8 @@ export default function Servers({ view, addTick }) {
       {!px && (
         <PageHead title="Servers" sub="Main server, domain & SSL and load balancers. Pick the servers of each channel in Live Streams. Proxies are in the Proxies menu.">
           <IconBtn icon={RefreshCw} title="Refresh" onClick={load} data-testid="servers-refresh-btn" className="h-8 w-8" />
+          <Button icon={Package} onClick={() => setAllAct("update_binaries")} data-testid="update-all-binaries-btn">Update all binaries</Button>
+          <Button icon={RotateCw} onClick={() => setAllAct("restart_services")} data-testid="restart-all-services-btn">Restart all services</Button>
           <Button variant="primary" icon={Plus} onClick={() => setAdd({})} data-testid="add-server-btn">Add load balancer</Button>
         </PageHead>
       )}
@@ -328,6 +407,7 @@ export default function Servers({ view, addTick }) {
               </div>
             </div>
             <div className="flex items-center gap-2"><ProxyBadge s={main} rows={rows} /><Status value={online(main) ? "online" : "offline"} testid="main-server-status" />
+              <IconBtn icon={Wrench} title="Server tools" onClick={() => setTools(main)} data-testid="main-server-tools-btn" />
               <IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(main)} data-testid="main-server-edit-btn" /></div>
           </div>
           <Load s={main} />
@@ -361,8 +441,8 @@ export default function Servers({ view, addTick }) {
               <span className="text-[10px] font-mono text-slate-500">{s.last_seen ? `last seen ${fmt.dateTime(s.last_seen)}` : "never connected"}</span>
               <div className="flex items-center gap-0.5">
                 <IconBtn icon={ScrollText} title="Installation log" onClick={() => setLog(s.id)} data-testid={`lb-log-${s.id}`} />
-                <IconBtn icon={Download} title="Update engine" onClick={() => update(s)} data-testid={`lb-update-${s.id}`} />
-                <IconBtn icon={Wrench} title="Reinstall" onClick={() => setAdd({ server: s })} data-testid={`lb-reinstall-${s.id}`} />
+                <IconBtn icon={Wrench} title="Server tools" onClick={() => setTools(s)} data-testid={`lb-tools-${s.id}`} />
+                <IconBtn icon={Download} title="Update binaries" onClick={() => update(s)} data-testid={`lb-update-${s.id}`} />
                 <IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(s)} data-testid={`lb-edit-${s.id}`} />
                 <IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => setDel(s)} data-testid={`lb-delete-${s.id}`} />
               </div>
@@ -413,8 +493,8 @@ export default function Servers({ view, addTick }) {
               <span className="text-[10px] font-mono text-slate-500">{s.last_seen ? `last seen ${fmt.dateTime(s.last_seen)}` : "never connected"}</span>
               <div className="flex items-center gap-0.5">
                 <IconBtn icon={ScrollText} title="Installation log" onClick={() => setLog(s.id)} data-testid={`proxy-log-${s.id}`} />
-                <IconBtn icon={Download} title="Update engine" onClick={() => update(s)} data-testid={`proxy-update-${s.id}`} />
-                <IconBtn icon={Wrench} title="Reinstall" onClick={() => setAdd({ server: s })} data-testid={`proxy-reinstall-${s.id}`} />
+                <IconBtn icon={Wrench} title="Server tools" onClick={() => setTools(s)} data-testid={`proxy-tools-${s.id}`} />
+                <IconBtn icon={Download} title="Update binaries" onClick={() => update(s)} data-testid={`proxy-update-${s.id}`} />
                 <IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(s)} data-testid={`proxy-edit-${s.id}`} />
                 <IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => setDel(s)} data-testid={`proxy-delete-${s.id}`} />
               </div>
@@ -427,6 +507,10 @@ export default function Servers({ view, addTick }) {
       <AddServer open={!!add} server={add?.server} kind={add?.kind} rows={rows} onClose={() => setAdd(null)} onCreated={(r) => { setAdd(null); load(); setLog(r.id); }} />
       <EditServer server={edit} rows={rows} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} />
       <LogModal id={log} onClose={() => setLog(null)} />
+      <ServerTools server={tools} onClose={() => setTools(null)} onReinstall={(s) => setAdd({ server: s })} onLog={setLog} />
+      <Confirm open={!!allAct} busy={allBusy} title={allAct === "update_binaries" ? "Update all binaries" : "Restart all services"} onCancel={() => setAllAct(null)} onConfirm={runAll}
+        message={allAct === "update_binaries" ? "Every load balancer and proxy gets the main server's streaming engine. Viewers stay connected when the engine can hand over."
+          : "The streaming engine of every load balancer and proxy restarts, then the main server's services. Viewers reconnect within a few seconds."} />
       <Confirm open={!!del} title={del?.role === "proxy" ? "Remove proxy" : "Remove load balancer"} onCancel={() => setDel(null)}
         message={del?.failed ? `"${del?.name}" could not be reached over SSH. Remove it from the panel anyway? (the service stays on that server)` : `Uninstall the streaming engine from "${del?.name}" and remove it? Its channels stay on the other servers.`}
         onConfirm={() => remove(!!del?.failed)} />

@@ -261,6 +261,10 @@ type Settings struct {
 	FloodExclude   string `json:"flood_ips_exclude"`
 	Timezone       string `json:"timezone"`
 	ArchiveStopPct int    `json:"archive_stop_disk_pct"`
+	// reconnection: retry interval once every source failed (0 = reconnect_delay_s), instant reconnect after a drop, source 1 check interval
+	DownRetry     int   `json:"down_retry_s"`
+	FastReconnect *bool `json:"fast_reconnect"`
+	PrimaryCheck  int   `json:"primary_check_s"`
 	// local authorization on load balancers
 	CaseSensitive    bool `json:"case_sensitive_line"`
 	NoEmptyUA        bool `json:"disallow_empty_user_agents"`
@@ -278,7 +282,7 @@ type Settings struct {
 var (
 	setMu sync.RWMutex
 	set   = Settings{IdleTimeout: 60, ReconnDelay: 3, ReconnTries: 3, StallTimeout: 15, DefaultUA: "VLC/3.0.21 LibVLC/3.0.21", HLSSegment: 4,
-		HLSList: 6, OnDemandWait: 20, Prebuffer: 4, PriorityBackup: true, FloodSeconds: 2, ArchiveStopPct: 90, CaseSensitive: true, AuthFloodLimit: 10, AuthFloodSeconds: 60, BanMinutes: 15}
+		HLSList: 6, OnDemandWait: 20, Prebuffer: 4, PriorityBackup: true, FloodSeconds: 2, ArchiveStopPct: 90, PrimaryCheck: 60, CaseSensitive: true, AuthFloodLimit: 10, AuthFloodSeconds: 60, BanMinutes: 15}
 )
 
 func loadSettings() {
@@ -333,9 +337,17 @@ func applySettings(s Settings) {
 		if s.ArchiveStopPct > 0 {
 			set.ArchiveStopPct = min(s.ArchiveStopPct, 99)
 		}
+		set.DownRetry = max(0, s.DownRetry)
+		set.FastReconnect = s.FastReconnect
+		set.PrimaryCheck = 60
+		if s.PrimaryCheck > 0 {
+			set.PrimaryCheck = max(10, s.PrimaryCheck)
+		}
 		setMu.Unlock()
 	}
 }
+
+func (s Settings) fastReconnect() bool { return s.FastReconnect == nil || *s.FastReconnect }
 
 func cfg() Settings {
 	setMu.RLock()

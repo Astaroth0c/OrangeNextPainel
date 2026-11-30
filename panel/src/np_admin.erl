@@ -1,5 +1,5 @@
 -module(np_admin).
--export([logs/3, logs_meta/1, handle/4, stream_reload/1]).
+-export([logs/3, logs_meta/1, handle/4, stream_reload/1, ctrl_all/2, ctrl_ids/2, live_scope_qs/2]).
 
 -define(RES, [<<"categories">>, <<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>, <<"bouquets">>, <<"packages">>,
               <<"lines">>, <<"resellers">>, <<"proxies">>, <<"epg_sources">>, <<"providers">>, <<"watch_folders">>, <<"watch_logs">>,
@@ -9,6 +9,49 @@
 ctrl_all(Path, Body) -> np_cluster:broadcast(Path, Body), np_util:ctrl(Path, Body).
 
 stream_reload(Id) -> ctrl_all("/control", #{<<"action">> => <<"reload">>, <<"id">> => Id}).
+
+%% one message per server for many channels
+ctrl_ids(_, []) -> ok;
+ctrl_ids(Act, Ids) -> ctrl_all("/control", #{<<"action">> => Act, <<"ids">> => Ids}).
+
+%% Servers > Server tools (like XUI): main server through the root helper, load balancers / proxies over SSH
+server_action(I, Act, U, Ip) ->
+    Role = case [R || #{<<"id">> := X, <<"role">> := R} <- np_cluster:servers(), X =:= I] of [R0] -> R0; [] -> undefined end,
+    Out = case {Role, Act} of
+              {undefined, _} -> {error, <<"Unknown server">>};
+              {_, <<"restart_streams">>} ->
+                  case np_cluster:node_call(I, "/control", #{<<"action">> => <<"restart_where">>, <<"which">> => <<"all">>}, 15000) of
+                      {200, J} -> {ok, iolist_to_binary(["Restarted ", np_util:bin(maps:get(<<"count">>, json:decode(J), 0)), " running channel(s)"])};
+                      _ -> {error, <<"The server is not reachable">>}
+                  end;
+              {_, <<"kill_connections">>} ->
+                  Cs = [C || #{<<"conn_id">> := C} = M <- np_lines:connections(all), np_util:int(maps:get(<<"node">>, M, 1), 1) =:= I],
+                  [catch np_lines:kill(C) || C <- Cs],
+                  {ok, iolist_to_binary([integer_to_list(length(Cs)), " connection(s) closed"])};
+              {<<"main">>, <<"update_binaries">>} -> {error, <<"The main server gets its binaries with NexPanel updates (Updates page)">>};
+              {<<"main">>, <<"reinstall">>} ->
+                  case np_db:rows("SELECT id FROM update_jobs WHERE status = 'running'", []) of
+                      [] -> main_tool(Act);
+                      _ -> {error, <<"An update is running: wait for it to finish">>}
+                  end;
+              {<<"main">>, A} when A =:= <<"restart_services">>; A =:= <<"reboot">> -> main_tool(A);
+              {_, <<"update_binaries">>} -> np_cluster:update(I), {ok, <<"Engine update started">>};
+              {_, A} when A =:= <<"restart_services">>; A =:= <<"reboot">> -> np_cluster:action(I, A), {ok, <<"Started, see the server log">>};
+              _ -> {error, <<"Unknown action">>}
+          end,
+    case Out of
+        {ok, _} -> np_log:act(U, Ip, <<"server_", Act/binary>>, <<"servers">>, I, #{});
+        _ -> ok
+    end,
+    Out.
+
+main_tool(A) ->
+    case np_cluster:main_action(A) of
+        ok -> {ok, case A of <<"reboot">> -> <<"The main server reboots in a few seconds: the panel is back in about a minute">>;
+                             <<"restart_services">> -> <<"Services are restarting: the panel is back in a few seconds">>;
+                             _ -> <<"Reinstall started">> end};
+        E -> E
+    end.
 
 pcall(Req, F) ->
     try np_util:ok(Req, F())
@@ -89,6 +132,37 @@ handle(<<"POST">>, [<<"servers">>, Id, <<"update">>], Req, U) ->
     np_cluster:update(I),
     np_log:act(U, np_util:ip(Req), <<"update_engine">>, <<"servers">>, I, #{}),
     np_util:ok(Req, #{<<"ok">> => true, <<"message">> => <<"Update started">>});
+handle(<<"POST">>, [<<"servers">>, <<"all">>, <<"action">>], Req, U) ->
+    %% Update all binaries / Restart all services: every load balancer and proxy (and the main server for a restart)
+    {B, R} = np_util:body(Req),
+    Act = maps:get(<<"action">>, B, <<>>),
+    case lists:member(Act, [<<"update_binaries">>, <<"restart_services">>]) of
+        false -> np_util:err(R, 400, <<"Unknown action">>);
+        true ->
+            Ids = [I || #{<<"id">> := I, <<"role">> := Ro} <- np_cluster:servers(), Ro =/= <<"main">>],
+            [server_action(I, Act, U, np_util:ip(R)) || I <- Ids],
+            Main = case Act of <<"restart_services">> -> server_action(1, Act, U, np_util:ip(R)); _ -> skip end,
+            np_util:ok(R, #{<<"servers">> => length(Ids), <<"main">> => case Main of {error, M} -> M; skip -> null; _ -> <<"ok">> end})
+    end;
+handle(<<"GET">>, [<<"servers">>, <<"1">>, <<"action">>], Req, _U) -> np_util:ok(Req, np_cluster:main_action_status());
+handle(<<"POST">>, [<<"servers">>, Id, <<"action">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case server_action(np_util:int(Id), maps:get(<<"action">>, B, <<>>), U, np_util:ip(R)) of
+        {ok, M} -> np_util:ok(R, #{<<"ok">> => true, <<"message">> => M});
+        {error, M} -> np_util:err(R, 400, np_util:bin(M))
+    end;
+handle(<<"POST">>, [<<"quick_tools">>, Key], Req, U) -> res(Req, np_tools:run(Key, U, np_util:ip(Req)));
+handle(<<"POST">>, [<<"mass">>, Res], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case np_perm:has(U, np_mass:page(Res)) of
+        false -> np_util:err(R, 403, <<"Your group cannot edit this content">>);
+        true ->
+            case np_mass:apply(Res, B, U, np_util:ip(R)) of
+                {ok, X} -> np_util:ok(R, X);
+                {error, M} when is_binary(M) -> np_util:err(R, 400, M);
+                E -> np_api:db_error(R, E)
+            end
+    end;
 handle(<<"POST">>, [<<"servers">>, <<"1">>, <<"ssl">>], Req, U) ->
     {B, R} = np_util:body(Req),
     D = string:lowercase(string:trim(maps:get(<<"domain">>, B, <<>>))),
@@ -485,15 +559,15 @@ handle(M, [Res | Rest], Req, U) ->
     end;
 handle(_, _, Req, _) -> np_util:err(Req, 404, <<"Not found">>).
 
-lookup_pages(<<"categories">>) -> [<<"streams">>, <<"movies">>, <<"series">>, <<"categories">>, <<"providers">>, <<"watch_folders">>, <<"epg">>, <<"recordings">>];
-lookup_pages(<<"bouquets">>) -> [<<"bouquets">>, <<"lines">>, <<"packages">>, <<"providers">>, <<"watch_folders">>, <<"recordings">>];
-lookup_pages(<<"proxies">>) -> [<<"streams">>, <<"movies">>, <<"series">>, <<"providers">>, <<"proxies">>];
-lookup_pages(<<"packages">>) -> [<<"packages">>, <<"lines">>, <<"groups">>, <<"resellers">>];
-lookup_pages(<<"resellers">>) -> [<<"lines">>, <<"resellers">>];
+lookup_pages(<<"categories">>) -> [<<"mass_edit">>, <<"streams">>, <<"movies">>, <<"series">>, <<"categories">>, <<"providers">>, <<"watch_folders">>, <<"epg">>, <<"recordings">>];
+lookup_pages(<<"bouquets">>) -> [<<"mass_edit">>, <<"bouquets">>, <<"lines">>, <<"packages">>, <<"providers">>, <<"watch_folders">>, <<"recordings">>];
+lookup_pages(<<"proxies">>) -> [<<"mass_edit">>, <<"streams">>, <<"movies">>, <<"series">>, <<"providers">>, <<"proxies">>];
+lookup_pages(<<"packages">>) -> [<<"mass_edit">>, <<"packages">>, <<"lines">>, <<"groups">>, <<"resellers">>];
+lookup_pages(<<"resellers">>) -> [<<"mass_edit">>, <<"lines">>, <<"resellers">>];
 lookup_pages(<<"groups">>) -> [<<"groups">>, <<"admins">>, <<"access_codes">>, <<"resellers">>];
-lookup_pages(<<"servers">>) -> [<<"servers">>, <<"connections">>, <<"streams">>, <<"movies">>, <<"series">>, <<"providers">>, <<"watch_folders">>, <<"recordings">>];
+lookup_pages(<<"servers">>) -> [<<"mass_edit">>, <<"servers">>, <<"connections">>, <<"streams">>, <<"movies">>, <<"series">>, <<"providers">>, <<"watch_folders">>, <<"recordings">>];
 lookup_pages(<<"providers">>) -> [<<"providers">>, <<"streams">>, <<"movies">>, <<"series">>];
-lookup_pages(<<"epg_sources">>) -> [<<"epg">>, <<"streams">>];
+lookup_pages(<<"epg_sources">>) -> [<<"mass_edit">>, <<"epg">>, <<"streams">>];
 lookup_pages(_) -> [].
 
 crud(<<"GET">>, Res, [], Req, U) ->
@@ -531,8 +605,9 @@ crud(<<"DELETE">>, Res, [Id], Req, U) -> crud_delete(Res, Id, Req, U);
 crud(_, _, _, Req, _) -> np_util:err(Req, 405, <<"Method not allowed">>).
 
 %% XUI stream filters that need the engines' live state: Online / Down / Starting / Stopped, resolution, video and audio codec
-live_scope(<<"streams">>, Req) ->
-    Qs = np_util:qs(Req),
+live_scope(Res, Req) -> live_scope_qs(Res, np_util:qs(Req)).
+
+live_scope_qs(<<"streams">>, Qs) ->
     St = np_stats:streams(),
     Norm = fun(S) -> << <<C>> || <<C>> <= string:lowercase(np_util:bin(S)), (C >= $a andalso C =< $z) orelse (C >= $0 andalso C =< $9) >> end,
     Info = fun(V) -> case maps:get(<<"info">>, V, null) of M when is_map(M) -> M; _ -> #{} end end,
@@ -551,7 +626,7 @@ live_scope(<<"streams">>, Req) ->
         {_, <<"stopped">>} -> [{"FALSE", none}];
         _ -> [{"t.id = ANY(?::bigint[])", Ids(fun(V) -> lists:all(fun(T) -> T(V) end, Tests) end)}]
     end;
-live_scope(_, _) -> [].
+live_scope_qs(_, _) -> [].
 
 %% ClearKey keys belong to the Administrators group: shown to them, write-only for other staff
 read_spec(<<"streams">>, #{<<"group_id">> := 1}) -> (np_crud:spec(<<"streams">>))#{hide => []};
@@ -831,7 +906,7 @@ bulk(Res, Req, U) ->
     case Out of
         {ok, N} ->
             _ = lists:member(Res, ?CATALOG) andalso np_cache:bump() =:= ok,
-            case Res of <<"streams">> -> [ctrl_all("/control", #{<<"action">> => <<"reload">>, <<"id">> => I}) || I <- Ids, Act =/= <<"delete">>]; _ -> ok end,
+            _ = Res =:= <<"streams">> andalso Act =/= <<"delete">> andalso ctrl_ids(<<"reload">>, Ids) =:= ok,
             np_log:act(U, np_util:ip(R), <<"bulk_", Act/binary>>, Res, null, #{<<"ids">> => Ids}),
             np_util:ok(R, #{<<"affected">> => N});
         {error, {biz, M}} -> np_util:err(R, 400, M);

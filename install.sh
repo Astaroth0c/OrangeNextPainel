@@ -145,8 +145,8 @@ install -d -m 750 -o nexpanel -g nexpanel /var/lib/nexpanel
 install -d -m 700 -o nexpanel -g nexpanel /var/lib/nexpanel/ssh
 install -d -m 755 /var/lib/nexpanel/acme /var/lib/nexpanel/acme/.well-known /var/lib/nexpanel/acme/.well-known/acme-challenge
 install -d -m 750 -o root -g nexpanel /etc/nexpanel /etc/nexpanel/tls
-install -d -m 750 -o nexpanel -g nexpanel /var/lib/nexpanel/update
-install -d -m 755 /var/lib/nexpanel-update
+install -d -m 750 -o nexpanel -g nexpanel /var/lib/nexpanel/update /var/lib/nexpanel/action
+install -d -m 755 /var/lib/nexpanel-update /var/lib/nexpanel-action
 
 gen() { head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
 if [ ! -f "$ENV_FILE" ]; then
@@ -351,6 +351,24 @@ Type=oneshot
 ExecStart=/usr/local/sbin/nexpanel-update
 TimeoutStartSec=45min
 EOF
+# server tools (Restart services / Reboot / Reinstall in Servers): same request-file mechanism
+install -m 755 -o root -g root "$R/deploy/nexpanel-action.sh" /usr/local/sbin/nexpanel-action
+cat > /etc/systemd/system/nexpanel-action.path <<'EOF'
+[Unit]
+Description=NexPanel server tool requests from the panel
+[Path]
+PathExists=/var/lib/nexpanel/action/request
+[Install]
+WantedBy=multi-user.target
+EOF
+cat > /etc/systemd/system/nexpanel-action.service <<'EOF'
+[Unit]
+Description=NexPanel server tool
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/nexpanel-action
+TimeoutStartSec=45min
+EOF
 echo 'nexpanel ALL=(root) NOPASSWD: /usr/local/sbin/np-cert.sh' > /etc/sudoers.d/nexpanel
 chmod 440 /etc/sudoers.d/nexpanel
 visudo -cf /etc/sudoers.d/nexpanel >/dev/null || die "sudoers check failed"
@@ -398,9 +416,9 @@ fi
 
 # ---- start ----
 systemctl daemon-reload
-systemctl enable nexpanel-valkey nexpanel-panel nexpanel-stream nexpanel-cert.timer nexpanel-update.path >/dev/null 2>&1
+systemctl enable nexpanel-valkey nexpanel-panel nexpanel-stream nexpanel-cert.timer nexpanel-update.path nexpanel-action.path >/dev/null 2>&1
 if [ "$KV_NEW" = 1 ] || [ "$KV_RESTART" = 1 ] || ! systemctl is-active -q nexpanel-valkey; then systemctl restart nexpanel-valkey; fi
-systemctl start nexpanel-cert.timer nexpanel-update.path
+systemctl start nexpanel-cert.timer nexpanel-update.path nexpanel-action.path
 systemctl restart nexpanel-panel
 for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" && break; sleep 1; done
 curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" || die "the panel did not start: journalctl -u nexpanel-panel -n 50"

@@ -20,6 +20,7 @@ import Recordings from "./pages/Recordings";
 import Import from "./pages/Import";
 import Backups from "./pages/Backups";
 import Updates from "./pages/Updates";
+import MassEdit from "./pages/MassEdit";
 import { Tickets, Blocks, ResaleAlerts, Devices } from "./pages/Support";
 import { ResellerHome, ResellerLines, ResellerLogs, SubResellers, ResellerContent } from "./pages/Reseller";
 import { Groups, Admins, AccessCodes, MyAccount } from "./pages/Access";
@@ -74,12 +75,12 @@ const PAGES = {
   bouquets: <Bouquets />, epg: <Epg />, lines: <Lines />, resellers: <Resellers />, packages: <Packages />, proxies: <ProxiesHub />, logs: <Logs />,
   servers: <Servers />, watch_folders: <WatchFolders />, providers: <Providers />, settings: <SettingsPage />, groups: <Groups />, admins: <Admins />,
   access_codes: <AccessCodes />, recordings: <Recordings />, import: <Import />, backups: <Backups />, updates: <Updates />,
-  tickets: <Tickets admin />, blocks: <Blocks />, alerts: <ResaleAlerts />, devices: <Devices admin />,
+  tickets: <Tickets admin />, blocks: <Blocks />, alerts: <ResaleAlerts />, devices: <Devices admin />, mass_edit: <MassEdit />,
 };
 
 // admins only get the pages their group allows (the API checks the same rules)
 function AdminRoutes({ user }) {
-  const allowed = ADMIN_PAGES.filter((p) => pageOk(user, p));
+  const allowed = ADMIN_PAGES.filter((p) => p.path && pageOk(user, p));
   const home = can(user, "dashboard") ? <Dashboard /> : <Navigate to={allowed[0]?.path || "/account"} replace />;
   return (
     <Routes>

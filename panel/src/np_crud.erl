@@ -1,5 +1,5 @@
 -module(np_crud).
--export([spec/1, list/3, get/3, create/2, create/3, update/4, update/5, delete/3, bulk_set/4, status_sql/2, add/3, where_sql/1]).
+-export([spec/1, list/3, get/3, create/2, create/3, update/4, update/5, delete/3, bulk_set/4, status_sql/2, add/3, where_sql/1, where_qs/3]).
 
 %% resource specs: table, writable cols, search cols, filter cols, default order, extra select, fixed scope
 spec(<<"categories">>) ->
@@ -108,9 +108,11 @@ status_sql(_, _) -> none.
 
 where_sql({W, P}) -> {case W of [] -> "TRUE"; _ -> string:join(lists:reverse(W), " AND ") end, P}.
 
-where(Spec, Req, Scope) ->
+where(Spec, Req, Scope) -> where_qs(Spec, np_util:qs(Req), Scope).
+
+%% same filters as the list query, from a map (mass edit "everything that matches")
+where_qs(Spec, Qs, Scope) ->
     Acc0 = lists:foldl(fun({F, V}, A) -> add(F, V, A) end, {[], []}, maps:get(scope, Spec, []) ++ Scope),
-    Qs = np_util:qs(Req),
     Acc1 = case maps:get(<<"q">>, Qs, <<>>) of
                Q when is_binary(Q), Q =/= <<>> ->
                    Ors = string:join([search_col(C) ++ " ILIKE ?" || C <- maps:get(search, Spec)], " OR "),

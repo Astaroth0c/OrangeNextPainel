@@ -1,6 +1,7 @@
 -module(np_cluster).
 -export([tls_url/1, redirect/1, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay_url/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, node_stats/1, all_node_stats/0, broadcast/2,
-         install/4, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1]).
+         install/4, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1,
+         action/2, main_action/1, main_action_status/0]).
 
 -define(KEYDIR, "/var/lib/nexpanel/ssh").
 -define(LB_CTRL, "127.0.0.1:25599").
@@ -377,6 +378,49 @@ wait_online(Id, N) ->
     end.
 
 update(Id) -> spawn(fun() -> update_sync(Id) end), ok.
+
+%% Server tools on a load balancer / proxy (panel key over SSH); the reboot is delayed so the SSH session ends first
+action(Id, Act) -> spawn(fun() -> action_sync(Id, Act) end), ok.
+
+action_sync(Id, Act) ->
+    [#{<<"ip">> := Ip, <<"ssh_port">> := P}] = np_db:rows("SELECT ip, ssh_port FROM servers WHERE id = $1", [Id]),
+    {Msg, Cmd, Done} = case Act of
+                           <<"restart_services">> -> {"Restarting services...", "systemctl restart nexlb-stream && sleep 2 && systemctl is-active nexlb-stream",
+                                                      "Services restarted"};
+                           <<"reboot">> -> {"Rebooting the server...", "systemd-run --on-active=3 /bin/systemctl reboot >/dev/null 2>&1 || "
+                                                                     "(nohup sh -c 'sleep 3; systemctl reboot' >/dev/null 2>&1 &)",
+                                            "Reboot started: the server is back in about a minute"}
+                       end,
+    log(Id, Msg),
+    R = case connect(Id, Ip, P, <<"root">>, undefined) of
+            {ok, Conn} -> try run(Conn, Cmd, 60000) catch _:E -> {error, E} after ssh:close(Conn) end;
+            {error, Why} -> {error, Why}
+        end,
+    log(Id, case R of
+                {0, _} -> Done;
+                {error, W} -> ["Failed, SSH: ", np_util:bin(W)];
+                {St, Out} -> ["Failed (", np_util:bin(St), "): ", string:trim(Out)]
+            end).
+
+%% Server tools on the main server: the root helper (nexpanel-action.path) does it, like the updater
+-define(ACT_DIR, "/var/lib/nexpanel/action").
+-define(ACT_STATUS, "/var/lib/nexpanel-action").
+
+main_action(Act) ->
+    case filelib:is_dir(?ACT_DIR) of
+        false -> {error, <<"Install NexPanel 1.2.86 or newer on the main server first (Updates page): it adds this tool">>};
+        true ->
+            Tmp = ?ACT_DIR ++ "/request.tmp",
+            ok = file:write_file(Tmp, [integer_to_binary(erlang:system_time(second)), " ", Act, "\n"]),
+            ok = file:rename(Tmp, ?ACT_DIR ++ "/request"),
+            log(1, ["Server tool requested: ", Act]),
+            ok
+    end.
+
+main_action_status() ->
+    St = case file:read_file(?ACT_STATUS ++ "/status") of {ok, B} -> try json:decode(B) catch _:_ -> null end; _ -> null end,
+    Log = case file:read_file(?ACT_STATUS ++ "/log") of {ok, L} -> binary:part(L, max(0, byte_size(L) - 20000), min(byte_size(L), 20000)); _ -> <<>> end,
+    #{<<"status">> => St, <<"log">> => Log, <<"pending">> => filelib:is_regular(?ACT_DIR ++ "/request")}.
 
 %% push the current engine binary using the panel key
 update_sync(Id) ->

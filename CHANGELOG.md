@@ -3,6 +3,29 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.86
+
+### Added
+- **Quick Tools** menu in the top bar (not in the side menu): about 40 one-click tools in 6 groups (channels,
+  movies & series, lines, MAG & Enigma2, logs, general), always run on every server. Examples: start every stopped
+  channel, restart down / online / stuck channels, close every connection, delete expired or trial lines, flush IP
+  and device locks, clear logs, database clean-up. Each tool asks for confirmation and shows its result.
+- **Mass Edit** page (top bar): change many items at once for live channels, movies, series, episodes and lines.
+  Pick rows or "everything that matches" the filters, tick only the fields to change; the other fields are kept.
+  Bouquets (add / remove / replace) and servers (add / remove / replace) included; lines can also be extended by N days.
+- **Server tools** on the Servers page: restart services, reboot server (simple confirm), update binaries (load
+  balancers and proxies), reinstall, restart all channels, disconnect everyone; plus "Update all binaries" and
+  "Restart all services" buttons for every server.
+- **Reconnection settings** (Settings > Streaming > Source monitoring & reconnection): retry interval once every
+  source failed, instant reconnect after a drop, source 1 check interval, next to the existing attempts / delay /
+  stall timeout. Defaults keep the previous behaviour.
+- Group permissions `quick_tools` and `mass_edit`.
+
+### Notes
+- Restart services / Reboot / Reinstall of the **main** server use a small root helper added by the 1.2.86
+  installer. Before 1.2.86 is installed, the panel shows "Install NexPanel 1.2.86 or newer on the main server first".
+- Expiry date + "extend by N days" ticked together on lines: the extension is added to the new date.
+
 ## 1.2.85
 
 ### Added

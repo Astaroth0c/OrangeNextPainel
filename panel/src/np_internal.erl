@@ -4,7 +4,7 @@
 -define(ENGINE_KEYS, [<<"idle_timeout_s">>, <<"reconnect_delay_s">>, <<"reconnect_attempts">>, <<"stall_timeout_s">>, <<"default_user_agent">>,
                       <<"hls_segment_s">>, <<"hls_list_size">>, <<"on_demand_wait_s">>, <<"client_prebuffer_s">>, <<"priority_backup">>,
                       <<"user_auto_kick_hours">>, <<"cloudflare">>, <<"flood_limit">>, <<"flood_seconds">>, <<"flood_ips_exclude">>,
-                      <<"timezone">>, <<"archive_stop_disk_pct">>,
+                      <<"timezone">>, <<"archive_stop_disk_pct">>, <<"down_retry_s">>, <<"fast_reconnect">>, <<"primary_check_s">>,
                       %% used by the load balancers' local authorization
                       <<"case_sensitive_line">>, <<"disallow_empty_user_agents">>, <<"disable_ts">>, <<"disable_hls">>, <<"disallow_2nd_ip_con">>,
                       <<"auth_flood_limit">>, <<"auth_flood_seconds">>, <<"ban_minutes">>,

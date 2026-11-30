@@ -467,7 +467,7 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		h.mu.Unlock()
 		h.fail(fmt.Sprintf("%s: %s", c.srcName(idx), msg))
 		// it played for a while and dropped (provider closes, network blip): reconnect at once, viewers keep their connection
-		if !upAt.IsZero() && time.Since(upAt) > 5*time.Second {
+		if !upAt.IsZero() && time.Since(upAt) > 5*time.Second && cfg().fastReconnect() {
 			streamEvent(h.id, "warning", fmt.Sprintf("%s dropped after %s (%s), reconnecting", c.srcName(idx), time.Since(upAt).Round(time.Second), msg))
 			sleepCtx(ctx, 200*time.Millisecond)
 			continue
@@ -493,10 +493,13 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 			streamEvent(h.id, "error", fmt.Sprintf("%s failed: %s", c.srcName(idx), msg))
 		}
 		delay := time.Duration(s.ReconnDelay) * time.Second
+		if s.DownRetry > 0 && !firstRound {
+			delay = time.Duration(s.DownRetry) * time.Second // every source failed: the admin's pace for a down channel
+		}
 		switch {
 		case hard && h.tries < rt*len(list):
 			delay = 0 // a backup source has not been tried yet
-		case h.tries <= 2 && time.Now().Unix()-h.lastData.Load() < 20:
+		case h.tries <= 2 && time.Now().Unix()-h.lastData.Load() < 20 && s.fastReconnect():
 			// the channel was playing a moment ago (viewers are waiting on it): ask again within 0.5 s / 1 s
 			delay = min(delay, time.Duration(500<<(h.tries-1))*time.Millisecond)
 		}
@@ -567,7 +570,7 @@ func (h *Hub) hardDown() bool {
 
 // probePrimary checks source 1 every minute while a backup source is playing
 func (h *Hub) probePrimary(ctx context.Context, c Content, cancel context.CancelFunc, back *atomic.Bool) {
-	t := time.NewTicker(time.Minute)
+	t := time.NewTicker(time.Duration(max(10, cfg().PrimaryCheck)) * time.Second)
 	defer t.Stop()
 	for {
 		select {

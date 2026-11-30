@@ -7,11 +7,12 @@ import { cx } from "./ui";
 import { fmt } from "./api";
 import { TicketBell } from "./TicketBell";
 import { UpdateBanner } from "./UpdateBanner";
+import { MassEditLink, QuickToolsMenu } from "./QuickTools";
 
 // menus only show what the user's group allows
 function adminMenu(user) {
   const out = [];
-  ADMIN_PAGES.filter((p) => pageOk(user, p)).forEach((p) => {
+  ADMIN_PAGES.filter((p) => !p.top && pageOk(user, p)).forEach((p) => {
     let g = out.find((x) => x[0] === p.group);
     if (!g) out.push((g = [p.group, []]));
     g[1].push([p.path, p.label, p.icon]);
@@ -77,7 +78,9 @@ export default function Layout() {
         <header className="sticky top-0 z-40 h-14 bg-base/90 backdrop-blur-md border-b border-white/10 px-4 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <button className="lg:hidden p-1.5 rounded text-slate-300 hover:bg-white/10" onClick={() => setOpen(true)} data-testid="mobile-menu-btn"><Menu className="w-5 h-5" /></button>
-            <span className="text-xs text-slate-500 hidden sm:block font-mono">{info.public_url}</span>
+            {user.role === "admin" && can(user, "quick_tools") && <QuickToolsMenu />}
+            {user.role === "admin" && can(user, "mass_edit") && <MassEditLink />}
+            <span className="text-xs text-slate-500 hidden xl:block font-mono">{info.public_url}</span>
           </div>
           <div className="flex items-center gap-3">
             {user.role === "reseller" && (

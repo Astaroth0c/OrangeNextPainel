@@ -685,7 +685,10 @@ INSERT INTO settings(key, value) VALUES
   ('mag_player', '"ffmpeg"'),
   ('mag_message', '""'),
   ('disable_ministra', 'false'),
-  ('disable_enigma2', 'false')
+  ('disable_enigma2', 'false'),
+  ('down_retry_s', '0'),
+  ('fast_reconnect', 'true'),
+  ('primary_check_s', '60')
 ON CONFLICT (key) DO NOTHING;
 
 -- v1.2.78: TV guide per channel like XUI (guide source + language per stream)
