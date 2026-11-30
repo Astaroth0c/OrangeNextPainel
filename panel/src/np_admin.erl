@@ -472,15 +472,12 @@ handle(<<"GET">>, [<<"settings">>], Req, _U) -> np_util:ok(Req, np_db:settings()
 handle(<<"PUT">>, [<<"settings">>], Req, U) ->
     {B0, R} = np_util:body(Req),
     B = maps:remove(<<"status_video_ver">>, B0),
-    OldRedis = np_live:redis(),
-    [np_db:q("INSERT INTO settings(key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-             [K, np_util:enc(V)]) || {K, V} <- maps:to_list(B)],
-    np_cache:ldel(settings),
-    np_live:migrate(OldRedis, np_live:redis()),
-    np_cache:bump(),
-    ctrl_all("/reload_settings", #{}),
-    np_log:act(U, np_util:ip(R), <<"update_settings">>, <<"settings">>, null, B),
-    np_util:ok(R, np_db:settings());
+    case np_setcheck:check(B, np_db:settings(), np_util:ip(R)) of
+        {error, K, Why} ->
+            Msg = case K of null -> Why; _ -> <<K/binary, ": ", Why/binary>> end,
+            np_util:reply(R, 400, np_util:enc(#{<<"error">> => Msg, <<"key">> => K, <<"reason">> => Why}));
+        ok -> save_settings(B, R, U)
+    end;
 handle(<<"GET">>, [<<"logs">>, <<"meta">>], Req, _U) -> np_util:ok(Req, logs_meta(none));
 handle(<<"GET">>, [<<"logs">>, Kind], Req, _U) -> logs(Kind, Req);
 %% Map for many channels: same quality / audio / subtitle choice (rules like "*:aac:" fit every channel); only the parts sent change
@@ -623,6 +620,7 @@ crud(<<"GET">>, Res, [], Req, U) ->
 crud(<<"GET">>, Res, [Id], Req, U) ->
     case np_crud:get(read_spec(Res, U), np_util:int(Id), []) of
         {ok, <<"null">>} -> np_util:err(Req, 404, <<"Not found">>);
+        {ok, J} when Res =:= <<"lines">> -> np_util:ok(Req, np_lines:dns(json:decode(J)));
         {ok, J} -> np_util:ok(Req, J);
         E -> np_api:db_error(Req, E)
     end;
@@ -1061,3 +1059,20 @@ ports_changed(1, {H, S}) ->
     np_cache:ldel(settings),
     np_cache:bump();
 ports_changed(I, _) -> np_cluster:open_ports(I).
+
+%% only the settings that changed go to the activity log, keys and passwords hidden
+save_settings(B, R, U) ->
+    Old = np_db:settings(),
+    OldRedis = np_live:redis(),
+    [np_db:q("INSERT INTO settings(key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+             [K, np_util:enc(V)]) || {K, V} <- maps:to_list(B)],
+    np_cache:ldel(settings),
+    np_live:migrate(OldRedis, np_live:redis()),
+    np_cache:bump(),
+    ctrl_all("/reload_settings", #{}),
+    Changed = maps:filter(fun(K, V) -> maps:get(K, Old, undefined) =/= V end, B),
+    Hidden = maps:map(fun(K, V) ->
+                          case binary:match(K, [<<"key">>, <<"pass">>, <<"token">>, <<"secret">>]) of nomatch -> V; _ -> <<"(hidden)">> end
+                      end, Changed),
+    np_log:act(U, np_util:ip(R), <<"update_settings">>, <<"settings">>, null, Hidden),
+    np_util:ok(R, np_db:settings()).

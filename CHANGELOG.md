@@ -3,6 +3,25 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.98
+
+### Added
+- **Settings are checked before saving**: unknown settings, wrong types, numbers out of range (hours 0-23, ports,
+  log days...), unknown choices, invalid addresses (webhook, speed test), country codes, box models, reminder days,
+  ports to probe, IP / CIDR lists and dates are refused with a clear message; the page opens the tab of the field
+  and names it. "Allowed admin IPs" cannot be saved without your own IP (no more locking yourself out).
+- Backups schedule: an empty hour or keep value is refused instead of being saved as 0.
+
+### Fixed
+- A reseller's own domain typed without a port now gives the right playlist link everywhere (single line views too).
+- Backup schedule settings have defaults on new installs.
+
+### Changed
+- The activity log of "Settings saved" only lists the settings that changed, and hides API keys and passwords.
+
+### Notes
+- Panel-only update: the streaming engine is not restarted (channels keep playing).
+
 ## 1.2.97
 
 ### Added

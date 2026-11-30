@@ -1,0 +1,133 @@
+-module(np_setcheck).
+-export([check/3]).
+
+%% Settings > Save: only known settings, each with the type it already has, numbers in range, valid choices, addresses,
+%% country codes, IP lists and dates; the admin's own IP must stay in "Allowed admin IPs".
+-define(RANGES, #{
+    <<"archive_stop_disk_pct">> => {0, 100}, <<"auth_flood_limit">> => {0, 1000}, <<"auth_flood_seconds">> => {1, 86400},
+    <<"ban_minutes">> => {1, 525600}, <<"bruteforce_frequency">> => {10, 86400}, <<"bruteforce_mac_attempts">> => {0, 1000},
+    <<"bruteforce_username_attempts">> => {0, 1000}, <<"cache_ttl_s">> => {0, 86400}, <<"client_prebuffer_s">> => {0, 60},
+    <<"disallow_2nd_ip_max">> => {0, 1000}, <<"down_retry_s">> => {0, 86400}, <<"edge_port">> => {1, 65535},
+    <<"epg_update_hour">> => {0, 23}, <<"expiring_video_days">> => {0, 60}, <<"flood_limit">> => {0, 100000},
+    <<"flood_seconds">> => {1, 3600}, <<"hls_list_size">> => {2, 60}, <<"hls_segment_s">> => {1, 30}, <<"https_port">> => {1, 65535},
+    <<"idle_timeout_s">> => {0, 86400}, <<"keep_activity_days">> => {1, 3650}, <<"keep_connections_days">> => {1, 3650},
+    <<"keep_stream_logs_days">> => {1, 3650}, <<"login_flood">> => {0, 1000}, <<"max_simultaneous_downloads">> => {0, 100},
+    <<"max_vod_conns">> => {0, 100}, <<"new_line_max_connections">> => {1, 1000}, <<"on_demand_wait_s">> => {1, 120},
+    <<"playback_limit">> => {0, 72}, <<"primary_check_s">> => {0, 86400}, <<"reconnect_attempts">> => {0, 100},
+    <<"reconnect_delay_s">> => {0, 300}, <<"refund_days">> => {0, 3650}, <<"reminders_hour">> => {0, 23},
+    <<"resale_extra_ips">> => {0, 100}, <<"resale_max_countries">> => {1, 50}, <<"resale_window_min">> => {1, 10080},
+    <<"restreamer_prebuffer_s">> => {0, 120}, <<"stall_timeout_s">> => {3, 600}, <<"user_auto_kick_hours">> => {0, 720},
+    <<"watch_max_items">> => {0, 1000000}, <<"backup_hour">> => {0, 23}, <<"backup_keep_days">> => {1, 365}}).
+
+-define(CHOICES, #{<<"split_by">> => [<<"conn">>, <<"maxclients">>, <<"band">>], <<"mag_container">> => [<<"ts">>, <<"m3u8">>],
+                   <<"api_container">> => [<<"ts">>, <<"m3u8">>], <<"channel_order">> => [<<"manual">>, <<"bouquet">>],
+                   <<"tv_channel_default_aspect">> => [<<"fit">>, <<"big">>, <<"opt">>, <<"exp">>, <<"cmb">>]}).
+
+-define(URLS, [<<"reminders_webhook">>, <<"test_download_url">>]).
+-define(IP_LISTS, [<<"allowed_ips_admin">>, <<"flood_ips_exclude">>]).
+-define(NULLABLE, [<<"maintenance_until">>]).
+
+check(B, Old, Ip) when is_map(B) ->
+    try
+        maps:foreach(fun(K, V) -> one(K, V, Old) end, B),
+        admin_ip(maps:get(<<"allowed_ips_admin">>, B, undefined), Ip),
+        ports(maps:merge(Old, B)),
+        ok
+    catch throw:{bad, K, Why} -> {error, K, iolist_to_binary(Why)}
+    end;
+check(_, _, _) -> {error, null, <<"Send the settings as an object">>}.
+
+bad(K, What) -> throw({bad, K, What}).
+
+one(K, V, Old) ->
+    case maps:find(K, Old) of
+        error -> throw({bad, null, <<"Unknown setting: ", K/binary>>});
+        {ok, Cur} -> typed(K, V, Cur), value(K, V)
+    end.
+
+typed(K, null, _) ->
+    lists:member(K, ?NULLABLE) orelse bad(K, "needs a value");
+typed(K, V, Cur) ->
+    Same = (is_boolean(Cur) andalso is_boolean(V)) orelse
+           (is_number(Cur) andalso is_number(V)) orelse
+           (is_binary(Cur) andalso is_binary(V)) orelse
+           (is_map(Cur) andalso is_map(V)) orelse
+           (is_list(Cur) andalso is_list(V)) orelse
+           (Cur =:= null andalso (is_binary(V) orelse V =:= null)),
+    Same orelse bad(K, case Cur of
+                           C when is_boolean(C) -> "must be on or off";
+                           C when is_number(C) -> "needs a number";
+                           C when is_binary(C) -> "needs text";
+                           _ -> "has a wrong value"
+                       end).
+
+value(K, V) when is_number(V) ->
+    case maps:find(K, ?RANGES) of
+        {ok, {Lo, Hi}} ->
+            (V == trunc(V)) orelse bad(K, "needs a whole number"),
+            (V >= Lo andalso V =< Hi) orelse bad(K, io_lib:format("must be between ~b and ~b", [Lo, Hi]));
+        error -> V >= 0 orelse bad(K, "cannot be negative")
+    end;
+value(K, V) when is_binary(V) ->
+    case maps:find(K, ?CHOICES) of
+        {ok, L} -> lists:member(V, L) orelse bad(K, "has an unknown choice");
+        error -> text(K, string:trim(V))
+    end;
+value(_, _) -> ok.
+
+text(_, <<>>) -> ok;
+text(K, V) ->
+    case K of
+        _ when K =:= <<"reminders_webhook">>; K =:= <<"test_download_url">> ->
+            url(V) orelse bad(K, "must be an address starting with http:// or https://");
+        <<"allow_countries">> ->
+            lists:all(fun(C) -> byte_size(C) =:= 2 andalso lists:all(fun(X) -> (X >= $A andalso X =< $Z) orelse (X >= $a andalso X =< $z) end, binary_to_list(C)) end, words(V))
+                orelse bad(K, "needs 2-letter country codes separated by commas (e.g. CA, US, FR)");
+        _ when K =:= <<"allowed_stb_types">>; K =:= <<"allowed_stb_types_for_local_recording">> ->
+            lists:all(fun(C) -> lists:all(fun(X) -> (X >= $A andalso X =< $Z) orelse (X >= $a andalso X =< $z) orelse (X >= $0 andalso X =< $9) orelse X =:= $- end, binary_to_list(C)) end, words(V))
+                orelse bad(K, "needs box models separated by commas (e.g. MAG250, MAG322)");
+        <<"reminders_days">> ->
+            lists:all(fun(C) -> case string:to_integer(C) of {N, <<>>} -> N >= 1 andalso N =< 365; _ -> false end end, words(V))
+                orelse bad(K, "needs days between 1 and 365 separated by commas (e.g. 7, 3, 1)");
+        <<"maintenance_until">> ->
+            (try calendar:rfc3339_to_system_time(binary_to_list(V)), true catch _:_ -> false end) orelse bad(K, "needs a date and time");
+        <<"detect_restream_ports">> ->
+            lists:all(fun(C) -> case string:to_integer(C) of {N, <<>>} -> N >= 1 andalso N =< 65535; _ -> false end end, words(V))
+                orelse bad(K, "needs ports separated by commas (e.g. 80, 8080, 25461)");
+        _ ->
+            case lists:member(K, ?IP_LISTS) of
+                true -> [X || X <- words(V), not ip_ok(X)] =:= [] orelse bad(K, ["has an invalid IP or CIDR: ", hd([X || X <- words(V), not ip_ok(X)])]);
+                false -> ok
+            end
+    end.
+
+words(V) -> binary:split(V, [<<",">>, <<" ">>, <<";">>, <<"\n">>, <<"\r">>, <<"\t">>], [global, trim_all]).
+
+url(V) ->
+    case uri_string:parse(V) of
+        #{scheme := S, host := H} when (S =:= <<"http">> orelse S =:= <<"https">>), H =/= <<>> -> true;
+        _ -> false
+    end.
+
+ip_ok(X) ->
+    {A, Bits} = case binary:split(X, <<"/">>) of [Ad, B] -> {Ad, B}; [Ad] -> {Ad, none} end,
+    case inet:parse_strict_address(binary_to_list(A)) of
+        {ok, T} ->
+            Max = case tuple_size(T) of 4 -> 32; _ -> 128 end,
+            Bits =:= none orelse case string:to_integer(Bits) of {N, <<>>} -> N >= 0 andalso N =< Max; _ -> false end;
+        _ -> false
+    end.
+
+%% saving a list without your own IP would lock you out of the panel at once
+admin_ip(L, Ip) when is_binary(L) ->
+    case string:trim(L) of
+        <<>> -> ok;
+        T -> np_util:ip_in(Ip, T) orelse bad(<<"allowed_ips_admin">>, [<<"must include your own IP (">>, Ip, <<") or you would be locked out">>])
+    end;
+admin_ip(_, _) -> ok.
+
+ports(M) ->
+    case {maps:get(<<"edge_port">>, M, 0), maps:get(<<"https_port">>, M, 1)} of
+        {P, P} -> bad(<<"https_port">>, "must be different from the edge port");
+        _ -> ok
+    end.

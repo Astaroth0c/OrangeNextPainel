@@ -22,7 +22,7 @@ export async function api(path, { method = "GET", body, query } = {}) {
     auth.set(null);
     window.dispatchEvent(new Event("np-logout"));
   }
-  if (!res.ok) throw new Error((data && data.error) || `Request failed (${res.status})`);
+  if (!res.ok) { const e = new Error((data && data.error) || `Request failed (${res.status})`); e.data = data; throw e; }
   return data;
 }
 

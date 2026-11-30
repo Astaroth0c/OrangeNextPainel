@@ -1,5 +1,5 @@
 -module(np_lines).
--export([rs/2, node_content/2, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, banned/1, auth_fail/1, auth_fail/3, brute/4, api_ok/2, line_sql/0, bans/0, unban/1]).
+-export([rs/2, node_content/2, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/1, auth_fail/3, brute/4, api_ok/2, line_sql/0, bans/0, unban/1]).
 
 -define(STALE, 45).
 

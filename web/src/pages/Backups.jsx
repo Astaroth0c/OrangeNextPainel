@@ -16,8 +16,10 @@ function Schedule({ d, reload }) {
   const toast = useToast();
   const [f, setF] = useState({ backup_hour: d.hour, backup_keep_days: d.keep_days });
   const save = async () => {
-    try { await api("/admin/settings", { method: "PUT", body: { backup_hour: Number(f.backup_hour), backup_keep_days: Number(f.backup_keep_days) } }); toast("Saved"); reload(); }
-    catch (e) { toast(e.message, "err"); }
+    const num = (x) => (x === "" || x === null || x === undefined ? null : Number(x));
+    const label = { backup_hour: "Daily backup at", backup_keep_days: "Keep (days)" };
+    try { await api("/admin/settings", { method: "PUT", body: { backup_hour: num(f.backup_hour), backup_keep_days: num(f.backup_keep_days) } }); toast("Saved"); reload(); }
+    catch (e) { toast(e.data?.key ? `${label[e.data.key] || e.data.key}: ${e.data.reason}` : e.message, "err"); }
   };
   return (
     <div className="flex flex-wrap items-end gap-3" data-testid="backup-schedule">

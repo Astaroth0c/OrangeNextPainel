@@ -118,7 +118,7 @@ handle(<<"POST">>, [<<"lines">>, Id, <<"refund">>], Req, U) ->
 handle(<<"GET">>, [<<"lines">>, Id], Req, U) when Id =/= <<"bulk">> ->
     case np_crud:get(lspec(), np_util:int(Id), scope(U)) of
         {ok, <<"null">>} -> np_util:err(Req, 404, <<"Not found">>);
-        {ok, J} -> np_util:ok(Req, J);
+        {ok, J} -> np_util:ok(Req, np_lines:dns(json:decode(J)));
         E -> np_api:db_error(Req, E)
     end;
 handle(<<"POST">>, [<<"lines">>], Req, U) ->

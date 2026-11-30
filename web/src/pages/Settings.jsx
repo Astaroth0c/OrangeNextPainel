@@ -237,6 +237,12 @@ function FlushCache() {
   return <Button onClick={flush} icon={RefreshCw} data-testid="cache-flush-btn">Clear cache now</Button>;
 }
 
+const fieldOf = (key) => {
+  for (const [tab, [, , groups]] of Object.entries(SECTIONS))
+    for (const [, fields] of groups) { const f = fields.find((x) => x.key === key); if (f) return { tab, label: f.label }; }
+  return null;
+};
+
 function SendReminders() {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -366,7 +372,11 @@ export default function SettingsPage() {
   useEffect(() => { api("/admin/settings").then(setV).catch((e) => toast(e.message, "err")); }, [toast]);
   const save = async () => {
     setBusy(true);
-    try { setV(await api("/admin/settings", { method: "PUT", body: v })); toast("Settings saved"); } catch (e) { toast(e.message, "err"); }
+    try { setV(await api("/admin/settings", { method: "PUT", body: v })); toast("Settings saved"); } catch (e) {
+      // a refused value: open its tab and name the field
+      const f = e.data?.key && fieldOf(e.data.key);
+      if (f) { setSp({ tab: f.tab }); toast(`${f.label}: ${e.data.reason}`, "err"); } else toast(e.message, "err");
+    }
     setBusy(false);
   };
   const [, , groups] = SECTIONS[tab];
