@@ -140,7 +140,10 @@ dashboard() ->
         "'epg', json_build_object('with_guide', (SELECT count(*) FROM streams WHERE epg_channel_id <> ''), 'total', (SELECT count(*) FROM streams), "
         "  'review', (SELECT count(*) FROM streams WHERE epg_auto = 'review' AND epg_channel_id = '')))", []),
     #{<<"servers">> := Srvs} = Ex = json:decode(Extra),
-    Detail = [S#{<<"live">> => case np_cluster:node_stats(I) of undefined -> null; N -> maps:without([<<"streams">>], N) end} || S = #{<<"id">> := I} <- Srvs],
+    Detail = [S#{<<"live">> => case np_cluster:node_stats(I) of
+                                   undefined -> null;
+                                   N -> (maps:without([<<"streams">>], N))#{<<"release">> => np_update:release(I, N)}
+                               end} || S = #{<<"id">> := I} <- Srvs],
     #{<<"system">> => case np_cache:lget(np_sys) of undefined -> #{}; Sy -> Sy end, <<"counts">> => Counts,
       <<"servers">> => #{<<"lb_total">> => length(Lb), <<"lb_online">> => LbUp},
       <<"server_list">> => Detail, <<"providers">> => maps:get(<<"providers">>, Ex), <<"epg">> => maps:get(<<"epg">>, Ex),
