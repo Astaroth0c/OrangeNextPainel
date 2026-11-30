@@ -1,0 +1,141 @@
+# Built-in ClearKey engine (DASH / MPD and HLS fMP4)
+
+NexPanel plays **ClearKey-protected live channels natively**, inside its Go streaming engine (`nexstream`):
+the MPD is read, the segments are downloaded, decrypted with the channel's keys and remuxed for the viewers'
+apps on the fly. There is **no FFmpeg, no external decrypter, no extra service and no process per channel**:
+one hub per channel, shared by every viewer, on the main server and on every load balancer.
+
+Viewers' apps only see a normal unencrypted channel: **MPEG-TS** (`/live/user/pass/ID.ts`) or **HLS**
+(`/live/user/pass/ID.m3u8`), like any other channel of the Xtream API.
+
+> ClearKey means **you already have the keys** (`KID:KEY`). NexPanel does not talk to any DRM licence server and
+> does not support Widevine, PlayReady or FairPlay licences. Only use content you have the rights to.
+
+```
+ provider (MPD + encrypted fMP4)            nexstream (Go, one hub per channel)                 viewers
+ ───────────────────────────────            ─────────────────────────────────────               ───────────────────
+  manifest.mpd  ─────────────────────▶  MPD parser ─ live edge, refresh 2–10 s
+  init.mp4 / segments (cenc, cbcs) ──▶  fetched ONCE per segment (shared cache)
+                                         │
+                                         ├─ CENC / CBCS decrypt (keys of the channel)
+                                         │
+                                         ├─ MPEG-TS muxer ─ chosen quality + audio ─────────▶  .ts  (all apps, MAG, Enigma2)
+                                         │        └─ timeshift, recordings, load balancers, server tree
+                                         │
+                                         └─ HLS converter ─ every quality, audio, subtitles ▶  .m3u8 (master playlist)
+```
+
+Source files: `streamer/dash.go` (MPD, segments), `streamer/cenc.go` (decryption), `streamer/mp4.go` (fMP4
+parser), `streamer/tsmux.go` (MPEG-TS muxer), `streamer/dashhls.go` (HLS output of DASH channels),
+`streamer/tracks.go` (quality / audio / subtitle choice).
+
+## What is supported
+
+### Manifests (MPD)
+
+| Feature | Support |
+|---|---|
+| Live (`type="dynamic"`) and VOD (`type="static"`, played at real speed) | yes |
+| `SegmentTemplate` with `$Number$`, `$Time$`, `$RepresentationID$`, `$Bandwidth$`, widths like `$Number%05d$` | yes |
+| `SegmentTimeline` (`<S t d r>`, including `r="-1"`) | yes |
+| `SegmentTemplate` without timeline (duration based, from `availabilityStartTime`) | yes |
+| `SegmentBase` + `sidx` (on-demand profile, byte ranges) | yes |
+| `BaseURL` at MPD, Period, AdaptationSet and Representation level | yes |
+| Manifest refresh | every `minimumUpdatePeriod`, kept between 2 and 10 s |
+| Live start | 3 segments behind the live edge (quick start, no stall) |
+| Several periods | the **last** period is played |
+| `SegmentList` | not supported |
+
+### Encryption
+
+| Feature | Support |
+|---|---|
+| `cenc` / `cens` (AES-CTR) | yes |
+| `cbcs` / `cbc1` (AES-CBC, with crypt / skip pattern) | yes |
+| Subsample encryption (`senc` clear / protected ranges) | yes |
+| Per-sample IV or constant IV (`tenc`) | yes |
+| Several keys (video and audio with different KIDs) | yes, matched by the `default_KID` of each track |
+| HLS input with fMP4 segments (`#EXT-X-MAP`) encrypted with ClearKey | yes, same keys and decryption |
+| HLS input with AES-128 (whole segment) | yes |
+| HLS `SAMPLE-AES` on MPEG-TS segments | not supported |
+| Widevine / PlayReady / FairPlay licences | not supported (ClearKey only) |
+
+### Codecs
+
+No re-encoding: video and audio are passed through as they are, so quality is untouched and the CPU cost stays
+very low.
+
+- Video: **H.264 (AVC)**, **H.265 (HEVC)**
+- Audio: **AAC**, **AC-3 (Dolby Digital)**, **E-AC-3 (Dolby Digital Plus)**, **MP3**
+- Subtitles: **WebVTT (`wvtt`)** and **TTML (`stpp`)** in fMP4, converted to **WebVTT** for HLS players
+
+## What viewers get
+
+**MPEG-TS (`.ts`)**: one stream with the chosen video quality (best by default) and the chosen audio tracks
+(first one by default). Works in every IPTV app, MAG / Ministra and Enigma2. This TS stream is also what
+**timeshift / catch-up**, **recordings**, **load balancers** and the **server tree** use, so all of them work
+with ClearKey channels too.
+
+**HLS (`.m3u8`)**: a master playlist with **every video quality** (the player switches by itself), each chosen
+audio track as its own `#EXT-X-MEDIA` group with its **language** and role (main, commentary, audio description),
+and each chosen subtitle as a WebVTT track (captions marked CC). Each DASH segment is converted on the fly and
+kept 60 s, so many viewers on the same channel cost one conversion.
+
+Each DASH segment is **downloaded once**, even when the TS hub and many HLS viewers ask for it at the same time
+(single-flight cache, 20 s). Init segments are fetched once per channel.
+
+## Adding a ClearKey channel
+
+1. **Live Streams > Add stream**, tab **Sources**: paste the MPD URL (one source per line, backups below;
+   `.mpd` and HLS fMP4 sources can be mixed with normal TS / HLS backups).
+2. Tab **Advanced**, field **ClearKey keys**: one `KID:KEY` per line, both in hexadecimal (32 characters each):
+
+   ```
+   0123456789abcdef0123456789abcdef:00112233445566778899aabbccddeeff
+   fedcba9876543210fedcba9876543210:ffeeddccbbaa99887766554433221100
+   ```
+
+   Dashes in the KID are accepted (`01234567-89ab-cdef-...`). A single key written without `KID:` is used for
+   every track. The panel refuses a badly written key when you save.
+3. Optional, same tab: **user agent**, **headers** (for example `Referer`, `Origin`, cookies asked by the
+   provider) and a **source proxy** (SOCKS5 / HTTP) used only to fetch this channel.
+4. **Source test** (tab Sources) reads the source for a few seconds through the same engine (proxy, headers,
+   keys) and shows the codecs, resolution, frame rate, every audio track and the bitrate, before you save.
+5. Tab **Map**: pick the **video quality** clients receive (best available, or a fixed one like 1080p / 720p),
+   the **audio tracks** and the **subtitles**. **Map a category** applies rules to many channels at once, for
+   example `fra:*:*` (every French track) or `*:aac:` (AAC tracks, main role).
+
+The channel list then shows, when you open a channel row: status, source in use, every DASH rendition, video
+codec / profile / resolution / fps, every audio track, subtitles and the number of ClearKey keys.
+
+## When the source fails
+
+Clear errors make the channel switch or show the **"channel unavailable"** video in about **0.1 second**
+(since 1.2.83):
+
+- MPD refused (401, 403, 404, 410), connection refused or unknown domain;
+- init segment refused, or two media segments refused before anything played (typical expired CDN token while
+  the MPD still answers);
+- **no ClearKey for the content** (its KID is not in the channel keys).
+
+Backup sources are tried first, at once. While the channel is down it is tried again every
+`reconnect_delay_s` (3 s by default) and immediately when a viewer opens it; the "unavailable" video stops as
+soon as the channel plays again so the player reconnects straight to it. Timeouts and 5xx errors keep the
+normal retries, and a single lost segment during playback is skipped instead of cutting the viewers.
+
+## Keys stay private
+
+- Keys are stored in the panel database and sent only to the streaming engines of your own servers (main and
+  load balancers) over their authenticated control link; a load balancer keeps them in its local copy of the
+  catalogue so its channels keep playing if the main server is unreachable.
+- Only the **Administrators** group can read them in the panel; other staff can replace them but not read
+  them. The channel list only shows the **number** of keys.
+- An empty field on edit keeps the saved keys; **Remove the saved keys** deletes them.
+- Keys are never written to the activity log or to the engine logs, and error messages hide source addresses.
+
+## Numbers from the author's production server
+
+On the author's main server, with **67 ClearKey channels online at the same time**, the engine uses about
+**75 % of one CPU core and 7.5 GB RAM** in total (1.2.77: shorter segment cache, upstream bodies read once,
+MPEG-TS muxer without per-packet allocations; the build before used about 975 % CPU and 12.7 GB, mostly garbage
+collection). No FFmpeg process anywhere. Your numbers depend on bitrates, renditions and viewers.

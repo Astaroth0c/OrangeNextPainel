@@ -17,9 +17,41 @@ It is written from scratch as a native alternative to XC_VM / XUI:
 
 No FFmpeg: the engine parses and remuxes MPEG-TS, HLS, fMP4 and DASH (including ClearKey CENC/CBCS) natively in Go.
 
-> Status: actively developed, used in production by its author. The one-line installer and the one-click
-> updater are new in 1.2.78 and **have not yet been tested on a brand-new server**. Please report problems
-> in GitHub issues.
+## Built-in ClearKey engine
+
+ClearKey channels (DASH / MPD and HLS fMP4) are played **inside the Go engine itself**: no FFmpeg, no external
+decrypter, no extra service, no process per channel. Paste the MPD URL and the `KID:KEY` pairs, and every IPTV
+app gets a normal channel in **MPEG-TS** or **HLS**.
+
+- **Decryption**: `cenc` / `cens` (AES-CTR) and `cbcs` / `cbc1` (AES-CBC pattern), subsample encryption,
+  per-sample or constant IV, several keys per channel matched by KID (video and audio with different keys).
+- **Manifests**: live and VOD MPD, `SegmentTemplate` (`$Number$`, `$Time$`, widths), `SegmentTimeline`,
+  `SegmentBase` + `sidx`, nested `BaseURL`, refresh every 2–10 s, start 3 segments behind the live edge.
+  HLS sources with fMP4 + ClearKey or AES-128 work too.
+- **No re-encoding**: H.264 / H.265 video, AAC / AC-3 / E-AC-3 / MP3 audio passed through untouched, so the
+  quality stays the same and the CPU cost stays low.
+- **TS output**: the chosen quality + audio tracks in one MPEG-TS stream, for every app, MAG and Enigma2;
+  timeshift, recordings, load balancers and the server tree work with ClearKey channels like with any other.
+- **HLS output**: a master playlist with **every quality**, every audio track with its language and role
+  (commentary, audio description) and **subtitles** (WebVTT / TTML in fMP4 converted to WebVTT).
+- **Efficient**: one hub per channel shared by all viewers; each segment is downloaded and decrypted once even
+  when the TS hub and many HLS viewers ask for it together. On the author's server, 67 ClearKey channels online
+  use about 75 % of one CPU core in total.
+- **Per-channel control**: source test (codecs, resolution, fps, audio tracks, bitrate) before saving, choice of
+  quality / audio / subtitles per channel or per category with rules (`fra:*:*`), user agent, headers and source
+  proxy per channel, backup sources.
+- **Fast failure**: refused MPD or segments (401 / 403 / 404 / 410, expired token), unreachable address or a
+  missing key: backups are tried at once, then the "channel unavailable" video in about 0.1 s; the channel comes
+  back as soon as the source plays again.
+- **Keys stay private**: only the Administrators group can read them, other staff can only replace them, the
+  channel list shows the number of keys, and keys are never written to the logs.
+
+ClearKey only: you need the keys; Widevine / PlayReady / FairPlay licences are not supported. Full details:
+[docs/clearkey.md](docs/clearkey.md).
+
+> Status: actively developed, used in production by its author. The one-click updater is used on the author's
+> servers (main server, then load balancer). The one-line installer **has not yet been tested on a brand-new
+> server**. Please report problems in GitHub issues.
 
 ## Install
 
@@ -55,7 +87,7 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
 **Content**
 - Live channels: multiple sources with fallback, on-demand or always-on, per-channel user agent / headers / source proxy,
   ClearKey keys, quality / audio / subtitle mapping, source tester, technical info (codecs, resolution, tracks).
-- Inputs: MPEG-TS, HLS (TS and fMP4, AES-128), DASH (SegmentTemplate / Timeline / SegmentBase, ClearKey CENC & CBCS),
+- Inputs: MPEG-TS, HLS (TS and fMP4, AES-128, ClearKey), DASH (SegmentTemplate / Timeline / SegmentBase, ClearKey CENC & CBCS, see [ClearKey engine](docs/clearkey.md)),
   Icecast / Shoutcast radios, created channels (movies or series played in a loop).
 - Movies and series with TMDb metadata, subtitles (SRT / VTT to WebVTT), watch folders (scan a folder, TMDb genre to category mapping).
 - Categories (Live TV / Movies / Series tabs), bouquets with a fast editor (follow a whole category, bulk add, reorder, duplicate).
@@ -80,6 +112,7 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [ClearKey engine (DASH / MPD, HLS fMP4)](docs/clearkey.md)
 - [Installation and ports](docs/installation.md)
 - [Updates](docs/updates.md)
 - [Load balancers, proxy servers and source proxies](docs/servers-and-proxies.md)
