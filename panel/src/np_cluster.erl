@@ -1,5 +1,5 @@
 -module(np_cluster).
--export([tls_url/1, redirect/1, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay_url/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, all_node_stats/0, broadcast/2,
+-export([tls_url/1, redirect/1, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay_url/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
          install/4, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1,
          action/2, main_action/1, main_action_status/0]).
 
@@ -28,10 +28,34 @@ node_by_key(Key, Ip) ->
         [] -> undefined
     end.
 
-node_stats(Id) ->
-    case np_kv:q(["GET", <<"np:node:", (integer_to_binary(Id))/binary>>]) of
-        B when is_binary(B) -> try json:decode(B) catch _:_ -> undefined end;
-        _ -> undefined
+%% last heartbeat of a server, decoded once and kept in local memory until "Mark a server offline after"
+%% (Valkey holds a copy for after a panel restart)
+node_stats(Id) -> ets:lookup_element(np_cache, node_key(Id), 3).
+
+%% {Clients, OutMbps, #{StreamId => Status}} without copying the whole heartbeat
+node_brief(Id) -> ets:lookup_element(np_cache, node_key(Id), 4).
+
+node_put(Id, St, Exp) ->
+    Br = case St of
+             #{} -> {case St of #{<<"clients">> := N} when is_number(N) -> N; _ -> 0 end, mbps(St),
+                     maps:map(fun(_, #{<<"status">> := X}) when is_binary(X) -> X; (_, _) -> <<>> end,
+                              case St of #{<<"streams">> := M} when is_map(M) -> M; _ -> #{} end)};
+             _ -> undefined
+         end,
+    ets:insert(np_cache, {{node, Id}, Exp, St, Br}).
+
+node_key(Id) ->
+    K = {node, Id},
+    Now = erlang:monotonic_time(millisecond),
+    case ets:lookup_element(np_cache, K, 2, none) of
+        Exp when is_integer(Exp), Exp > Now -> K;
+        _ ->
+            St = case np_kv:q(["GET", <<"np:node:", (integer_to_binary(Id))/binary>>]) of
+                     B when is_binary(B) -> try json:decode(B) catch _:_ -> undefined end;
+                     _ -> undefined
+                 end,
+            node_put(Id, St, Now + 1000),
+            K
     end.
 
 all_node_stats() -> maps:from_list([{I, node_stats(I)} || #{<<"id">> := I} <- servers()]).
@@ -66,28 +90,27 @@ pick(Sids0, Ctx) ->
     end.
 
 cand(#{<<"enabled">> := true, <<"max_clients">> := Max} = S, I, By, Sid, Strict) ->
-    St = node_stats(I),
-    C = case St of #{<<"clients">> := N} when is_number(N) -> N; _ -> 0 end,
-    Up = I =:= 1 orelse (St =/= undefined andalso (not Strict orelse np_lbwatch:healthy(I))),
+    Br = node_brief(I),
+    {C, Mb, Chs} = case Br of {_, _, _} -> Br; _ -> {0, 0, #{}} end,
+    Up = I =:= 1 orelse (Br =/= undefined andalso (not Strict orelse np_lbwatch:healthy(I))),
     case Up andalso (Max =< 0 orelse C < Max) andalso maps:get(<<"timeshift_only">>, S, false) =/= true of
-        true -> {true, {load(By, S, St, C, Max), I, S, chan_status(St, Sid)}};
+        true -> {true, {load(By, S, Mb, C, Max), I, S, chan_status(Chs, Sid)}};
         false -> false
     end;
 cand(_, _, _, _, _) -> false.
 
 load(<<"maxclients">>, _, _, C, Max) when Max > 0 -> C / Max;
 load(<<"maxclients">>, _, _, C, _) -> C / 1000;
-load(<<"band">>, _, St, _, _) -> mbps(St);
-load(<<"guar_band">>, S, St, _, _) ->
-    mbps(St) / case maps:get(<<"net_speed_mbps">>, S, 0) of G when is_integer(G), G > 0 -> G; _ -> 1000 end;
+load(<<"band">>, _, Mb, _, _) -> Mb;
+load(<<"guar_band">>, S, Mb, _, _) ->
+    Mb / case maps:get(<<"net_speed_mbps">>, S, 0) of G when is_integer(G), G > 0 -> G; _ -> 1000 end;
 load(_, _, _, C, _) -> C.
 
 mbps(#{<<"out_mbps">> := Mb}) when is_number(Mb) -> Mb;
 mbps(_) -> 0.
 
 %% the channel on that server: online, connecting, down (every source failed) or not running (<<>>)
-chan_status(#{<<"streams">> := M}, Sid) when is_map(M), is_integer(Sid) ->
-    case maps:get(integer_to_binary(Sid), M, null) of #{<<"status">> := X} when is_binary(X) -> X; _ -> <<>> end;
+chan_status(Chs, Sid) when is_integer(Sid) -> maps:get(integer_to_binary(Sid), Chs, <<>>);
 chan_status(_, _) -> <<>>.
 
 idle_rank(true, _) -> 0;

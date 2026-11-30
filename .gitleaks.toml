@@ -1,0 +1,11 @@
+# Secret scan of the release workflow: the default rules, minus the placeholder keys of the tests and docs
+[extend]
+useDefault = true
+
+[allowlist]
+description = "test and documentation placeholders"
+regexes = [
+  '''ci-test-key-0123456789''',
+  '''test-key-0123456789[0-9a-f]*''',
+  '''0011223344556677[0-9a-f]*''',
+]

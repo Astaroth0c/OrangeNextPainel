@@ -509,7 +509,10 @@ heartbeat(B, Node) ->
         St when is_map(St) ->
             Old = np_cluster:node_stats(Node),
             %% Settings > Load balancing > "Mark a server offline after" (XC VM: Offline After)
-            np_kv:q(["SET", <<"np:node:", NodeB/binary>>, np_util:enc(St#{<<"ts">> => Now}), "EX", min(300, max(10, np_util:si(<<"lb_offline_after_s">>, 30)))]),
+            Ttl = min(300, max(10, np_util:si(<<"lb_offline_after_s">>, 30))),
+            %% full copy in local memory; Valkey keeps the load figures for after a panel restart (next heartbeat brings the rest)
+            np_kv:q(["SET", <<"np:node:", NodeB/binary>>, np_util:enc((maps:without([<<"streams">>], St))#{<<"ts">> => Now}), "EX", Ttl]),
+            np_cluster:node_put(Node, St#{<<"ts">> => Now}, erlang:monotonic_time(millisecond) + Ttl * 1000),
             ports_moved(Node, Old, St),
             spawn(fun() -> np_db:q("UPDATE servers SET last_seen = now(), status = 'online', stats = $2::jsonb WHERE id = $1",
                                    [Node, np_util:enc(maps:without([<<"streams">>], St))]) end);

@@ -3,6 +3,24 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.101
+
+### Changed
+- **Prebuffer 10 s by default** (Settings > Streaming > Prebuffer). Servers still on the old default (4 s) move to 10 s once
+  with this update; a value you chose yourself is kept.
+
+### Improved
+- **Less CPU on the main server with load balancers**: the last heartbeat of each load balancer is kept in memory instead of
+  being read again for every viewer. With 10 load balancers x 300 channels, a viewer's authorization goes from about 28 ms to
+  about 1 ms of CPU (about 960 per second instead of 62), so a load balancer failover, when many viewers come back at once,
+  no longer slows the panel down. The panel at rest uses less than half the CPU it used with the same load balancers.
+- **Less CPU in the streaming engine**: the viewer write timeout is renewed once a second instead of on every write
+  (about 5 % less CPU while sending video).
+
+### Security
+- The release is stopped if a key, token, password, private key, database dump or backup file ever reaches the
+  repository or the release package.
+
 ## 1.2.100
 
 ### Added

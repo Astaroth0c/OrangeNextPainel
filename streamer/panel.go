@@ -335,7 +335,7 @@ type Settings struct {
 var (
 	setMu sync.RWMutex
 	set   = Settings{IdleTimeout: 60, ReconnDelay: 3, ReconnTries: 3, StallTimeout: 15, DefaultUA: "VLC/3.0.21 LibVLC/3.0.21", HLSSegment: 4,
-		HLSList: 6, OnDemandWait: 20, Prebuffer: 4, PriorityBackup: true, FloodSeconds: 2, ArchiveStopPct: 90, PrimaryCheck: 60, CaseSensitive: true, AuthFloodLimit: 10, AuthFloodSeconds: 60, BanMinutes: 15}
+		HLSList: 6, OnDemandWait: 20, Prebuffer: 10, PriorityBackup: true, FloodSeconds: 2, ArchiveStopPct: 90, PrimaryCheck: 60, CaseSensitive: true, AuthFloodLimit: 10, AuthFloodSeconds: 60, BanMinutes: 15}
 )
 
 func loadSettings() {

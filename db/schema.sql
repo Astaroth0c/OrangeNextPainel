@@ -264,7 +264,7 @@ INSERT INTO settings(key, value) VALUES
   ('allowed_ips_admin', '""'),
   ('disable_ts', 'false'),
   ('disable_hls', 'false'),
-  ('client_prebuffer_s', '4'),
+  ('client_prebuffer_s', '10'),
   ('on_demand_wait_s', '20'),
   ('hls_list_size', '6'),
   ('priority_backup', 'true'),
@@ -904,3 +904,7 @@ ALTER TABLE servers ADD COLUMN IF NOT EXISTS private_ip text NOT NULL DEFAULT ''
 INSERT INTO settings(key, value) VALUES ('ondemand_balance_equal', 'true'), ('lb_offline_after_s', '30'), ('lb_heartbeat_s', '10'),
   ('lb_orphan_conn_ttl_s', '45'), ('lb_offline_admission', '"local"'), ('lb_partition_tolerance_h', '0'), ('auto_update_lbs', 'true')
 ON CONFLICT (key) DO NOTHING;
+
+-- 1.2.101: prebuffer 10 s by default; servers still on the old default (4 s) move to 10 s once
+WITH m AS (INSERT INTO settings(key, value) VALUES ('prebuffer_default_10', 'true') ON CONFLICT (key) DO NOTHING RETURNING key)
+UPDATE settings SET value = '10' WHERE key = 'client_prebuffer_s' AND value = '4' AND EXISTS (SELECT 1 FROM m);

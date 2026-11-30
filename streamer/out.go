@@ -23,6 +23,7 @@ type outWriter struct {
 	idle  time.Duration
 	kill  <-chan struct{}
 	count bool
+	at    time.Time
 }
 
 // out returns the writer of this request (made by the edge) with the idle limit and kill channel of the handler;
@@ -32,12 +33,20 @@ func out(w http.ResponseWriter, idle time.Duration, kill <-chan struct{}) *outWr
 	if !ok {
 		o = &outWriter{ResponseWriter: w, rc: http.NewResponseController(w)}
 	}
-	o.idle, o.kill, o.count = idle, kill, true
+	o.idle, o.kill, o.count, o.at = idle, kill, true, time.Time{}
 	o.arm()
 	return o
 }
 
-func (o *outWriter) arm() { o.rc.SetWriteDeadline(time.Now().Add(o.idle)) }
+// re-armed at most once a second: the limit stays within 1 s of idle and most writes skip the timer update
+func (o *outWriter) arm() {
+	now := time.Now()
+	if !o.at.IsZero() && now.Sub(o.at) < time.Second {
+		return
+	}
+	o.at = now
+	o.rc.SetWriteDeadline(now.Add(o.idle))
+}
 
 func (o *outWriter) killed() bool {
 	select {
