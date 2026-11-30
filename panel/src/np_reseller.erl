@@ -1,5 +1,5 @@
 -module(np_reseller).
--export([own_base/2]).
+-export([own_base/2, dns_base/1]).
 -export([handle/4, create_line/3, grp/1]).
 
 %% A reseller works only inside its branch (itself + every sub-reseller below it) and only with what its group allows (like XC_VM).
@@ -43,9 +43,23 @@ own_base(U, Req) ->
         _ -> np_util:public_base(Req)
     end.
 
+%% a reseller's domain as typed (tv.example.com) becomes a full address: HTTPS when Settings > Lines & Resellers >
+%% "HTTPS for reseller domains" is on, with the server's port unless one is given
 dns_base(D0) ->
-    D = string:trim(D0, trailing, "/"),
-    case binary:match(D, <<"://">>) of nomatch -> <<"http://", D/binary>>; _ -> D end.
+    D = string:trim(string:trim(D0), trailing, "/"),
+    case binary:match(D, <<"://">>) of
+        nomatch ->
+            Ssl = np_util:sb(<<"reseller_ssl_domain">>),
+            {H, Path} = case binary:split(D, <<"/">>) of [H0, P0] -> {H0, <<"/", P0/binary>>}; [H0] -> {H0, <<>>} end,
+            HasPort = binary:match(H, <<":">>) =/= nomatch,
+            Port = case {HasPort, Ssl} of
+                       {true, _} -> <<>>;
+                       {_, true} -> <<":", (integer_to_binary(np_util:si(<<"https_port">>, 25463)))/binary>>;
+                       {_, false} -> <<":", (integer_to_binary(np_util:si(<<"edge_port">>, 25461)))/binary>>
+                   end,
+            <<(case Ssl of true -> <<"https://">>; false -> <<"http://">> end)/binary, H/binary, Port/binary, Path/binary>>;
+        _ -> D
+    end.
 
 branch(U) -> [I || #{<<"id">> := I} <- np_db:rows("SELECT id FROM np_tree($1)", [uid(U)])].
 

@@ -420,6 +420,10 @@ handle(<<"POST">>, [<<"epg">>, <<"assign">>], Req, U) ->
     np_epgmatch:assign(Sid, case maps:get(<<"channel_id">>, B, <<>>) of null -> <<>>; C -> C end, np_util:int(maps:get(<<"source_id">>, B, 0), 0)),
     np_log:act(U, np_util:ip(R), <<"epg_assign">>, <<"streams">>, Sid, B),
     np_util:ok(R, #{<<"ok">> => true});
+handle(<<"POST">>, [<<"reminders">>, <<"run">>], Req, U) ->
+    R = np_remind:run_now(),
+    np_log:act(U, np_util:ip(Req), <<"send_reminders">>, <<"settings">>, null, R),
+    np_util:ok(Req, R);
 handle(<<"POST">>, [<<"cache">>, <<"flush">>], Req, U) ->
     np_cache:bump(),
     np_cache:ldel(settings),

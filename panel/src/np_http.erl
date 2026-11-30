@@ -3,12 +3,21 @@
 
 init(Req0, St) ->
     Path = cowboy_req:path(Req0),
-    Req = try route(Path, Req0)
+    Req = try case app_off(Path) of
+                  true -> cowboy_req:reply(503, #{<<"content-type">> => <<"text/plain; charset=utf-8">>}, np_auth:maint_msg(), Req0);
+                  false -> route(Path, Req0)
+              end
           catch Cl:Er:Stk ->
               logger:error("http ~s ~p:~p ~p", [Path, Cl, Er, Stk]),
               np_util:err(Req0, 500, <<"internal_error">>)
           end,
     {ok, Req, St}.
+
+%% Settings > General > Maintenance > "Apps too": player API, playlists, guide, Enigma2 and MAG portal answer the message
+-define(APPS, [<<"/player_api.php">>, <<"/panel_api.php">>, <<"/get.php">>, <<"/xmltv.php">>, <<"/enigma2.php">>, <<"/enigma2">>, <<"/xplugin.php">>,
+               <<"/xplugin">>, <<"/portal.php">>, <<"/c/portal.php">>, <<"/server/load.php">>, <<"/stalker_portal/server/load.php">>,
+               <<"/stalker_portal/c/portal.php">>]).
+app_off(Path) -> lists:member(Path, ?APPS) andalso np_util:sb(<<"maintenance_apps">>) andalso np_auth:maint_on().
 
 route(<<"/api/", _/binary>> = P, Req) -> np_api:handle(cowboy_req:method(Req), split(P), Req);
 route(<<"/internal/", _/binary>> = P, Req) -> np_internal:handle(split(P), Req);

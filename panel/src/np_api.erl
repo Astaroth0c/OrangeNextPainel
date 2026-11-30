@@ -22,7 +22,7 @@ handle(M, [<<"api">>, Area | Rest], Req) ->
                         _ -> np_admin:handle(M, Rest, Req, U)
                     end;
                 {<<"reseller">>, <<"reseller">>, _} ->
-                    case np_util:sb(<<"maintenance_mode">>) of
+                    case np_auth:maint_on() of
                         true -> np_util:err(Req, 503, np_auth:maint_msg());
                         false -> np_reseller:handle(M, Rest, Req, U)
                     end;

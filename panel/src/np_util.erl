@@ -1,6 +1,6 @@
 -module(np_util).
 -export([env/1, reply/3, reply/4, ok/2, err/3, body/1, raw_body/1, ip/1, ua/1, now/0, rand_str/1, int/1, int/2, bin/1,
-         qs/1, qv/2, qv/3, enc/1, hash_pw/1, check_pw/2, legacy_pw/1, sha512_crypt/3, ctrl/2, public_base/1, xml/1, sb/1, si/2, ss/1, ip_in/2]).
+         qs/1, qv/2, qv/3, enc/1, hash_pw/1, check_pw/2, legacy_pw/1, sha512_crypt/3, ctrl/2, public_base/1, public_base/2, xml/1, sb/1, si/2, ss/1, ip_in/2, geo_hdr/2, same_ip/2]).
 
 sb(K) -> np_db:setting(K) =:= true.
 si(K, D) -> int(np_db:setting(K), D).
@@ -80,6 +80,24 @@ ip(Req) ->
     end.
 
 ua(Req) -> cowboy_req:header(<<"user-agent">>, Req, <<>>).
+
+%% country / network / internet provider of the viewer, added by the local streaming engine (trusted from it only)
+geo_hdr(Req, H) ->
+    case cowboy_req:peer(Req) of
+        {{127, 0, 0, 1}, _} -> cowboy_req:header(H, Req, <<>>);
+        _ -> <<>>
+    end.
+
+%% same viewer address; with Settings > Security > "Match IP by subnet", any address of the same /24 (IPv4) or /64 (IPv6)
+same_ip(A, A) -> true;
+same_ip(A, B) when is_binary(A), is_binary(B) ->
+    sb(<<"ip_subnet_match">>) andalso
+        case {inet:parse_address(binary_to_list(A)), inet:parse_address(binary_to_list(B))} of
+            {{ok, {X1, X2, X3, _}}, {ok, {X1, X2, X3, _}}} -> true;
+            {{ok, {Y1, Y2, Y3, Y4, _, _, _, _}}, {ok, {Y1, Y2, Y3, Y4, _, _, _, _}}} -> true;
+            _ -> false
+        end;
+same_ip(_, _) -> false.
 
 now() -> erlang:system_time(second).
 
@@ -173,7 +191,10 @@ ctrl(Path, Body) ->
         Other -> {error, Other}
     end.
 
-public_base(Req) ->
+public_base(Req) -> public_base(Req, auto).
+
+%% Mode http: always the HTTP address (MAG boxes with "Disable SSL")
+public_base(Req, Mode) ->
     Host = case np_db:setting(<<"public_host">>) of
                H when is_binary(H), H =/= <<>> -> H;
                _ -> case cowboy_req:header(<<"x-forwarded-host">>, Req) of
@@ -181,7 +202,7 @@ public_base(Req) ->
                         FH -> hd(binary:split(FH, <<":">>))
                     end
            end,
-    case cowboy_req:header(<<"x-forwarded-proto">>, Req) =:= <<"https">> andalso sb(<<"keep_protocol">>) of
+    case Mode =/= http andalso cowboy_req:header(<<"x-forwarded-proto">>, Req) =:= <<"https">> andalso sb(<<"keep_protocol">>) of
         true -> <<"https://", Host/binary, ":", (integer_to_binary(si(<<"https_port">>, 25463)))/binary>>;
         false -> <<"http://", Host/binary, ":", (integer_to_binary(si(<<"edge_port">>, 25461)))/binary>>
     end.

@@ -1,5 +1,5 @@
 -module(np_auth).
--export([login/2, logout/1, user/1, change_pw/2, admin_ip_ok/1, maint_msg/0]).
+-export([login/2, logout/1, user/1, change_pw/2, admin_ip_ok/1, maint_msg/0, maint_on/0]).
 
 admin_ip_ok(Req) ->
     case np_util:ss(<<"allowed_ips_admin">>) of
@@ -7,16 +7,25 @@ admin_ip_ok(Req) ->
         L -> np_util:ip_in(np_util:ip(Req), L)
     end.
 
+%% Settings > General > Maintenance: on until the end date (when one is set)
+maint_on() ->
+    np_util:sb(<<"maintenance_mode">>) andalso
+        case np_util:ss(<<"maintenance_until">>) of
+            <<>> -> true;
+            Until -> try np_db:val("SELECT now() < $1::text::timestamptz", [Until]) =/= false catch _:_ -> true end
+        end.
+
 maint_msg() ->
     case np_util:ss(<<"maintenance_message">>) of <<>> -> <<"The panel is under maintenance, please come back later">>; M -> M end.
 
 -define(TTL, 43200).
 
-%% brute force guard: 10 failed attempts / 15 min per IP
+%% brute force guard: Settings > Security > Maximum login attempts (10 by default) failed attempts / 15 min per IP, 0 = unlimited
 login(Req, Body) ->
     Ip = np_util:ip(Req),
     RlKey = <<"np:rl:login:", Ip/binary>>,
-    case np_util:int(np_kv:q(["GET", RlKey])) >= 10 of
+    Lim = np_util:si(<<"login_flood">>, 10),
+    case Lim > 0 andalso np_util:int(np_kv:q(["GET", RlKey])) >= Lim of
         true -> np_util:err(Req, 429, <<"Too many attempts, try again in 15 minutes">>);
         false ->
             U = maps:get(<<"username">>, Body, <<>>),
@@ -51,7 +60,7 @@ admin_login(Req, Row, Ip, RlKey, CodeId) ->
     end.
 
 reseller_login(Req, Row, Ip, RlKey, CodeId) ->
-    case np_util:sb(<<"maintenance_mode">>) of
+    case maint_on() of
         true -> np_util:err(Req, 503, maint_msg());
         false -> session(Req, Row, Ip, RlKey, CodeId)
     end.
@@ -60,10 +69,17 @@ session(Req, Row, Ip, RlKey, CodeId) ->
     np_kv:q(["DEL", RlKey]),
     Tok = np_util:rand_str(40),
     User = maps:without([<<"password_hash">>, <<"enabled">>], Row),
-    np_kv:q(["SET", <<"np:sess:", Tok/binary>>, np_util:enc(User#{<<"code_id">> => CodeId}), "EX", ?TTL]),
+    np_kv:q(["SET", <<"np:sess:", Tok/binary>>, np_util:enc(User#{<<"code_id">> => CodeId, <<"ip">> => Ip}), "EX", ?TTL]),
     np_db:q("UPDATE users SET last_login = now() WHERE id = $1", [maps:get(<<"id">>, Row)]),
     np_log:act(User, Ip, <<"login">>, <<"user">>, maps:get(<<"id">>, Row), #{}),
     np_util:ok(Req, #{<<"token">> => Tok, <<"user">> => load(maps:get(<<"id">>, Row))}).
+
+%% Settings > Security > "Log out on IP change": a session only works from the IP it signed in from
+ip_ok(S, Req) ->
+    case {np_util:sb(<<"ip_logout">>), maps:get(<<"ip">>, S, null)} of
+        {true, Ip} when is_binary(Ip) -> Ip =:= np_util:ip(Req);
+        _ -> true
+    end.
 
 %% user + group (permissions) as used by every request
 load(Id) ->
@@ -108,7 +124,7 @@ user(Req) ->
                 undefined -> undefined;
                 J ->
                     S = json:decode(J),
-                    case np_access:session_ok(maps:get(<<"code_id">>, S, null), Req) andalso load(maps:get(<<"id">>, S)) of
+                    case np_access:session_ok(maps:get(<<"code_id">>, S, null), Req) andalso ip_ok(S, Req) andalso load(maps:get(<<"id">>, S)) of
                         U when is_map(U) -> np_kv:q(["EXPIRE", K, ?TTL]), U;
                         _ -> np_kv:q(["DEL", K]), undefined
                     end

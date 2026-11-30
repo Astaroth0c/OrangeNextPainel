@@ -1,5 +1,5 @@
 -module(np_lines).
--export([rs/2, node_content/2, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, banned/1, auth_fail/1, line_sql/0, bans/0, unban/1]).
+-export([rs/2, node_content/2, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, banned/1, auth_fail/1, auth_fail/3, brute/4, api_ok/2, line_sql/0, bans/0, unban/1]).
 
 -define(STALE, 45).
 
@@ -21,6 +21,35 @@ auth_fail(Ip) ->
                 false -> ok
             end
     end.
+
+%% a wrong login with the username and password tried (brute force counters too)
+auth_fail(Ip, User, Pass) ->
+    auth_fail(Ip),
+    brute(Ip, <<"bruteforce_username_attempts">>, <<"u:", Ip/binary>>, User),
+    _ = Pass =/= <<>> andalso brute(Ip, <<"bruteforce_username_attempts">>, <<"p:", User/binary>>, Pass),
+    ok.
+
+%% Settings > Security > Brute force, like XC VM: an IP trying this many different usernames (or passwords for one username,
+%% or MAC addresses on the MAG portal) within the brute force window is blocked
+brute(Ip, Setting, Key, Val) when is_binary(Val), Val =/= <<>> ->
+    Lim = np_util:si(Setting, 0),
+    case Lim > 0 andalso not np_util:ip_in(Ip, np_util:ss(<<"flood_ips_exclude">>)) of
+        false -> ok;
+        true ->
+            Win = max(10, np_util:si(<<"bruteforce_frequency">>, 300)),
+            H = binary:encode_hex(crypto:hash(sha, Val), lowercase),
+            Cnt = <<"np:bfc:", Key/binary>>,
+            case np_kv:q(["SET", <<"np:bf:", Key/binary, ":", H/binary>>, "1", "NX", "EX", Win]) of
+                <<"OK">> ->
+                    [N, _] = np_kv:qp([["INCR", Cnt], ["EXPIRE", Cnt, Win, "NX"]]),
+                    case np_util:int(N) >= Lim of
+                        true -> ban(Ip), np_kv:q(["DEL", Cnt]), ok;
+                        false -> ok
+                    end;
+                _ -> ok
+            end
+    end;
+brute(_, _, _, _) -> ok.
 
 %% blocked on every engine at once (the load balancers check bans locally)
 ban(Ip) ->
@@ -84,9 +113,10 @@ authorize1(B) ->
          (Fmt =:= <<"m3u8">> andalso np_util:sb(<<"disable_hls">>) andalso not rs(Row, <<"disable_hls_allow_restream">>))),
     IpOk = case Row of #{<<"lock_ip">> := LI} when is_binary(LI), LI =/= <<>> -> np_util:ip_in(Ip, LI); _ -> true end,
     IspOk = isp_ok(Row),
+    Net = case maps:get(<<"net">>, B, <<>>) of N when is_binary(N) -> N; _ -> <<>> end,
     case Row of
-        undefined -> auth_fail(Ip), deny(401, <<"invalid credentials">>);
-        #{<<"password">> := P} when P =/= Pass -> auth_fail(Ip), deny(401, <<"invalid credentials">>);
+        undefined -> auth_fail(Ip, User, <<>>), deny(401, <<"invalid credentials">>);
+        #{<<"password">> := P} when P =/= Pass -> auth_fail(Ip, User, Pass), deny(401, <<"invalid credentials">>);
         _ when EmptyUa -> deny(403, <<"empty user agent">>);
         _ when FmtOff -> deny(403, <<"output format disabled">>);
         #{<<"enabled">> := false} -> deny(403, <<"line disabled">>);
@@ -94,6 +124,14 @@ authorize1(B) ->
         _ when not IpOk -> deny(403, <<"ip locked">>);
         #{<<"lock_ua">> := L} when L =/= <<>>, L =/= Ua -> deny(403, <<"user agent locked">>);
         _ when not IspOk -> deny(403, <<"isp locked">>);
+        _ -> case place_ok(Row, Net) of
+                 {error, _, _} = E -> E;
+                 ok -> authorize2(Row, Type, Cid0, Ip, Ua, Fmt)
+             end
+    end.
+
+authorize2(Row, Type, Cid0, Ip, Ua, Fmt) ->
+    case Row of
         #{<<"allowed_formats">> := F} = L when Type =:= <<"live">>, F =/= null, F =/= [] ->
             case lists:member(Fmt, F) of
                 true -> content(L, Type, Cid0, Ip, Ua, Fmt);
@@ -257,12 +295,49 @@ pick(none, Sids) -> np_cluster:pick(Sids);
 pick(F, Sids) -> case np_cluster:pick([F]) of none -> np_cluster:pick(Sids); P -> P end.
 
 %% Lines > Edit > Lock to internet provider: the network (AS) of the first connection is kept, others are refused
+%% (only while Settings > Security > "Enable ISP lock" is on)
 isp_ok(#{<<"isp_lock">> := true, <<"isp_asn">> := A}) when is_integer(A), A > 0 ->
-    case get(np_asn) of N when is_integer(N), N > 0 -> N =:= A; _ -> true end;
+    case get(np_asn) of N when is_integer(N), N > 0 -> N =:= A orelse not isp_on(); _ -> true end;
 isp_ok(_) -> true.
 
+isp_on() -> np_db:setting(<<"enable_isp_lock">>) =/= false.
+
+%% Settings > Security > Allowed countries and hosting / VPN blocking (restreamer lines are not affected)
+place_ok(L, Net) ->
+    Rs = is_map(L) andalso maps:get(<<"is_restreamer">>, L, false) =:= true,
+    case Rs of
+        true -> ok;
+        false ->
+            case {cc_ok(cc()), Net} of
+                {false, _} -> deny(403, <<"country not allowed">>);
+                {_, <<"hosting">>} -> case np_util:sb(<<"block_streaming_servers">>) of true -> deny(403, <<"connections from servers are not allowed">>); false -> ok end;
+                {_, <<"vpn">>} -> case np_util:sb(<<"block_proxies">>) of true -> deny(403, <<"VPN and proxy connections are not allowed">>); false -> ok end;
+                _ -> ok
+            end
+    end.
+
+cc_ok(<<>>) -> true;
+cc_ok(Cc) ->
+    case [string:uppercase(X) || X <- binary:split(np_util:ss(<<"allow_countries">>), [<<",">>, <<" ">>, <<";">>, <<"\n">>], [global, trim_all])] of
+        [] -> true;
+        List -> lists:member(string:uppercase(Cc), List)
+    end.
+
+%% Settings > Security > "Restrictions on playlists & API", like XC VM: the line's IP / user agent / ISP locks, the allowed
+%% countries and the hosting / VPN blocking also apply to playlists, the guide and the player API
+api_ok(L, Req) ->
+    not np_util:sb(<<"restrict_playlists">>) orelse begin
+        Ip = np_util:ip(Req),
+        Ua = np_util:ua(Req),
+        put(np_cc, np_util:geo_hdr(Req, <<"x-np-cc">>)),
+        put(np_asn, np_util:int(np_util:geo_hdr(Req, <<"x-np-asn">>), 0)),
+        (case maps:get(<<"lock_ip">>, L, <<>>) of LI when is_binary(LI), LI =/= <<>> -> np_util:ip_in(Ip, LI); _ -> true end)
+            andalso (case maps:get(<<"lock_ua">>, L, <<>>) of LU when is_binary(LU), LU =/= <<>> -> LU =:= Ua; _ -> true end)
+            andalso isp_ok(L) andalso place_ok(L, np_util:geo_hdr(Req, <<"x-np-net">>)) =:= ok
+    end.
+
 record_isp(#{<<"isp_lock">> := true, <<"isp_asn">> := null, <<"id">> := Lid}) ->
-    case get(np_asn) of
+    case isp_on() andalso get(np_asn) of
         A when is_integer(A), A > 0 ->
             np_db:q("UPDATE lines SET isp_asn = $2, isp_name = $3 WHERE id = $1 AND isp_asn IS NULL",
                     [Lid, A, case get(np_isp) of I when is_binary(I) -> I; _ -> <<>> end]);
@@ -279,7 +354,7 @@ vod_full(LidB, Cid, Type) ->
 
 %% Status videos > Subscription expiring soon: once a day per line, the first live MPEG-TS connection plays it
 expiring(L, Type, Fmt) ->
-    Days = np_util:si(<<"expiring_video_days">>, 3),
+    Days = np_util:si(<<"expiring_video_days">>, 7),
     Exp = maps:get(<<"exp">>, L, 0),
     Now = np_util:now(),
     Videos = case np_db:setting(<<"status_videos">>) of V when is_map(V) -> V; _ -> #{} end,
@@ -288,7 +363,13 @@ expiring(L, Type, Fmt) ->
         andalso maps:get(<<"expiring">>, Videos, true) =/= false
         andalso np_kv:q(["SET", <<"np:expv:", (integer_to_binary(maps:get(<<"id">>, L)))/binary>>, "1", "NX", "EX", 86400]) =:= <<"OK">>.
 
-other_ip(LidB, Cid, Ip) -> lists:any(fun(X) -> X =/= Ip end, np_live:other_ips(LidB, Cid)).
+other_ip(LidB, Cid, Ip) -> lists:any(fun(X) -> not np_util:same_ip(X, Ip) end, np_live:other_ips(LidB, Cid)).
+
+%% Settings > Security > One IP per line: restreamers can be exempt, and lines above "Only for lines up to N connections" too
+no2nd(L) ->
+    Max = np_util:si(<<"disallow_2nd_ip_max">>, 0),
+    np_util:sb(<<"disallow_2nd_ip_con">>) andalso not rs(L, <<"restreamer_multi_ip">>)
+        andalso (Max =< 0 orelse np_util:int(maps:get(<<"max_connections">>, L, 0), 0) =< Max).
 
 connect(L, C, Type, Id, Ip, Ua, Fmt) ->
     case not rs(L, <<"restreamer_bypass_proxy">>) andalso hidden(get(np_node)) of
@@ -303,10 +384,10 @@ connect_here(L, C, Type, Id, Ip, Ua, Fmt) ->
     case np_kv:q(["EXISTS", <<"np:kill:", Cid/binary>>]) of
         <<"1">> -> deny(403, <<"connection closed by admin">>);
         _ ->
-            case np_rsdetect:blocked(L, Ip) of
+            case np_rsdetect:blocked(L, Ip, Ua) of
                 true -> deny(403, <<"restreaming not allowed">>);
                 false ->
-                    case np_util:sb(<<"disallow_2nd_ip_con">>) andalso not rs(L, <<"restreamer_multi_ip">>) andalso other_ip(LidB, Cid, Ip) of
+                    case no2nd(L) andalso other_ip(LidB, Cid, Ip) of
                         true -> deny(403, <<"line already in use from another IP">>);
                         false ->
                             case vod_full(LidB, Cid, Type) of
@@ -325,7 +406,7 @@ connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, _LidB, Cid) ->
     case admit(L, Cid, fields(L, Type, Id, maps:get(<<"name">>, C), Ip, Ua, Fmt)) of
         {<<"0">>, _} -> deny(429, <<"max connections reached">>);
         {R, Close} ->
-            stats(R, L, Ip, Type, Id, Cid),
+            stats(R, L, Ip, Ua, Type, Id, Cid),
             {ok, #{<<"conn_id">> => Cid, <<"line_id">> => Lid, <<"close">> => Close, <<"restreamer">> => maps:get(<<"is_restreamer">>, L, false) =:= true,
                    <<"content">> => maps:with([<<"id">>, <<"name">>, <<"sources">>, <<"user_agent">>, <<"headers">>, <<"proxy">>, <<"container">>, <<"server_ids">>, <<"enabled">>,
                                             <<"always_on">>, <<"relay">>, <<"relay_fallback">>, <<"archive_days">>, <<"drm_keys">>, <<"type">>, <<"subtitles">>, <<"tracks">>], C)}}
@@ -335,24 +416,31 @@ fields(L, Type, Id, Name, Ip, Ua, Fmt) ->
     Owner = case maps:get(<<"owner_id">>, L) of null -> <<>>; O -> integer_to_binary(O) end,
     #{<<"line_id">> => integer_to_binary(maps:get(<<"id">>, L)), <<"owner_id">> => Owner, <<"type">> => Type, <<"content_id">> => integer_to_binary(Id),
       <<"node">> => integer_to_binary(get(np_node)), <<"content_name">> => Name, <<"ip">> => Ip, <<"ua">> => Ua,
-      <<"fmt">> => Fmt, <<"started">> => integer_to_binary(np_util:now()), <<"cc">> => cc()}.
+      <<"fmt">> => Fmt, <<"started">> => integer_to_binary(np_util:now()), <<"cc">> => cc(), <<"isp">> => isp()}.
 
 cc() -> case get(np_cc) of C when is_binary(C) -> C; _ -> <<>> end.
+
+%% Settings > Logs > "Log viewers' internet provider"
+isp() ->
+    case np_db:setting(<<"show_isps">>) =/= false andalso get(np_isp) of
+        I when is_binary(I) -> I;
+        _ -> <<>>
+    end.
 
 %% restreamer lines: exempt from what the admin chose in Settings > Restreamers
 rs(L, Setting) when is_map(L) -> maps:get(<<"is_restreamer">>, L, false) =:= true andalso np_util:sb(Setting);
 rs(_, _) -> false.
 
-stats(<<"1">>, L, Ip, Type, Id, Cid) ->
+stats(<<"1">>, L, Ip, Ua, Type, Id, Cid) ->
     Lid = maps:get(<<"id">>, L),
     rs(L, <<"restreamer_no_resale">>) orelse np_resale:seen(Lid, Ip, cc()),
-    _ = Type =:= <<"live">> andalso np_rsdetect:seen(L, Ip, Cid),
+    _ = Type =:= <<"live">> andalso np_rsdetect:seen(L, Ip, Cid, Ua),
     spawn(fun() ->
         np_db:q("UPDATE lines SET last_seen = now(), last_ip = $2 WHERE id = $1", [Lid, Ip]),
         np_db:q("INSERT INTO watch_stats(kind, content_id) VALUES ($1, $2) ON CONFLICT (kind, content_id, day) "
                 "DO UPDATE SET views = watch_stats.views + 1", [Type, Id])
     end), ok;
-stats(_, _, _, _, _, _) -> ok.
+stats(_, _, _, _, _, _, _) -> ok.
 
 %% a load balancer admitted a viewer by itself (local copy): count it like XC_VM (newest wins) and close what must close
 opened(M, Node) ->
@@ -365,15 +453,16 @@ opened(M, Node) ->
     case np_db:row("SELECT id, username, owner_id, max_connections, is_restreamer, isp_lock, isp_asn FROM lines WHERE id = $1", [np_util:int(maps:get(<<"l">>, M, 0), 0)]) of
         undefined -> np_sync:push(Node, #{t => kill, ids => [Cid]});
         L ->
-            Bad = np_kv:q(["EXISTS", <<"np:kill:", Cid/binary>>]) =:= <<"1">> orelse np_rsdetect:blocked(L, Ip) orelse
-                  (np_util:sb(<<"disallow_2nd_ip_con">>) andalso not rs(L, <<"restreamer_multi_ip">>) andalso other_ip(integer_to_binary(maps:get(<<"id">>, L)), Cid, Ip)),
+            Bad = np_kv:q(["EXISTS", <<"np:kill:", Cid/binary>>]) =:= <<"1">> orelse np_rsdetect:blocked(L, Ip, G(<<"ua">>)) orelse
+                  place_ok(L, G(<<"net">>)) =/= ok orelse
+                  (no2nd(L) andalso other_ip(integer_to_binary(maps:get(<<"id">>, L)), Cid, Ip)),
             case Bad orelse admit(L, Cid, fields(L, Type, Id, G(<<"name">>), Ip, G(<<"ua">>), G(<<"fmt">>))) of
                 true -> np_sync:push(Node, #{t => kill, ids => [Cid]});
                 {<<"0">>, _} -> np_sync:push(Node, #{t => kill, ids => [Cid]});
                 {R, Close} ->
                     _ = Close =/= [] andalso np_sync:push(Node, #{t => kill, ids => Close}),
                     record_isp(L),
-                    stats(R, L, Ip, Type, Id, Cid)
+                    stats(R, L, Ip, G(<<"ua">>), Type, Id, Cid)
             end
     end,
     ok.
@@ -438,11 +527,12 @@ log_closed(Cids, Reason) ->
         false -> ok;
         true ->
             Rows = np_live:details(Cids),
-            [np_db:q("INSERT INTO connection_log(line_id, node_id, kind, content_id, content_name, ip, ua, fmt, started_at, reason) "
-                     "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9), $10)",
+            [np_db:q("INSERT INTO connection_log(line_id, node_id, kind, content_id, content_name, ip, ua, fmt, started_at, reason, cc, isp) "
+                     "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9), $10, $11, $12)",
                      [np_util:int(maps:get(<<"line_id">>, M, 0)), np_util:int(maps:get(<<"node">>, M, 1)), maps:get(<<"type">>, M, <<>>),
                       np_util:int(maps:get(<<"content_id">>, M, 0)), maps:get(<<"content_name">>, M, <<>>), maps:get(<<"ip">>, M, <<>>),
-                      maps:get(<<"ua">>, M, <<>>), maps:get(<<"fmt">>, M, <<>>), np_util:int(maps:get(<<"started">>, M, np_util:now())), Reason]) || M <- Rows],
+                      maps:get(<<"ua">>, M, <<>>), maps:get(<<"fmt">>, M, <<>>), np_util:int(maps:get(<<"started">>, M, np_util:now())), Reason,
+                      maps:get(<<"cc">>, M, <<>>), maps:get(<<"isp">>, M, <<>>)]) || M <- Rows],
             ok
     end.
 
@@ -483,4 +573,8 @@ with_active(J) ->
     M = json:decode(J),
     Rows = maps:get(<<"rows">>, M, []),
     Counts = np_live:counts([maps:get(<<"id">>, R) || R <- Rows]),
-    np_util:enc(M#{<<"rows">> => [R#{<<"active_cons">> => C} || {R, C} <- lists:zip(Rows, Counts)]}).
+    np_util:enc(M#{<<"rows">> => [dns(R#{<<"active_cons">> => C}) || {R, C} <- lists:zip(Rows, Counts)]}).
+
+%% the reseller's own domain as a full address (scheme and port) for its lines' playlist links
+dns(#{<<"owner_dns">> := D} = R) when is_binary(D), D =/= <<>> -> R#{<<"owner_dns">> => np_reseller:dns_base(D)};
+dns(R) -> R.

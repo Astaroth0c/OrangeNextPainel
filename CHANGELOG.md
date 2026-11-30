@@ -3,6 +3,36 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.97
+
+### Added
+- **XC VM settings parity**, every new restriction off by default:
+  - General: "Message in apps" (player API account message), maintenance **end date** (stops by itself) and
+    maintenance for **apps too** (player API, playlists, guide, Enigma2, MAG portal answer the message).
+  - Security: one IP per line **only for lines up to N connections**, **match IP by subnet** (/24, /64), **ISP lock
+    switch**, **restrictions on playlists & API** (IP / user agent / ISP locks and countries also checked on
+    get.php, xmltv.php, player API), **allowed countries**, **block hosting servers** and **block VPNs** (restreamer
+    lines are not affected), **max simultaneous playlist / guide downloads** (429), **brute force** detection
+    (different usernames or passwords, different MAC addresses), **maximum panel login attempts**, **log out on IP change**.
+  - Hidden restreamers: XC VM / Xtream / XUI panels are also recognised by their user agent, at once.
+  - Lines & Resellers: **HTTPS for reseller domains** (and the server port is added to a domain typed without one),
+    **expiry reminders** (message on the MAG box, Telegram summary to the admins, webhook; days before the end,
+    hour, text; "Send due reminders now").
+  - Playlists & API: no M3U download for lines used by a MAG box.
+  - Streaming: **load balancing method** (fewest connections, lowest % of max clients, least bandwidth).
+  - MAG portal: "All" category, live format (TS / HLS), channel logos, preview logos, connection problem indicator,
+    subtitles always on, default aspect ratio, playback limit (hours), allowed box models, models allowed to record,
+    speed test URL, HTTP links only.
+  - Logs: country and internet provider of each viewer in Connections and Connection history.
+- **Live channels**: the Source column shows the name of the registered provider of the source playing.
+
+### Changed
+- "Subscription expiring soon" video: 7 days by default on new installs (like XC VM).
+
+### Notes
+- The streaming engine changes (countries, hosting / VPN networks, subnet matching on load balancers): the update
+  hands the running viewers over to the new engine.
+
 ## 1.2.96
 
 ### Changed

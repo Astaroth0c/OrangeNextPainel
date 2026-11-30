@@ -9,6 +9,7 @@ import { FORMATS } from "./Business";
 
 const T = (key, label, hint) => ({ key, label, hint, type: "toggle" });
 const N = (key, label, hint) => ({ key, label, hint, type: "number" });
+const S = (key, label, options, hint) => ({ key, label, hint, type: "select", stringValue: true, noEmpty: true, options: options.map(([value, l]) => ({ value, label: l })) });
 
 /* tab -> [subcategory, fields][] */
 const SECTIONS = {
@@ -19,10 +20,13 @@ const SECTIONS = {
     ]],
     ["Announcements", [
       { key: "message_of_day", label: "Message for resellers", type: "textarea", hint: "Shown at the top of every reseller dashboard. Leave empty to hide." },
+      { key: "api_message", label: "Message in apps", hint: "Sent to Xtream apps in the account info (player API). Empty = the service name." },
     ]],
     ["Maintenance", [
-      T("maintenance_mode", "Maintenance mode", "Resellers cannot log in or use the panel. Admins and viewers are not affected."),
-      { key: "maintenance_message", label: "Message shown to resellers" },
+      T("maintenance_mode", "Maintenance mode", "Resellers cannot log in or use the panel. Admins are not affected, viewers already watching keep watching."),
+      { key: "maintenance_until", label: "Ends at", type: "datetime", hint: "Maintenance stops by itself at this time. Empty = until you turn it off." },
+      T("maintenance_apps", "Apps too", "Player API, playlists, guide, Enigma2 and the MAG portal answer the message below while maintenance is on"),
+      { key: "maintenance_message", label: "Message shown" },
     ]],
   ]],
   playlists: ["Playlists & API", Link2, [
@@ -36,6 +40,7 @@ const SECTIONS = {
       T("disable_player_api", "Disable player API", "Blocks Xtream apps (TiviMate, Smarters…). Streams keep working."),
       T("disable_playlist", "Disable M3U download", "Blocks get.php playlists"),
       T("disable_xmltv", "Disable XMLTV guide", "Blocks xmltv.php"),
+      T("disable_playlist_ministra", "No M3U download for MAG lines", "Lines used by a MAG box cannot download get.php playlists"),
     ]],
     ["Movies (VOD)", [
       T("movie_year_append", "Add the year to movie names", "\"Dune\" becomes \"Dune (2021)\" in apps"),
@@ -59,6 +64,9 @@ const SECTIONS = {
       N("client_prebuffer_s", "Prebuffer (seconds)", "Video already buffered sent to a new viewer so the channel starts instantly. 0 = start at the latest keyframe."),
       N("hls_segment_s", "HLS segment length (seconds)"),
       N("hls_list_size", "HLS playlist size (segments)", "3 to 30"),
+    ]],
+    ["Load balancing", [
+      S("split_by", "Send new viewers to", [["conn", "The server with the fewest connections"], ["maxclients", "The server with the lowest % of its max clients"], ["band", "The server using the least bandwidth"]], "Among the servers of the channel that are online and not full"),
     ]],
     ["On-demand channels", [
       N("idle_timeout_s", "Go offline after (seconds without viewers)"),
@@ -86,6 +94,15 @@ const SECTIONS = {
       T("case_sensitive_line", "Case-sensitive usernames", "Off: \"John\" and \"john\" are the same line"),
       T("disallow_empty_user_agents", "Block empty user agents", "Refuse players that do not identify themselves"),
       T("disallow_2nd_ip_con", "One IP per line at a time", "A line already playing from one IP cannot be used from another IP at the same time"),
+      N("disallow_2nd_ip_max", "…only for lines up to (connections)", "Lines with more connections than this can play from several IPs. 0 = every line."),
+      T("ip_subnet_match", "Match IP by subnet", "Addresses of the same /24 (IPv4) or /64 (IPv6) count as the same IP for \"One IP per line\""),
+      T("enable_isp_lock", "Enable ISP lock", "Off: the \"Lock to internet provider\" of every line is ignored"),
+      T("restrict_playlists", "Restrictions on playlists & API", "The line's IP, user agent and ISP locks, the allowed countries and the server / VPN blocking also apply to playlists, the guide and the player API"),
+    ]],
+    ["Countries & networks", [
+      { key: "allow_countries", label: "Allowed countries", hint: "Country codes separated by commas (e.g. CA, US, FR). Viewers from other countries are refused. Empty = every country. Restreamer lines are not affected." },
+      T("block_streaming_servers", "Block hosting servers", "Refuse viewers connecting from data centres (AWS, Google Cloud, OVH, Hetzner…). Restreamer lines are not affected."),
+      T("block_proxies", "Block VPNs", "Refuse viewers connecting through well-known VPN networks. Restreamer lines are not affected. More networks: System > Blocks (ASN)."),
     ]],
     ["Flood protection", [
       N("auth_flood_limit", "Failed logins before blocking an IP", "Wrong username/password on apps and streams. 0 = off."),
@@ -94,6 +111,12 @@ const SECTIONS = {
       N("flood_limit", "Max requests per IP", "On stream and API URLs (not HLS segments). 0 = off."),
       N("flood_seconds", "…per (seconds)"),
       { key: "flood_ips_exclude", label: "Never block these IPs", type: "textarea", hint: "One IP or CIDR per line" },
+      N("max_simultaneous_downloads", "Max simultaneous downloads", "Playlists and guide downloaded at the same time per line; the next ones get 429 Too Many Requests. Restreamers are not limited. 0 = off."),
+    ]],
+    ["Brute force", [
+      N("bruteforce_username_attempts", "Different usernames or passwords", "An IP trying this many different usernames, or passwords for one username, is blocked. 0 = off."),
+      N("bruteforce_mac_attempts", "Different MAC addresses", "An IP trying this many unknown MAC addresses on the MAG portal is blocked. 0 = off."),
+      N("bruteforce_frequency", "…within (seconds)"),
     ]],
     ["Resale alerts", [
       T("resale_alerts", "Watch for resold lines", "Alert when a line plays from too many IPs or countries. Alerts only — nothing is blocked."),
@@ -103,6 +126,8 @@ const SECTIONS = {
     ]],
     ["Admin panel access", [
       { key: "allowed_ips_admin", label: "Allowed admin IPs", type: "textarea", hint: "One IP or CIDR per line. Empty = any IP. Make sure your own IP is in the list before saving." },
+      N("login_flood", "Maximum login attempts", "Wrong passwords on the panel login before the IP waits 15 minutes. 0 = unlimited."),
+      T("ip_logout", "Log out on IP change", "An admin or reseller session stops working when its IP address changes"),
     ]],
   ]],
   lines: ["Lines & Resellers", Users, [
@@ -117,7 +142,19 @@ const SECTIONS = {
       N("refund_days", "Refund window (days)", "Refund & delete gives credits back only within this many days of the purchase"),
     ]],
     ["Movies & series", [
-      N("max_vod_conns", "Movies or episodes at the same time per line", "0 = no limit other than the line's max connections (XC VM: max simultaneous downloads)"),
+      N("max_vod_conns", "Movies or episodes at the same time per line", "0 = no limit other than the line's max connections"),
+    ]],
+    ["Reseller domains", [
+      T("reseller_ssl_domain", "HTTPS for reseller domains", "Playlist links of resellers with their own domain use HTTPS (the server needs a certificate for that domain). Off: HTTP."),
+    ]],
+    ["Expiry reminders", [
+      { key: "reminders_days", label: "Remind … days before the end", hint: "Comma-separated, e.g. 7,3,1. Each line gets one reminder at the smallest of these days its time left fits in. Trials are skipped." },
+      N("reminders_hour", "Sent every day at (hour, 0-23)", "Panel timezone"),
+      T("reminders_mag", "Message on the MAG box", "Shown on the line's MAG box until the viewer confirms it"),
+      T("reminders_telegram", "Telegram summary to the admins", "One message listing the lines, sent to the chats of System > Telegram Bot"),
+      { key: "reminders_webhook", label: "Webhook URL", hint: "Receives a POST with {\"event\": \"lines.expiring\", \"lines\": [...]}. Empty = off." },
+      { key: "reminders_message", label: "Message", type: "textarea", hint: "{date}, {days} and {username} are replaced" },
+      { key: "reminders_run", label: "Send now", type: "custom", render: () => <SendReminders /> },
     ]],
   ]],
   restreamers: ["Restreamers", Repeat2, [
@@ -160,7 +197,19 @@ const SECTIONS = {
   devices: ["MAG & Enigma2", Tv2, [
     ["MAG / Ministra portal", [
       T("disable_ministra", "Disable the MAG portal", "MAG boxes can no longer log in"),
-      { key: "mag_message", label: "Message on MAG boxes", type: "textarea", hint: "Shown once on the box after login. Leave empty to hide." },
+      { key: "mag_message", label: "Message on MAG boxes", type: "textarea", hint: "Shown in My account > Information on the box. Leave empty to hide." },
+      T("show_all_category_mag", "Show the \"All\" category", "First category of channels, movies and series on the box"),
+      S("mag_container", "Live channels format", [["ts", "MPEG-TS (.ts)"], ["m3u8", "HLS (.m3u8)"]]),
+      T("show_tv_channel_logo", "Channel logos"),
+      T("show_channel_logo_in_preview", "Logos in the preview"),
+      T("enable_connection_problem_indication", "Connection problem indicator"),
+      T("always_enabled_subtitles", "Subtitles always on"),
+      S("tv_channel_default_aspect", "Default aspect ratio", [["fit", "Fit"], ["big", "Zoom"], ["opt", "Optimal"], ["exp", "Expand"], ["cmb", "Combined"]]),
+      N("playback_limit", "Stop after (hours of continuous playback)", "The box shows a warning and stops. 0 = never."),
+      { key: "allowed_stb_types", label: "Allowed box models", hint: "Comma-separated, e.g. MAG250, MAG254, MAG322. Other models cannot log in. Empty = every model." },
+      { key: "allowed_stb_types_for_local_recording", label: "Models allowed to record locally", hint: "Comma-separated. Empty = none." },
+      { key: "test_download_url", label: "Speed test URL", hint: "File downloaded by the box's speed test" },
+      T("mag_disable_ssl", "HTTP links only", "Boxes always get HTTP stream links, even when the portal is opened in HTTPS (old boxes)"),
     ]],
     ["Enigma2", [
       T("disable_enigma2", "Disable Enigma2 access", "Enigma2 boxes can no longer load the channel list"),
@@ -177,6 +226,7 @@ const SECTIONS = {
       N("keep_stream_logs_days", "Keep stream logs (days)"),
       T("save_closed_connections", "Save connection history", "Each finished connection is kept in Logs > Connection history"),
       N("keep_connections_days", "Keep connection history (days)"),
+      T("show_isps", "Log viewers' internet provider", "Country and internet provider of each viewer in Connections and Connection history"),
     ]],
   ]],
 };
@@ -185,6 +235,17 @@ function FlushCache() {
   const toast = useToast();
   const flush = async () => { try { await api("/admin/cache/flush", { method: "POST" }); toast("Cache cleared"); } catch (e) { toast(e.message, "err"); } };
   return <Button onClick={flush} icon={RefreshCw} data-testid="cache-flush-btn">Clear cache now</Button>;
+}
+
+function SendReminders() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const run = async () => {
+    setBusy(true);
+    try { const r = await api("/admin/reminders/run", { method: "POST" }); toast(r.error ? r.error : r.sent ? `${r.sent} reminder(s) sent` : "No line is due for a reminder (save your settings first)"); } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+  };
+  return <Button onClick={run} loading={busy} icon={RefreshCw} data-testid="reminders-run-btn">Send due reminders now</Button>;
 }
 
 function PasswordCard() {

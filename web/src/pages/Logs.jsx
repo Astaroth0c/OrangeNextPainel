@@ -41,7 +41,7 @@ export const connCols = (linked) => [
     { key: "content_name", label: "Watched", render: (r) => <span><span className="text-[10px] uppercase tracking-wider text-slate-500 mr-1.5">{r.kind}</span>
       <Go to={!linked ? null : r.kind === "live" ? `/streams?open=${r.content_id}` : r.kind === "movie" ? `/movies?open=${r.content_id}` : null} testid={`connlog-content-${r.id}`}>{r.content_name}</Go></span> },
     { key: "duration_s", label: "Duration", render: (r) => <span className="font-mono">{fmt.dur(r.duration_s)}</span> },
-    { key: "ip", label: "IP", render: (r) => <span className="font-mono text-slate-400">{r.ip}</span> },
+    { key: "ip", label: "IP", render: (r) => <span><span className="font-mono text-slate-400">{r.ip}</span>{(r.cc || r.isp) && <span className="block text-[10px] text-slate-500" data-testid={`connlog-net-${r.id}`}>{[r.cc, r.isp].filter(Boolean).join(" · ")}</span>}</span> },
     { key: "server_name", label: "Server", render: (r) => <span className="font-mono text-[11px] text-slate-500">{r.server_name || "—"}</span> },
     { key: "reason", label: "End", render: (r) => <span className={cx("text-[11px] font-mono", r.reason === "killed" ? "text-rose-300" : "text-slate-500")}>{r.reason}</span> },
     { key: "ua", label: "Player", className: "max-w-[220px] truncate", render: (r) => <span title={r.ua} className="text-slate-500">{r.ua || "—"}</span> },

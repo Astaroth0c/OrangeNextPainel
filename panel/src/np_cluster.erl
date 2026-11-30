@@ -35,9 +35,11 @@ node_stats(Id) ->
 
 all_node_stats() -> maps:from_list([{I, node_stats(I)} || #{<<"id">> := I} <- servers()]).
 
-%% least loaded online server among the channel's servers; main (1) is always considered online
+%% least loaded online server among the channel's servers; main (1) is always considered online.
+%% Settings > Streaming > Load balancing, like XC VM: fewest connections, lowest % of the server's max clients, or least bandwidth
 pick(Sids0) ->
     Sids = case Sids0 of [] -> [1]; null -> [1]; _ -> Sids0 end,
+    By = np_db:setting(<<"split_by">>),
     Srv = maps:from_list([{I, S} || S = #{<<"id">> := I} <- servers()]),
     Cands = lists:filtermap(fun(I) ->
         case maps:get(I, Srv, undefined) of
@@ -45,8 +47,13 @@ pick(Sids0) ->
                 St = node_stats(I),
                 C = case St of #{<<"clients">> := N} -> N; _ -> 0 end,
                 Up = I =:= 1 orelse St =/= undefined,
+                Load = case By of
+                           <<"maxclients">> when Max > 0 -> C / Max;
+                           <<"band">> -> case St of #{<<"out_mbps">> := Mb} when is_number(Mb) -> Mb; _ -> 0 end;
+                           _ -> C
+                       end,
                 case Up andalso (Max =< 0 orelse C < Max) of
-                    true -> {true, {C, I, S}};
+                    true -> {true, {Load, I, S}};
                     false -> false
                 end;
             _ -> false

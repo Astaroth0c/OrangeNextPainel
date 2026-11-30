@@ -12,7 +12,10 @@
                       %% restreamer lines
                       <<"restreamer_multi_ip">>, <<"restreamer_no_flood">>, <<"restreamer_no_kick">>, <<"restreamer_own_prebuffer">>,
                       <<"restreamer_prebuffer_s">>, <<"disable_ts_allow_restream">>, <<"disable_hls_allow_restream">>,
-                      <<"expiring_video_days">>, <<"max_vod_conns">>]).
+                      <<"expiring_video_days">>, <<"max_vod_conns">>,
+                      %% 1.2.97: one IP per line by subnet / up to N connections, ISP lock switch, allowed countries, hosting / VPN blocking
+                      <<"ip_subnet_match">>, <<"disallow_2nd_ip_max">>, <<"enable_isp_lock">>, <<"allow_countries">>,
+                      <<"block_streaming_servers">>, <<"block_proxies">>]).
 
 engine_keys() -> ?ENGINE_KEYS.
 

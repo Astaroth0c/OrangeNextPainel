@@ -341,7 +341,11 @@ func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res 
 		soft = deny(403, "user agent locked")
 	case typ == "live" && len(l.Fm) > 0 && !slices.Contains(l.Fm, fmtx):
 		soft = deny(403, "output format not allowed")
-	case l.IL && (l.IA == 0 || ispOther(ip, l.IA)):
+	case !s.ccAllowed(viewerCC(ip)) && !l.Rs:
+		soft = deny(403, "country not allowed")
+	case !l.Rs && s.netBlocked(netOf(ip)) != "":
+		soft = deny(403, s.netBlocked(netOf(ip)))
+	case s.ispLock() && l.IL && (l.IA == 0 || ispOther(ip, l.IA)):
 		soft = deny(403, "isp locked") // first connection (the panel records the network) or another network
 	case typ == "live" && l.Fs != 0 && l.Fs != nodeID:
 		soft = deny(409, "line plays from another server") // the panel sends the viewer there
@@ -366,7 +370,7 @@ func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res 
 		return nil, deny(403, "line expiring soon"), true
 	}
 	cid := connID(l.ID, ip, typ, id)
-	if e := admitLocal(l, cid, ip, ua, typ, id, fmtx, name, s.No2ndIP && !(l.Rs && s.RsMultiIP)); e != nil {
+	if e := admitLocal(l, cid, ip, ua, typ, id, fmtx, name, s.no2nd(l)); e != nil {
 		return nil, e, true
 	}
 	return &AuthResult{ConnID: cid, LineID: l.ID, Content: *c, Restreamer: l.Rs}, nil, true
@@ -409,6 +413,41 @@ func ipAllowed(ip, list string) bool {
 		}
 	}
 	return false
+}
+
+func viewerCC(ip string) string {
+	cc, _ := geo(ip)
+	return cc
+}
+
+func netOf(ip string) string {
+	asn, _ := geoISP(ip)
+	return netKind(asn)
+}
+
+// same viewer address; with "Match IP by subnet", any address of the same /24 (IPv4) or /64 (IPv6)
+func sameIP(a, b string, subnet bool) bool {
+	if a == b {
+		return true
+	}
+	if !subnet {
+		return false
+	}
+	x, e1 := netip.ParseAddr(a)
+	y, e2 := netip.ParseAddr(b)
+	if e1 != nil || e2 != nil {
+		return false
+	}
+	x, y = x.Unmap(), y.Unmap()
+	bits := 64
+	if x.Is4() {
+		bits = 24
+	}
+	if x.Is4() != y.Is4() {
+		return false
+	}
+	p, err := x.Prefix(bits)
+	return err == nil && p.Contains(y)
 }
 
 func ispOther(ip string, want int64) bool {

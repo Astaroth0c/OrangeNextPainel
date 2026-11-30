@@ -18,7 +18,10 @@ spec(<<"streams">>) ->
                                  (<<"no_epg">>) -> {"t.epg_channel_id = ''", none}; (_) -> skip end}],
       extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT name FROM source_proxies WHERE id = t.proxy_id) AS proxy_name, "
                "coalesce(cardinality(regexp_split_to_array(nullif(btrim(t.drm_keys), ''), '[[:space:],;]+')), 0) AS drm_key_count, "
-               "(SELECT name FROM providers WHERE id = t.provider_id) AS provider_name, (SELECT min(id) FROM recordings WHERE movie_id = t.id) AS recording_id"};
+               "(SELECT name FROM providers WHERE id = t.provider_id) AS provider_name, (SELECT min(id) FROM recordings WHERE movie_id = t.id) AS recording_id, "
+               %% the registered provider of each source (same host, the provider account first)
+               "ARRAY(SELECT coalesce((SELECT p.name FROM providers p WHERE lower(substring(x.u FROM '^[A-Za-z]+://([^/?#]+)')) = lower(substring(p.url FROM '^(?:[A-Za-z]+://)?([^/?#]+)')) "
+               "ORDER BY (position('/' || nullif(p.username, '') || '/' IN x.u) > 0) IS TRUE DESC, p.id LIMIT 1), '') FROM unnest(t.sources) WITH ORDINALITY x(u, n) ORDER BY x.n) AS source_providers"};
 spec(<<"movies">>) ->
     #{t => "movies", cols => [name, category_id, source, container, proxy_id, user_agent, headers, poster, plot, year, rating, duration_min, genre, enabled, subtitles],
       search => [id, name, source], filters => [category_id, enabled, provider_id, watch_folder_id, server_id], order => "t.id DESC",

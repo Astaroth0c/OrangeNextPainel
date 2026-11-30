@@ -8,8 +8,9 @@
                "if redis.call('ZSCORE', KEYS[1], ARGV[2]) then redis.call('ZADD', KEYS[1], now, ARGV[2]) return 2 end "
                "if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then return 0 end "
                "redis.call('ZADD', KEYS[1], now, ARGV[2]) redis.call('EXPIRE', KEYS[1], 3600) return 1">>).
--define(FIELDS, [<<"line_id">>, <<"owner_id">>, <<"type">>, <<"content_id">>, <<"node">>, <<"content_name">>, <<"ip">>, <<"ua">>, <<"fmt">>, <<"started">>]).
--define(PGCOLS, "conn_id, line_id::text, coalesce(owner_id::text, '') AS owner_id, type, content_id::text, node::text, content_name, ip, ua, fmt, started::text").
+-define(FIELDS, [<<"line_id">>, <<"owner_id">>, <<"type">>, <<"content_id">>, <<"node">>, <<"content_name">>, <<"ip">>, <<"ua">>, <<"fmt">>, <<"started">>,
+                 <<"cc">>, <<"isp">>]).
+-define(PGCOLS, "conn_id, line_id::text, coalesce(owner_id::text, '') AS owner_id, type, content_id::text, node::text, content_name, ip, ua, fmt, started::text, cc, isp").
 
 redis() -> np_db:setting(<<"redis_enabled">>) =/= false.
 
@@ -51,10 +52,10 @@ insert(C, Cid, F, Now) ->
     G = fun(K) -> maps:get(K, F, <<>>) end,
     I = fun(K) -> np_util:int(G(K), 0) end,
     Owner = case np_util:int(G(<<"owner_id">>), 0) of 0 -> null; O -> O end,
-    np_db:cq(C, "INSERT INTO live_conns(conn_id, line_id, owner_id, type, content_id, node, content_name, ip, ua, fmt, started, last_seen) "
-                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) ON CONFLICT (conn_id) DO UPDATE SET last_seen = EXCLUDED.last_seen",
+    np_db:cq(C, "INSERT INTO live_conns(conn_id, line_id, owner_id, type, content_id, node, content_name, ip, ua, fmt, started, last_seen, cc, isp) "
+                "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) ON CONFLICT (conn_id) DO UPDATE SET last_seen = EXCLUDED.last_seen",
              [Cid, I(<<"line_id">>), Owner, G(<<"type">>), I(<<"content_id">>), max(1, I(<<"node">>)), G(<<"content_name">>),
-              G(<<"ip">>), G(<<"ua">>), G(<<"fmt">>), np_util:int(G(<<"started">>), Now), Now]).
+              G(<<"ip">>), G(<<"ua">>), G(<<"fmt">>), np_util:int(G(<<"started">>), Now), Now, G(<<"cc">>), G(<<"isp">>)]).
 
 store(true, Cid, F) ->
     CK = <<"np:c:", Cid/binary>>,

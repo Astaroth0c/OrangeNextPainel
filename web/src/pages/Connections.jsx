@@ -43,7 +43,7 @@ export default function Connections({ admin }) {
       {admin ? <Go to={contentLink(r)} testid={`conn-content-${r.conn_id}`}>{r.content_name}</Go> : r.content_name}</span> },
     ...(admin ? [{ key: "node", label: "Server", render: (r) => <Go to="/servers" testid={`conn-server-${r.conn_id}`} className="font-mono text-[11px] text-slate-400">{(lk.servers || []).find((s) => String(s.id) === String(r.node || 1))?.name || "Main server"}</Go> }] : []),
     { key: "fmt", label: "Format", render: (r) => <span className="font-mono uppercase text-[11px] text-slate-400">{r.fmt}</span> },
-    { key: "ip", label: "IP", render: (r) => <span className="font-mono">{r.ip}</span> },
+    { key: "ip", label: "IP", render: (r) => <span><span className="font-mono">{r.ip}</span>{(r.cc || r.isp) && <span className="block text-[10px] text-slate-500" data-testid={`conn-net-${r.conn_id}`}>{[r.cc, r.isp].filter(Boolean).join(" · ")}</span>}</span> },
     { key: "ua", label: "Player", className: "max-w-[260px] truncate", render: (r) => <span title={r.ua} className="text-slate-400">{r.ua || "—"}</span> },
     { key: "duration", label: "Duration", render: (r) => <span className="font-mono">{fmt.dur(r.duration)}</span> },
   ];

@@ -262,7 +262,7 @@ func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, 
 		if c.line != l.ID || c.killed || c.id == cid {
 			continue
 		}
-		if o := localOpen[c.id]; no2nd && o != nil && o["ip"] != ip {
+		if o := localOpen[c.id]; no2nd && o != nil && !sameIP(anyStr(o["ip"]), ip, cfg().SubnetMatch) {
 			connMu.Unlock()
 			return deny(403, "line already in use from another IP")
 		}
@@ -293,7 +293,7 @@ func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, 
 	}
 	cc, _ := geo(ip)
 	asn, isp := geoISP(ip)
-	o := map[string]any{"t": "open", "c": cid, "l": l.ID, "type": typ, "id": id, "name": name, "ip": ip, "ua": ua, "fmt": fmtx, "cc": cc, "asn": asn, "isp": isp}
+	o := map[string]any{"t": "open", "c": cid, "l": l.ID, "type": typ, "id": id, "name": name, "ip": ip, "ua": ua, "fmt": fmtx, "cc": cc, "asn": asn, "isp": isp, "net": netKind(asn)}
 	localOpen[cid] = o
 	connMu.Unlock()
 	closeConns(victims)

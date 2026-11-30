@@ -85,7 +85,7 @@ main(<<"stb">>, <<"handshake">>, P, Req) ->
         {_, bad} -> cowboy_req:reply(503, #{}, <<>>, Req);
         {_, Mac} ->
             Tok = case np_devices:line_device(<<"mag">>, Mac) of
-                      undefined -> np_lines:auth_fail(Ip), binary:encode_hex(crypto:strong_rand_bytes(16));
+                      undefined -> bad_box(Ip, Mac), binary:encode_hex(crypto:strong_rand_bytes(16));
                       #{<<"id">> := Id} -> hs(Id, Rand, 0)
                   end,
             js(Req, #{<<"token">> => Tok})
@@ -99,7 +99,7 @@ main(T, A, P, Req) ->
             undefined -> undefined;
             #{<<"token">> := Tok} when Tok =/= <<>> -> D0;
             #{<<"id">> := Id} when T =:= <<"stb">>, A =:= <<"get_profile">> ->
-                case hs_ok(Id, Tok) andalso bind(D0, P, Ip, np_util:ua(Req)) of
+                case hs_ok(Id, Tok) andalso stb_ok(P) andalso bind(D0, P, Ip, np_util:ua(Req)) of
                     true -> D0#{<<"token">> => Tok};
                     false -> undefined
                 end;
@@ -122,9 +122,29 @@ bind(D = #{<<"id">> := Id}, P, Ip, Ua) ->
 
 token_of(P) -> maps:get(np_mag_token, P, get(np_mag_token)).
 
+%% unknown MAC: failed-login counter, and Settings > Security > "MAC brute force" (many MACs tried from one IP)
+bad_box(Ip, Mac) ->
+    np_lines:auth_fail(Ip),
+    _ = is_binary(Mac) andalso np_lines:brute(Ip, <<"bruteforce_mac_attempts">>, <<"m:", Ip/binary>>, Mac),
+    ok.
+
+%% Settings > MAG & Enigma2 > Allowed box models (empty = every model)
+stb_types(K) -> [string:uppercase(X) || X <- binary:split(np_util:ss(K), [<<",">>, <<" ">>, <<";">>, <<"\n">>], [global, trim_all])].
+stb_ok(P) ->
+    case stb_types(<<"allowed_stb_types">>) of
+        [] -> true;
+        L -> lists:member(string:uppercase(maps:get(<<"stb_type">>, P, <<>>)), L)
+    end.
+
+%% Settings > MAG & Enigma2 portal options
+on(K) -> np_db:setting(K) =/= false.
+live_ext() -> case np_util:ss(<<"mag_container">>) of <<"m3u8">> -> "m3u8"; _ -> "ts" end.
+all_cat(L) -> case on(<<"show_all_category_mag">>) of true -> L; false -> tl(L) end.
+
 public(<<"stb">>, <<"get_profile">>, P, D, Ip, Req) ->
-    _ = D =:= undefined andalso np_lines:auth_fail(Ip),
+    _ = D =:= undefined andalso bad_box(Ip, case mac(P, Req) of bad -> undefined; M -> M end),
     Base = data("profile"),
+    Limit = np_util:si(<<"playback_limit">>, 0),
     Prof = case D of
                undefined -> Base#{<<"id">> => 0, <<"name">> => 0};
                #{<<"id">> := Id} ->
@@ -133,15 +153,21 @@ public(<<"stb">>, <<"get_profile">>, P, D, Ip, Req) ->
                          <<"image_version">> => maps:get(<<"image_version">>, P, maps:get(<<"image_version">>, Info, <<>>)),
                          <<"hw_version">> => maps:get(<<"hw_version">>, P, <<>>), <<"last_itv_id">> => maps:get(<<"last_itv">>, D)}
            end,
-    js(Req, Prof#{<<"mac">> => maps:get(<<"mac">>, P, null), <<"locale">> => <<"en_GB.utf8">>, <<"always_enabled_subtitles">> => <<>>,
-                  <<"status">> => case D of undefined -> 1; _ -> 0 end, <<"update_url">> => <<>>, <<"test_download_url">> => <<>>,
-                  <<"default_timezone">> => tz(), <<"default_locale">> => <<"en_GB.utf8">>, <<"allowed_stb_types">> => [],
-                  <<"allowed_stb_types_for_local_recording">> => [], <<"storages">> => [], <<"tv_channel_default_aspect">> => <<"fit">>,
-                  <<"playback_limit">> => false, <<"enable_playback_limit">> => false, <<"show_tv_channel_logo">> => true,
-                  <<"show_channel_logo_in_preview">> => true, <<"enable_connection_problem_indication">> => true, <<"hls_fast_start">> => <<"1">>,
+    Aspect = case np_util:ss(<<"tv_channel_default_aspect">>) of <<>> -> <<"fit">>; As -> As end,
+    js(Req, Prof#{<<"mac">> => maps:get(<<"mac">>, P, null), <<"locale">> => <<"en_GB.utf8">>,
+                  <<"always_enabled_subtitles">> => case np_util:sb(<<"always_enabled_subtitles">>) of true -> <<"1">>; false -> <<>> end,
+                  <<"status">> => case D of undefined -> 1; _ -> 0 end, <<"update_url">> => <<>>, <<"test_download_url">> => np_util:ss(<<"test_download_url">>),
+                  <<"default_timezone">> => tz(), <<"default_locale">> => <<"en_GB.utf8">>,
+                  <<"allowed_stb_types">> => [string:lowercase(X) || X <- stb_types(<<"allowed_stb_types">>)],
+                  <<"allowed_stb_types_for_local_recording">> => [string:lowercase(X) || X <- stb_types(<<"allowed_stb_types_for_local_recording">>)],
+                  <<"storages">> => [], <<"tv_channel_default_aspect">> => Aspect,
+                  <<"playback_limit">> => case Limit > 0 of true -> Limit; false -> false end, <<"enable_playback_limit">> => Limit > 0,
+                  <<"show_tv_channel_logo">> => on(<<"show_tv_channel_logo">>), <<"show_channel_logo_in_preview">> => on(<<"show_channel_logo_in_preview">>),
+                  <<"enable_connection_problem_indication">> => on(<<"enable_connection_problem_indication">>), <<"hls_fast_start">> => <<"1">>,
                   <<"check_ssl_certificate">> => 0, <<"enable_buffering_indication">> => 1, <<"watchdog_timeout">> => 80 + rand:uniform(40)});
 public(<<"stb">>, <<"get_localization">>, _P, _D, _Ip, Req) -> js(Req, data("lang"));
-public(<<"stb">>, <<"get_types_list">>, _P, _D, _Ip, Req) -> js(Req, #{<<"allowed_stb_types">> => [], <<"strict_stb_type_check">> => <<>>});
+public(<<"stb">>, <<"get_types_list">>, _P, _D, _Ip, Req) ->
+    js(Req, #{<<"allowed_stb_types">> => [string:lowercase(X) || X <- stb_types(<<"allowed_stb_types">>)], <<"strict_stb_type_check">> => <<>>});
 public(<<"stb">>, <<"get_modules">>, _P, _D, _Ip, Req) ->
     js(Req, #{<<"all_modules">> => [<<"media_browser">>, <<"vclub">>, <<"tv">>, <<"sclub">>, <<"radio">>, <<"dvb">>, <<"tv_archive">>, <<"time_shift">>,
                                     <<"time_shift_local">>, <<"epg.reminder">>, <<"epg.recorder">>, <<"epg">>, <<"epg.simple">>, <<"downloads_dialog">>,
@@ -162,7 +188,7 @@ jdec(_) -> #{}.
 tz() -> case np_db:setting(<<"timezone">>) of T when is_binary(T), T =/= <<>> -> T; _ -> <<"UTC">> end.
 bq(D) -> case maps:get(<<"bouquet_ids">>, D) of null -> []; B -> B end.
 player() -> case np_db:setting(<<"mag_player">>) of V when is_binary(V), V =/= <<>> -> <<(string:trim(V, both, "'\" "))/binary, " ">>; _ -> <<"ffmpeg ">> end.
-base(Req) -> np_util:public_base(Req).
+base(Req) -> np_util:public_base(Req, case np_util:sb(<<"mag_disable_ssl">>) of true -> http; false -> auto end).
 url(Req, D, Kind, Id, Ext) ->
     iolist_to_binary([base(Req), "/", Kind, "/", maps:get(<<"username">>, D), "/", maps:get(<<"password">>, D), "/", integer_to_binary(Id), ".", Ext]).
 page(P) -> max(0, np_util:int(maps:get(<<"p">>, P, <<"0">>), 0)).
@@ -179,10 +205,21 @@ strs(M) -> maps:map(fun(K, V) when is_integer(V) -> case lists:member(K, ?FLAGS)
 %% ---------- authenticated ----------
 authed(<<"stb">>, A, P, D, Req) -> stb(A, P, D, Req);
 authed(<<"watchdog">>, A, _P, D, Req) ->
-    np_db:q("UPDATE devices SET last_seen = now() WHERE id = $1", [maps:get(<<"id">>, D)]),
+    Id = maps:get(<<"id">>, D),
+    np_db:q("UPDATE devices SET last_seen = now() WHERE id = $1", [Id]),
+    K = <<"np:magmsg:", (integer_to_binary(Id))/binary>>,
     case A of
-        <<"confirm_event">> -> js(Req, #{<<"data">> => <<"ok">>});
-        _ -> js(Req, #{<<"data">> => #{<<"msgs">> => 0, <<"additional_services_on">> => 1}})
+        <<"confirm_event">> -> np_kv:q(["DEL", K]), js(Req, #{<<"data">> => <<"ok">>});
+        _ ->
+            %% a message waiting for this box (expiry reminder): shown until the viewer confirms it
+            case np_kv:q(["GET", K]) of
+                M when is_binary(M), M =/= <<>> ->
+                    js(Req, #{<<"data">> => #{<<"msgs">> => 1, <<"id">> => <<"1">>, <<"event">> => <<"send_msg">>, <<"need_confirm">> => 1,
+                                              <<"msg">> => M, <<"reboot_after_ok">> => 0, <<"auto_hide_timeout">> => 0,
+                                              <<"send_time">> => list_to_binary(calendar:system_time_to_rfc3339(erlang:system_time(second), [{offset, "Z"}])),
+                                              <<"additional_services_on">> => 1, <<"updated">> => #{<<"anec">> => 0, <<"vclub">> => 0}}});
+                _ -> js(Req, #{<<"data">> => #{<<"msgs">> => 0, <<"additional_services_on">> => 1}})
+            end
     end;
 authed(<<"account_info">>, _A, P, D, Req) ->
     Exp = case maps:get(<<"exp">>, D) of
@@ -226,17 +263,17 @@ cats(Kind, D) ->
 
 itv(<<"get_genres">>, _P, D, Req) ->
     Cs = cats(<<"live">>, D),
-    js(Req, [#{<<"id">> => <<"*">>, <<"title">> => <<"All">>, <<"alias">> => <<"All">>, <<"active_sub">> => true, <<"censored">> => 0}
+    js(Req, all_cat([#{<<"id">> => <<"*">>, <<"title">> => <<"All">>, <<"alias">> => <<"All">>, <<"active_sub">> => true, <<"censored">> => 0}
              | [#{<<"id">> => integer_to_binary(Id), <<"title">> => N, <<"modified">> => <<>>, <<"number">> => integer_to_binary(I),
                   <<"alias">> => case Ad of true -> <<"for adults">>; false -> string:lowercase(N) end, <<"censored">> => b(Ad)}
-                || {I, #{<<"id">> := Id, <<"name">> := N, <<"adult">> := Ad}} <- lists:zip(lists:seq(1, length(Cs)), Cs)]]);
+                || {I, #{<<"id">> := Id, <<"name">> := N, <<"adult">> := Ad}} <- lists:zip(lists:seq(1, length(Cs)), Cs)]]));
 itv(<<"get_all_channels">>, P, D, Req) -> js(Req, channels(P, D, Req, genre(P, <<"genre">>), all, false));
 itv(<<"get_all_fav_channels">>, P, D, Req) -> js(Req, channels(P, D, Req, genre(P, <<"genre">>), all, true));
 itv(<<"get_ordered_list">>, P, D, Req) -> js(Req, channels(P, D, Req, genre(P, <<"genre">>), page, maps:get(<<"fav">>, P, <<>>) =/= <<>> andalso maps:get(<<"fav">>, P) =/= <<"0">>));
 itv(<<"create_link">>, P, D, Req) ->
     Cmd = maps:get(<<"cmd">>, P, <<>>),
     {Id, Url} = case binary:split(Cmd, <<"/ch/">>) of
-                    [_, Rest] -> I = np_util:int(hd(binary:split(Rest, <<"_">>)), 0), {I, <<(player())/binary, (url(Req, D, "live", I, "ts"))/binary>>};
+                    [_, Rest] -> I = np_util:int(hd(binary:split(Rest, <<"_">>)), 0), {I, <<(player())/binary, (url(Req, D, "live", I, live_ext()))/binary>>};
                     _ -> {id_of(Cmd), case binary:match(Cmd, <<" ">>) of nomatch -> <<(player())/binary, Cmd/binary>>; _ -> Cmd end}
                 end,
     out(Req, #{<<"js">> => #{<<"id">> => Id, <<"cmd">> => Url}, <<"streamer_id">> => 0, <<"link_id">> => 0, <<"load">> => 0, <<"error">> => <<>>});
@@ -292,7 +329,7 @@ channels(P, D, Req, Genre, Mode, Fav) ->
     Pl = player(),
     #{<<"total_items">> => Total, <<"max_page_items">> => ?PAGE, <<"selected_item">> => Sel,
       <<"cur_page">> => case {Mode, page(P)} of {page, 0} -> Pg; _ -> 0 end,
-      <<"data">> => [channel(R, Pl, url(Req, D, "live", maps:get(<<"id">>, R), "ts"), Favs) || R <- Rows]}.
+      <<"data">> => [channel(R, Pl, url(Req, D, "live", maps:get(<<"id">>, R), live_ext()), Favs) || R <- Rows]}.
 
 channel(R = #{<<"id">> := Id}, Pl, Url, Favs) ->
     Arc = maps:get(<<"tv_archive">>, R) =:= true,
@@ -351,7 +388,7 @@ radio(A, P, D, Req) when A =:= <<"get_ordered_list">>; A =:= <<"get_all_fav_radi
     Pl = player(),
     js(Req, #{<<"total_items">> => length(Rows), <<"max_page_items">> => ?PAGE, <<"selected_item">> => 0,
               <<"cur_page">> => case page(P) of 0 -> 1; _ -> 0 end,
-              <<"data">> => [#{<<"id">> => Id, <<"name">> => N, <<"number">> => I, <<"cmd">> => <<Pl/binary, (url(Req, D, "live", Id, "ts"))/binary>>,
+              <<"data">> => [#{<<"id">> => Id, <<"name">> => N, <<"number">> => I, <<"cmd">> => <<Pl/binary, (url(Req, D, "live", Id, live_ext()))/binary>>,
                                <<"count">> => 0, <<"open">> => 1, <<"status">> => 1, <<"volume_correction">> => 0, <<"use_http_tmp_link">> => <<"0">>,
                                <<"fav">> => b(lists:member(Id, Favs))}
                              || {I, #{<<"id">> := Id, <<"name">> := N}} <- lists:zip(lists:seq((Pg - 1) * ?PAGE + 1, (Pg - 1) * ?PAGE + length(Slice)), Slice)]});
@@ -363,9 +400,9 @@ radio(_, _P, _D, Req) -> js(Req, true).
 
 %% ---------- movies and series ----------
 vod(T, <<"get_categories">>, _P, D, Req) ->
-    js(Req, [#{<<"id">> => <<"*">>, <<"title">> => <<"All">>, <<"alias">> => <<"*">>, <<"censored">> => 0}
+    js(Req, all_cat([#{<<"id">> => <<"*">>, <<"title">> => <<"All">>, <<"alias">> => <<"*">>, <<"censored">> => 0}
              | [#{<<"id">> => integer_to_binary(Id), <<"title">> => N, <<"alias">> => N, <<"censored">> => b(Ad)}
-                || #{<<"id">> := Id, <<"name">> := N, <<"adult">> := Ad} <- cats(kind(T), D)]]);
+                || #{<<"id">> := Id, <<"name">> := N, <<"adult">> := Ad} <- cats(kind(T), D)]]));
 vod(T, <<"get_genres_by_category_alias">>, _P, D, Req) ->
     js(Req, [#{<<"id">> => <<"*">>, <<"title">> => <<"*">>} | [#{<<"id">> => integer_to_binary(Id), <<"title">> => N} || #{<<"id">> := Id, <<"name">> := N} <- cats(kind(T), D)]]);
 vod(_, <<"get_years">>, _P, _D, Req) ->

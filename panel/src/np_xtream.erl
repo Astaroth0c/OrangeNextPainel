@@ -11,19 +11,20 @@ params(Req) ->
                 end,
     {maps:from_list([{K, V} || {K, V} <- Qs ++ Form, is_binary(V)]), R}.
 
-%% line lookup with the security settings: blocked IPs, failed-login counter, case sensitivity
+%% line lookup with the security settings: blocked IPs, failed-login and brute force counters, case sensitivity,
+%% and the line's restrictions when "Restrictions on playlists & API" is on
 line(P, Req) ->
     Ip = np_util:ip(Req),
+    U = maps:get(<<"username">>, P, <<>>),
+    Pass = maps:get(<<"password">>, P, <<>>),
     case np_lines:banned(Ip) of
         true -> undefined;
         false ->
-            case np_db:row(np_lines:line_sql(), [maps:get(<<"username">>, P, <<>>)]) of
-                #{<<"password">> := Pw} = L ->
-                    case Pw =:= maps:get(<<"password">>, P, <<>>) of
-                        true -> L;
-                        false -> np_lines:auth_fail(Ip), undefined
-                    end;
-                _ -> np_lines:auth_fail(Ip), undefined
+            case np_db:row(np_lines:line_sql(), [U]) of
+                #{<<"password">> := Pw} = L when Pw =:= Pass ->
+                    case np_lines:api_ok(L, Req) of true -> L; false -> undefined end;
+                #{} -> np_lines:auth_fail(Ip, U, Pass), undefined;
+                _ -> np_lines:auth_fail(Ip, U, <<>>), undefined
             end
     end.
 
@@ -97,7 +98,7 @@ action(<<>>, _P, L, Req) ->
            "'server_info', json_build_object('url', $4::text, 'port', $5::text, 'https_port', $7::text, 'server_protocol', $8::text, 'rtmp_port', '0', "
            "'timezone', $6::text, 'timestamp_now', extract(epoch FROM now())::bigint, 'time_now', to_char(now() AT TIME ZONE $6::text, 'YYYY-MM-DD HH24:MI:SS'), 'process', true)) "
            "FROM lines WHERE id = $1",
-      [Lid, np_db:setting(<<"service_name">>), integer_to_binary(Active), Host, Port, tz(), Https, Scheme]);
+      [Lid, api_message(), integer_to_binary(Active), Host, Port, tz(), Https, Scheme]);
 
 action(<<"get_live_categories">>, _P, L, Req) -> cats(Req, <<"live">>, "streams", "live_ids", L);
 action(<<"get_vod_categories">>, _P, L, Req) -> cats(Req, <<"movie">>, "movies", "movie_ids", L);
@@ -242,6 +243,35 @@ valid(L) -> L =/= undefined andalso maps:get(<<"enabled">>, L) andalso maps:get(
 
 forbidden(Req, Msg) -> cowboy_req:reply(403, #{<<"content-type">> => <<"text/plain">>}, Msg, Req).
 
+%% Settings > Playlists & API > Message in apps (empty: the service name, as before)
+api_message() ->
+    case np_util:ss(<<"api_message">>) of
+        <<>> -> np_db:setting(<<"service_name">>);
+        M -> M
+    end.
+
+%% Settings > Security > Max simultaneous downloads, like XC VM: playlists and guide downloaded at the same time per line
+%% (restreamers are not limited); the next ones get 429 Too Many Requests
+dl(L, Req, F) ->
+    Lim = np_util:si(<<"max_simultaneous_downloads">>, 0),
+    case Lim > 0 andalso maps:get(<<"is_restreamer">>, L, false) =/= true of
+        false -> F();
+        true ->
+            Lid = maps:get(<<"id">>, L),
+            case ets:update_counter(np_dl, Lid, {2, 1}, {Lid, 0}) > Lim of
+                true ->
+                    ets:update_counter(np_dl, Lid, {2, -1}),
+                    cowboy_req:reply(429, #{<<"content-type">> => <<"text/plain">>}, <<"Too many simultaneous downloads">>, Req);
+                false ->
+                    try F() after ets:update_counter(np_dl, Lid, {2, -1}) end
+            end
+    end.
+
+%% Settings > Playlists & API > "No M3U download for MAG lines": lines used by a MAG box
+mag_line(L) ->
+    np_util:sb(<<"disable_playlist_ministra">>) andalso
+        np_db:val("SELECT EXISTS (SELECT 1 FROM devices WHERE line_id = $1 AND kind = 'mag')", [maps:get(<<"id">>, L)]) =:= true.
+
 %% get.php?username=&password=&type=m3u_plus&output=ts|m3u8
 m3u(Req0) ->
     {P, Req} = params(Req0),
@@ -252,9 +282,10 @@ m3u(Req0) ->
             case valid(L) of
                 false -> forbidden(Req, <<"Invalid or expired account">>);
                 true ->
-                    case np_lines:rs(L, <<"disable_playlist_restreamer">>) of
-                        true -> forbidden(Req, <<"Playlist download is disabled for restreamers">>);
-                        false -> m3u(P, L, Req)
+                    case {np_lines:rs(L, <<"disable_playlist_restreamer">>), mag_line(L)} of
+                        {true, _} -> forbidden(Req, <<"Playlist download is disabled for restreamers">>);
+                        {_, true} -> forbidden(Req, <<"Playlist download is disabled for MAG devices">>);
+                        _ -> dl(L, Req, fun() -> m3u(P, L, Req) end)
                     end
             end
     end.
@@ -308,8 +339,10 @@ xmltv(Req0) ->
     case valid(L) of
         false -> forbidden(Req, <<"Invalid or expired account">>);
         true ->
-            Body = np_cache:xt(["xmltv:", bqk(L)], 600, fun() -> xmltv_body(bq(L)) end),
-            cowboy_req:reply(200, #{<<"content-type">> => <<"application/xml; charset=utf-8">>}, Body, Req)
+            dl(L, Req, fun() ->
+                Body = np_cache:xt(["xmltv:", bqk(L)], 600, fun() -> xmltv_body(bq(L)) end),
+                cowboy_req:reply(200, #{<<"content-type">> => <<"application/xml; charset=utf-8">>}, Body, Req)
+            end)
     end.
 
 xmltv_body(B) ->

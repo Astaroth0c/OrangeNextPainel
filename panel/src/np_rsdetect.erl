@@ -1,5 +1,5 @@
 -module(np_rsdetect).
--export([seen/3, blocked/2, probe/1]).
+-export([seen/4, blocked/3, probe/1, ua_sig/1]).
 
 %% Hidden restreamers, like XC VM "detect restream": a normal (not restreamer) line watched from an IP that runs
 %% a streaming server. Each IP is probed once a day in the background; the answer is kept in Valkey.
@@ -21,22 +21,39 @@ found(Ip) ->
         _ -> false
     end.
 
-%% refuse the connection: a known restream server and "Refuse hidden restreamers" is on
-blocked(L, Ip) when is_binary(Ip), Ip =/= <<>> ->
-    watched(L) andalso np_util:sb(<<"restream_deny">>) andalso found(Ip) =/= false;
-blocked(_, _) -> false.
+%% panels that restream with their own user agent (XC VM detect)
+-define(UAS, [{<<"xc_vm">>, <<"an XC VM panel (its user agent)">>}, {<<"xc-vm">>, <<"an XC VM panel (its user agent)">>},
+              {<<"xtream">>, <<"an Xtream panel (its user agent)">>}, {<<"xui.one">>, <<"a XUI panel (its user agent)">>},
+              {<<"xuione">>, <<"a XUI panel (its user agent)">>}, {<<"nexpanel">>, <<"a NexPanel server (its user agent)">>}]).
 
-%% a normal line opened a connection: probe its IP once a day
-seen(L, Ip, Cid) when is_binary(Ip), Ip =/= <<>> ->
+ua_sig(Ua) when is_binary(Ua), Ua =/= <<>> ->
+    U = string:lowercase(Ua),
+    case [W || {S, W} <- ?UAS, binary:match(U, S) =/= nomatch] of [W | _] -> W; [] -> false end;
+ua_sig(_) -> false.
+
+%% refuse the connection: a known restream server and "Refuse hidden restreamers" is on
+blocked(L, Ip, Ua) when is_binary(Ip), Ip =/= <<>> ->
+    watched(L) andalso np_util:sb(<<"restream_deny">>) andalso (found(Ip) =/= false orelse ua_sig(Ua) =/= false);
+blocked(_, _, _) -> false.
+
+%% a normal line opened a connection: a panel user agent is caught at once, otherwise its IP is probed once a day
+seen(L, Ip, Cid, Ua) when is_binary(Ip), Ip =/= <<>> ->
     case watched(L) andalso not np_util:ip_in(Ip, np_util:ss(<<"flood_ips_exclude">>)) of
         false -> ok;
-        true ->
-            case np_kv:q(["SET", key(Ip), "?", "NX", "EX", 120]) of
-                <<"OK">> -> spawn(fun() -> catch check(L, Ip, Cid) end), ok;
-                _ -> case found(Ip) of false -> ok; What -> act(L, Ip, Cid, What) end
-            end
+        true when Ua =/= <<>> ->
+            case ua_sig(Ua) of
+                false -> seen2(L, Ip, Cid);
+                W -> np_kv:q(["SET", key(Ip), W, "EX", ?DAY]), act(L, Ip, Cid, W)
+            end;
+        true -> seen2(L, Ip, Cid)
     end;
-seen(_, _, _) -> ok.
+seen(_, _, _, _) -> ok.
+
+seen2(L, Ip, Cid) ->
+    case np_kv:q(["SET", key(Ip), "?", "NX", "EX", 120]) of
+        <<"OK">> -> spawn(fun() -> catch check(L, Ip, Cid) end), ok;
+        _ -> case found(Ip) of false -> ok; What -> act(L, Ip, Cid, What) end
+    end.
 
 check(L, Ip, Cid) ->
     What = probe(Ip),

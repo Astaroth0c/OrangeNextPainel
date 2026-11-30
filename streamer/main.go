@@ -99,6 +99,12 @@ func main() {
 		}
 		orig(r)
 		r.Header.Set("X-Real-IP", ip)
+		// the viewer's country / network for the panel's playlist & API restrictions
+		cc, _ := geo(ip)
+		asn, _ := geoISP(ip)
+		r.Header.Set("X-Np-Cc", cc)
+		r.Header.Set("X-Np-Asn", strconv.FormatUint(uint64(asn), 10))
+		r.Header.Set("X-Np-Net", netKind(asn))
 		r.Header.Set("X-Forwarded-Host", host)
 		r.Header.Set("X-Forwarded-Proto", proto)
 		if !strings.HasPrefix(r.URL.Path, "/internal/") {

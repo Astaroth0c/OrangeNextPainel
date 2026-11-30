@@ -199,7 +199,7 @@ func remoteAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, via 
 	var res AuthResult
 	cc, _ := geo(ip)
 	asn, isp := geoISP(ip)
-	body := map[string]any{"user": user, "pass": pass, "type": typ, "id": id, "ip": ip, "ua": ua, "fmt": fmtx, "node": nodeID, "cc": cc, "via": via, "asn": asn, "isp": isp}
+	body := map[string]any{"user": user, "pass": pass, "type": typ, "id": id, "ip": ip, "ua": ua, "fmt": fmtx, "node": nodeID, "cc": cc, "via": via, "asn": asn, "isp": isp, "net": netKind(asn)}
 	err := panelPost("/internal/authorize", body, &res)
 	// the panel restarts (update): the viewer waits a few seconds instead of an error
 	for end := time.Now().Add(12 * time.Second); panelDown(err) && time.Now().Before(end); {
@@ -297,6 +297,13 @@ type Settings struct {
 	ExpDays     int  `json:"expiring_video_days"`
 	MaxVod      int  `json:"max_vod_conns"`
 	RsHLS       bool `json:"disable_hls_allow_restream"`
+	// one IP per line by subnet / only up to N connections, ISP lock switch, allowed countries, hosting / VPN networks blocked
+	SubnetMatch  bool   `json:"ip_subnet_match"`
+	No2ndMax     int    `json:"disallow_2nd_ip_max"`
+	IspLock      *bool  `json:"enable_isp_lock"`
+	AllowCC      string `json:"allow_countries"`
+	BlockHosting bool   `json:"block_streaming_servers"`
+	BlockVPN     bool   `json:"block_proxies"`
 }
 
 var (
@@ -361,6 +368,8 @@ func applySettings(s Settings) {
 		set.RsPrebuffer = max(0, s.RsPrebuffer)
 		set.RsTS, set.RsHLS = s.RsTS, s.RsHLS
 		set.ExpDays, set.MaxVod = s.ExpDays, s.MaxVod
+		set.SubnetMatch, set.No2ndMax, set.IspLock = s.SubnetMatch, max(0, s.No2ndMax), s.IspLock
+		set.AllowCC, set.BlockHosting, set.BlockVPN = s.AllowCC, s.BlockHosting, s.BlockVPN
 		set.DownRetry = max(0, s.DownRetry)
 		set.FastReconnect = s.FastReconnect
 		set.PrimaryCheck = 60
@@ -372,6 +381,37 @@ func applySettings(s Settings) {
 }
 
 func (s Settings) fastReconnect() bool { return s.FastReconnect == nil || *s.FastReconnect }
+
+func (s Settings) ispLock() bool { return s.IspLock == nil || *s.IspLock }
+
+// one IP per line at a time, for this line (restreamers may be exempt, and lines above N connections)
+func (s Settings) no2nd(l *rLine) bool {
+	return s.No2ndIP && !(l.Rs && s.RsMultiIP) && (s.No2ndMax <= 0 || l.Max <= s.No2ndMax)
+}
+
+// Settings > Security > Allowed countries (empty = all); unknown country = allowed
+func (s Settings) ccAllowed(cc string) bool {
+	if cc == "" || strings.TrimSpace(s.AllowCC) == "" {
+		return true
+	}
+	for _, x := range strings.FieldsFunc(s.AllowCC, func(r rune) bool { return r == ',' || r == ' ' || r == ';' || r == '\n' }) {
+		if strings.EqualFold(x, cc) {
+			return true
+		}
+	}
+	return false
+}
+
+// Settings > Security > Block hosting servers / VPNs (restreamer lines are not affected)
+func (s Settings) netBlocked(kind string) string {
+	switch {
+	case kind == "hosting" && s.BlockHosting:
+		return "connections from servers are not allowed"
+	case kind == "vpn" && s.BlockVPN:
+		return "VPN and proxy connections are not allowed"
+	}
+	return ""
+}
 
 func cfg() Settings {
 	setMu.RLock()

@@ -861,8 +861,28 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS dns text NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS package_prices jsonb NOT NULL DEFAULT '{}';
 INSERT INTO settings(key, value) VALUES
   ('detect_restream', 'true'), ('restream_deny', 'false'), ('detect_restream_disable_line', 'false'), ('detect_restream_block_ip', 'false'),
-  ('detect_restream_ports', '"80,8080,8000,8880,25461,2082,2086"'), ('expiring_video_days', '3'), ('max_vod_conns', '0')
+  ('detect_restream_ports', '"80,8080,8000,8880,25461,2082,2086"'), ('expiring_video_days', '7'), ('max_vod_conns', '0')
 ON CONFLICT (key) DO NOTHING;
 -- 1.2.96: "Refuse hidden restreamers" is off by default (1.2.95 turned it on): set it off once on servers that installed 1.2.95
 WITH m AS (INSERT INTO settings(key, value) VALUES ('restream_deny_default_off', 'true') ON CONFLICT (key) DO NOTHING RETURNING key)
 UPDATE settings SET value = 'false' WHERE key = 'restream_deny' AND EXISTS (SELECT 1 FROM m);
+
+-- 1.2.97: XC VM settings parity (every new restriction is off by default)
+ALTER TABLE connection_log ADD COLUMN IF NOT EXISTS cc text NOT NULL DEFAULT '';
+ALTER TABLE connection_log ADD COLUMN IF NOT EXISTS isp text NOT NULL DEFAULT '';
+ALTER TABLE live_conns ADD COLUMN IF NOT EXISTS cc text NOT NULL DEFAULT '';
+ALTER TABLE live_conns ADD COLUMN IF NOT EXISTS isp text NOT NULL DEFAULT '';
+INSERT INTO settings(key, value) VALUES
+  ('maintenance_until', 'null'), ('maintenance_apps', 'false'), ('api_message', '""'),
+  ('reminders_days', '"7,3,1"'), ('reminders_hour', '10'), ('reminders_mag', 'false'), ('reminders_telegram', 'false'), ('reminders_webhook', '""'),
+  ('reminders_message', '"Your subscription ends on {date} ({days} days left). Contact your provider to renew."'),
+  ('reseller_ssl_domain', 'false'), ('ip_subnet_match', 'false'), ('disallow_2nd_ip_max', '0'), ('enable_isp_lock', 'true'),
+  ('allow_countries', '""'), ('block_streaming_servers', 'false'), ('block_proxies', 'false'), ('restrict_playlists', 'false'),
+  ('max_simultaneous_downloads', '0'), ('disable_playlist_ministra', 'false'),
+  ('bruteforce_mac_attempts', '0'), ('bruteforce_username_attempts', '0'), ('bruteforce_frequency', '300'),
+  ('login_flood', '10'), ('ip_logout', 'false'), ('show_isps', 'true'), ('split_by', '"conn"'),
+  ('show_all_category_mag', 'true'), ('mag_container', '"ts"'), ('always_enabled_subtitles', 'false'),
+  ('enable_connection_problem_indication', 'true'), ('show_tv_channel_logo', 'true'), ('show_channel_logo_in_preview', 'true'),
+  ('playback_limit', '0'), ('tv_channel_default_aspect', '"fit"'), ('allowed_stb_types', '""'),
+  ('allowed_stb_types_for_local_recording', '""'), ('test_download_url', '""'), ('mag_disable_ssl', 'false')
+ON CONFLICT (key) DO NOTHING;
