@@ -3,6 +3,19 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.94
+
+### Fixed
+- **The version at the bottom of the page could lag behind the installed version** (e.g. "NexPanel v1.2.91" while
+  Updates said "Installed 1.2.92"): it was read once when the page was opened. The panel now re-reads the installed
+  version every minute (and when you come back to the tab), so the sidebar and the footer always show it.
+- **A tab opened before an update kept running the previous interface without telling you.** A green bar now appears
+  under the top bar on every page ("NexPanel was updated to vX: reload the page to use the new version") with a
+  Reload button. It pushes the page down, it never covers it.
+
+### Notes
+- Panel-only release: same streaming engine as 1.2.90–1.2.93, the update leaves it running everywhere.
+
 ## 1.2.93
 
 ### Fixed

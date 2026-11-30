@@ -6,7 +6,7 @@ import { useAuth } from "./App";
 import { cx } from "./ui";
 import { fmt } from "./api";
 import { TicketBell } from "./TicketBell";
-import { UpdateBanner } from "./UpdateBanner";
+import { ReloadBar, UpdateBanner } from "./UpdateBanner";
 import { MassEditLink, QuickToolsMenu } from "./QuickTools";
 
 // menus only show what the user's group allows
@@ -96,6 +96,7 @@ export default function Layout() {
             <button title="Log out" onClick={() => { logout(); nav("/"); }} className="p-2 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10" data-testid="logout-btn"><LogOut className="w-4 h-4" /></button>
           </div>
         </header>
+        <ReloadBar info={info} />
         {user.role === "admin" && can(user, "updates") && <UpdateBanner />}
         <main className="flex-1 overflow-y-auto">
           <div className="p-3 sm:p-5 lg:p-6 max-w-[1700px] mx-auto pb-6"><Outlet /></div>

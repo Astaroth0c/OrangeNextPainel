@@ -36,11 +36,17 @@ export default function App() {
 
   const refresh = useCallback(() => api("/auth/me").then(setUser).catch(() => setUser(null)), []);
   useEffect(() => {
-    api("/info").then(setInfo).catch(() => {});
+    // info.version = installed version (re-read every minute), info.ui_version = version of the interface in this tab
+    const same = (o, x) => Object.keys(x).every((k) => o[k] === x[k]);
+    const load = () => api("/info").then((x) => setInfo((o) => same(o, x) ? o : { ...x, ui_version: o.ui_version || x.version })).catch(() => {});
+    const vis = () => document.visibilityState === "visible" && load();
+    load();
+    const t = setInterval(load, 60000);
+    document.addEventListener("visibilitychange", vis);
     (auth.token ? refresh() : Promise.resolve()).finally(() => setReady(true));
     const out = () => setUser(null);
     window.addEventListener("np-logout", out);
-    return () => window.removeEventListener("np-logout", out);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", vis); window.removeEventListener("np-logout", out); };
   }, [refresh]);
 
   const logout = () => { api("/auth/logout", { method: "POST" }).catch(() => {}); auth.set(null); setUser(null); };

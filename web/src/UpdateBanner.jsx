@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { CircleArrowUp, Clock, Loader2, Server } from "lucide-react";
+import { CircleArrowUp, Clock, Loader2, RefreshCw, Server } from "lucide-react";
 import { api } from "./api";
 import { Button, cx, usePoll, useToast } from "./ui";
 
@@ -46,6 +46,18 @@ export function UpdateBanner() {
         </Button>
         {!running && !behind && !small && <Button icon={Clock} loading={busy} onClick={later} data-testid="update-banner-later-btn">Later</Button>}
       </div>
+    </div>
+  );
+}
+
+// the panel was updated while this tab was open: the page still runs the previous interface until it is reloaded
+export function ReloadBar({ info }) {
+  if (!info.version || !info.ui_version || info.version === info.ui_version) return null;
+  return (
+    <div className="shrink-0 border-b border-emerald-500/30 bg-emerald-500/10 px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-emerald-100" data-testid="reload-bar">
+      <RefreshCw className="w-4 h-4 text-emerald-300 shrink-0" />
+      <span className="flex-1 min-w-[180px]" data-testid="reload-bar-text">NexPanel was updated to <b>v{info.version}</b>: reload the page to use the new version (this page still runs v{info.ui_version}).</span>
+      <Button variant="primary" icon={RefreshCw} onClick={() => window.location.reload()} data-testid="reload-bar-btn">Reload</Button>
     </div>
   );
 }
