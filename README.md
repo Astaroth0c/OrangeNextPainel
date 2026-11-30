@@ -43,8 +43,11 @@ app gets a normal channel in **MPEG-TS** or **HLS**.
 - **Fast failure**: refused MPD or segments (401 / 403 / 404 / 410, expired token), unreachable address or a
   missing key: backups are tried at once, then the "channel unavailable" video in about 0.1 s; the channel comes
   back as soon as the source plays again.
+- **Expired tokens and missing keys at a glance**: the dashboard lists the ClearKey channels the provider is
+  refusing (401 / 403 token refused, 404 / 410 link gone, no key) with the time they went down; each channel
+  shows every KID met in its content with its state (key saved / no key), and a warning when a track has no key.
 - **Keys stay private**: only the Administrators group can read them, other staff can only replace them, the
-  channel list shows the number of keys, and keys are never written to the logs.
+  channel list shows the number of keys and the KIDs (never the keys), and keys are never written to the logs.
 
 ClearKey only: you need the keys; Widevine / PlayReady / FairPlay licences are not supported. Full details:
 [docs/clearkey.md](docs/clearkey.md).
@@ -52,6 +55,19 @@ ClearKey only: you need the keys; Widevine / PlayReady / FairPlay licences are n
 > Status: actively developed, used in production by its author. The one-click updater is used on the author's
 > servers (main server, then load balancer). The one-line installer **has not yet been tested on a brand-new
 > server**. Please report problems in GitHub issues.
+
+## Screenshots
+
+Taken on a demo install with test content (addresses replaced by documentation addresses, demo keys).
+
+| | |
+|---|---|
+| **Channel row** with the DASH renditions, codecs, ClearKey KIDs and a missing-key warning | **Map tab**: quality, audio tracks and subtitles sent to clients |
+| [![Live Streams](docs/screenshots/live-streams-dash.png)](docs/screenshots/live-streams-dash.png) | [![Map tab](docs/screenshots/stream-map-tab.png)](docs/screenshots/stream-map-tab.png) |
+| **Updates**: new GitHub release, notes, update of the main server then each load balancer | **Dashboard** with the ClearKey channels refused by the provider |
+| [![Updates](docs/screenshots/updates.png)](docs/screenshots/updates.png) | [![Dashboard](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) |
+| **Missing key** warning in Edit > Advanced, with the state of each KID | **Refused by the provider** (expired token, link gone) |
+| [![Missing key](docs/screenshots/stream-missing-key.png)](docs/screenshots/stream-missing-key.png) | [![ClearKey alert](docs/screenshots/dashboard-clearkey-alert.png)](docs/screenshots/dashboard-clearkey-alert.png) |
 
 ## Install
 

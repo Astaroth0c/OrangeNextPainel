@@ -373,6 +373,7 @@ type dashSession struct {
 	inits   map[string]*initEntry
 	cache   map[string]*segEntry
 	sidx    map[string][]dashSeg
+	onKID   func(kid [16]byte, track string)
 }
 
 type initEntry struct {
@@ -532,6 +533,11 @@ func (d *dashSession) initTracks(ctx context.Context, r *dashRep) (map[uint32]*m
 		if err == nil {
 			e.tracks, err = parseInit(b)
 		}
+		for _, t := range e.tracks {
+			if t.enc != nil && d.onKID != nil {
+				d.onKID(t.enc.kid, trackLabel(r.kind, r.lang))
+			}
+		}
 		e.err = err
 		close(e.done)
 		if err != nil {
@@ -645,6 +651,7 @@ type dashTrackState struct {
 
 func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func()) error {
 	ds := newDashSession(src, *c)
+	ds.onKID = h.noteKID
 	if err := ds.refresh(ctx); err != nil {
 		return err
 	}

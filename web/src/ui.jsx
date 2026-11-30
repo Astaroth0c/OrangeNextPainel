@@ -120,13 +120,19 @@ export const Card = ({ className, children, ...p }) => (
   <div {...p} className={cx("rounded-lg bg-surface border border-white/10", className)}>{children}</div>
 );
 
+const openModals = [];
+
 export function Modal({ open, onClose, title, children, footer, wide, testid, top, full }) {
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
-    if (!open) return;
-    const k = (e) => e.key === "Escape" && onClose();
+    if (!open) return undefined;
+    const me = {};
+    openModals.push(me);
+    const k = (e) => e.key === "Escape" && openModals[openModals.length - 1] === me && close.current();
     window.addEventListener("keydown", k);
-    return () => window.removeEventListener("keydown", k);
-  }, [open, onClose]);
+    return () => { window.removeEventListener("keydown", k); openModals.splice(openModals.indexOf(me), 1); };
+  }, [open]);
   if (!open) return null;
   return (
     <div className={cx("fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center", full ? "p-0 sm:p-6" : "p-3 sm:p-6")} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>

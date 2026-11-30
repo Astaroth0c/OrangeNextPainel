@@ -678,6 +678,11 @@ loop:
 	}
 	cancel()
 	out := map[string]any{"ok": !first.IsZero(), "kind": h.srcKind()}
+	h.mu.Lock()
+	if d := h.drmLocked(); d != nil {
+		out["drm"] = d
+	}
+	h.mu.Unlock()
 	if !first.IsZero() {
 		out["ttfb_ms"] = first.Sub(t0).Milliseconds()
 		if el := time.Since(first).Seconds(); el > 0.5 {

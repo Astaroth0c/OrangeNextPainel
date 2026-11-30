@@ -123,13 +123,29 @@ Backup sources are tried first, at once. While the channel is down it is tried a
 soon as the channel plays again so the player reconnects straight to it. Timeouts and 5xx errors keep the
 normal retries, and a single lost segment during playback is skipped instead of cutting the viewers.
 
+## Expired tokens and missing keys (since 1.2.84)
+
+- **Dashboard**: the card *ClearKey channels refused by the provider* lists every ClearKey channel that is down
+  because its source refuses it, with the reason and the time it went down:
+  - *token refused · 401 / 403*: usually the token in the source address has expired: update the source;
+  - *link not found · 404 / 410*: the link expired or was removed;
+  - *no key for its content*: none of the saved keys matches the KID of the content.
+
+  Channels that still play from a backup source are not listed. A click opens the channel.
+- **Channel row** (Live Streams) and **Edit > Advanced > ClearKey keys**: every KID met in the content, with its
+  track (video, audio + language, subtitles) and its state: *key saved*, *no key: this track cannot play*,
+  *not in the keys: the only saved key is tried* or *key without KID used*. A warning shows when a track has no key,
+  so a channel that plays video but no audio (audio KID missing) is easy to spot.
+- **Source test**: the test shows the same KID list for the keys typed in the form, before saving.
+
 ## Keys stay private
 
 - Keys are stored in the panel database and sent only to the streaming engines of your own servers (main and
   load balancers) over their authenticated control link; a load balancer keeps them in its local copy of the
   catalogue so its channels keep playing if the main server is unreachable.
 - Only the **Administrators** group can read them in the panel; other staff can replace them but not read
-  them. The channel list only shows the **number** of keys.
+  them. The channel list only shows the **number** of keys and the KIDs met in the content (a KID is not a
+  secret: it is written in the MPD and in the init segment).
 - An empty field on edit keeps the saved keys; **Remove the saved keys** deletes them.
 - Keys are never written to the activity log or to the engine logs, and error messages hide source addresses.
 

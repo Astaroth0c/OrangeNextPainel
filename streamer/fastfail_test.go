@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -315,4 +316,58 @@ func TestClearKeyHLSViewerGetsOfflinePlaylist(t *testing.T) {
 		t.Fatalf("after %s got playlist:\n%s", d, b)
 	}
 	t.Logf("HLS viewer of a refused ClearKey channel: offline playlist after %s", time.Since(t0).Round(time.Millisecond))
+}
+
+func TestDrmInfoAndFailKind(t *testing.T) {
+	kv, _ := hex.DecodeString("10000000100010001000100000000001")
+	ka, _ := hex.DecodeString("20000000200020002000200000000002")
+	var vid, aud [16]byte
+	copy(vid[:], kv)
+	copy(aud[:], ka)
+	h := &Hub{cfg: Content{DRMKeys: "10000000100010001000100000000001:00112233445566778899aabbccddeeff\n30000000300030003000300000000003:00112233445566778899aabbccddeeff"}}
+	if h.drmLocked()["keys"] != 2 {
+		t.Fatal("2 keys saved")
+	}
+	h.noteKID(vid, trackLabel("video", ""))
+	h.noteKID(aud, trackLabel("soun", "fr"))
+	d := h.drmLocked()
+	if d["missing"] != 1 {
+		t.Fatalf("one KID without key: %v", d)
+	}
+	for _, k := range d["kids"].([]map[string]any) {
+		want := map[string]string{"video": "ok", "audio fra": "missing"}[k["track"].(string)]
+		if k["key"] != want {
+			t.Fatalf("%v: got %v want %s", k["track"], k["key"], want)
+		}
+	}
+	h.cfg.DRMKeys = "30000000300030003000300000000003:00112233445566778899aabbccddeeff"
+	if d := h.drmLocked(); d["missing"] != 2 || d["kids"].([]map[string]any)[0]["key"] != "other" {
+		t.Fatalf("single saved key with another KID: %v", d)
+	}
+	h.cfg.DRMKeys = "00112233445566778899aabbccddeeff"
+	if d := h.drmLocked(); d["missing"] != 0 || d["kids"].([]map[string]any)[0]["key"] != "any" {
+		t.Fatalf("key without KID: %v", d)
+	}
+	if (&Hub{}).drmLocked() != nil {
+		t.Fatal("no ClearKey: no drm block")
+	}
+	for err, want := range map[error]string{&statusErr{code: 403}: "refused", fmt.Errorf("manifest: %w", &statusErr{code: 401}): "refused",
+		&statusErr{code: 404}: "gone", errNoKey: "no_key", &statusErr{code: 503}: "", errors.New("no data (stalled)"): ""} {
+		if got := failKind(err); got != want {
+			t.Fatalf("%v: %q want %q", err, got, want)
+		}
+	}
+}
+
+func TestStatsReportRefusedSince(t *testing.T) {
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "expired", 403) }))
+	defer src.Close()
+	h := getHub(990401, Content{Sources: []string{src.URL + "/live/manifest.mpd"}, Enabled: true, DRMKeys: "10000000100010001000100000000001:00112233445566778899aabbccddeeff"})
+	defer stopHub(990401, true)
+	time.Sleep(300 * time.Millisecond)
+	s := h.stats(0)
+	if s["status"] != "down" || s["fail_kind"] != "refused" || s["failing_since"] == nil || s["drm"] == nil || s["kind"] != "dash" {
+		t.Fatalf("stats: %v", s)
+	}
+	t.Logf("status=%v kind=%v fail_kind=%v since=%v drm=%v error=%v", s["status"], s["kind"], s["fail_kind"], s["failing_since"], s["drm"], s["error"])
 }

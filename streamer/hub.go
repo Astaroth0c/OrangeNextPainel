@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -60,10 +61,13 @@ type Hub struct {
 	srcIdx   int
 	tries    int
 	lastErr  string
-	lastHard bool          // the last failure was a clear refusal (401, 403, 404, 410, refused, unknown domain)
-	fails    atomic.Int64  // failed attempts, for viewers waiting on a fresh one
-	failAt   atomic.Int64  // unix ms of the last failed attempt
-	kick     chan struct{} // a viewer arrived on a dead channel: try again now
+	lastHard bool                // the last failure was a clear refusal (401, 403, 404, 410, refused, unknown domain)
+	lastKind string              // refused | gone | unreachable | no_key (see failKind), "" for other failures
+	failFrom time.Time           // first failure since the channel last played
+	kids     map[[16]byte]string // ClearKey KIDs met in the content -> track ("video", "audio fra")
+	fails    atomic.Int64        // failed attempts, for viewers waiting on a fresh one
+	failAt   atomic.Int64        // unix ms of the last failed attempt
+	kick     chan struct{}       // a viewer arrived on a dead channel: try again now
 	bps      float64
 	upSince  time.Time
 	prober   *tsProber
@@ -296,10 +300,87 @@ func (h *Hub) stats(hls int) map[string]any {
 	if h.cfg.Relay != "" && h.srcIdx == 0 {
 		via = "parent"
 	}
-	return map[string]any{"status": st, "viewers": int(h.viewers.Load()-h.relays.Load()) + hls, "bps": h.bps, "uptime": int(up),
+	m := map[string]any{"status": st, "viewers": int(h.viewers.Load()-h.relays.Load()) + hls, "bps": h.bps, "uptime": int(up),
 		"source": h.srcIdx + 1, "sources": len(h.cfg.srcList()), "error": redact(h.lastErr), "name": h.cfg.Name, "pinned": h.pinned.Load(),
 		"via": via, "relays": int(h.relays.Load()), "recording": h.arc.Load() != nil && !arcPaused.Load(), "tracks": h.tracks.Load(),
 		"info": h.prober.get(), "kind": h.srcKind(), "recordings": h.recCount()}
+	if st != "online" && h.lastErr != "" {
+		m["fail_kind"] = h.lastKind
+		if !h.failFrom.IsZero() {
+			m["failing_since"] = h.failFrom.Unix()
+		}
+	}
+	if d := h.drmLocked(); d != nil {
+		m["drm"] = d
+	}
+	return m
+}
+
+// failKind: why a source clearly failed, shown to the admin (token refused, link gone, address unreachable, missing key)
+func failKind(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, errNoKey) {
+		return "no_key"
+	}
+	switch httpCode(err) {
+	case 401, 403:
+		return "refused"
+	case 404, 410:
+		return "gone"
+	}
+	if hardErr(err) {
+		return "unreachable"
+	}
+	return ""
+}
+
+// noteKID remembers a ClearKey KID of the content and its tracks (kept across reconnections, at most 16 KIDs)
+func (h *Hub) noteKID(kid [16]byte, track string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.kids == nil {
+		h.kids = map[[16]byte]string{}
+	}
+	cur, ok := h.kids[kid]
+	switch {
+	case !ok && len(h.kids) < 16:
+		h.kids[kid] = track
+	case ok && len(cur) < 120 && !slices.Contains(strings.Split(cur, ", "), track):
+		h.kids[kid] = cur + ", " + track // one KID for several tracks
+	}
+}
+
+// drmLocked: saved keys and, for each KID of the content, whether a key matches (ok, any = key without KID,
+// other = the single saved key has another KID, missing); nil for channels without ClearKey. h.mu held.
+func (h *Hub) drmLocked() map[string]any {
+	ks := parseKeys(h.cfg.DRMKeys)
+	n := len(ks.byKid)
+	if ks.any != nil {
+		n++
+	}
+	if n == 0 && len(h.kids) == 0 {
+		return nil
+	}
+	list := []map[string]any{}
+	missing := 0
+	for kid, track := range h.kids {
+		st := "ok"
+		if _, ok := ks.byKid[kid]; !ok {
+			switch {
+			case ks.any != nil:
+				st = "any"
+			case len(ks.byKid) == 1:
+				st, missing = "other", missing+1
+			default:
+				st, missing = "missing", missing+1
+			}
+		}
+		list = append(list, map[string]any{"kid": hex.EncodeToString(kid[:]), "track": track, "key": st})
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i]["track"].(string) < list[j]["track"].(string) })
+	return map[string]any{"keys": n, "kids": list, "missing": missing}
 }
 
 func (h *Hub) loop(ctx context.Context, done chan struct{}) {
@@ -333,6 +414,7 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 			upAt = time.Now()
 			h.mu.Lock()
 			h.tries, h.lastErr, h.upSince = 0, "", time.Now()
+			h.lastKind, h.failFrom = "", time.Time{}
 			h.mu.Unlock()
 			if !wasOnline {
 				wasOnline = true
@@ -357,7 +439,10 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		}
 		hard := err != nil && hardErr(err)
 		h.mu.Lock()
-		h.lastHard = hard
+		h.lastHard, h.lastKind = hard, failKind(err)
+		if h.failFrom.IsZero() {
+			h.failFrom = time.Now()
+		}
 		h.mu.Unlock()
 		h.fail(fmt.Sprintf("%s: %s", c.srcName(idx), msg))
 		// it played for a while and dropped (provider closes, network blip): reconnect at once, viewers keep their connection
@@ -775,6 +860,11 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 					}
 					if tracks, err = parseInit(ib); err != nil {
 						return err
+					}
+					for _, t := range tracks {
+						if t.enc != nil {
+							h.noteKID(t.enc.kid, trackLabel(t.kind, t.lang))
+						}
 					}
 					inits[s.mapURI] = tracks
 					mux = nil

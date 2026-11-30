@@ -3,6 +3,23 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.84
+
+### Added
+- Dashboard card **ClearKey channels refused by the provider**: ClearKey channels down because the source refuses
+  them (401 / 403 token refused, 404 / 410 link gone, no key for the content), with the time they went down.
+  Channels playing from a backup are not listed.
+- **Missing key warning** on the channel row and in Edit > Advanced > ClearKey keys: every KID met in the content
+  with its track and its state (key saved / no key / only saved key tried); the source test shows it too.
+- Engine status per channel: `fail_kind` (refused, gone, unreachable, no_key), `failing_since`, and `drm`
+  (number of keys, KIDs and their state; never the keys).
+- README screenshots gallery.
+
+### Changed
+- Release notes on the Updates page show headings as text instead of `###`.
+- Escape closes only the top window (a source test opened over the edit form no longer closes the form).
+- The stream form no longer sends the live status object back to the panel when saving.
+
 ## 1.2.83
 
 ### Changed

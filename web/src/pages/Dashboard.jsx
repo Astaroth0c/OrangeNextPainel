@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Activity, ArrowDownLeft, ArrowUpRight, Cpu, MemoryStick, Radio, Users, Store, Gauge, AlertTriangle, TrendingUp, Server, Building2, CalendarClock } from "lucide-react";
+import { Activity, ArrowDownLeft, ArrowUpRight, Cpu, MemoryStick, Radio, Users, Store, Gauge, AlertTriangle, TrendingUp, Server, Building2, CalendarClock, KeyRound } from "lucide-react";
 import { api, fmt } from "../api";
 import { Card, Go, PageHead, Status, cx, usePoll } from "../ui";
 
@@ -87,6 +87,37 @@ function ServerCard({ s }) {
   );
 }
 
+const REFUSED = { refused: "token refused", gone: "link not found", no_key: "missing ClearKey" };
+
+/* ClearKey channels down because the provider refuses them (expired token, removed link) or a key is missing */
+function ClearKeyDown({ list }) {
+  if (!list.length) return null;
+  return (
+    <Card className="p-4 border-amber-500/30" data-testid="dash-clearkey-down">
+      <div className="flex items-center justify-between mb-2 gap-2">
+        <h3 className="font-mono text-sm font-semibold flex items-center gap-2"><KeyRound className="w-4 h-4 text-amber-300" />ClearKey channels refused by the provider
+          <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300" data-testid="dash-clearkey-down-count">{list.length}</span></h3>
+        <span className="text-[11px] text-slate-500 hidden sm:inline">Usually an expired token in the source address: update the source or the keys</span>
+      </div>
+      <div className="grid md:grid-cols-2 gap-x-6">
+        {list.slice(0, 12).map(([id, v]) => {
+          const code = (/HTTP (\d{3})/.exec(v.error || "") || [])[1];
+          return (
+            <div key={id} className="flex items-center justify-between gap-3 py-1.5 border-b border-white/5 text-xs" data-testid={`dash-clearkey-down-${id}`}>
+              <Go to={`/streams?open=${id}`} testid={`dash-clearkey-down-link-${id}`} className="truncate">{v.name}</Go>
+              <span className="flex items-center gap-2 shrink-0 font-mono text-[11px]">
+                <span className={v.fail_kind === "no_key" ? "text-rose-300" : "text-amber-300"} data-testid={`dash-clearkey-down-why-${id}`}>{REFUSED[v.fail_kind]}{code ? ` · ${code}` : ""}</span>
+                <span className="text-slate-500" title={v.failing_since ? fmt.dateTime(v.failing_since * 1000) : ""} data-testid={`dash-clearkey-down-since-${id}`}>{v.failing_since ? fmt.dur(Date.now() / 1000 - v.failing_since) : "—"}</span>
+              </span>
+            </div>
+          );
+        })}
+      </div>
+      {list.length > 12 && <div className="text-[11px] text-slate-500 mt-2" data-testid="dash-clearkey-down-more">and {list.length - 12} more in <Link to="/streams" className="text-blue-400 hover:underline">Live Streams</Link></div>}
+    </Card>
+  );
+}
+
 export default function Dashboard() {
   const [d, setD] = useState(null);
   const [st, setSt] = useState({});
@@ -99,6 +130,8 @@ export default function Dashboard() {
   const c = d.counts || {};
   const memPct = s.mem_total ? (s.mem_used / s.mem_total) * 100 : 0;
   const problems = Object.entries(st).filter(([, v]) => v.status !== "online").slice(0, 8);
+  const refused = Object.entries(st).filter(([, v]) => v.status === "down" && v.drm && ["refused", "gone", "no_key"].includes(v.fail_kind))
+    .sort((a, b) => (a[1].failing_since || 0) - (b[1].failing_since || 0));
   const busiest = Object.entries(st).sort((a, b) => b[1].viewers - a[1].viewers).slice(0, 6);
   return (
     <div className="space-y-5 rise" data-testid="admin-dashboard">
@@ -143,6 +176,8 @@ export default function Dashboard() {
         ))}
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">{(d.server_list || []).map((sv) => <ServerCard key={sv.id} s={sv} />)}</div>
       </div>
+
+      <ClearKeyDown list={refused} />
 
       <div className="grid md:grid-cols-2 gap-3">
         <Card className="p-4" data-testid="dash-providers">

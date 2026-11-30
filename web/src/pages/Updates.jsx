@@ -148,7 +148,11 @@ function Notes({ text }) {
   return (
     <div data-testid="updates-notes">
       <div className="text-[11px] uppercase tracking-wider text-slate-500 mb-1.5">What's new</div>
-      <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-black/30 border border-white/10 p-3 text-[12px] leading-relaxed text-slate-300 font-sans">{text}</pre>
+      <div className="max-h-72 overflow-y-auto break-words rounded-md bg-black/30 border border-white/10 p-3 text-[12px] leading-relaxed text-slate-300">
+        {text.trim().split("\n").map((l, i) => /^#+\s/.test(l)
+          ? <div key={i} className="text-slate-100 font-semibold mt-2 first:mt-0">{l.replace(/^#+\s*/, "")}</div>
+          : <div key={i} className="whitespace-pre-wrap">{l || "\u00a0"}</div>)}
+      </div>
     </div>
   );
 }

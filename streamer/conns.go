@@ -138,7 +138,7 @@ func closeConns(ids []string) {
 }
 
 // set by the release build: -ldflags "-X main.engineVersion=X.Y.Z"
-var engineVersion = "1.2.83"
+var engineVersion = "1.2.84"
 
 var cpuPrev [2]uint64
 

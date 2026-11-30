@@ -5,7 +5,7 @@ import { api, fmt } from "../api";
 import ResourcePage, { useLookups } from "../Resource";
 import { ServerTree, TimeshiftField } from "./StreamServers";
 import { Button, Card, Go, IconBtn, Input, Modal, PageHead, Status, Tabs, Textarea, Toggle, usePoll, useToast } from "../ui";
-import { PlaylistField, ProbeField, ProbeModal, StreamDetails, SubtitlesField, cleanSubs, infoLine } from "./Media";
+import { DrmKids, DrmWarning, PlaylistField, ProbeField, ProbeModal, StreamDetails, SubtitlesField, cleanSubs, infoLine } from "./Media";
 import { BulkMap, TracksField } from "./Tracks";
 import { AddToBouquet } from "./BouquetEditor";
 
@@ -130,15 +130,24 @@ function StreamGuide({ v, set }) {
 
 function DrmKeys({ v, set }) {
   const saved = !!v.id && v.drm_key_count > 0;
+  const [st, setSt] = useState(null);
+  useEffect(() => { if (v.id) api("/admin/stream_status").then((m) => setSt(m[v.id] || null)).catch(() => {}); }, [v.id]);
+  const warn = <DrmWarning st={st} testid="field-drm-warning" inForm />;
   if (v.keys_shown) return (
-    <Textarea data-testid="field-drm_keys" value={v.drm_keys ?? ""} rows={3} className="font-mono text-[11px]" placeholder="KID:KEY (hexadecimal), one per line"
-      onChange={(e) => { set("drm_keys", e.target.value); set("drm_keys_clear", saved && !e.target.value.trim()); }} />
+    <div className="space-y-2">
+      {warn}
+      <Textarea data-testid="field-drm_keys" value={v.drm_keys ?? ""} rows={3} className="font-mono text-[11px]" placeholder="KID:KEY (hexadecimal), one per line"
+        onChange={(e) => { set("drm_keys", e.target.value); set("drm_keys_clear", saved && !e.target.value.trim()); }} />
+      {st?.drm?.kids?.length ? <DrmKids drm={st.drm} testid="field-drm-kids" /> : null}
+    </div>
   );
   return (
     <div className="space-y-2">
+      {warn}
       <Textarea data-testid="field-drm_keys" value={v.drm_keys ?? ""} disabled={!!v.drm_keys_clear} onChange={(e) => set("drm_keys", e.target.value)}
         placeholder={saved ? `${v.drm_key_count} key(s) saved. Leave empty to keep them, or write new keys to replace them` : "KID:KEY (hexadecimal), one per line"} />
       {saved && <Toggle testid="field-drm_keys_clear" checked={!!v.drm_keys_clear} onChange={(x) => set("drm_keys_clear", x)} label="Remove the saved keys" />}
+      {st?.drm?.kids?.length ? <DrmKids drm={st.drm} testid="field-drm-kids" /> : null}
     </div>
   );
 }
@@ -187,7 +196,7 @@ export function Streams() {
       bulkExtra={(sel, done) => <><AddToBouquet kind="live" ids={sel} done={done} bouquets={lk.bouquets} /><Button icon={Layers} onClick={() => setBulkMap({ ids: sel, done })} data-testid="bulk-map-btn">Map</Button></>}
       defaults={{ stream_type: "live", playlist: [], enabled: true, on_demand: false, sources: [""], sort: 0, server_ids: [1], server_tree: {}, tree_fallback: false, tv_archive: false, tv_archive_days: 0, archive_server_id: null, tracks: {} }}
       toForm={(r) => ({ ...r, on_demand: !r.always_on, keys_shown: r.drm_keys !== undefined })}
-      toBody={({ on_demand, drm_key_count, keys_shown, category_name, provider_name, proxy_name, probe: _p, ...f }) => ({ ...f, always_on: !on_demand, sources: f.stream_type === "created" ? [] : cleanList(f.sources), playlist: f.stream_type === "created" ? f.playlist || [] : [] })}
+      toBody={({ on_demand, drm_key_count, keys_shown, category_name, provider_name, proxy_name, probe: _p, _st, ...f }) => ({ ...f, always_on: !on_demand, sources: f.stream_type === "created" ? [] : cleanList(f.sources), playlist: f.stream_type === "created" ? f.playlist || [] : [] })}
       filters={[catFilter("live"), serverFilter("No servers"), { key: "state", label: "No filter", options: STREAM_STATES },
         { key: "stream_type", label: "All types", options: STREAM_TYPES.map((t) => ({ value: t.value, label: t.value === "created" ? "Created channel" : t.label })) }, enabledFilter,
         { key: "resolution", type: "text", label: "Resolution", w: "w-24" }, { key: "video", type: "text", label: "Video", w: "w-24" }, { key: "audio", type: "text", label: "Audio", w: "w-24" }]}

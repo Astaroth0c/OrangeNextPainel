@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, AudioLines, Gauge, Plus, Radio, Server, Trash2, Video } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, AudioLines, Gauge, KeyRound, Plus, Radio, Server, Trash2, Video } from "lucide-react";
 import { api, fmt } from "../api";
 import { Button, IconBtn, Input, Modal, Select, Status, useToast } from "../ui";
 
@@ -10,13 +10,71 @@ export const infoLine = (i) => !i ? "" : [
   i.subtitles ? `${i.subtitles} subtitle track(s)` : "",
 ].filter(Boolean).join(" · ");
 
+/* why a channel is down when the provider clearly refuses it (engine fail_kind) */
+const httpCode = (e) => (/HTTP (\d{3})/.exec(e || "") || [])[1];
+export function refusedReason(st) {
+  if (!st || st.status === "online") return "";
+  const c = httpCode(st.error);
+  switch (st.fail_kind) {
+    case "refused": return `Refused by the provider (HTTP ${c || "401/403"}): the token in the source address has probably expired`;
+    case "gone": return `Not found at the provider (HTTP ${c || "404"}): the link expired or was removed`;
+    case "no_key": return "No ClearKey for this content: its KID is not in the channel keys";
+    case "unreachable": return "Provider address unreachable (connection refused or unknown domain)";
+    default: return "";
+  }
+}
+export const sinceText = (t) => t ? `since ${fmt.dateTime(t * 1000)} (${fmt.dur(Date.now() / 1000 - t)})` : "";
+const KEY_STATE = { ok: ["key saved", "text-emerald-300"], any: ["key without KID used", "text-slate-300"], other: ["not in the keys: the only saved key is tried, the picture may stay black", "text-amber-300"], missing: ["no key: this track cannot play", "text-rose-300"] };
+
+/* ClearKey KIDs of the content and whether each one has a key (KIDs are public, keys are never shown) */
+export function DrmKids({ drm, testid }) {
+  if (!drm?.kids?.length) return null;
+  return (
+    <div className="space-y-0.5" data-testid={testid}>
+      {drm.kids.map((k) => {
+        const [txt, tone] = KEY_STATE[k.key] || KEY_STATE.missing;
+        return (
+          <div key={k.kid} className="flex flex-wrap gap-x-2 text-[11px]" data-testid={`${testid}-${k.kid}`}>
+            <span className="text-slate-400 w-24 shrink-0">{k.track}</span>
+            <span className="font-mono text-slate-500 break-all">{k.kid}</span>
+            <span className={tone}>{txt}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* warning block: missing ClearKey for a KID, or a clear refusal of the provider */
+export function DrmWarning({ st, testid, inForm }) {
+  const why = refusedReason(st);
+  const missing = st?.drm?.missing > 0;
+  if (!why && !missing) return null;
+  return (
+    <div className="rounded-md border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-100 space-y-1.5" data-testid={testid}>
+      {why && <div className="flex items-start gap-2" data-testid={`${testid}-reason`}><AlertTriangle className="w-4 h-4 shrink-0 text-amber-300 mt-px" /><span>{why} <span className="text-amber-200/70">{sinceText(st.failing_since)}</span></span></div>}
+      {missing && (
+        <div data-testid={`${testid}-missing`}>
+          <div className="flex items-center gap-2 mb-1"><KeyRound className="w-4 h-4 shrink-0 text-amber-300" />{st.drm.missing === 1 ? "1 track of this channel has no matching ClearKey." : `${st.drm.missing} tracks of this channel have no matching ClearKey.`} {inForm ? "Add the missing KID:KEY below, one per line." : "Add the missing KID:KEY in Edit > Advanced > ClearKey keys."}</div>
+          {!inForm && <DrmKids drm={{ kids: st.drm.kids.filter((k) => k.key === "missing" || k.key === "other") }} testid={`${testid}-kids`} />}
+        </div>
+      )}
+    </div>
+  );
+}
+
 const Row = ({ k, children, testid }) => (
   <div className="flex gap-3 py-1.5 border-b border-white/5 text-xs"><span className="w-28 shrink-0 text-slate-500">{k}</span><span className="font-mono text-slate-200" data-testid={testid}>{children}</span></div>
 );
 
 export function ProbeResult({ res }) {
   if (!res) return null;
-  if (!res.ok) return <div className="text-xs text-rose-300" data-testid="probe-error">{res.sources > 1 ? `None of the ${res.sources} sources answered` : "The source did not answer"}: {res.error}</div>;
+  if (!res.ok) return (
+    <div className="space-y-2">
+      <div className="text-xs text-rose-300" data-testid="probe-error">{res.sources > 1 ? `None of the ${res.sources} sources answered` : "The source did not answer"}: {res.error}</div>
+      {res.drm?.kids?.length ? <DrmKids drm={res.drm} testid="probe-drm-kids" /> : null}
+    </div>
+  );
   const i = res.info || {};
   return (
     <div data-testid="probe-result">
@@ -29,6 +87,8 @@ export function ProbeResult({ res }) {
         <Row key={n} k={`Audio ${n + 1}`} testid={`probe-audio-${n}`}>{[a.codec, a.channels ? `${a.channels} channels` : "", a.rate ? `${a.rate} Hz` : "", a.lang].filter(Boolean).join(" · ")}</Row>
       )) : <Row k="Audio" testid="probe-audio-none">none</Row>}
       <Row k="Subtitles" testid="probe-subs">{i.subtitles || 0}</Row>
+      {res.drm && <Row k="ClearKey" testid="probe-drm">{res.drm.keys} key(s){res.drm.missing ? <span className="text-rose-300"> · {res.drm.missing} track(s) without key</span> : res.drm.kids?.length ? <span className="text-emerald-300"> · every track has its key</span> : null}</Row>}
+      {res.drm?.kids?.length ? <div className="py-1.5 border-b border-white/5"><DrmKids drm={res.drm} testid="probe-drm-kids" /></div> : null}
     </div>
   );
 }
@@ -164,6 +224,7 @@ export function StreamDetails({ r, lookups = {}, onProbe }) {
           {r.enabled ? "The channel is not running on any server right now (on-demand channels start with the first viewer). Use the source test to read the source now." : "The channel is disabled."}
         </div>
       )}
+      <DrmWarning st={st} testid={`stream-details-warning-${r.id}`} />
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2 sm:gap-3">
         <Box icon={Radio} title="Stream" testid={`stream-details-stream-${r.id}`}>
           <div className="mb-1.5"><Status value={!r.enabled ? "disabled" : st ? st.status : "idle"} testid={`stream-details-status-${r.id}`} /></div>
@@ -205,7 +266,8 @@ export function StreamDetails({ r, lookups = {}, onProbe }) {
             <KV k="Mode" v={r.always_on ? "24/7" : "On demand"} />
             <KV k="Timeshift" v={r.tv_archive ? `${r.tv_archive_days} day${r.tv_archive_days > 1 ? "s" : ""} on ${srv(r.archive_server_id)}${st?.recording ? " · recording" : ""}` : "Off"} testid={`stream-details-timeshift-${r.id}`} />
             {st?.recordings ? <KV k="Recordings" v={`${st.recordings} in progress`} tone="text-rose-300" /> : null}
-            {r.drm_key_count ? <KV k="ClearKey" v={`${r.drm_key_count} key(s)`} /> : null}
+            {r.drm_key_count || st?.drm ? <KV k="ClearKey" v={`${r.drm_key_count || 0} key(s)${st?.drm?.missing ? ` · ${st.drm.missing} missing` : ""}`} tone={st?.drm?.missing ? "text-rose-300" : "text-slate-200"} testid={`stream-details-drm-${r.id}`} /> : null}
+            {st?.drm?.kids?.length ? <div className="pt-1"><DrmKids drm={st.drm} testid={`stream-details-kids-${r.id}`} /></div> : null}
             <KV k="TV guide" v={r.epg_channel_id || "—"} />
           </div>
         </Box>

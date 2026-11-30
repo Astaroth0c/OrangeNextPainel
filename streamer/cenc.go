@@ -59,6 +59,18 @@ func (ks *keySet) key(kid [16]byte) []byte {
 
 var errNoKey = errors.New("no ClearKey for this content (check KID:KEY)")
 
+// trackLabel: "video", "audio fra", "subtitles eng" for the admin
+func trackLabel(kind, lang string) string {
+	k := map[string]string{"vide": "video", "soun": "audio", "text": "subtitles", "subt": "subtitles"}[kind]
+	if k == "" {
+		k = kind
+	}
+	if l := iso639(lang); l != "" {
+		return k + " " + l
+	}
+	return k
+}
+
 // decryptSamples decrypts every sample of an encrypted track into new buffers
 func decryptSamples(tr *mp4Track, ks *keySet, samples []mp4Sample) error {
 	if tr.enc == nil {
