@@ -16,4 +16,5 @@ secretless(D) -> D.
 
 stream(Id, Level, Msg) -> stream(Id, Level, Msg, 1).
 stream(Id, Level, Msg, Node) ->
+    np_alerts:stream_event(Id, Level, Msg, Node),
     np_db:q("INSERT INTO stream_log(stream_id, level, message, node_id) VALUES ($1,$2,$3,$4)", [Id, Level, Msg, Node]).

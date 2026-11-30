@@ -288,10 +288,11 @@ func (h *Hub) read(off int64, p []byte) (int, int64, <-chan struct{}, bool) {
 	return n, off + int64(n), nil, false
 }
 
-func (h *Hub) startOffset() int64 {
+// startOffset: where a new viewer starts, p seconds of prebuffer before the live edge (at a keyframe)
+func (h *Hub) startOffset(p int) int64 {
 	h.rmu.RLock()
 	defer h.rmu.RUnlock()
-	if p := cfg().Prebuffer; p > 0 {
+	if p > 0 {
 		if k := h.seg.keyBefore(p, h.w-ringSize+188*2000); k > 0 {
 			return k
 		}

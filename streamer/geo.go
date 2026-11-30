@@ -87,6 +87,23 @@ func geoFetch(name, dst string) error {
 	return last
 }
 
+// geoISP: the network (AS) number and its owner's name, for Lines > Lock to internet provider
+func geoISP(ip string) (uint, string) {
+	a, err := netip.ParseAddr(ip)
+	r := geoASN.Load()
+	if err != nil || r == nil {
+		return 0, ""
+	}
+	var rec struct {
+		ASN uint   `maxminddb:"autonomous_system_number"`
+		Org string `maxminddb:"autonomous_system_organization"`
+	}
+	if r.Lookup(a.Unmap()).Decode(&rec) != nil {
+		return 0, ""
+	}
+	return rec.ASN, rec.Org
+}
+
 // geo returns the country code and network number of an IP ("" / 0 when unknown)
 func geo(ip string) (string, uint) {
 	a, err := netip.ParseAddr(ip)

@@ -68,6 +68,7 @@ type connSt struct {
 	GraceMs int64          `json:"grace_ms"`
 	Started int64          `json:"started"`
 	Open    map[string]any `json:"open,omitempty"`
+	Rs      bool           `json:"rs,omitempty"`
 }
 
 type snapChan struct {
@@ -501,7 +502,7 @@ func buildSnapshot() snapshot {
 func connState(c *conn) connSt {
 	connMu.Lock()
 	defer connMu.Unlock()
-	st := connSt{ID: c.id, Line: c.line, GraceMs: c.grace.Milliseconds(), Started: c.started.Unix()}
+	st := connSt{ID: c.id, Line: c.line, GraceMs: c.grace.Milliseconds(), Started: c.started.Unix(), Rs: c.rs}
 	if o := localOpen[c.id]; o != nil {
 		st.Open = o
 	}
@@ -1003,7 +1004,7 @@ func adoptConn(s connSt, hold bool) *conn {
 	defer connMu.Unlock()
 	c, ok := conns[s.ID]
 	if !ok || c.killed {
-		c = &conn{id: s.ID, line: s.Line, kill: make(chan struct{}), grace: time.Duration(s.GraceMs) * time.Millisecond, started: time.Unix(s.Started, 0)}
+		c = &conn{id: s.ID, line: s.Line, kill: make(chan struct{}), grace: time.Duration(s.GraceMs) * time.Millisecond, started: time.Unix(s.Started, 0), rs: s.Rs}
 		conns[s.ID] = c
 	}
 	if hold {

@@ -76,6 +76,7 @@ server_row(Id) ->
     J.
 
 handle(M, [<<"update">> | Rest], Req, U) -> np_update:handle(M, Rest, Req, U);
+handle(M, [<<"telegram">> | Rest], Req, U) -> np_telegram:handle(M, Rest, Req, U);
 handle(<<"GET">>, [<<"dashboard">>], Req, _U) -> np_util:ok(Req, np_stats:dashboard());
 handle(<<"GET">>, [<<"stream_status">>], Req, _U) -> np_util:ok(Req, np_stats:streams());
 handle(<<"GET">>, [<<"connections">>], Req, _U) -> np_util:ok(Req, np_lines:connections(all));
@@ -604,7 +605,7 @@ lookup_pages(<<"proxies">>) -> [<<"mass_edit">>, <<"streams">>, <<"movies">>, <<
 lookup_pages(<<"packages">>) -> [<<"mass_edit">>, <<"packages">>, <<"lines">>, <<"groups">>, <<"resellers">>];
 lookup_pages(<<"resellers">>) -> [<<"mass_edit">>, <<"lines">>, <<"resellers">>];
 lookup_pages(<<"groups">>) -> [<<"groups">>, <<"admins">>, <<"access_codes">>, <<"resellers">>];
-lookup_pages(<<"servers">>) -> [<<"mass_edit">>, <<"servers">>, <<"connections">>, <<"streams">>, <<"movies">>, <<"series">>, <<"providers">>, <<"watch_folders">>, <<"recordings">>];
+lookup_pages(<<"servers">>) -> [<<"mass_edit">>, <<"lines">>, <<"servers">>, <<"connections">>, <<"streams">>, <<"movies">>, <<"series">>, <<"providers">>, <<"watch_folders">>, <<"recordings">>];
 lookup_pages(<<"providers">>) -> [<<"providers">>, <<"streams">>, <<"movies">>, <<"series">>];
 lookup_pages(<<"epg_sources">>) -> [<<"mass_edit">>, <<"epg">>, <<"streams">>];
 lookup_pages(_) -> [].

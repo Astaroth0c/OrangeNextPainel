@@ -3,7 +3,7 @@
 
 %% the admin's own status videos (offline, banned, expired, too many connections); the engines fall back to built-in ones
 -define(DIR, "/var/lib/nexpanel/videos").
--define(KINDS, [<<"offline">>, <<"banned">>, <<"expired">>, <<"connections">>]).
+-define(KINDS, [<<"offline">>, <<"banned">>, <<"expired">>, <<"expiring">>, <<"connections">>]).
 -define(MAX, 50000000).
 
 path(K) -> filename:join(?DIR, binary_to_list(K) ++ ".ts").

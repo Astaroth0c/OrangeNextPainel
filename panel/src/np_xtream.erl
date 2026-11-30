@@ -251,7 +251,11 @@ m3u(Req0) ->
             L = line(P, Req),
             case valid(L) of
                 false -> forbidden(Req, <<"Invalid or expired account">>);
-                true -> m3u(P, L, Req)
+                true ->
+                    case np_lines:rs(L, <<"disable_playlist_restreamer">>) of
+                        true -> forbidden(Req, <<"Playlist download is disabled for restreamers">>);
+                        false -> m3u(P, L, Req)
+                    end
             end
     end.
 
@@ -297,7 +301,10 @@ m3u_body(B, Ext, Plus, Base) ->
 
 xmltv(Req0) ->
     {P, Req} = params(Req0),
-    L = case np_util:sb(<<"disable_xmltv">>) of true -> undefined; false -> line(P, Req) end,
+    L = case np_util:sb(<<"disable_xmltv">>) of
+            true -> undefined;
+            false -> X = line(P, Req), case np_lines:rs(X, <<"disable_xmltv_restreamer">>) of true -> undefined; false -> X end
+        end,
     case valid(L) of
         false -> forbidden(Req, <<"Invalid or expired account">>);
         true ->

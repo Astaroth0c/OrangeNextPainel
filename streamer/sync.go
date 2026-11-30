@@ -268,6 +268,18 @@ func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, 
 		}
 		same = append(same, c)
 	}
+	if lim := cfg().MaxVod; lim > 0 && (typ == "movie" || typ == "series") {
+		n := 0
+		for _, c := range same {
+			if o := localOpen[c.id]; o != nil && (o["type"] == "movie" || o["type"] == "series") {
+				n++
+			}
+		}
+		if n >= lim {
+			connMu.Unlock()
+			return deny(429, "too many movies at the same time")
+		}
+	}
 	if l.Max <= 0 {
 		connMu.Unlock()
 		return deny(429, "max connections reached")
@@ -280,7 +292,8 @@ func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, 
 		}
 	}
 	cc, _ := geo(ip)
-	o := map[string]any{"t": "open", "c": cid, "l": l.ID, "type": typ, "id": id, "name": name, "ip": ip, "ua": ua, "fmt": fmtx, "cc": cc}
+	asn, isp := geoISP(ip)
+	o := map[string]any{"t": "open", "c": cid, "l": l.ID, "type": typ, "id": id, "name": name, "ip": ip, "ua": ua, "fmt": fmtx, "cc": cc, "asn": asn, "isp": isp}
 	localOpen[cid] = o
 	connMu.Unlock()
 	closeConns(victims)

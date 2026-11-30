@@ -96,9 +96,36 @@ func excluded(ip, list string) bool {
 	return false
 }
 
+// IPs a restreamer line played from in the last hour: no anti-flood limit for them (Settings > Restreamers)
+var (
+	rsMu  sync.Mutex
+	rsIPs = map[string]time.Time{}
+)
+
+func noteRestreamer(ip string) {
+	rsMu.Lock()
+	defer rsMu.Unlock()
+	now := time.Now()
+	if len(rsIPs) > 5000 {
+		for k, t := range rsIPs {
+			if now.After(t) {
+				delete(rsIPs, k)
+			}
+		}
+	}
+	rsIPs[ip] = now.Add(time.Hour)
+}
+
+func restreamerIP(ip string) bool {
+	rsMu.Lock()
+	defer rsMu.Unlock()
+	t, ok := rsIPs[ip]
+	return ok && time.Now().Before(t)
+}
+
 func floodOK(ip string) bool {
 	s := cfg()
-	if s.FloodLimit <= 0 || excluded(ip, s.FloodExclude) {
+	if s.FloodLimit <= 0 || excluded(ip, s.FloodExclude) || s.RsNoFlood && restreamerIP(ip) {
 		return true
 	}
 	now := time.Now()

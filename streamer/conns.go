@@ -23,6 +23,7 @@ type conn struct {
 	kicked  bool
 	moved   bool // served by the other engine since a handover: neither alive nor closed here
 	started time.Time
+	rs      bool // restreamer line
 }
 
 var (
@@ -39,6 +40,7 @@ func acquire(res *AuthResult, grace time.Duration) *conn {
 		c = &conn{id: res.ConnID, line: res.LineID, kill: make(chan struct{}), grace: grace, started: time.Now()}
 		conns[res.ConnID] = c
 	}
+	c.rs = res.Restreamer
 	if grace > c.grace {
 		c.grace = grace
 	}
@@ -95,7 +97,7 @@ func heartbeatLoop() {
 				}
 				continue
 			}
-			if kick > 0 && !c.killed && now.Sub(c.started) > kick {
+			if kick > 0 && !c.killed && !(c.rs && cfg().RsNoKick) && now.Sub(c.started) > kick {
 				c.killed, c.kicked = true, true
 				close(c.kill)
 			}
@@ -182,7 +184,7 @@ func closeConnsLocal(ids []string) {
 // engineVersion: the engine's own version, raised only when the engine code changes (an update that does not change
 // the engine leaves it running, channels stay on their sources). engineBuild: hash of the engine sources, set by the
 // release build (-ldflags "-X main.engineBuild=..."): the panel compares it to know whether an engine must be replaced.
-var engineVersion = "1.2.90"
+var engineVersion = "1.2.95"
 var engineBuild = "dev"
 
 var cpuPrev [2]uint64

@@ -14,12 +14,12 @@ import (
 	"time"
 )
 
-// status videos shown instead of a channel, like XUI: offline channel, banned line, expired line, too many connections
+// status videos shown instead of a channel, like XUI: offline channel, banned line, expired line, expiring soon, too many connections
 
 //go:embed videos/*.ts
 var defVideos embed.FS
 
-var videoKinds = []string{"offline", "banned", "expired", "connections"}
+var videoKinds = []string{"offline", "banned", "expired", "expiring", "connections"}
 
 type clip struct {
 	ver  int64
@@ -66,6 +66,8 @@ func videoFor(err error) string {
 		return "banned"
 	case "line expired":
 		return "expired"
+	case "line expiring soon":
+		return "expiring"
 	case "max connections reached", "line already in use from another IP":
 		return "connections"
 	}
@@ -104,7 +106,11 @@ func serveVideoUntil(w http.ResponseWriter, r *http.Request, kind, fmtx string, 
 	w.WriteHeader(200)
 	tick := time.NewTicker(500 * time.Millisecond)
 	defer tick.Stop()
-	for i := 0; i < 60; i++ { // up to ~10 minutes, then the player reconnects
+	loops := 60 // up to ~10 minutes, then the player reconnects
+	if kind == "expiring" {
+		loops = 1 // played once: the player reconnects to the channel
+	}
+	for i := 0; i < loops; i++ {
 		if _, err := ow.Write(c.data); err != nil {
 			return true
 		}

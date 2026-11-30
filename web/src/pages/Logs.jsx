@@ -35,6 +35,18 @@ export const creditCols = (showReseller, linked = true) => [
   { key: "reason", label: "Reason", render: (r) => <span className="text-slate-300">{r.reason}</span> },
 ];
 
+export const connCols = (linked) => [
+    { key: "ended_at", label: "Ended", render: (r) => <span className="font-mono text-slate-400">{fmt.dateTime(r.ended_at)}</span> },
+    { key: "username", label: "Line", render: (r) => <Go to={linked && r.username ? `/lines?open=${r.line_id}` : null} testid={`connlog-line-${r.id}`} className="font-mono text-blue-300">{r.username || `#${r.line_id}`}</Go> },
+    { key: "content_name", label: "Watched", render: (r) => <span><span className="text-[10px] uppercase tracking-wider text-slate-500 mr-1.5">{r.kind}</span>
+      <Go to={!linked ? null : r.kind === "live" ? `/streams?open=${r.content_id}` : r.kind === "movie" ? `/movies?open=${r.content_id}` : null} testid={`connlog-content-${r.id}`}>{r.content_name}</Go></span> },
+    { key: "duration_s", label: "Duration", render: (r) => <span className="font-mono">{fmt.dur(r.duration_s)}</span> },
+    { key: "ip", label: "IP", render: (r) => <span className="font-mono text-slate-400">{r.ip}</span> },
+    { key: "server_name", label: "Server", render: (r) => <span className="font-mono text-[11px] text-slate-500">{r.server_name || "—"}</span> },
+    { key: "reason", label: "End", render: (r) => <span className={cx("text-[11px] font-mono", r.reason === "killed" ? "text-rose-300" : "text-slate-500")}>{r.reason}</span> },
+    { key: "ua", label: "Player", className: "max-w-[220px] truncate", render: (r) => <span title={r.ua} className="text-slate-500">{r.ua || "—"}</span> },
+];
+
 const TABS = {
   activity: ["Activity", activityCols],
   streams: ["Stream errors", [
@@ -44,17 +56,7 @@ const TABS = {
     { key: "server_name", label: "Server", render: (r) => <span className="font-mono text-[11px] text-slate-500">{r.server_name || "—"}</span> },
     { key: "message", label: "Message", className: "max-w-[600px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-300" title={r.message}>{r.message}</span> },
   ]],
-  connections: ["Connection history", [
-    { key: "ended_at", label: "Ended", render: (r) => <span className="font-mono text-slate-400">{fmt.dateTime(r.ended_at)}</span> },
-    { key: "username", label: "Line", render: (r) => <Go to={r.username ? `/lines?open=${r.line_id}` : null} testid={`connlog-line-${r.id}`} className="font-mono text-blue-300">{r.username || `#${r.line_id}`}</Go> },
-    { key: "content_name", label: "Watched", render: (r) => <span><span className="text-[10px] uppercase tracking-wider text-slate-500 mr-1.5">{r.kind}</span>
-      <Go to={r.kind === "live" ? `/streams?open=${r.content_id}` : r.kind === "movie" ? `/movies?open=${r.content_id}` : null} testid={`connlog-content-${r.id}`}>{r.content_name}</Go></span> },
-    { key: "duration_s", label: "Duration", render: (r) => <span className="font-mono">{fmt.dur(r.duration_s)}</span> },
-    { key: "ip", label: "IP", render: (r) => <span className="font-mono text-slate-400">{r.ip}</span> },
-    { key: "server_name", label: "Server", render: (r) => <span className="font-mono text-[11px] text-slate-500">{r.server_name || "—"}</span> },
-    { key: "reason", label: "End", render: (r) => <span className={cx("text-[11px] font-mono", r.reason === "killed" ? "text-rose-300" : "text-slate-500")}>{r.reason}</span> },
-    { key: "ua", label: "Player", className: "max-w-[220px] truncate", render: (r) => <span title={r.ua} className="text-slate-500">{r.ua || "—"}</span> },
-  ]],
+  connections: ["Connection history", connCols(true)],
   credits: ["Credit ledger", creditCols(true)],
 };
 

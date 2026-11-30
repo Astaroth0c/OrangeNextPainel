@@ -675,7 +675,7 @@ CREATE TABLE IF NOT EXISTS devices (
   UNIQUE (kind, mac)
 );
 INSERT INTO settings(key, value) VALUES
-  ('status_videos', '{"offline": true, "banned": true, "expired": true, "connections": true}'),
+  ('status_videos', '{"offline": true, "banned": true, "expired": true, "expiring": true, "connections": true}'),
   ('status_video_ver', '{}'),
   ('refund_days', '30'),
   ('resale_alerts', 'true'),
@@ -826,3 +826,40 @@ CREATE TABLE IF NOT EXISTS mass_undo (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS mass_undo_res ON mass_undo (res, id DESC);
+
+-- Telegram Bot alerts: settings (the bot token stays in the panel) and the messages sent
+CREATE TABLE IF NOT EXISTS telegram_config (
+  id int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  config jsonb NOT NULL DEFAULT '{}',
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS telegram_log (
+  id bigserial PRIMARY KEY,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  kind text NOT NULL DEFAULT 'alert',
+  text text NOT NULL DEFAULT '',
+  ok boolean NOT NULL DEFAULT true,
+  error text NOT NULL DEFAULT ''
+);
+
+-- restreamer lines (set by an admin only): exempt from the checks chosen in Settings > Restreamers
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS is_restreamer boolean NOT NULL DEFAULT false;
+INSERT INTO settings(key, value) VALUES
+  ('restreamer_no_resale', 'true'), ('restreamer_no_kick', 'true'), ('restreamer_multi_ip', 'true'), ('restreamer_no_flood', 'true'),
+  ('restreamer_own_prebuffer', 'false'), ('restreamer_prebuffer_s', '10'), ('disable_ts_allow_restream', 'true'),
+  ('disable_hls_allow_restream', 'true'), ('disable_playlist_restreamer', 'false'), ('disable_xmltv_restreamer', 'false'),
+  ('restreamer_bypass_proxy', 'false')
+ON CONFLICT (key) DO NOTHING;
+
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS force_server_id bigint REFERENCES servers(id) ON DELETE SET NULL;
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS isp_lock boolean NOT NULL DEFAULT false;
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS isp_asn bigint;
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS isp_name text NOT NULL DEFAULT '';
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS admin_notes text NOT NULL DEFAULT '';
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS contact text NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS dns text NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS package_prices jsonb NOT NULL DEFAULT '{}';
+INSERT INTO settings(key, value) VALUES
+  ('detect_restream', 'true'), ('restream_deny', 'true'), ('detect_restream_disable_line', 'false'), ('detect_restream_block_ip', 'false'),
+  ('detect_restream_ports', '"80,8080,8000,8880,25461,2082,2086"'), ('expiring_video_days', '3'), ('max_vod_conns', '0')
+ON CONFLICT (key) DO NOTHING;

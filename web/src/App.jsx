@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { api, auth } from "./api";
 import { ToastProvider } from "./ui";
 import Layout from "./Layout";
+import TelegramBot from "./pages/telegram/TelegramBot";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import Connections from "./pages/Connections";
@@ -82,6 +83,7 @@ const PAGES = {
   servers: <Servers />, watch_folders: <WatchFolders />, providers: <Providers />, settings: <SettingsPage />, groups: <Groups />, admins: <Admins />,
   access_codes: <AccessCodes />, recordings: <Recordings />, import: <Import />, backups: <Backups />, updates: <Updates />,
   tickets: <Tickets admin />, blocks: <Blocks />, alerts: <ResaleAlerts />, devices: <Devices admin />, mass_edit: <MassEdit />,
+  telegram: <TelegramBot />,
 };
 
 // admins only get the pages their group allows (the API checks the same rules)

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Save, KeyRound, SlidersHorizontal, Link2, Radio, ShieldCheck, Users, Plug, ScrollText, Ban, Trash2, RefreshCw, Gauge, Tv2, Film, Upload, RotateCcw } from "lucide-react";
+import { Save, KeyRound, SlidersHorizontal, Link2, Radio, ShieldCheck, Users, Plug, ScrollText, Ban, Trash2, RefreshCw, Gauge, Tv2, Film, Upload, RotateCcw, Repeat2 } from "lucide-react";
 import { api, auth, fmt } from "../api";
 import { useAuth } from "../App";
 import { FormFields } from "../Resource";
@@ -116,6 +116,31 @@ const SECTIONS = {
     ["Refunds", [
       N("refund_days", "Refund window (days)", "Refund & delete gives credits back only within this many days of the purchase"),
     ]],
+    ["Movies & series", [
+      N("max_vod_conns", "Movies or episodes at the same time per line", "0 = no limit other than the line's max connections (XC VM: max simultaneous downloads)"),
+    ]],
+  ]],
+  restreamers: ["Restreamers", Repeat2, [
+    ["Restreamer lines", [
+      T("restreamer_no_resale", "Not watched for resold lines", "Restreamer lines never raise a resold-line alert"),
+      T("restreamer_no_kick", "Never disconnected automatically", "The automatic disconnection after X hours does not apply to them"),
+      T("restreamer_multi_ip", "Several IPs at the same time", "\"One IP per line at a time\" does not apply to them"),
+      T("restreamer_no_flood", "No anti-flood limit", "They can open many channels at once from the same IP"),
+      T("restreamer_own_prebuffer", "Own prebuffer", "Restreamers get the prebuffer below instead of the viewers' one"),
+      N("restreamer_prebuffer_s", "Restreamer prebuffer (seconds)", "Used when Own prebuffer is on. 0 = start at the latest keyframe."),
+      T("disable_ts_allow_restream", "MPEG-TS stays on for restreamers", "When \"Disable MPEG-TS\" is on, restreamer lines can still use it"),
+      T("disable_hls_allow_restream", "HLS stays on for restreamers", "When \"Disable HLS\" is on, restreamer lines can still use it"),
+      T("disable_playlist_restreamer", "No M3U download for restreamers", "Restreamer lines cannot download get.php playlists"),
+      T("disable_xmltv_restreamer", "No XMLTV guide for restreamers", "Restreamer lines cannot download xmltv.php"),
+      T("restreamer_bypass_proxy", "Restreamers skip the protection proxies", "They connect straight to the server instead of being sent to one of its proxies"),
+    ]],
+    ["Hidden restreamers", [
+      T("detect_restream", "Detect hidden restreamers", "A normal line watched from an IP that runs a streaming server (Xtream / XUI / XC VM panel, Flussonic, Wowza...) raises an alert in Business > Resale Alerts. Each IP is checked once a day."),
+      T("restream_deny", "Refuse hidden restreamers", "Their connections are closed and refused for 24 h. Restreamer lines are never checked."),
+      T("detect_restream_disable_line", "Disable the line", "The line is disabled when it is caught"),
+      T("detect_restream_block_ip", "Block the IP", "The IP is added to System > Blocks"),
+      { key: "detect_restream_ports", label: "Ports checked", hint: "Comma-separated. The IP is asked for the Xtream API on each port (2.5 s max)." },
+    ]],
   ]],
   integrations: ["Integrations", Plug, [
     ["Cloudflare", [
@@ -141,7 +166,11 @@ const SECTIONS = {
       T("disable_enigma2", "Disable Enigma2 access", "Enigma2 boxes can no longer load the channel list"),
     ]],
   ]],
-  videos: ["Status videos", Film, []],
+  videos: ["Status videos", Film, [
+    ["Subscription expiring soon", [
+      N("expiring_video_days", "Show it during the last (days)", "Played once a day on the first channel opened in MPEG-TS, then the channel plays. Never for trials and restreamers. 0 = never."),
+    ]],
+  ]],
   logs: ["Logs", ScrollText, [
     ["Retention", [
       N("keep_activity_days", "Keep activity logs (days)"),
@@ -211,7 +240,7 @@ function BlockedIps() {
 }
 
 const VIDEO_KINDS = [["offline", "Channel offline", "Shown when a channel cannot be played"], ["banned", "Line disabled or banned", "Shown to disabled or banned lines"],
-  ["expired", "Subscription expired", "Shown when the line has expired"], ["connections", "Too many connections", "Shown when all the line's connections are in use"]];
+  ["expired", "Subscription expired", "Shown when the line has expired"], ["expiring", "Subscription expiring soon", "Played once a day during the last days of the subscription"], ["connections", "Too many connections", "Shown when all the line's connections are in use"]];
 
 function StatusVideos({ v, setV }) {
   const toast = useToast();

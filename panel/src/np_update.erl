@@ -194,6 +194,10 @@ check() ->
                 end,
             L2 = L#{<<"checked_at">> => np_util:now(), <<"repo">> => list_to_binary(Repo)},
             np_kv:q(["SET", ?K_LATEST, np_util:enc(L2)]),
+            case L2 of
+                #{<<"tag">> := T} -> newer(T, np_api:version()) andalso np_alerts:update_available(T, np_api:version());
+                _ -> ok
+            end,
             L2
     end.
 
@@ -392,15 +396,18 @@ engine_note(Id) ->
     end.
 
 finish(Id, L) ->
-    case length([x || #{<<"state">> := <<"skipped">>} <- L]) of
-        0 -> jlog(Id, "Update complete");
-        N -> jlog(Id, ["Update complete. ", integer_to_binary(N), " offline server(s) were not updated: click Update again once they are online"])
-    end,
-    np_db:q("UPDATE update_jobs SET status = 'done', stage = 'done', finished_at = now() WHERE id = $1 AND status = 'running'", [Id]).
+    Msg = case length([x || #{<<"state">> := <<"skipped">>} <- L]) of
+              0 -> "Update complete";
+              N -> ["Update complete. ", integer_to_binary(N), " offline server(s) were not updated: click Update again once they are online"]
+          end,
+    jlog(Id, Msg),
+    np_db:q("UPDATE update_jobs SET status = 'done', stage = 'done', finished_at = now() WHERE id = $1 AND status = 'running'", [Id]),
+    np_alerts:update_result(done, Id, Msg).
 
 fail(Id, Msg) ->
     jlog(Id, Msg),
-    np_db:q("UPDATE update_jobs SET status = 'failed', finished_at = now() WHERE id = $1 AND status = 'running'", [Id]).
+    np_db:q("UPDATE update_jobs SET status = 'failed', finished_at = now() WHERE id = $1 AND status = 'running'", [Id]),
+    np_alerts:update_result(failed, Id, Msg).
 
 stage(Id, S) -> np_db:q("UPDATE update_jobs SET stage = $2 WHERE id = $1", [Id, S]).
 

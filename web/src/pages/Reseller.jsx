@@ -8,8 +8,8 @@ import { BouquetOrder, Button, Card, CopyBtn, Field, IconBtn, Input, Modal, Page
 import { can } from "../perms";
 import { RefundBtn } from "./Support";
 import { Kpi } from "./Dashboard";
-import { LINE_STATUS, lineCols, m3uUrl } from "./Business";
-import { LogTable, activityCols, creditCols } from "./Logs";
+import { LINE_STATUS, ipField, ispFields, lineCols, m3uUrl } from "./Business";
+import { LogTable, activityCols, connCols, creditCols } from "./Logs";
 import { useBranchOwners } from "../Filters";
 import { PasswordCard } from "./Settings";
 import { ExtendModal } from "../ExtendLine";
@@ -22,10 +22,11 @@ function usePackages() {
 const pkgLabel = (p) => `${p.name} — ${p.is_trial ? `${p.trial_hours}h trial, free` : `${p.duration_days} days, ${fmt.credits(p.credit_cost)} credits`} · ${p.max_connections} conn.`;
 
 function Created({ line, onClose }) {
-  const { info } = useAuth();
+  const { info, user } = useAuth();
   if (!line) return null;
-  const url = m3uUrl(info.public_url, line);
-  const rows = [["Server", info.public_url], ["Username", line.username], ["Password", line.password], ["M3U link", url]];
+  const base = user?.public_url || info.public_url;
+  const url = m3uUrl(base, line);
+  const rows = [["Server", base], ["Username", line.username], ["Password", line.password], ["M3U link", url]];
   return (
     <Modal open onClose={onClose} title="Line ready" testid="line-created-modal" footer={<Button variant="primary" onClick={onClose} data-testid="line-created-done-btn">Done</Button>}>
       <p className="text-xs text-slate-400">Give these details to your customer. In TiviMate or IPTV Smarters choose “Xtream Codes” and enter server, username and password.</p>
@@ -76,7 +77,7 @@ function NewLineForm({ onCreated, compact }) {
       )}
       {can(user, "line_restrictions") && !compact && (
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Lock to IP"><Input data-testid="new-line-lock-ip-input" value={f.lock_ip} onChange={(e) => setF({ ...f, lock_ip: e.target.value })} placeholder="Optional" /></Field>
+          <Field label="Allowed IPs" hint="One or more IPs or ranges (CIDR), separated by commas"><Input data-testid="new-line-lock-ip-input" value={f.lock_ip} onChange={(e) => setF({ ...f, lock_ip: e.target.value })} placeholder="Optional" /></Field>
           <Field label="Lock to user agent"><Input data-testid="new-line-lock-ua-input" value={f.lock_ua} onChange={(e) => setF({ ...f, lock_ua: e.target.value })} placeholder="Optional" /></Field>
         </div>
       )}
@@ -152,10 +153,11 @@ export function ResellerLines() {
   const fields = [
     ...(can(user, "change_usernames") ? [{ key: "username", label: "Username" }] : []),
     ...(can(user, "change_passwords") ? [{ key: "password", label: "Password" }] : []),
-    ...(lock ? [{ key: "lock_ip", label: "Lock to IP", placeholder: "Optional" }, { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" }] : []),
+    ...(lock ? [ipField, { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" }, ...ispFields] : []),
     ...(can(user, "edit_bouquets") ? [{ key: "bouquet_ids", label: "Bouquets (in order)", type: "custom", render: (v, set) => (
       <BouquetOrder options={pk.find((p) => p.id === v.package_id)?.bouquets || []} value={v.bouquet_ids} onChange={(x) => set("bouquet_ids", x)} testid="line-bouquets" />) }] : []),
     { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect" },
+    { key: "contact", label: "Customer contact", placeholder: "Phone, email or Telegram" },
     { key: "notes", label: "Notes", type: "textarea" },
   ];
   return (
@@ -164,11 +166,11 @@ export function ResellerLines() {
         header={() => <Button variant="primary" icon={Plus} onClick={() => setNewOpen(true)} data-testid="reseller-new-line-btn">New line</Button>}
         filters={[{ key: "status", label: "Any status", options: LINE_STATUS }, ...(branch.length > 1 ? [{ key: "owner_id", label: "All owners", options: () => branch }] : [])]}
         fields={fields}
-        toBody={(f) => Object.fromEntries(fields.map((x) => [x.key, f[x.key]]))}
+        toBody={(f) => ({ ...Object.fromEntries(fields.map((x) => [x.key, f[x.key]])), ...(lock ? { isp_asn: f.isp_asn ?? null } : {}) })}
         columns={lineCols(user.has_children ? "reseller" : false, () => null)}
         rowActions={(r) => (
           <>
-            <IconBtn icon={Link2} title="Copy M3U link" data-testid={`copy-m3u-${r.id}`} onClick={() => copy(m3uUrl(info.public_url, r), "M3U link")} />
+            <IconBtn icon={Link2} title="Copy M3U link" data-testid={`copy-m3u-${r.id}`} onClick={() => copy(m3uUrl(user.public_url || info.public_url, r), "M3U link")} />
             <IconBtn icon={CalendarPlus} title="Renew" tone="success" data-testid={`renew-line-${r.id}`} onClick={() => setExt(r)} />
             {del && !r.is_trial && <RefundBtn line={r} base="/reseller" onDone={() => setRk((x) => x + 1)} />}
           </>
@@ -282,23 +284,25 @@ export function ResellerLogs() {
   const [tab, setTab] = useState("credits");
   const [meta, setMeta] = useState({});
   const branch = useBranchOwners(user);
+  const hist = can(user, "view_history");
   useEffect(() => { api("/reseller/logs/meta").then(setMeta).catch(() => {}); }, []);
   const dates = { key: "dates", type: "dates" };
   const FILTERS = {
     credits: [...(branch.length > 1 ? [{ key: "reseller_id", label: "All resellers", options: () => branch }] : []), dates],
     activity: [...(branch.length > 1 ? [{ key: "actor", label: "All resellers", options: () => (meta.actors || []).map((x) => ({ value: x, label: x })) }] : []),
       { key: "action", label: "All actions", options: () => (meta.actions || []).map((x) => ({ value: x, label: x })) }, dates],
+    connections: [dates],
   };
   return (
     <div className="space-y-4 rise" data-testid="reseller-logs-page">
       <PageHead title="Activity" sub="Actions and credit movements of you and your sub-resellers" />
       <Card>
         <div className="flex gap-2 p-3 border-b border-white/10">
-          {[["credits", "Credits"], ["activity", "Actions"]].map(([k, l]) => (
+          {[["credits", "Credits"], ["activity", "Actions"], ...(hist ? [["connections", "Connections"]] : [])].map(([k, l]) => (
             <button key={k} data-testid={`reseller-logs-tab-${k}`} onClick={() => setTab(k)} className={cx("px-3 h-8 rounded-md text-xs font-medium", tab === k ? "bg-blue-600/20 text-blue-200" : "text-slate-400 hover:text-slate-200")}>{l}</button>
           ))}
         </div>
-        <LogTable key={tab} base="/reseller/logs" kind={tab} columns={tab === "credits" ? creditCols(branch.length > 1, false) : activityCols} filters={FILTERS[tab]} testid="reseller-logs" />
+        <LogTable key={tab} base="/reseller/logs" kind={tab} columns={tab === "credits" ? creditCols(branch.length > 1, false) : tab === "connections" ? connCols(false) : activityCols} filters={FILTERS[tab]} testid="reseller-logs" />
       </Card>
     </div>
   );

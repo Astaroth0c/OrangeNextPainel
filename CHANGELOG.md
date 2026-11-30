@@ -3,6 +3,34 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.95
+
+### Added
+- **Telegram Bot** (System > Telegram Bot): alerts sent to your Telegram chats, in English, outbound only (no bot
+  commands). Server offline or streaming engine restarted, high CPU / RAM / disk with limits per server, channel down,
+  channel that keeps dropping (for the channels you pick, not all of them), updates available / finished / failed.
+  Alerts name the server (Main, LB...) and the channel, are grouped into one message and calmed by a cooldown, and a
+  "resolved" message follows when it is back. Checked every few seconds.
+- **Restreamer lines**: an admin-only "Restreamer" switch on each line, and a new **Settings > Restreamers** tab:
+  not watched for resold lines, never disconnected automatically, several IPs at once, no anti-flood limit, their own
+  prebuffer, MPEG-TS / HLS kept for them when disabled for viewers, no M3U / XMLTV for them, skip the protection
+  proxies.
+- **Hidden restreamers** (like XC VM "detect restream"): a normal line watched from an IP that runs a streaming server
+  (Xtream / XUI / XC VM panel, Flussonic, Wowza...) raises a resale alert; optionally its connections are refused, the
+  line is disabled or the IP blocked. Each IP is checked once a day, in the background.
+- **Lines**: several allowed IPs or ranges (CIDR) per line; lock a line to the internet provider of its first
+  connection (with a reset); force a line onto a server; customer contact; private admin notes resellers never see.
+- **"Subscription expiring soon" status video**: played once a day on the first channel opened during the last days of
+  a subscription (3 by default), then the channel plays. Never for trials and restreamers.
+- **Movies at the same time per line** (Settings > Lines & Resellers), like XC VM's max simultaneous downloads.
+- **Resellers**: their own domain in the M3U links of their lines, their own package prices, and a new group
+  permission "See connection history" (Activity > Connections).
+- Import from XUI / XC VM now also brings restreamer lines, ISP lock, every allowed IP, admin notes and reseller domains.
+
+### Notes
+- This update changes the streaming engine: it is switched with the usual handover (viewers are moved, channel
+  uptimes are kept).
+
 ## 1.2.94
 
 ### Fixed

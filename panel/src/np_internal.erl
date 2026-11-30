@@ -8,7 +8,11 @@
                       %% used by the load balancers' local authorization
                       <<"case_sensitive_line">>, <<"disallow_empty_user_agents">>, <<"disable_ts">>, <<"disable_hls">>, <<"disallow_2nd_ip_con">>,
                       <<"auth_flood_limit">>, <<"auth_flood_seconds">>, <<"ban_minutes">>,
-                      <<"status_videos">>, <<"status_video_ver">>]).
+                      <<"status_videos">>, <<"status_video_ver">>,
+                      %% restreamer lines
+                      <<"restreamer_multi_ip">>, <<"restreamer_no_flood">>, <<"restreamer_no_kick">>, <<"restreamer_own_prebuffer">>,
+                      <<"restreamer_prebuffer_s">>, <<"disable_ts_allow_restream">>, <<"disable_hls_allow_restream">>,
+                      <<"expiring_video_days">>, <<"max_vod_conns">>]).
 
 engine_keys() -> ?ENGINE_KEYS.
 

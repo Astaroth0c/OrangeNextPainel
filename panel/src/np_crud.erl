@@ -42,11 +42,13 @@ spec(<<"packages">>) ->
     #{t => "packages", cols => [name, is_trial, duration_days, trial_hours, max_connections, bouquet_ids, allowed_formats, credit_cost, enabled],
       search => [id, name], filters => [is_trial, enabled], order => "t.is_trial DESC, t.credit_cost, t.id", extra => ""};
 spec(<<"lines">>) ->
-    #{t => "lines", cols => [username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, enabled, lock_ip, lock_ua, notes],
-      search => [id, username, password, notes, max_connections, "to_char(t.expires_at, 'YYYY-MM-DD')"], filters => [owner_id, is_trial, enabled, package_id], order => "t.id DESC",
-      extra => ", (SELECT username FROM users WHERE id = t.owner_id) AS owner_name, (SELECT name FROM packages WHERE id = t.package_id) AS package_name"};
+    #{t => "lines", cols => [username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, enabled, lock_ip, lock_ua, notes, is_restreamer,
+                               force_server_id, isp_lock, isp_asn, isp_name, admin_notes, contact],
+      search => [id, username, password, notes, contact, max_connections, "to_char(t.expires_at, 'YYYY-MM-DD')"], filters => [owner_id, is_trial, enabled, package_id, is_restreamer], order => "t.id DESC",
+      extra => ", (SELECT username FROM users WHERE id = t.owner_id) AS owner_name, (SELECT dns FROM users WHERE id = t.owner_id) AS owner_dns, "
+               "(SELECT name FROM packages WHERE id = t.package_id) AS package_name"};
 spec(<<"resellers">>) ->
-    #{t => "users", cols => [username, group_id, parent_id, enabled, email, notes], search => [id, username, email, notes], filters => [enabled, group_id, parent_id],
+    #{t => "users", cols => [username, group_id, parent_id, enabled, email, notes, dns, package_prices], search => [id, username, email, notes, dns], filters => [enabled, group_id, parent_id],
       order => "t.id DESC", scope => [{"t.role = 'reseller'", none}], hide => [<<"password_hash">>],
       extra => ", (SELECT count(*) FROM lines WHERE owner_id = t.id) AS line_count, "
                "(SELECT count(*) FROM lines WHERE owner_id = t.id AND enabled AND (expires_at IS NULL OR expires_at > now())) AS active_lines, "

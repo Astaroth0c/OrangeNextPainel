@@ -362,7 +362,7 @@ spec(<<"groups">>, #{conn := C, cmd := Cmd, prefix := P0}) ->
          case g(R, <<"res">>) =:= 1 andalso g(R, <<"admin">>) =/= 1 of
              false -> skip;
              true ->
-                 Perm = [K || {F, K} <- [{<<"csr">>, <<"create_subresellers">>}, {<<"del">>, <<"delete_lines">>}, {<<"logs">>, <<"view_connections">>},
+                 Perm = [K || {F, K} <- [{<<"csr">>, <<"create_subresellers">>}, {<<"del">>, <<"delete_lines">>}, {<<"logs">>, <<"view_connections">>}, {<<"logs">>, <<"view_history">>},
                                          {<<"vod">>, <<"view_content">>}, {<<"cu">>, <<"change_usernames">>}, {<<"cp">>, <<"change_passwords">>},
                                          {<<"restr">>, <<"line_restrictions">>}, {<<"cb">>, <<"edit_bouquets">>}], g(R, F) =:= 1],
                  Gid = ids([g(R, <<"id">>)]),
@@ -387,49 +387,50 @@ spec(<<"groups">>, #{conn := C, cmd := Cmd, prefix := P0}) ->
 
 spec(<<"resellers">>, _) ->
     {"SELECT JSON_OBJECT('id', u.id, 'u', u.username, 'pw', u.password, 'email', u.email, 'cr', u.credits, 'notes', u.notes, 'st', u.status, "
-     "'grp', u.member_group_id, 'owner', u.owner_id) FROM users u JOIN users_groups g ON g.group_id = u.member_group_id "
+     "'grp', u.member_group_id, 'owner', u.owner_id, 'dns', u.reseller_dns) FROM users u JOIN users_groups g ON g.group_id = u.member_group_id "
      "WHERE g.is_reseller = 1 AND g.is_admin = 0 ORDER BY u.id",
      fun(R, P) ->
          Pw = s(R, <<"pw">>),
          #{<<"ref">> => ref(P, g(R, <<"id">>)), <<"username">> => s(R, <<"u">>),
            <<"hash">> => case Pw of <<"$6$", _/binary>> -> Pw; _ -> np_util:hash_pw(crypto:strong_rand_bytes(18)) end,
            <<"credits">> => num(g(R, <<"cr">>)), <<"email">> => s(R, <<"email">>), <<"notes">> => s(R, <<"notes">>),
-           <<"enabled">> => g(R, <<"st">>) =:= 1, <<"gref">> => ref(P, g(R, <<"grp">>)),
+           <<"enabled">> => g(R, <<"st">>) =:= 1, <<"gref">> => ref(P, g(R, <<"grp">>)), <<"dns">> => s(R, <<"dns">>),
            <<"oref">> => case int(g(R, <<"owner">>), 0) of 0 -> null; O -> ref(P, O) end}
      end,
      "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, username text, hash text, credits numeric, email text, notes text, "
-     "enabled boolean, gref text)), "
+     "enabled boolean, gref text, dns text)), "
      "y AS (SELECT x.*, (SELECT id FROM member_groups g WHERE g.import_ref = x.gref) AS gid FROM x), "
-     "u AS (UPDATE users z SET password_hash = y.hash, credits = y.credits, email = y.email, notes = y.notes, enabled = y.enabled, group_id = y.gid "
-     "  FROM y WHERE z.import_ref = y.ref RETURNING z.id) "
-     "INSERT INTO users(username, password_hash, role, credits, email, notes, enabled, group_id, import_ref) "
-     "SELECT y.username, y.hash, 'reseller', y.credits, y.email, y.notes, y.enabled, y.gid, y.ref FROM y "
+     "u AS (UPDATE users z SET password_hash = y.hash, credits = y.credits, email = y.email, notes = y.notes, enabled = y.enabled, group_id = y.gid, "
+     "  dns = coalesce(y.dns, '') FROM y WHERE z.import_ref = y.ref RETURNING z.id) "
+     "INSERT INTO users(username, password_hash, role, credits, email, notes, enabled, group_id, dns, import_ref) "
+     "SELECT y.username, y.hash, 'reseller', y.credits, y.email, y.notes, y.enabled, y.gid, coalesce(y.dns, ''), y.ref FROM y "
      "WHERE NOT EXISTS (SELECT 1 FROM users z WHERE z.import_ref = y.ref OR z.username = y.username) ON CONFLICT DO NOTHING", "users"};
 
 spec(<<"lines">>, _) ->
     {"SELECT JSON_OBJECT('id', id, 'u', username, 'p', password, 'owner', member_id, 'pkg', package_id, 'exp', exp_date, 'mc', max_connections, "
      "'bq', bouquet, 'fmt', allowed_outputs, 'trial', is_trial, 'en', enabled, 'aen', admin_enabled, 'ips', allowed_ips, 'uas', allowed_ua, "
-     "'an', admin_notes, 'rn', reseller_notes, 'created', created_at, 'lastip', last_ip) FROM `lines` ORDER BY id",
+     "'an', admin_notes, 'rn', reseller_notes, 'created', created_at, 'lastip', last_ip, 'rs', is_restreamer, 'isp', is_isplock) FROM `lines` ORDER BY id",
      fun(R, P) ->
-         Notes = iolist_to_binary(lists:join(<<"\n">>, [N || N <- [s(R, <<"an">>), s(R, <<"rn">>)], N =/= <<>>])),
          #{<<"ref">> => ref(P, g(R, <<"id">>)), <<"username">> => s(R, <<"u">>), <<"password">> => s(R, <<"p">>),
            <<"oref">> => ref(P, g(R, <<"owner">>)), <<"pref">> => ref(P, g(R, <<"pkg">>)), <<"exp">> => int(g(R, <<"exp">>), 0),
            <<"mc">> => max(1, int(g(R, <<"mc">>), 1)), <<"bq">> => [ref(P, I) || I <- ids(g(R, <<"bq">>))], <<"fmts">> => formats(g(R, <<"fmt">>)),
            <<"trial">> => g(R, <<"trial">>) =:= 1, <<"enabled">> => g(R, <<"en">>) =:= 1 andalso g(R, <<"aen">>) =/= 0,
-           <<"ip">> => first_str(g(R, <<"ips">>)), <<"ua">> => first_str(g(R, <<"uas">>)), <<"notes">> => Notes,
+           <<"ip">> => iolist_to_binary(lists:join(<<",">>, strings(g(R, <<"ips">>)))), <<"ua">> => first_str(g(R, <<"uas">>)),
+           <<"notes">> => s(R, <<"rn">>), <<"anotes">> => s(R, <<"an">>), <<"rs">> => g(R, <<"rs">>) =:= 1, <<"isp">> => g(R, <<"isp">>) =:= 1,
            <<"lastip">> => s(R, <<"lastip">>), <<"created">> => int(g(R, <<"created">>), 0)}
      end,
      "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, username text, password text, oref text, pref text, exp bigint, mc int, "
-     "bq text[], fmts text[], trial boolean, enabled boolean, ip text, ua text, notes text, lastip text, created bigint)), "
+     "bq text[], fmts text[], trial boolean, enabled boolean, ip text, ua text, notes text, anotes text, rs boolean, isp boolean, lastip text, created bigint)), "
      "y AS (SELECT x.*, (SELECT id FROM users u WHERE u.import_ref = x.oref) AS oid, (SELECT id FROM packages p WHERE p.import_ref = x.pref) AS pid, "
      "  ARRAY(SELECT b.id FROM unnest(x.bq) WITH ORDINALITY e(v, o) JOIN bouquets b ON b.import_ref = e.v ORDER BY e.o) AS bids FROM x), "
      "u AS (UPDATE lines l SET password = y.password, owner_id = y.oid, package_id = y.pid, expires_at = CASE WHEN y.exp > 0 THEN to_timestamp(y.exp) END, "
      "  max_connections = y.mc, bouquet_ids = y.bids, allowed_formats = y.fmts, is_trial = y.trial, enabled = y.enabled, lock_ip = y.ip, lock_ua = y.ua, "
-     "  notes = y.notes FROM y WHERE l.import_ref = y.ref RETURNING l.id) "
+     "  notes = y.notes, admin_notes = coalesce(y.anotes, ''), is_restreamer = coalesce(y.rs, false), isp_lock = coalesce(y.isp, false) "
+     "  FROM y WHERE l.import_ref = y.ref RETURNING l.id) "
      "INSERT INTO lines(username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, enabled, "
-     "  lock_ip, lock_ua, notes, last_ip, created_at, import_ref) "
+     "  lock_ip, lock_ua, notes, admin_notes, is_restreamer, isp_lock, last_ip, created_at, import_ref) "
      "SELECT y.username, y.password, y.oid, y.pid, CASE WHEN y.exp > 0 THEN to_timestamp(y.exp) END, y.mc, y.bids, y.fmts, y.trial, y.enabled, "
-     "  y.ip, y.ua, y.notes, y.lastip, CASE WHEN y.created > 0 THEN to_timestamp(y.created) ELSE now() END, y.ref FROM y "
+     "  y.ip, y.ua, y.notes, coalesce(y.anotes, ''), coalesce(y.rs, false), coalesce(y.isp, false), y.lastip, CASE WHEN y.created > 0 THEN to_timestamp(y.created) ELSE now() END, y.ref FROM y "
      "WHERE NOT EXISTS (SELECT 1 FROM lines l WHERE l.import_ref = y.ref OR l.username = y.username) ON CONFLICT DO NOTHING", "lines"}.
 
 %% generic "update what was imported before, insert the rest" for flat tables

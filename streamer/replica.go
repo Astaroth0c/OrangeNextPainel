@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -33,6 +34,11 @@ type rLine struct {
 	Fm  []string `json:"fm"`
 	LI  string   `json:"li"`
 	LU  string   `json:"lu"`
+	Rs  bool     `json:"rs"`
+	Tr  bool     `json:"tr"`
+	Fs  int64    `json:"fs"`
+	IL  bool     `json:"il"`
+	IA  int64    `json:"ia"`
 }
 
 type rBouquet struct {
@@ -322,19 +328,23 @@ func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res 
 	case ua == "" && s.NoEmptyUA:
 		repMu.RUnlock()
 		return nil, deny(403, "empty user agent"), true
-	case typ == "live" && ((fmtx == "ts" && s.DisableTS) || (fmtx == "m3u8" && s.DisableHLS)):
+	case typ == "live" && ((fmtx == "ts" && s.DisableTS && !(l != nil && l.Rs && s.RsTS)) || (fmtx == "m3u8" && s.DisableHLS && !(l != nil && l.Rs && s.RsHLS))):
 		repMu.RUnlock()
 		return nil, deny(403, "output format disabled"), true
 	case !l.En:
 		soft = deny(403, "line disabled")
 	case l.Exp > 0 && l.Exp <= time.Now().Unix():
 		soft = deny(403, "line expired")
-	case l.LI != "" && l.LI != ip:
+	case l.LI != "" && !ipAllowed(ip, l.LI):
 		soft = deny(403, "ip locked")
 	case l.LU != "" && l.LU != ua:
 		soft = deny(403, "user agent locked")
 	case typ == "live" && len(l.Fm) > 0 && !slices.Contains(l.Fm, fmtx):
 		soft = deny(403, "output format not allowed")
+	case l.IL && (l.IA == 0 || ispOther(ip, l.IA)):
+		soft = deny(403, "isp locked") // first connection (the panel records the network) or another network
+	case typ == "live" && l.Fs != 0 && l.Fs != nodeID:
+		soft = deny(409, "line plays from another server") // the panel sends the viewer there
 	default:
 		c, soft = localContent(r, l, typ, id)
 	}
@@ -352,11 +362,14 @@ func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res 
 	if fmtx == "sub" {
 		return &AuthResult{LineID: l.ID, Content: *c}, nil, true
 	}
+	if expiringNow(l, typ, fmtx, s.ExpDays) {
+		return nil, deny(403, "line expiring soon"), true
+	}
 	cid := connID(l.ID, ip, typ, id)
-	if e := admitLocal(l, cid, ip, ua, typ, id, fmtx, name, s.No2ndIP); e != nil {
+	if e := admitLocal(l, cid, ip, ua, typ, id, fmtx, name, s.No2ndIP && !(l.Rs && s.RsMultiIP)); e != nil {
 		return nil, e, true
 	}
-	return &AuthResult{ConnID: cid, LineID: l.ID, Content: *c}, nil, true
+	return &AuthResult{ConnID: cid, LineID: l.ID, Content: *c, Restreamer: l.Rs}, nil, true
 }
 
 // content this server serves itself; anything else (other server, not synced yet) is asked to the panel
@@ -382,6 +395,48 @@ func localContent(r *replica, l *rLine, typ string, id int64) (*Content, *httpEr
 		return &Content{ID: v.ID, Name: v.N, Sources: []string{v.Src}, UserAgent: v.UA, Headers: v.Hd, Proxy: v.Px, Container: v.Ct, Enabled: true, Subtitles: v.Sub}, nil
 	}
 	return nil, deny(404, "content not available")
+}
+
+// Lines > Lock to IP: one or more IPs or ranges (CIDR)
+func ipAllowed(ip, list string) bool {
+	a, err := netip.ParseAddr(ip)
+	for _, x := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == '\n' || r == ' ' || r == ';' || r == '\r' }) {
+		if x == ip {
+			return true
+		}
+		if p, e := netip.ParsePrefix(x); e == nil && err == nil && p.Contains(a.Unmap()) {
+			return true
+		}
+	}
+	return false
+}
+
+func ispOther(ip string, want int64) bool {
+	asn, _ := geoISP(ip)
+	return asn != 0 && int64(asn) != want
+}
+
+// Status videos > Subscription expiring soon: once a day per line, on a live MPEG-TS connection
+var (
+	expMu    sync.Mutex
+	expShown = map[int64]time.Time{}
+)
+
+func expiringNow(l *rLine, typ, fmtx string, days int) bool {
+	now := time.Now()
+	if typ != "live" || fmtx != "ts" || days <= 0 || l.Rs || l.Tr || l.Exp <= now.Unix() || l.Exp-now.Unix() >= int64(days)*86400 || statusVideo("expiring") == nil {
+		return false
+	}
+	expMu.Lock()
+	defer expMu.Unlock()
+	if t, ok := expShown[l.ID]; ok && now.Sub(t) < 24*time.Hour {
+		return false
+	}
+	if len(expShown) > 100000 {
+		clear(expShown)
+	}
+	expShown[l.ID] = now
+	return true
 }
 
 func connID(lid int64, ip, typ string, id int64) string {

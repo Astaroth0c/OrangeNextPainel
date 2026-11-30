@@ -81,6 +81,7 @@ type AuthResult struct {
 	Redirect    string   `json:"redirect"`
 	RedirectTLS string   `json:"redirect_tls"`
 	Close       []string `json:"close"` // older connections of the line replaced by this one (zapping on a full line)
+	Restreamer  bool     `json:"restreamer,omitempty"`
 }
 
 type httpErr struct {
@@ -160,6 +161,14 @@ var (
 )
 
 func authorize(user, pass, typ string, id int64, ip, ua, fmtx string, via int64) (*AuthResult, error) {
+	res, err := authorize1(user, pass, typ, id, ip, ua, fmtx, via)
+	if err == nil && res != nil && res.Restreamer {
+		noteRestreamer(ip)
+	}
+	return res, err
+}
+
+func authorize1(user, pass, typ string, id int64, ip, ua, fmtx string, via int64) (*AuthResult, error) {
 	// load balancer: decided on the local copy (no round trip to the main server); the panel is asked only for what
 	// the copy cannot settle, and while it is unreachable the local answer stands
 	// a server behind proxies sends a direct viewer to the panel, which hands out one of its proxies
@@ -189,7 +198,8 @@ func remoteAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, via 
 	authMu.Unlock()
 	var res AuthResult
 	cc, _ := geo(ip)
-	body := map[string]any{"user": user, "pass": pass, "type": typ, "id": id, "ip": ip, "ua": ua, "fmt": fmtx, "node": nodeID, "cc": cc, "via": via}
+	asn, isp := geoISP(ip)
+	body := map[string]any{"user": user, "pass": pass, "type": typ, "id": id, "ip": ip, "ua": ua, "fmt": fmtx, "node": nodeID, "cc": cc, "via": via, "asn": asn, "isp": isp}
 	err := panelPost("/internal/authorize", body, &res)
 	// the panel restarts (update): the viewer waits a few seconds instead of an error
 	for end := time.Now().Add(12 * time.Second); panelDown(err) && time.Now().Before(end); {
@@ -277,6 +287,16 @@ type Settings struct {
 	// status videos: which are on, and the version of the admin's own clips
 	Videos   map[string]bool  `json:"status_videos"`
 	VideoVer map[string]int64 `json:"status_video_ver"`
+	// restreamer lines: several IPs, no anti-flood, no auto-kick, their own prebuffer
+	RsMultiIP   bool `json:"restreamer_multi_ip"`
+	RsNoFlood   bool `json:"restreamer_no_flood"`
+	RsNoKick    bool `json:"restreamer_no_kick"`
+	RsOwnPrebuf bool `json:"restreamer_own_prebuffer"`
+	RsPrebuffer int  `json:"restreamer_prebuffer_s"`
+	RsTS        bool `json:"disable_ts_allow_restream"`
+	ExpDays     int  `json:"expiring_video_days"`
+	MaxVod      int  `json:"max_vod_conns"`
+	RsHLS       bool `json:"disable_hls_allow_restream"`
 }
 
 var (
@@ -337,6 +357,10 @@ func applySettings(s Settings) {
 		if s.ArchiveStopPct > 0 {
 			set.ArchiveStopPct = min(s.ArchiveStopPct, 99)
 		}
+		set.RsMultiIP, set.RsNoFlood, set.RsNoKick, set.RsOwnPrebuf = s.RsMultiIP, s.RsNoFlood, s.RsNoKick, s.RsOwnPrebuf
+		set.RsPrebuffer = max(0, s.RsPrebuffer)
+		set.RsTS, set.RsHLS = s.RsTS, s.RsHLS
+		set.ExpDays, set.MaxVod = s.ExpDays, s.MaxVod
 		set.DownRetry = max(0, s.DownRetry)
 		set.FastReconnect = s.FastReconnect
 		set.PrimaryCheck = 60

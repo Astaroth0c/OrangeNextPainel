@@ -126,7 +126,11 @@ func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{
 	if hd := h.seg.header(); len(hd) > 0 {
 		w.Write(hd)
 	}
-	off := h.startOffset()
+	p := cfg().Prebuffer
+	if t != nil && t.c != nil && t.c.rs && cfg().RsOwnPrebuf {
+		p = cfg().RsPrebuffer
+	}
+	off := h.startOffset(p)
 	if k := h.seg.lastKeyOff(); t != nil && t.latest && k > 0 {
 		off = k
 	}

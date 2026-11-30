@@ -8,14 +8,29 @@ import { RefundBtn } from "./Support";
 import { ExtendModal } from "../ExtendLine";
 
 export const FORMATS = [{ value: "ts", label: "MPEG-TS" }, { value: "m3u8", label: "HLS" }];
-export const m3uUrl = (base, l) => `${base}/get.php?username=${encodeURIComponent(l.username)}&password=${encodeURIComponent(l.password)}&type=m3u_plus&output=ts`;
+// Resellers > Their own domain: "tv.example.com" or a full address
+export const dnsBase = (d) => { const x = d.trim().replace(/\/+$/, ""); return /:\/\//.test(x) ? x : `http://${x}`; };
+export const m3uUrl = (base, l) => `${l.owner_dns ? dnsBase(l.owner_dns) : base}/get.php?username=${encodeURIComponent(l.username)}&password=${encodeURIComponent(l.password)}&type=m3u_plus&output=ts`;
 export const LINE_STATUS = [["active", "Active"], ["disabled", "Disabled"], ["expired", "Expired"], ["trial", "Trial"], ["ministra", "Ministra (MAG)"], ["expiring", "Expiring soon"]].map(([value, label]) => ({ value, label }));
+// Lock to internet provider: the provider kept from the first connection, with a reset
+export const ispFields = [
+  { key: "isp_lock", label: "Internet provider", type: "toggle", toggleLabel: "Lock to the provider of its first connection" },
+  { key: "isp_asn", label: "Locked to", type: "custom", show: (v) => v.isp_lock, render: (v, set) => (
+    <div className="flex items-center gap-3 text-sm" data-testid="line-isp-locked">
+      <span className={v.isp_asn ? "text-slate-200" : "text-slate-500"}>{v.isp_asn ? `${v.isp_name || "Network"} (AS${v.isp_asn})` : "Recorded at the next connection"}</span>
+      {v.isp_asn && <Button variant="ghost" onClick={() => { set("isp_asn", null); set("isp_name", ""); }} data-testid="line-isp-reset-btn">Reset</Button>}
+    </div>) },
+];
+export const ipField = { key: "lock_ip", label: "Allowed IPs", placeholder: "Optional", hint: "One or more IPs or ranges (CIDR), separated by commas. Empty = any IP." };
+
 const bqField = { key: "bouquet_ids", label: "Bouquets (in order)", type: "custom", render: (v, set, l) => <BouquetOrder options={l?.bouquets || []} value={v.bouquet_ids} onChange={(x) => set("bouquet_ids", x)} testid="field-bouquet_ids" /> };
 
 export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers?open=${r.owner_id}` : null)) => [
   { key: "username", label: "Username", sort: true, render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-blue-300">{r.username}</span><CopyBtn text={r.username} what="Username" testid={`copy-user-${r.id}`} /></span> },
   { key: "password", label: "Password", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-slate-400">{r.password}</span><CopyBtn text={r.password} what="Password" testid={`copy-pass-${r.id}`} /></span> },
-  { key: "status", label: "Status", render: (r) => <Status value={lineStatus(r)} testid={`line-status-${r.id}`} /> },
+  { key: "status", label: "Status", render: (r) => (
+    <span className="inline-flex items-center gap-1.5"><Status value={lineStatus(r)} testid={`line-status-${r.id}`} />
+      {r.is_restreamer && <span className="px-1.5 py-0.5 rounded border border-cyan-500/30 bg-cyan-500/10 text-[10px] font-medium text-cyan-300" title="Restreamer line" data-testid={`line-restreamer-${r.id}`}>Restreamer</span>}</span>) },
   ...(showOwner ? [{ key: "owner_name", label: "Owner", render: (r) => <Go to={ownerLink(r)} testid={`line-owner-${r.id}`} className="text-slate-400">{r.owner_name || "Admin"}</Go> }] : []),
   { key: "package_name", label: "Package", render: (r) => <Go to={showOwner === true && r.package_id ? `/packages?open=${r.package_id}` : null} testid={`line-package-${r.id}`} className="text-slate-400">{r.package_name || "—"}</Go> },
   { key: "expires_at", label: "Expires", sort: true, render: (r) => <span className="font-mono">{r.expires_at ? fmt.date(r.expires_at) : "Never"}</span> },
@@ -33,8 +48,8 @@ export function Lines() {
     <>
     <ResourcePage testid="lines-page" title="Lines" sub="Subscriber accounts used in TiviMate, IPTV Smarters and other Xtream apps" endpoint="/admin/lines"
       lookups={lk} createLabel="Add line" modalWide bulk={["enable", "disable", "extend", "delete"]}
-      defaults={{ enabled: true, is_trial: false, max_connections: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [] }}
-      toBody={(f) => { const b = { ...f }; ["owner_name", "package_name", "active_cons", "last_seen", "last_ip"].forEach((k) => delete b[k]); return b; }}
+      defaults={{ enabled: true, is_trial: false, is_restreamer: false, max_connections: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [] }}
+      toBody={(f) => { const b = { ...f }; ["owner_name", "owner_dns", "package_name", "active_cons", "last_seen", "last_ip"].forEach((k) => delete b[k]); return b; }}
       filters={[{ key: "status", label: "Any status", options: LINE_STATUS }, { key: "owner_id", label: "All owners", options: (l) => [{ value: "none", label: "Admin" }, ...(l.resellers || []).map((r) => ({ value: r.id, label: r.name }))] },
         { key: "package_id", label: "All packages", options: (l) => (l.packages || []).map((p) => ({ value: p.id, label: p.name })) }]}
       fields={[
@@ -46,11 +61,17 @@ export function Lines() {
         { key: "max_connections", label: "Max connections", type: "number" },
         bqField,
         { key: "allowed_formats", label: "Allowed live formats", type: "multiselect", options: FORMATS },
-        { key: "lock_ip", label: "Lock to IP", placeholder: "Optional" },
+        ipField,
         { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" },
+        ...ispFields,
+        { key: "force_server_id", label: "Server", type: "select", placeholder: "Automatic (least loaded)", optionsFrom: (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.name })),
+          hint: "Live channels always play from this server when it carries them and is online" },
         { key: "is_trial", label: "Trial", type: "toggle", toggleLabel: "Trial line" },
+        { key: "is_restreamer", label: "Restreamer", type: "toggle", toggleLabel: "Restreamer line", hint: "Follows the rules of Settings > Restreamers (several IPs, no anti-flood, no auto-disconnect...)" },
         { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect" },
-        { key: "notes", label: "Notes", type: "textarea" },
+        { key: "contact", label: "Customer contact", placeholder: "Phone, email or Telegram" },
+        { key: "notes", label: "Notes", type: "textarea", hint: "The line's reseller sees and edits these notes" },
+        { key: "admin_notes", label: "Admin notes", type: "textarea", hint: "Private: resellers never see them" },
       ]}
       columns={lineCols(true)}
       rowActions={(r, ctx) => (
@@ -63,6 +84,25 @@ export function Lines() {
     />
     <ExtendModal line={ext?.line} base="/admin" packages={lk.packages} toast={toast} onClose={() => setExt(null)} onDone={() => { ext.reload(); setExt(null); }} />
     </>
+  );
+}
+
+// credits this reseller pays per package; empty = the package's normal price
+function PackagePrices({ value, onChange, packages }) {
+  const v = value || {};
+  const paid = packages.filter((p) => !p.is_trial);
+  const put = (id, x) => { const n = { ...v }; if (x === "") delete n[id]; else n[id] = Math.max(0, Number(x)); onChange(n); };
+  if (!paid.length) return <p className="text-xs text-slate-500">No paid package yet</p>;
+  return (
+    <div className="rounded-md border border-white/10 divide-y divide-white/5" data-testid="reseller-package-prices">
+      {paid.map((p) => (
+        <div key={p.id} className="flex items-center gap-3 px-3 py-2">
+          <span className="flex-1 text-sm text-slate-300 truncate">{p.name}</span>
+          <span className="text-[11px] text-slate-500 font-mono">normal {fmt.credits(p.credit_cost)}</span>
+          <div className="w-28 shrink-0"><Input type="number" min="0" step="0.01" placeholder="Normal" value={v[p.id] ?? ""} onChange={(e) => put(p.id, e.target.value)} data-testid={`reseller-price-${p.id}`} /></div>
+        </div>
+      ))}
+    </div>
   );
 }
 
@@ -118,6 +158,8 @@ export function Resellers() {
               for (let grew = true; grew;) { grew = false; rs.forEach((r) => { if (r.parent_id && below.has(r.parent_id) && !below.has(r.id)) { below.add(r.id); grew = true; } }); }
               return rs.filter((r) => !below.has(r.id)).map((r) => ({ value: r.id, label: r.name })); } },
           { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Can sign in" },
+          { key: "dns", label: "Their own domain", placeholder: "e.g. tv.example.com or http://tv.example.com:8080", hint: "Written in the M3U links of their lines. Point this domain to the server. Empty = the panel's address." },
+          { key: "package_prices", label: "Their package prices", type: "custom", render: (v, set, l) => <PackagePrices value={v.package_prices} onChange={(x) => set("package_prices", x)} packages={l?.packages || []} /> },
           { key: "notes", label: "Notes", type: "textarea" },
         ]}
         columns={[

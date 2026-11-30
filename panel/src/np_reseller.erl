@@ -1,4 +1,5 @@
 -module(np_reseller).
+-export([own_base/2]).
 -export([handle/4, create_line/3, grp/1]).
 
 %% A reseller works only inside its branch (itself + every sub-reseller below it) and only with what its group allows (like XC_VM).
@@ -32,6 +33,20 @@ trials_used(Uid, G) -> np_db:val(trials_sql(G), [Uid]).
 num(N) when is_float(N) -> float_to_binary(N, [{decimals, 2}, compact]);
 num(N) -> np_util:bin(N).
 
+%% what a reseller sees of a line: not the admin's notes or server choice
+lspec() -> (np_crud:spec(<<"lines">>))#{hide => [<<"password_hash">>, <<"admin_notes">>, <<"force_server_id">>]}.
+
+%% Resellers > Edit > Their own domain: written in their M3U links instead of the panel's address
+own_base(U, Req) ->
+    case np_db:val("SELECT dns FROM users WHERE id = $1", [uid(U)]) of
+        D when is_binary(D), D =/= <<>> -> dns_base(D);
+        _ -> np_util:public_base(Req)
+    end.
+
+dns_base(D0) ->
+    D = string:trim(D0, trailing, "/"),
+    case binary:match(D, <<"://">>) of nomatch -> <<"http://", D/binary>>; _ -> D end.
+
 branch(U) -> [I || #{<<"id">> := I} <- np_db:rows("SELECT id FROM np_tree($1)", [uid(U)])].
 
 handle(<<"GET">>, [<<"me">>], Req, U) ->
@@ -44,14 +59,15 @@ handle(<<"GET">>, [<<"me">>], Req, U) ->
     Stats = json:decode(J),
     Conns = length(np_lines:connections(branch(U))),
     np_util:ok(Req, U#{<<"stats">> => Stats#{<<"connections">> => Conns, <<"trials_used">> => trials_used(Uid, G)},
-                       <<"group">> => maps:without([<<"package_ids">>, <<"subgroup_ids">>], G), <<"public_url">> => np_util:public_base(Req),
+                       <<"group">> => maps:without([<<"package_ids">>, <<"subgroup_ids">>], G), <<"public_url">> => own_base(U, Req),
                        <<"motd">> => np_util:ss(<<"message_of_day">>), <<"trials_disabled">> => np_util:sb(<<"disable_trial">>)});
 handle(<<"GET">>, [<<"packages">>], Req, U) ->
     {ok, J} = np_db:json("SELECT coalesce(json_agg(p ORDER BY p.is_trial DESC, p.credit_cost), '[]') FROM "
-                         "(SELECT id, name, is_trial, duration_days, trial_hours, max_connections, allowed_formats, credit_cost::float8 AS credit_cost, "
+                         "(SELECT id, name, is_trial, duration_days, trial_hours, max_connections, allowed_formats, "
+                         "coalesce((SELECT (package_prices->>k.id::text)::float8 FROM users WHERE id = $2), credit_cost::float8) AS credit_cost, "
                          "(SELECT coalesce(json_agg(json_build_object('id', b.id, 'name', b.name) ORDER BY array_position(k.bouquet_ids, b.id)), '[]') "
                          " FROM bouquets b WHERE b.id = ANY(k.bouquet_ids)) AS bouquets "
-                         "FROM packages k WHERE enabled AND id = ANY($1::bigint[])) p", [maps:get(<<"package_ids">>, grp(U))]),
+                         "FROM packages k WHERE enabled AND id = ANY($1::bigint[])) p", [maps:get(<<"package_ids">>, grp(U)), uid(U)]),
     np_util:ok(Req, J);
 handle(<<"GET">>, [<<"connections">>], Req, U) ->
     case can(U, <<"view_connections">>) of
@@ -59,7 +75,7 @@ handle(<<"GET">>, [<<"connections">>], Req, U) ->
         false -> no(Req)
     end;
 handle(<<"GET">>, [<<"lines">>], Req, U) ->
-    case np_crud:list(np_crud:spec(<<"lines">>), Req, scope(U)) of
+    case np_crud:list(lspec(), Req, scope(U)) of
         {ok, J} -> np_util:ok(Req, np_lines:with_active(J));
         E -> np_api:db_error(Req, E)
     end;
@@ -86,7 +102,7 @@ handle(<<"POST">>, [<<"lines">>, Id, <<"refund">>], Req, U) ->
         false -> np_util:err(Req, 403, <<"Not allowed">>)
     end;
 handle(<<"GET">>, [<<"lines">>, Id], Req, U) when Id =/= <<"bulk">> ->
-    case np_crud:get(np_crud:spec(<<"lines">>), np_util:int(Id), scope(U)) of
+    case np_crud:get(lspec(), np_util:int(Id), scope(U)) of
         {ok, <<"null">>} -> np_util:err(Req, 404, <<"Not found">>);
         {ok, J} -> np_util:ok(Req, J);
         E -> np_api:db_error(Req, E)
@@ -102,7 +118,7 @@ handle(<<"POST">>, [<<"lines">>], Req, U) ->
 handle(<<"POST">>, [<<"lines">>, <<"bulk">>], Req, U) ->
     {B, R} = np_util:body(Req),
     Ids = [np_util:int(I) || I <- maps:get(<<"ids">>, B, [])],
-    Spec = np_crud:spec(<<"lines">>),
+    Spec = lspec(),
     Act = maps:get(<<"action">>, B, <<>>),
     Out = case Act of
               <<"enable">> -> np_crud:bulk_set(Spec, Ids, "enabled = true", scope(U));
@@ -125,7 +141,7 @@ handle(<<"PUT">>, [<<"lines">>, Id], Req, U) ->
     I = np_util:int(Id),
     try line_changes(U, grp(U), I, B0) of
         B ->
-            case np_crud:update(np_crud:spec(<<"lines">>), I, B, scope(U)) of
+            case np_crud:update(lspec(), I, B, scope(U)) of
                 {ok, <<"null">>} -> np_util:err(R, 404, <<"Not found">>);
                 {ok, J} ->
                     case maps:get(<<"enabled">>, B, true) of false -> np_lines:kill_line(I); _ -> ok end,
@@ -141,7 +157,7 @@ handle(<<"DELETE">>, [<<"lines">>, Id], Req, U) ->
         false -> no(Req);
         true ->
             [np_lines:kill_line(X) || X <- owned(U, [I])],
-            case np_crud:delete(np_crud:spec(<<"lines">>), [I], scope(U)) of
+            case np_crud:delete(lspec(), [I], scope(U)) of
                 {ok, N} ->
                     np_log:act(U, np_util:ip(Req), <<"delete">>, <<"lines">>, I, #{}),
                     np_util:ok(Req, #{<<"deleted">> => N});
@@ -161,6 +177,11 @@ handle(<<"POST">>, [<<"lines">>, Id, <<"extend">>], Req, U) ->
 %% paged logs of the branch with XUI filters (reseller, action, dates)
 handle(<<"GET">>, [<<"logs">>, <<"meta">>], Req, U) -> np_util:ok(Req, np_admin:logs_meta({tree, uid(U)}));
 handle(<<"GET">>, [<<"logs">>, <<"activity">>], Req, U) -> np_admin:logs(<<"activity">>, Req, {"x.actor_id IN (SELECT id FROM np_tree(?))", uid(U)});
+handle(<<"GET">>, [<<"logs">>, <<"connections">>], Req, U) ->
+    case can(U, <<"view_history">>) of
+        true -> np_admin:logs(<<"connections">>, Req, {"l.owner_id IN (SELECT id FROM np_tree(?))", uid(U)});
+        false -> no(Req)
+    end;
 handle(<<"GET">>, [<<"logs">>, <<"credits">>], Req, U) -> np_admin:logs(<<"credits">>, Req, {"x.reseller_id IN (SELECT id FROM np_tree(?))", uid(U)});
 handle(<<"GET">>, [<<"logs">>], Req, U) ->
     {ok, J} = np_db:json(
@@ -287,10 +308,11 @@ create_sub(C, U, G, B) ->
 owned(U, Ids) ->
     [I || #{<<"id">> := I} <- np_db:rows("SELECT id FROM lines WHERE owner_id IN (SELECT id FROM np_tree($1)) AND id = ANY($2::bigint[])", [uid(U), Ids])].
 
-pkg(C, G, Pid) ->
+pkg(C, G, Pid, U) ->
     lists:member(Pid, maps:get(<<"package_ids">>, G)) orelse biz(<<"This package is not available to your group">>),
-    case np_db:cq(C, "SELECT credit_cost::float8, is_trial, duration_days, trial_hours, max_connections, bouquet_ids, allowed_formats, name "
-                     "FROM packages WHERE id = $1 AND enabled", [Pid]) of
+    case np_db:cq(C, "SELECT coalesce((SELECT (package_prices->>$2)::float8 FROM users WHERE id = $3), credit_cost::float8), is_trial, duration_days, "
+                     "trial_hours, max_connections, bouquet_ids, allowed_formats, name FROM packages WHERE id = $1 AND enabled",
+                  [Pid, integer_to_binary(Pid), uid(U)]) of
         {ok, _, [Row]} -> Row;
         _ -> biz(<<"Please choose a valid package">>)
     end.
@@ -317,7 +339,7 @@ create_line(U, G, B) ->
     Pid = np_util:int(maps:get(<<"package_id">>, B, 0)),
     NoTrials = np_util:sb(<<"disable_trial">>),
     np_db:tx(fun(C) ->
-        {Cost, Trial, Days, Hours, MaxC, Bq, Fmts, PName} = pkg(C, G, Pid),
+        {Cost, Trial, Days, Hours, MaxC, Bq, Fmts, PName} = pkg(C, G, Pid, U),
         User = cred(B, <<"username">>, maps:get(<<"min_username_length">>, G), <<"The username">>),
         Pass = cred(B, <<"password">>, maps:get(<<"min_password_length">>, G), <<"The password">>),
         case Trial of
@@ -351,7 +373,8 @@ line_changes(U, G, Id, B0) ->
     Keys = [<<"notes">>, <<"enabled">>]
         ++ [<<"password">> || can(U, <<"change_passwords">>)]
         ++ [<<"username">> || can(U, <<"change_usernames">>)]
-        ++ [K || can(U, <<"line_restrictions">>), K <- [<<"lock_ip">>, <<"lock_ua">>]],
+        ++ [<<"contact">>]
+        ++ [K || can(U, <<"line_restrictions">>), K <- [<<"lock_ip">>, <<"lock_ua">>, <<"isp_lock">>, <<"isp_asn">>]],
     B = maps:filter(fun(K, V) -> not ((K =:= <<"username">> orelse K =:= <<"password">>) andalso V =:= <<>>) end, maps:with(Keys, B0)),
     _ = maps:is_key(<<"username">>, B) andalso cred(B, <<"username">>, maps:get(<<"min_username_length">>, G), <<"The username">>) =/= x,
     _ = maps:is_key(<<"password">>, B) andalso cred(B, <<"password">>, maps:get(<<"min_password_length">>, G), <<"The password">>) =/= x,
@@ -367,7 +390,7 @@ line_changes(U, G, Id, B0) ->
 
 %% what a renewal costs and does (days left carried over only when the connection count stays the same)
 quote_line(U, G, Id, Pid) ->
-    case np_db:tx(fun(C) -> pkg(C, G, Pid) end) of
+    case np_db:tx(fun(C) -> pkg(C, G, Pid, U) end) of
         {error, {biz, M}} -> {error, M};
         {error, _} = E -> E;
         {_, true, _, _, _, _, _, _} -> {error, <<"A trial package cannot be used to extend">>};
@@ -383,7 +406,7 @@ quote_line(U, G, Id, Pid) ->
 extend_line(U, G, Id, Pid) ->
     Uid = uid(U),
     np_db:tx(fun(C) ->
-        {Cost, Trial, Days, _H, MaxC, Bq, Fmts, PName} = pkg(C, G, Pid),
+        {Cost, Trial, Days, _H, MaxC, Bq, Fmts, PName} = pkg(C, G, Pid, U),
         Trial andalso biz(<<"A trial package cannot be used to extend">>),
         case np_renew:update(C, Id, {tree, Uid}, {Pid, Days, MaxC, Bq, Fmts}) of
             {ok, 1, _, [{User, J}]} ->

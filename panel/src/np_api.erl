@@ -12,7 +12,8 @@ handle(M, [<<"api">>, Area | Rest], Req) ->
         undefined -> np_util:err(Req, 401, <<"Not logged in">>);
         U ->
             case {Area, maps:get(<<"role">>, U), Rest} of
-                {<<"auth">>, _, [<<"me">>]} -> np_util:ok(Req, U);
+                {<<"auth">>, _, [<<"me">>]} ->
+                    np_util:ok(Req, case U of #{<<"role">> := <<"reseller">>} -> U#{<<"public_url">> => np_reseller:own_base(U, Req)}; _ -> U end);
                 {<<"auth">>, _, [<<"password">>]} when M =:= <<"POST">> -> np_auth:change_pw(Req, U);
                 {<<"admin">>, <<"admin">>, _} ->
                     case {np_auth:admin_ip_ok(Req), np_perm:admin_allowed(U, Rest)} of

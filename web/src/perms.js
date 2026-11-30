@@ -1,5 +1,5 @@
 import { LayoutDashboard, Radio, Film, Clapperboard, FolderTree, Layers, CalendarClock, Users, Store, Package, Activity, ScrollText,
-  Settings, Server, FolderSearch, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, CircleArrowUp, Zap, ListChecks } from "lucide-react";
+  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, CircleArrowUp, Zap, ListChecks } from "lucide-react";
 
 export const can = (user, k) => { const p = user?.permissions || []; return p.includes("*") || p.includes(k); };
 export const pageOk = (user, pg) => (pg.any || [pg.key]).some((k) => can(user, k));
@@ -34,6 +34,7 @@ export const ADMIN_PAGES = [
   { key: "import", path: "/import", label: "Import a panel", icon: DatabaseZap, group: "System" },
   { key: "settings", path: "/settings", label: "Settings", icon: Settings, group: "System" },
   { key: "updates", path: "/updates", label: "Updates", icon: CircleArrowUp, group: "System" },
+  { key: "telegram", path: "/telegram", label: "Telegram Bot", icon: Bot, group: "System" },
   // top bar menus (not in the sidebar)
   { key: "quick_tools", label: "Quick Tools", icon: Zap, group: "Tools", top: true },
   { key: "mass_edit", path: "/mass-edit", label: "Mass Edit", icon: ListChecks, group: "Tools", top: true },
@@ -43,6 +44,7 @@ export const RESELLER_PERMS = [
   ["create_subresellers", "Create sub-resellers", "Can create sub-resellers in the groups chosen below and give them credits"],
   ["delete_lines", "Delete lines", "Otherwise lines can only be disabled"],
   ["view_connections", "See who is watching", "Live connections of their own lines"],
+  ["view_history", "See connection history", "Past sessions of their own lines (Activity > Connections)"],
   ["view_content", "See the content", "Channels, movies and series of the packages they sell"],
   ["change_usernames", "Change line usernames", ""],
   ["change_passwords", "Change line passwords", ""],
