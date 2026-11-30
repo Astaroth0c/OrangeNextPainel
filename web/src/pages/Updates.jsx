@@ -174,6 +174,7 @@ function Job({ job, mainLog }) {
         <Step n="2" title={`Load balancers & proxies, one by one (${ok}/${n})`} testid="updates-step-servers"
           state={job.stage === "main" ? "wait" : job.stage === "done" ? "done" : job.status === "failed" ? "failed" : "active"} />
       </div>
+      <EngineNote log={mainLog} />
       <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-black/40 border border-white/10 p-3 text-[11px] leading-relaxed text-slate-300 font-mono" data-testid="updates-job-log">{job.log || "…"}</pre>
       {mainLog && (
         <details className="group" data-testid="updates-main-log">
@@ -183,6 +184,19 @@ function Job({ job, mainLog }) {
       )}
     </Card>
   );
+}
+
+const ENGINE_NOTE = [
+  [/Streaming engine: unchanged/, "kept", "border-emerald-500/30 bg-emerald-500/10 text-emerald-200", "Streaming engine left running on the main server: channels stayed connected to their sources, uptime keeps counting"],
+  [/Streaming engine: seamless switch/, "switched", "border-blue-500/30 bg-blue-500/10 text-blue-200", "New streaming engine on the main server: switched without cutting viewers, channels keep their uptime"],
+  [/Streaming engine: restarted/, "restarted", "border-amber-500/30 bg-amber-500/10 text-amber-200", "Streaming engine restarted on the main server: channels reconnected to their sources"],
+];
+
+// what the update did to the main server's streaming engine (from the installer output)
+function EngineNote({ log }) {
+  const m = log && ENGINE_NOTE.find(([re]) => re.test(log));
+  if (!m) return null;
+  return <div className={cx("rounded-md border px-3 py-2 text-xs", m[2])} data-testid="updates-engine-note" data-state={m[1]}>{m[3]}</div>;
 }
 
 const STEP = { done: "border-emerald-500/30 text-emerald-300", active: "border-blue-500/40 text-blue-200", failed: "border-rose-500/40 text-rose-300", wait: "border-white/10 text-slate-500" };

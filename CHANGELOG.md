@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.91
+
+### Added
+- **Updates page: what the update did to the streaming engine.** After an update, the job card says whether the
+  main server's engine was left running (channels stayed connected to their sources, uptime keeps counting),
+  switched without cutting viewers, or restarted.
+
+### Notes
+- Panel-only release: the streaming engine is the same as 1.2.90 (same build id), so this update leaves it running
+  on the main server and on the load balancers; channels are not reconnected.
+
 ## 1.2.90
 
 ### Changed
