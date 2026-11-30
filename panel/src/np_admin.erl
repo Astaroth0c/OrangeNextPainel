@@ -35,8 +35,8 @@ server_action(I, Act, U, Ip) ->
                       _ -> {error, <<"An update is running: wait for it to finish">>}
                   end;
               {<<"main">>, A} when A =:= <<"restart_services">>; A =:= <<"reboot">> -> main_tool(A);
-              {_, <<"update_binaries">>} -> np_cluster:update(I), {ok, <<"Engine update started">>};
-              {_, A} when A =:= <<"restart_services">>; A =:= <<"reboot">> -> np_cluster:action(I, A), {ok, <<"Started, see the server log">>};
+              {_, <<"update_binaries">>} -> started(np_cluster:update(I), <<"Engine update started">>);
+              {_, A} when A =:= <<"restart_services">>; A =:= <<"reboot">> -> started(np_cluster:action(I, A), <<"Started, see the server log">>);
               _ -> {error, <<"Unknown action">>}
           end,
     case Out of
@@ -44,6 +44,9 @@ server_action(I, Act, U, Ip) ->
         _ -> ok
     end,
     Out.
+
+started(ok, M) -> {ok, M};
+started(E, _) -> E.
 
 main_tool(A) ->
     case np_cluster:main_action(A) of
@@ -121,17 +124,23 @@ handle(<<"POST">>, [<<"servers">>, Id, <<"install">>], Req, U) ->
     I = np_util:int(Id),
     case maps:get(<<"ssh_password">>, B, <<>>) of
         P when is_binary(P), P =/= <<>>, I =/= 1 ->
-            np_db:q("UPDATE servers SET install_log = '', ssh_port = $2 WHERE id = $1", [I, np_util:int(maps:get(<<"ssh_port">>, B, 22), 22)]),
-            np_cluster:install(I, maps:get(<<"ssh_user">>, B, <<"root">>), P, np_util:int(maps:get(<<"ssh_port">>, B, 22), 22)),
-            np_log:act(U, np_util:ip(R), <<"reinstall">>, <<"servers">>, I, #{}),
-            np_util:ok(R, #{<<"ok">> => true});
+            case np_cluster:install(I, maps:get(<<"ssh_user">>, B, <<"root">>), P, np_util:int(maps:get(<<"ssh_port">>, B, 22), 22)) of
+                ok ->
+                    np_db:q("UPDATE servers SET ssh_port = $2 WHERE id = $1", [I, np_util:int(maps:get(<<"ssh_port">>, B, 22), 22)]),
+                    np_log:act(U, np_util:ip(R), <<"reinstall">>, <<"servers">>, I, #{}),
+                    np_util:ok(R, #{<<"ok">> => true});
+                {error, M} -> np_util:err(R, 409, M)
+            end;
         _ -> np_util:err(R, 400, <<"The root SSH password is required">>)
     end;
 handle(<<"POST">>, [<<"servers">>, Id, <<"update">>], Req, U) ->
     I = np_util:int(Id),
-    np_cluster:update(I),
-    np_log:act(U, np_util:ip(Req), <<"update_engine">>, <<"servers">>, I, #{}),
-    np_util:ok(Req, #{<<"ok">> => true, <<"message">> => <<"Update started">>});
+    case np_cluster:update(I) of
+        ok ->
+            np_log:act(U, np_util:ip(Req), <<"update_engine">>, <<"servers">>, I, #{}),
+            np_util:ok(Req, #{<<"ok">> => true, <<"message">> => <<"Update started">>});
+        {error, M} -> np_util:err(Req, 409, M)
+    end;
 handle(<<"POST">>, [<<"servers">>, <<"all">>, <<"action">>], Req, U) ->
     %% Update all binaries / Restart all services: every load balancer and proxy (and the main server for a restart)
     {B, R} = np_util:body(Req),

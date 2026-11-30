@@ -289,11 +289,12 @@ unit() ->
       "NotifyAccess=all\nExecReload=/bin/kill -USR2 $MAINPID\nRuntimeDirectory=nexlb-stream\n"
       "AmbientCapabilities=CAP_NET_BIND_SERVICE\n[Install]\nWantedBy=multi-user.target\n">>.
 
-script(Port, Tls) ->
+script(Port, Tls, Tmp, Sum) ->
     Pub = pubkey(),
     P = integer_to_binary(Port),
     iolist_to_binary([
         "set -e\n",
+        "echo '", Sum, "  ", Tmp, "' | sha256sum -c --status || { rm -f ", Tmp, "; echo 'BAD_UPLOAD'; exit 6; }\n",
         "[ \"$(id -u)\" = 0 ] || { echo 'NOT_ROOT'; exit 3; }\n",
         "command -v systemctl >/dev/null || { echo 'NO_SYSTEMD'; exit 4; }\n",
         "if ! systemctl is-active -q nexlb-stream 2>/dev/null && ss -Hltn \"sport = :", P, "\" 2>/dev/null | grep -q .; then echo 'PORT_BUSY'; exit 5; fi\n",
@@ -302,7 +303,7 @@ script(Port, Tls) ->
         "install -d -m 750 -o nexlb -g nexlb /var/lib/nexlb /var/lib/nexlb/archive /var/lib/nexlb/tls\n",
         "if grep -qs certbot-webroot /home/xc_vm/bin/nginx/conf/nginx.conf; then install -d -m 755 -o nexlb -g nexlb /home/xc_vm/certbot-webroot "
         "/home/xc_vm/certbot-webroot/.well-known /home/xc_vm/certbot-webroot/.well-known/acme-challenge; fi\n",
-        "install -m 755 /tmp/np_nexstream /opt/nexlb/bin/nexstream && rm -f /tmp/np_nexstream\n",
+        "install -m 755 ", Tmp, " /opt/nexlb/bin/nexstream && rm -f ", Tmp, "\n",
         "install -m 640 -o root -g nexlb /tmp/np_nexlb.env /etc/nexlb.env && rm -f /tmp/np_nexlb.env\n",
         "install -m 644 /tmp/np_nexlb.service /etc/systemd/system/nexlb-stream.service && rm -f /tmp/np_nexlb.service\n",
         "printf 'net.core.somaxconn=65535\\nnet.core.rmem_max=16777216\\nnet.core.wmem_max=16777216\\nnet.ipv4.tcp_rmem=4096 87380 16777216\\n"
@@ -315,15 +316,41 @@ script(Port, Tls) ->
         "systemctl is-active nexlb-stream\n"]).
 
 install(Id, User, Pass, SshPort) ->
-    spawn(fun() ->
+    job(Id, fun() ->
         try do_install(Id, User, Pass, SshPort)
         catch C:E:St ->
             logger:error("install ~p ~p:~p ~p", [Id, C, E, St]),
             log(Id, io_lib:format("Installation failed: ~p", [E])),
             status(Id, <<"failed">>)
         end
+    end).
+
+%% one SSH job (install / update / server tool) at a time per server: two clicks on Update used to upload
+%% the engine twice into the same file at once, and the load balancer got a damaged engine
+-define(BUSY, <<"Another operation is already running on this server: wait for it to finish">>).
+
+locked(Id, Fun) ->
+    case global:trans({{np_srv_job, Id}, self()}, Fun, [node()], 0) of
+        aborted -> log(Id, ?BUSY), {error, ?BUSY};
+        R -> R
+    end.
+
+%% runs Fun in the background; ok once it holds the lock, {error, busy message} when another job runs
+job(Id, Fun) ->
+    Self = self(), Ref = make_ref(),
+    spawn(fun() ->
+        case locked(Id, fun() -> Self ! {Ref, ok}, Fun() end) of
+            {error, ?BUSY} = E -> Self ! {Ref, E};
+            _ -> ok
+        end
     end),
-    ok.
+    receive {Ref, R} -> R after 5000 -> ok end.
+
+%% upload the engine under a unique name, with its SHA-256 checked on the server before anything is installed
+put_engine(Conn, Bin) ->
+    Tmp = "/tmp/np_nexstream." ++ binary_to_list(np_util:rand_str(12)),
+    ok = put(Conn, Tmp, Bin),
+    {Tmp, binary_to_list(binary:encode_hex(crypto:hash(sha256, Bin), lowercase))}.
 
 do_install(Id, User, Pass, SshPort) ->
     [#{<<"ip">> := Ip, <<"http_port">> := Port, <<"https_port">> := Tls, <<"api_key">> := Key, <<"role">> := Role}] =
@@ -341,11 +368,11 @@ do_install(Id, User, Pass, SshPort) ->
                 binary:match(Info, <<"x86_64">>) =:= nomatch andalso throw(<<"Only x86_64 servers are supported">>),
                 {ok, Bin} = file:read_file("/opt/nexpanel/bin/nexstream"),
                 log(Id, "Uploading streaming engine..."),
-                ok = put(Conn, "/tmp/np_nexstream", Bin),
+                {Tmp, Sum} = put_engine(Conn, Bin),
                 ok = put(Conn, "/tmp/np_nexlb.env", lb_env(Id, Key, Port, Tls, Role)),
                 ok = put(Conn, "/tmp/np_nexlb.service", unit()),
                 log(Id, "Installing service, tuning network and adding the panel key..."),
-                case run(Conn, binary_to_list(script(Port, Tls)), 120000) of
+                case run(Conn, binary_to_list(script(Port, Tls, Tmp, Sum)), 120000) of
                     {0, Out} ->
                         binary:match(Out, <<"UFW_OPENED">>) =/= nomatch andalso log(Id, ["Firewall: port ", integer_to_binary(Port), " opened"]),
                         log(Id, "Service started. Waiting for the first heartbeat..."),
@@ -355,6 +382,7 @@ do_install(Id, User, Pass, SshPort) ->
                                   <<"NOT_ROOT", _/binary>> -> <<"The SSH user must be root">>;
                                   <<"NO_SYSTEMD", _/binary>> -> <<"systemd is required">>;
                                   <<"PORT_BUSY", _/binary>> -> <<"Port ", (integer_to_binary(Port))/binary, " is already used on this server (another web server or XC_VM?). Pick another HTTP port and reinstall.">>;
+                                  <<"BAD_UPLOAD", _/binary>> -> <<"The streaming engine arrived damaged (checksum mismatch): nothing was installed, try again">>;
                                   _ -> string:trim(Out)
                               end,
                         log(Id, ["Install script failed (", np_util:bin(St), "): ", Msg]),
@@ -377,10 +405,10 @@ wait_online(Id, N) ->
         _ -> log(Id, "Server is online."), status(Id, <<"online">>)
     end.
 
-update(Id) -> spawn(fun() -> update_sync(Id) end), ok.
+update(Id) -> job(Id, fun() -> do_update(Id) end).
 
 %% Server tools on a load balancer / proxy (panel key over SSH); the reboot is delayed so the SSH session ends first
-action(Id, Act) -> spawn(fun() -> action_sync(Id, Act) end), ok.
+action(Id, Act) -> job(Id, fun() -> action_sync(Id, Act) end).
 
 action_sync(Id, Act) ->
     [#{<<"ip">> := Ip, <<"ssh_port">> := P}] = np_db:rows("SELECT ip, ssh_port FROM servers WHERE id = $1", [Id]),
@@ -423,22 +451,26 @@ main_action_status() ->
     #{<<"status">> => St, <<"log">> => Log, <<"pending">> => filelib:is_regular(?ACT_DIR ++ "/request")}.
 
 %% push the current engine binary using the panel key
-update_sync(Id) ->
+update_sync(Id) -> locked(Id, fun() -> do_update(Id) end).
+
+do_update(Id) ->
     [#{<<"ip">> := Ip, <<"ssh_port">> := P}] = np_db:rows("SELECT ip, ssh_port FROM servers WHERE id = $1", [Id]),
     log(Id, "Updating streaming engine..."),
     R = case connect(Id, Ip, P, <<"root">>, undefined) of
             {ok, Conn} ->
                 try
                     {ok, Bin} = file:read_file("/opt/nexpanel/bin/nexstream"),
-                    ok = put(Conn, "/tmp/np_nexstream", Bin),
+                    {Tmp, Sum} = put_engine(Conn, Bin),
                     ok = put(Conn, "/tmp/np_nexlb.service", unit()),
-                    case run(Conn, update_cmd(), 180000) of
+                    case run(Conn, update_cmd(Tmp, Sum), 180000) of
                         {0, Out0} ->
                             case binary:match(iolist_to_binary(Out0), <<"NP_SEAMLESS">>) of
                                 nomatch -> ok;
                                 _ -> {ok, seamless}
                             end;
                         {7, _} -> {error, <<"the new engine did not take over: the previous one keeps serving every viewer">>};
+                        {8, _} -> {error, <<"the engine file arrived damaged (checksum mismatch): nothing was changed, try again">>};
+                        {9, _} -> {error, <<"the new engine did not start: the previous engine was put back and restarted">>};
                         {St, Out} -> {error, iolist_to_binary(["install failed (", np_util:bin(St), "): ", string:trim(Out)])}
                     end
                 catch throw:M -> {error, np_util:bin(M)};
@@ -451,10 +483,13 @@ update_sync(Id) ->
     R.
 
 %% the running engine hands its viewers to the new binary when it can (marker = its MainPID), else a restart;
-%% a failed handover puts the previous binary back (the previous engine kept serving)
-update_cmd() ->
-    "set -e; U=/etc/systemd/system/nexlb-stream.service; B=/opt/nexlb/bin/nexstream; "
-    "install -m 755 /tmp/np_nexstream $B.new && rm -f /tmp/np_nexstream; "
+%% a failed handover puts the previous binary back (the previous engine kept serving); after a plain restart the
+%% engine must be running and listening within 30 s, else the previous binary is put back
+update_cmd(Tmp, Sum) ->
+    "set -e; U=/etc/systemd/system/nexlb-stream.service; B=/opt/nexlb/bin/nexstream; T=" ++ Tmp ++ "; "
+    "np_up() { for i in $(seq 1 30); do sleep 1; systemctl is-active -q nexlb-stream && ss -Hltn 'sport = :" ++ lb_ctrl_port() ++ "' | grep -q . && return 0; done; return 1; }; "
+    "echo '" ++ Sum ++ "  '$T | sha256sum -c --status || { rm -f $T; echo NP_BAD_UPLOAD; exit 8; }; "
+    "install -m 755 $T $B.new && rm -f $T; "
     "if ! cmp -s /tmp/np_nexlb.service $U; then install -m 644 /tmp/np_nexlb.service $U; systemctl daemon-reload; fi; rm -f /tmp/np_nexlb.service; "
     "MP=$(systemctl show -p MainPID --value nexlb-stream); "
     "if systemctl is-active -q nexlb-stream && [ \"$MP\" != 0 ] && [ \"$(cat /run/nexlb-stream/handover.pid 2>/dev/null)\" = \"$MP\" ]; then "
@@ -463,7 +498,11 @@ update_cmd() ->
     "if [ \"$N\" != \"$MP\" ] && [ \"$N\" != 0 ] && [ \"$(cat /run/nexlb-stream/handover.pid 2>/dev/null)\" = \"$N\" ]; then "
     "sleep 5; if systemctl is-active -q nexlb-stream; then echo NP_SEAMLESS; exit 0; fi; fi; done; "
     "cp -p $B.prev $B.new && mv -f $B.new $B; echo NP_HANDOVER_FAILED; exit 7; "
-    "else mv -f $B.new $B; systemctl restart nexlb-stream; systemctl is-active nexlb-stream; echo NP_RESTARTED; fi".
+    "else if [ -f $B ]; then cp -p $B $B.prev; fi; mv -f $B.new $B; systemctl restart nexlb-stream; "
+    "if np_up; then echo NP_RESTARTED; else "
+    "if [ -f $B.prev ]; then cp -p $B.prev $B.new && mv -f $B.new $B; systemctl restart nexlb-stream; fi; echo NP_START_FAILED; exit 9; fi; fi".
+
+lb_ctrl_port() -> lists:last(string:split(?LB_CTRL, ":", trailing)).
 
 %% after a port change in Edit server: open the new ports in the server's firewall (ufw, when active), over the panel key
 open_ports(Id) ->

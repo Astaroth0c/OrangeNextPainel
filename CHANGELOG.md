@@ -3,6 +3,19 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.87
+
+### Fixed
+- **Load balancer down after two clicks on Update**: when the engine update of a load balancer / proxy was started
+  twice within a few seconds, both uploads wrote the same file at the same time and the server could get a damaged
+  engine that hangs at start (the server stops answering while systemd still shows it running). Now:
+  - only one operation (install, engine update, server tool) runs at a time per server; a second click answers
+    "Another operation is already running on this server";
+  - the engine is uploaded under a unique name and its SHA-256 is checked on the server before anything is
+    installed (a damaged upload changes nothing);
+  - after a plain restart the new engine must be running and listening within 30 s, otherwise the previous engine
+    is put back and restarted, and the update reports the error instead of "Update done".
+
 ## 1.2.86
 
 ### Added
