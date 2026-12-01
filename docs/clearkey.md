@@ -128,8 +128,8 @@ normal retries, and a single lost segment during playback is skipped instead of 
 Like XUI, each channel can restart on chosen days at a chosen time: channel > **Advanced** > **Auto restart**
 (days, or Every day, and the time as HH:MM, 24 h, in the panel's time zone set in Settings). At that minute every
 server running the channel restarts it, a few channels per second, and viewers stay connected while the source
-reconnects; a channel that is not running is left off. **Mass Edit** sets or removes the schedule on many channels,
-and an import from XUI gives each ClearKey channel the schedule it has in XUI. Restarts appear in the Activity log.
+reconnects; a channel that is not running is left off. **Mass Edit** sets or removes the schedule on many channels.
+No channel has one by default (new channel, fresh install or import from XUI). Restarts appear in the Activity log.
 
 ## Expired tokens and missing keys (since 1.2.84)
 

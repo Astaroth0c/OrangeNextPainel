@@ -3,6 +3,13 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.106
+
+### Channels
+- No scheduled restart by default: a new channel, a fresh install and an import from XUI never set one (the import no
+  longer copies XUI's schedule). Each channel restarts only if you set it (channel > Advanced > Auto restart, or Mass
+  Edit).
+
 ## 1.2.105
 
 ### Channels
@@ -12,7 +19,6 @@ version from its section below.
   is not running (on demand, nobody watching) is left off. Each restart is written to the Activity log.
 - The Live Streams list shows the restart time next to the mode; Mass Edit can set or remove the schedule on many
   channels at once (undo included).
-- Import from XUI: a ClearKey channel takes the restart schedule it has in XUI (other channels keep theirs).
 
 ## 1.2.104
 
