@@ -3,6 +3,13 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.110
+
+### Security
+- Go libraries updated: golang.org/x/crypto 0.59.0, golang.org/x/sys 0.50.0, coder/websocket 1.8.15 (govulncheck:
+  no known vulnerability left, in the code or in the modules it requires).
+- The internal key is compared in constant time (engine control port, engine handover, panel internal API).
+
 ## 1.2.109
 
 ### Channels

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -132,9 +133,12 @@ func envInt(k string, d int) int {
 	return d
 }
 
+// keyOK compares the internal key in constant time
+func keyOK(v string) bool { return subtle.ConstantTimeCompare([]byte(v), []byte(key)) == 1 }
+
 func localOnly(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Np-Key") != key {
+		if !keyOK(r.Header.Get("X-Np-Key")) {
 			http.Error(w, "forbidden", 403)
 			return
 		}

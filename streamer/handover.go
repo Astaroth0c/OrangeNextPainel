@@ -237,7 +237,7 @@ func listenPeer() error {
 		http.Error(w, "starting", http.StatusServiceUnavailable)
 	})
 	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Np-Key") != key {
+		if !keyOK(r.Header.Get("X-Np-Key")) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
