@@ -3,6 +3,16 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.115
+
+### Streams (lip sync, MPEG-TS)
+- **One AAC frame per audio packet, sent next to the picture of its time** (as XC VM's engine, joy4 and mediamtx do).
+  NexPanel grouped up to ~190 ms of sound in one packet and sent it once full, so the sound reached players about
+  0.35 s after the picture of the same time (0.7 s for XC VM). Some players (IPTV Smarters' default player) could
+  then start a session with the sound ahead of the lips and keep that offset until the channel was reopened.
+- **Negative composition offsets in version 0 track runs** are read as negative (as XC VM does) instead of turning
+  into a picture shown hours later.
+
 ## 1.2.114
 
 ### Streams (lip sync, MPEG-TS)

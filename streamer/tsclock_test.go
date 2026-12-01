@@ -106,4 +106,12 @@ func TestTSMuxClockAndComposition(t *testing.T) {
 	if aPTS[0] != t0-1920 {
 		t.Errorf("audio PTS %d, want %d (its edit list: 1024 samples earlier)", aPTS[0], t0-1920)
 	}
+	if len(aPTS) != 4 {
+		t.Errorf("%d audio PES for 4 frames, want one each (sent next to the picture of their time)", len(aPTS))
+	}
+	for i := 1; i < len(aPTS); i++ {
+		if aPTS[i]-aPTS[i-1] != 1920 {
+			t.Errorf("audio PES %d at +%d, want +1920", i, aPTS[i]-aPTS[i-1])
+		}
+	}
 }

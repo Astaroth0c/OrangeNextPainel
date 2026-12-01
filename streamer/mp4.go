@@ -411,7 +411,7 @@ func parseTraf(seg []byte, moofOff int, traf []byte, tracks map[uint32]*mp4Track
 		if t != "trun" || len(p) < 8 {
 			return nil
 		}
-		v, rf := p[0], u32(p, 0)&0xffffff
+		rf := u32(p, 0) & 0xffffff
 		n := int(u32(p, 4))
 		j := 8
 		off := base
@@ -443,11 +443,7 @@ func parseTraf(seg []byte, moofOff int, traf []byte, tracks map[uint32]*mp4Track
 				flags = first
 			}
 			if rf&0x800 != 0 {
-				if v == 0 {
-					s.cto = int32(u32(p, j) & 0x7fffffff)
-				} else {
-					s.cto = int32(u32(p, j))
-				}
+				s.cto = int32(u32(p, j)) // signed in version 1; a version 0 one past 2^31 is a negative offset written unsigned (as XC VM reads it)
 				j += 4
 			}
 			if j > len(p) || off < 0 || off+int64(size) > int64(len(seg)) {

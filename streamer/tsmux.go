@@ -13,8 +13,6 @@ type tsStream struct {
 	sid      byte
 	tr       *mp4Track
 	cc       byte
-	pend     []byte
-	pendT    int64
 	shift    int64 // the track's edit list offset (90 kHz), taken off all its timestamps
 	dtsShift int64 // negative composition offsets: decode times moved back so that PTS >= DTS
 }
@@ -229,14 +227,8 @@ func (m *tsMuxer) pes(st *tsStream, pts, dts int64, data []byte, key bool) {
 	}
 }
 
-func (m *tsMuxer) flushAudio(st *tsStream) {
-	if len(st.pend) > 0 {
-		m.pes(st, st.pendT, st.pendT, st.pend, false)
-		st.pend = st.pend[:0]
-	}
-}
-
-// write muxes samples (any order) sorted by decode time; audio frames are grouped in ~2.9 KB PES
+// write muxes samples (any order) sorted by decode time, each audio frame in its own PES next to the picture of its
+// time (as XC VM's ckts and joy4 do: grouped frames reached players up to 0.35 s after their picture)
 func (m *tsMuxer) write(ss []muxSample) {
 	sort.SliceStable(ss, func(i, j int) bool { return ss[i].dts < ss[j].dts })
 	for _, s := range ss {
@@ -251,18 +243,7 @@ func (m *tsMuxer) write(ss []muxSample) {
 			m.pes(s.st, pts, dts-s.st.dtsShift, s.data, s.key)
 			continue
 		}
-		if len(s.st.pend) == 0 {
-			s.st.pendT = pts
-		}
-		s.st.pend = append(s.st.pend, s.data...)
-		if len(s.st.pend) >= 2900 {
-			m.flushAudio(s.st)
-		}
-	}
-	for _, st := range m.streams {
-		if st.tr.kind != "vide" {
-			m.flushAudio(st)
-		}
+		m.pes(s.st, pts, pts, s.data, false)
 	}
 }
 
