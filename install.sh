@@ -140,8 +140,11 @@ fi
 
 # ---- user, folders ----
 id nexpanel >/dev/null 2>&1 || useradd --system --home $ROOT --shell /usr/sbin/nologin nexpanel
-install -d -o nexpanel -g nexpanel $ROOT $ROOT/bin $ROOT/web $ROOT/ministra /var/lib/nexpanel-valkey /var/backups/nexpanel
+install -d -o nexpanel -g nexpanel $ROOT $ROOT/bin $ROOT/web $ROOT/ministra
 install -d -m 750 -o nexpanel -g nexpanel /var/lib/nexpanel
+# private data (Valkey files, database backups): owner only, also fixed on servers installed before
+install -d -m 700 -o nexpanel -g nexpanel /var/lib/nexpanel-valkey /var/backups/nexpanel /var/lib/nexpanel/backups
+chmod -R go-rwx /var/lib/nexpanel-valkey /var/backups/nexpanel /var/lib/nexpanel/backups
 install -d -m 700 -o nexpanel -g nexpanel /var/lib/nexpanel/ssh
 install -d -m 755 /var/lib/nexpanel/acme /var/lib/nexpanel/acme/.well-known /var/lib/nexpanel/acme/.well-known/acme-challenge
 install -d -m 750 -o root -g nexpanel /etc/nexpanel /etc/nexpanel/tls
@@ -273,6 +276,7 @@ After=network.target
 Type=notify
 User=nexpanel
 Group=nexpanel
+UMask=0077
 ExecStart=$KV_BIN /etc/nexpanel/valkey.conf
 Restart=always
 LimitNOFILE=65536
@@ -394,6 +398,8 @@ if [ -n "$VMARGS" ]; then
   grep -q inet_dist_use_interface "$VMARGS" || echo '-kernel inet_dist_use_interface {127,0,0,1}' >> "$VMARGS"
 fi
 chown -R nexpanel:nexpanel $ROOT/panel.new
+# vm.args holds the node cookie (it opens the panel's Erlang node): owner only
+chmod 600 $ROOT/panel.new/releases/*/vm.args $ROOT/panel/releases/*/vm.args 2>/dev/null || true
 rm -rf $ROOT/panel.old
 [ -d $ROOT/panel ] && mv $ROOT/panel $ROOT/panel.old
 mv $ROOT/panel.new $ROOT/panel

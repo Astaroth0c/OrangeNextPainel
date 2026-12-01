@@ -33,6 +33,7 @@ valid(F) -> re:run(F, "^nexpanel-[0-9]{8}-[0-9]{6}\\.dump$") =/= nomatch.
 
 init([]) ->
     filelib:ensure_dir(?DIR ++ "/"),
+    file:change_mode(?DIR, 8#700),
     erlang:send_after(60000, self(), tick),
     {ok, #{last => <<>>}}.
 
@@ -72,7 +73,7 @@ dump() ->
     Name = lists:flatten(io_lib:format("nexpanel-~4..0B~2..0B~2..0B-~2..0B~2..0B~2..0B.dump", [Y, M, D, H, Mi, Se])),
     Tmp = filename:join(?DIR, Name ++ ".part"),
     case pg("/usr/bin/pg_dump", ["-Fc", "--exclude-table-data=sync_log", "-f", Tmp]) of
-        {0, _} -> ok = file:rename(Tmp, filename:join(?DIR, Name)), {ok, list_to_binary(Name)};
+        {0, _} -> ok = file:change_mode(Tmp, 8#600), ok = file:rename(Tmp, filename:join(?DIR, Name)), {ok, list_to_binary(Name)};
         {_, Out} -> file:delete(Tmp), {error, iolist_to_binary(["Backup failed: ", binary:part(Out, 0, min(400, byte_size(Out)))])}
     end.
 

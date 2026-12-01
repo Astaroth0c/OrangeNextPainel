@@ -28,6 +28,14 @@ jobs:
           fi
           git ls-files '*.sql' | grep -vx 'db/schema.sql' && { echo "SQL file in the repository"; exit 1; } || true
 
+      # sessions, backups and the panel node cookie must stay readable by the panel only on every installed server
+      - name: Private files stay private
+        run: |
+          for p in 'UMask=0077' 'install -d -m 700 -o nexpanel -g nexpanel /var/lib/nexpanel-valkey' 'chmod -R go-rwx /var/lib/nexpanel-valkey' 'chmod 600 $ROOT/panel.new/releases/'; do
+            grep -qF -- "$p" install.sh || { echo "install.sh no longer has: $p"; exit 1; }
+          done
+          grep -q 'crypto:hash(sha256, Tok)' panel/src/np_auth.erl || { echo "session tokens must be stored hashed in Valkey"; exit 1; }
+
       - uses: erlef/setup-beam@v1
         with:
           otp-version: "27.2"
@@ -46,9 +54,9 @@ jobs:
 
       - name: Build Valkey
         run: |
-          curl -fsSL https://github.com/valkey-io/valkey/archive/refs/tags/8.1.4.tar.gz | tar xz
-          make -C valkey-8.1.4 -j"$(nproc)" BUILD_TLS=no valkey-server > /dev/null
-          echo "VALKEY_BIN=$PWD/valkey-8.1.4/src/valkey-server" >> "$GITHUB_ENV"
+          curl -fsSL https://github.com/valkey-io/valkey/archive/refs/tags/8.1.12.tar.gz | tar xz
+          make -C valkey-8.1.12 -j"$(nproc)" BUILD_TLS=no valkey-server > /dev/null
+          echo "VALKEY_BIN=$PWD/valkey-8.1.12/src/valkey-server" >> "$GITHUB_ENV"
 
       - name: Engine tests
         working-directory: streamer

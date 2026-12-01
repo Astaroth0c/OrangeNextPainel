@@ -20,6 +20,9 @@ maint_msg() ->
 
 -define(TTL, 43200).
 
+%% Valkey keeps only a hash of each session token: its data files never hold a token that opens the panel
+skey(Tok) -> <<"np:sess:", (binary:encode_hex(crypto:hash(sha256, Tok), lowercase))/binary>>.
+
 %% brute force guard: Settings > Security > Maximum login attempts (10 by default) failed attempts / 15 min per IP, 0 = unlimited
 login(Req, Body) ->
     Ip = np_util:ip(Req),
@@ -69,7 +72,7 @@ session(Req, Row, Ip, RlKey, CodeId) ->
     np_kv:q(["DEL", RlKey]),
     Tok = np_util:rand_str(40),
     User = maps:without([<<"password_hash">>, <<"enabled">>], Row),
-    np_kv:q(["SET", <<"np:sess:", Tok/binary>>, np_util:enc(User#{<<"code_id">> => CodeId, <<"ip">> => Ip}), "EX", ?TTL]),
+    np_kv:q(["SET", skey(Tok), np_util:enc(User#{<<"code_id">> => CodeId, <<"ip">> => Ip}), "EX", ?TTL]),
     np_db:q("UPDATE users SET last_login = now() WHERE id = $1", [maps:get(<<"id">>, Row)]),
     np_log:act(User, Ip, <<"login">>, <<"user">>, maps:get(<<"id">>, Row), #{}),
     np_util:ok(Req, #{<<"token">> => Tok, <<"user">> => load(maps:get(<<"id">>, Row))}).
@@ -104,7 +107,7 @@ change_pw(Req, U) ->
 logout(Req) ->
     case token(Req) of
         undefined -> ok;
-        T -> np_kv:q(["DEL", <<"np:sess:", T/binary>>])
+        T -> np_kv:q(["DEL", skey(T)])
     end,
     np_util:ok(Req, #{<<"ok">> => true}).
 
@@ -119,7 +122,7 @@ user(Req) ->
     case token(Req) of
         undefined -> undefined;
         T ->
-            K = <<"np:sess:", T/binary>>,
+            K = skey(T),
             case np_kv:q(["GET", K]) of
                 undefined -> undefined;
                 J ->

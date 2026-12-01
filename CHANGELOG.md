@@ -3,6 +3,18 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.102
+
+### Security
+- **Session tokens are no longer stored in Valkey**: Valkey keeps only a SHA-256 hash of each panel session, so its data
+  files never hold a token that opens the panel. Everyone signs in again once after this update.
+- **Private files readable by NexPanel only**, also fixed on servers installed before: Valkey data (sessions, live
+  connections), database backups (Backups page and `/var/backups/nexpanel`) and the panel node cookie (`vm.args`).
+  Other accounts on a shared server (for example another panel or web server) can no longer read them.
+- **Valkey 8.1.12** (was 8.1.4): includes every Valkey security fix published since (CVE-2025-67733, CVE-2026-23479,
+  CVE-2026-25243, CVE-2026-63639 and others). Valkey restarts once during the update; live connections are kept.
+- The release is stopped if the installer stops keeping these files private or session tokens stop being hashed.
+
 ## 1.2.101
 
 ### Changed
