@@ -89,6 +89,19 @@ func main() {
 	}()
 
 	pu, _ := url.Parse(panelURL)
+	rp := panelProxy(pu)
+	rp.Transport = panelRetry{http.DefaultTransport}
+	handler := edge(rp)
+	edgeH.Store(&handler)
+	initEdge(handler)
+	sslInit()
+	startTLS()
+	serveEdge()
+}
+
+// panelProxy: the panel behind the engine; what it trusts (viewer address, country, link certificate, internal
+// key) is set here, never taken from the client
+func panelProxy(pu *url.URL) *httputil.ReverseProxy {
 	rp := httputil.NewSingleHostReverseProxy(pu)
 	orig := rp.Director
 	rp.Director = func(r *http.Request) {
@@ -117,13 +130,7 @@ func main() {
 			r.Header.Set("X-Np-Link-Fp", fp)
 		}
 	}
-	rp.Transport = panelRetry{http.DefaultTransport}
-	handler := edge(rp)
-	edgeH.Store(&handler)
-	initEdge(handler)
-	sslInit()
-	startTLS()
-	serveEdge()
+	return rp
 }
 
 func envInt(k string, d int) int {
