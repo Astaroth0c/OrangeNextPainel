@@ -137,6 +137,7 @@ type ssaiSrc struct {
 	gone   string // always 404
 	dead   string // always 401
 	down   string // every path starting with it answers 503 (an ad server refusing)
+	initOK bool   // ... except the init segments
 }
 
 func (s *ssaiSrc) hit(p string) int {
@@ -203,7 +204,7 @@ func (s *ssaiSrc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == s.gone || p == s.late && n == 1:
 		http.NotFound(w, r)
 		return
-	case s.down != "" && strings.HasPrefix(p, s.down):
+	case s.down != "" && strings.HasPrefix(p, s.down) && !(s.initOK && strings.HasSuffix(p, "init.mp4")):
 		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 		return
 	case p == s.dead:
@@ -492,8 +493,8 @@ func TestHLSNumbers(t *testing.T) {
 	}
 }
 
-// starting in an ad break whose video init is refused (ad tokens expired, 401): the engine starts at the
-// programme after it instead of giving up the channel
+// starting in an ad break whose video init is refused (ad tokens expired, 401): the engine starts in the programme
+// just before it (the delay is kept), then holds the break (frozen picture + silence) instead of giving up
 func TestDashStartDeadAd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("real time")
@@ -507,7 +508,7 @@ func TestDashStartDeadAd(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- h.pullDASH(ctx, c.Sources[0], &c, func() {}) }()
-	time.Sleep(5 * time.Second)
+	time.Sleep(12 * time.Second)
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("pull: %v", err)
@@ -516,32 +517,60 @@ func TestDashStartDeadAd(t *testing.T) {
 	if len(out.vDTS) < 50 {
 		t.Fatalf("%d video frames, want the programme after the ad", len(out.vDTS))
 	}
-	if first := float64(out.vDTS[0]) / 90000; first < 72.9 || first > 74.1 {
-		t.Errorf("starts at %.2f s, want the programme at 73 s", first)
+	if first := float64(out.vDTS[0]) / 90000; first < 63.9 || first > 65.1 {
+		t.Errorf("starts at %.2f s, want the programme just before the ad break (64 s)", first)
+	}
+	for i := 1; i < len(out.vDTS); i++ {
+		if d := out.vDTS[i] - out.vDTS[i-1]; d <= 0 || d > 90000*11/10 {
+			t.Fatalf("video step %.3f s at %.3f s (the refused break must be held)", float64(d)/90000, float64(out.vDTS[i-1])/90000)
+		}
+	}
+	after := 0
+	for _, v := range out.vDTS {
+		if v >= 73*90000 {
+			after++
+		}
+	}
+	if after < 25 {
+		t.Errorf("%d frames of the programme after the break", after)
 	}
 }
 
-// an ad break the ad server refuses (503 on everything) while playing: read ahead, it is known dead before its
-// time, passed at once, and the programme after it follows with continuous timestamps and no stall
-func TestDashDeadAdMid(t *testing.T) {
+// an ad break the ad server refuses (503 on everything) while playing: it goes by in real time as a frozen
+// picture with silence (no stall, no jump, the delay is kept) and the programme follows at its time
+func TestDashDeadAdMid(t *testing.T) { deadAd(t, 14, 3, true) }
+
+// the same at the live edge (the refused ad is the newest, still open period, as on Citytv)
+func TestDashDeadAdEdge(t *testing.T) { deadAd(t, 4, 2, false) }
+
+// initOK: the ad's init answers, only its segments are refused (known dead from the read-ahead: no wait at all)
+func deadAd(t *testing.T, delay, prebuf int, initOK bool) {
 	if testing.Short() {
 		t.Skip("real time")
 	}
-	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-60 * time.Second), adFrom: 63, adTo: 71, hits: map[string]int{}, down: "/ad/"}
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-60 * time.Second), adFrom: 63, adTo: 71, hits: map[string]int{}, down: "/ad/", initOK: initOK}
 	srv := httptest.NewServer(s)
 	defer srv.Close()
 	h := testHub()
-	testSettings(t, func(s *Settings) { s.DashDelay, s.Prebuffer, s.StallTimeout = 14, 3, 15 })
+	testSettings(t, func(s *Settings) { s.DashDelay, s.Prebuffer, s.StallTimeout = delay, prebuf, 6 })
 	c := Content{ID: 1, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- h.pullDASH(ctx, c.Sources[0], &c, func() {}) }()
+	maxAhead := 0.0
 	for s.now() < 88 {
 		select {
 		case err := <-done:
 			t.Fatalf("pull ended: %v", err)
 		case <-time.After(250 * time.Millisecond):
 		}
+		if pos := h.dashPos.Load(); pos > 0 {
+			maxAhead = max(maxAhead, float64(pos)/90000-(s.now()-float64(delay)))
+		}
+	}
+	t.Logf("max lead over real time %.2f s (prebuffer %d s)", maxAhead, prebuf)
+	if maxAhead > float64(prebuf)+2.5 { // prebuffer + one 2 s piece
+		t.Errorf("the output ran %.1f s ahead of real time (a held break must go at its pace)", maxAhead-float64(prebuf))
 	}
 	stats := h.dash.Load().stats()
 	cancel()
@@ -552,17 +581,39 @@ func TestDashDeadAdMid(t *testing.T) {
 		t.Fatalf("%d video frames, want ~25 s worth", len(out.vDTS))
 	}
 	for i := 1; i < len(out.vDTS); i++ {
-		if d := out.vDTS[i] - out.vDTS[i-1]; d <= 0 || d > 90000*6/10 {
+		if d := out.vDTS[i] - out.vDTS[i-1]; d <= 0 || d > 90000*11/10 {
 			t.Fatalf("video step %.3f s at %.3f s", sec(d), sec(out.vDTS[i-1]))
 		}
 	}
 	for i := 1; i < len(out.aPTS); i++ {
 		if d := out.aPTS[i] - out.aPTS[i-1]; d < 960 || d > 2880+90 {
-			t.Fatalf("audio step %d ticks at %.3f s", d, sec(out.aPTS[i]))
+			var near []string
+			for j := max(0, i-4); j < min(len(out.aPTS), i+3); j++ {
+				near = append(near, fmt.Sprintf("%.4f", sec(out.aPTS[j])))
+			}
+			var vnear []string
+			for _, v := range out.vDTS {
+				if sec(v) > sec(out.aPTS[i])-1.2 && sec(v) < sec(out.aPTS[i])+0.3 {
+					vnear = append(vnear, fmt.Sprintf("%.3f", sec(v)))
+				}
+			}
+			t.Fatalf("audio step %d ticks at %.3f s: audio %v video %v", d, sec(out.aPTS[i]), near, vnear)
 		}
 	}
 	if gap := math.Abs(sec(out.vDTS[len(out.vDTS)-1]) - sec(out.aPTS[len(out.aPTS)-1])); gap > 1.5 {
 		t.Errorf("audio and video end %.2f s apart", gap)
+	}
+	if stats["held"].(int64) == 0 || stats["skipped"].(int64) != 0 {
+		t.Errorf("want the ad held, not skipped: %v", stats)
+	}
+	after := 0
+	for _, v := range out.vDTS {
+		if sec(v) >= 71.5 {
+			after++
+		}
+	}
+	if after < 25 {
+		t.Errorf("%d frames of the programme after the ad", after)
 	}
 	t.Logf("video %.2f -> %.2f s (%d frames), audio -> %.2f s, stats %v", sec(out.vDTS[0]), sec(out.vDTS[len(out.vDTS)-1]), len(out.vDTS), sec(out.aPTS[len(out.aPTS)-1]), stats)
 }

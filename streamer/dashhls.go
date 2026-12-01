@@ -316,6 +316,45 @@ type hlsMark struct {
 	ok        bool
 }
 
+type span struct{ from, to int64 }
+
+// markHeld: [from, to) of the source went out as a frozen picture (an ad break the ad server refused)
+func (h *Hub) markHeld(from, to int64) {
+	h.numMu.Lock()
+	defer h.numMu.Unlock()
+	if n := len(h.dashHeld); n > 0 && h.dashHeld[n-1].to >= from-90 {
+		h.dashHeld[n-1].to = max(h.dashHeld[n-1].to, to)
+		return
+	}
+	h.dashHeld = append(h.dashHeld, span{from, to})
+	if len(h.dashHeld) > 64 {
+		h.dashHeld = h.dashHeld[len(h.dashHeld)-64:]
+	}
+}
+
+// notHeld: the pieces HLS viewers can get (a held ad break has no segments: players see a discontinuity)
+func (h *Hub) notHeld(l []piece) []piece {
+	h.numMu.Lock()
+	defer h.numMu.Unlock()
+	if len(h.dashHeld) == 0 {
+		return l
+	}
+	out := make([]piece, 0, len(l))
+	for _, pc := range l {
+		held := false
+		for _, s := range h.dashHeld {
+			if min(pc.end, s.to)-max(pc.start, s.from) > (pc.end-pc.start)/2 {
+				held = true
+				break
+			}
+		}
+		if !held {
+			out = append(out, pc)
+		}
+	}
+	return out
+}
+
 func (h *Hub) number(key string, l []piece) []hlsMark {
 	h.numMu.Lock()
 	defer h.numMu.Unlock()
@@ -371,7 +410,7 @@ func serveDashMedia(w http.ResponseWriter, h *Hub, s slot, ds *dashSession) {
 	if ds.isLive() {
 		// like the TS output: the delay behind the live edge, only what is downloaded already
 		lim := h.dashPos.Load()
-		l = l[:sort.Search(len(l), func(i int) bool { return l[i].end > lim+90 })]
+		l = h.notHeld(l[:sort.Search(len(l), func(i int) bool { return l[i].end > lim+90 })])
 	}
 	marks := h.number(s.key(), l)
 	var list []int

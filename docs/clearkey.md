@@ -93,12 +93,20 @@ a few segments at a time, in order:
 
 - a slow segment gets a second request in parallel, the first answer wins;
 - a segment not published yet (404) or a server error is asked again until it is needed;
-- a manifest or init hiccup shorter than the delay never reaches the viewers.
+- a manifest or init hiccup shorter than the delay never reaches the viewers;
+- 30 s of the delay are downloaded in advance (about 1 MB per second of 1080p per channel in RAM), the rest is
+  margin; a played segment is freed after 15 s.
+
+The source clock follows the DASH-IF timing model like dash.js, Shaka Player and ExoPlayer: the MPD's `UTCTiming`
+(http-xsdate, http-iso, http-head, direct), else the `Date` of the manifest; segments older than
+`timeShiftBufferDepth` are not asked for.
 
 **Ad breaks (SSAI, several periods)**: the content → ad → content switches are played on one continuous clock, so
 players see no jump back, no picture hole and no sound cut. A small gap between two periods is filled (the last
 picture stays, silence for the sound), an overlap is trimmed. If the ad server refuses an ad break (its segments or
-init keep failing), it is passed in one go and the programme after it follows without a stall.
+init keep failing: 401, 403, 5xx), it goes by in real time as a frozen picture with silence, like on XUI: viewers
+stay connected, the delay is kept and the programme follows at its time (10 minutes at most, then the channel
+reconnects). HLS viewers get an `#EXT-X-DISCONTINUITY` instead of the missing segments.
 
 HLS viewers get the same delay: the playlists list what the TS output reached, with `#EXT-X-DISCONTINUITY` at
 each period change and numbers that keep counting up across ad breaks and reconnections.

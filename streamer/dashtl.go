@@ -233,7 +233,7 @@ func (d *dashSession) edgeMoved() time.Time {
 }
 
 func (d *dashSession) stats() map[string]any {
-	return map[string]any{"retried": d.st.retried.Load(), "hedged": d.st.hedged.Load(), "skipped": d.st.skipped.Load(),
+	return map[string]any{"retried": d.st.retried.Load(), "hedged": d.st.hedged.Load(), "skipped": d.st.skipped.Load(), "held": d.st.held.Load(),
 		"silence_ms": d.st.silenceMs.Load(), "periods": d.st.periods.Load()}
 }
 
@@ -286,9 +286,9 @@ func (d *dashSession) start(u, rng string, budget, slow time.Duration) *segEntry
 		return e
 	}
 	e := &segEntry{done: make(chan struct{}), at: time.Now()}
-	keep := time.Duration(dashDelay()+60) * time.Second // what was downloaded ahead stays until played
+	keep := readAhead + 45*time.Second // what was downloaded ahead stays until played
 	for kk, v := range d.cache {
-		if !v.used.IsZero() && time.Since(v.used) > 30*time.Second || time.Since(v.at) > keep {
+		if !v.used.IsZero() && time.Since(v.used) > usedKeep || time.Since(v.at) > keep {
 			delete(d.cache, kk)
 		}
 	}
@@ -630,27 +630,29 @@ type dashOut struct {
 	lastV    int64         // last video DTS written
 	paceWall time.Time     // pacing: output time paceOut goes out at paceWall (real speed after the prebuffer)
 	paceOut  int64
+	lastKey  []byte // last key frame sent (Annex B, parameter sets in): the frozen picture of a held ad break
 	started  bool
 }
 
 const unset = math.MinInt64
 
 type dashPull struct {
-	h        *Hub
-	ds       *dashSession
-	src      string
-	slots    []slot // [0] leads: the video (or the audio of a radio)
-	o        *dashOut
-	streams  []*tsStream // per slot, nil when not carried
-	onData   func()
-	first    bool
-	refused  int
-	lastOK   time.Time
-	skipLog  time.Time
-	period   float64 // start of the period playing (counts programme / ad switches)
-	inPeriod bool
-	errs     errBox
-	deadline time.Time // the lead piece being sent is given up past this (its audio too)
+	h                  *Hub
+	ds                 *dashSession
+	src                string
+	slots              []slot // [0] leads: the video (or the audio of a radio)
+	o                  *dashOut
+	streams            []*tsStream // per slot, nil when not carried
+	onData             func()
+	first              bool
+	refused            int
+	lastOK             time.Time
+	skipLog            time.Time
+	holdSince, holdLog time.Time // ad break held (frozen picture + silence) since
+	period             float64   // start of the period playing (counts programme / ad switches)
+	inPeriod           bool
+	errs               errBox
+	deadline           time.Time // the lead piece being sent is given up past this (its audio too)
 }
 
 func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func()) error {
@@ -718,18 +720,36 @@ func (p *dashPull) run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			if adBreak(lead, i) && (errors.Is(err, errInit) || errors.Is(err, errDead)) && !(p.first && hardErr(err)) {
-				// an ad break that cannot be read (refused by the ad server): passed at once, the programme
-				// after it follows without a stall (the output stays continuous)
-				ds.st.skipped.Add(1)
-				if time.Since(p.skipLog) > time.Minute {
-					p.skipLog = time.Now()
-					streamEvent(p.h.id, "warning", fmt.Sprintf("ad break skipped (%s)", shortErr(err)))
+			if p.holdAd(lead, i, err) {
+				// an ad break the ad server refuses: like XUI, it goes by in real time as a frozen picture with
+				// silence, so the viewers stay, the delay is kept and the programme follows at its time
+				if p.holdSince.IsZero() {
+					p.holdSince = time.Now()
 				}
-				pos = periodAfter(lead, i)
+				if time.Since(p.holdLog) > time.Minute {
+					p.holdLog = time.Now()
+					streamEvent(p.h.id, "warning", fmt.Sprintf("ad break unavailable (%s): frozen picture and silence until the programme", shortErr(err)))
+				}
+				ds.st.held.Add(1)
+				p.h.markHeld(pc.start, pc.end)
+				p.place(pc)
+				if o := p.o; !o.paceWall.IsZero() {
+					sleepCtx(ctx, time.Until(o.due(pc.start+o.off))) // at its time, like any piece
+					if ctx.Err() != nil {
+						return nil
+					}
+				}
+				batch := p.frozen(pc)
+				for k := 1; k < len(p.slots); k++ {
+					if p.streams[k] != nil {
+						batch = p.audio(ctx, k, pc, batch)
+					}
+				}
+				p.emit(pc, batch)
+				pos = pc.end
 				continue
 			}
-			e := p.failed(pc, err, stall, i >= len(lead)-3)
+			e := p.failed(pc, err, stall, i >= len(lead)-3, adBreak(lead, i))
 			if errors.Is(e, errJump) {
 				pos = periodAfter(lead, i)
 				continue
@@ -756,23 +776,77 @@ func (p *dashPull) run(ctx context.Context) error {
 				batch = p.audio(ctx, k, pc, batch)
 			}
 		}
-		p.deadline = time.Time{}
+		p.holdSince = time.Time{}
+		p.emit(pc, batch)
 		pos = pc.end
-		p.o.pos, p.o.src = pc.end, p.src
-		p.o.mux.write(batch)
-		if out := p.o.mux.take(); len(out) > 0 {
-			p.h.feed(out)
-			p.o.mux.recycle(out)
-			p.h.dashPos.Store(pc.end)
-			p.lastOK = time.Now()
-			ds.played.Store(true)
-			if p.first {
-				p.first = false
-				p.onData()
-			}
-		}
 	}
 	return nil
+}
+
+// emit: the piece's TS goes to the viewers
+func (p *dashPull) emit(pc piece, batch []muxSample) {
+	p.deadline = time.Time{}
+	p.o.pos, p.o.src = pc.end, p.src
+	p.o.mux.write(batch)
+	if out := p.o.mux.take(); len(out) > 0 {
+		p.h.feed(out)
+		p.o.mux.recycle(out)
+		p.h.dashPos.Store(pc.end)
+		p.lastOK = time.Now()
+		p.ds.played.Store(true)
+		if p.first {
+			p.first = false
+			p.onData()
+		}
+	}
+}
+
+// holdAd: piece i cannot be read and is an ad (a short period with one after it, or the newest period of a
+// multi-period manifest refused with a server error), while the channel plays: held at most maxHold
+func (p *dashPull) holdAd(l []piece, i int, err error) bool {
+	if p.first || p.o == nil || p.streams == nil {
+		return false
+	}
+	if !p.holdSince.IsZero() && time.Since(p.holdSince) > maxHold {
+		return false
+	}
+	if adBreak(l, i) {
+		return true // any refusal inside an ad break (its init or a segment, 401 / 403 / 5xx / timeout)
+	}
+	r := l[i].rep
+	if !(errors.Is(err, errInit) || errors.Is(err, errDead) || hardErr(err)) || !math.IsInf(r.pend, 1) ||
+		float64(l[i].start)/90000-r.pstart > 180 { // past 3 min it is not an ad: the source is failing
+		return false
+	}
+	for j := i - 1; j >= 0; j-- {
+		if l[j].rep.pstart != r.pstart {
+			return true
+		}
+	}
+	return false
+}
+
+const maxHold = 10 * time.Minute
+
+// frozen: the last picture again, once a second over the piece (a held ad break): players keep showing it
+// and their clock goes on
+func (p *dashPull) frozen(pc piece) []muxSample {
+	o := p.o
+	start, end := pc.start+o.off, pc.end+o.off
+	if p.slots[0].kind != "video" || o.lastKey == nil {
+		o.outEnd = end
+		return nil
+	}
+	var b []muxSample
+	for t := start; t < end; t += 90000 {
+		if o.lastV != unset && t <= o.lastV {
+			continue
+		}
+		b = append(b, muxSample{st: p.streams[0], pts: t, dts: t, data: o.lastKey, key: true})
+		o.lastV = t
+	}
+	o.outEnd = end
+	return b
 }
 
 // fetch: the samples of the lead piece, then a wait until it is due; once the output is paced, a piece not
@@ -835,14 +909,29 @@ func (p *dashPull) startPos(lead []piece) int64 {
 		return lead[0].start - 90
 	}
 	k := nextPiece(lead, lead[len(lead)-1].end-int64(dashDelay())*90000)
-	return lead[max(0, min(k, len(lead)-3))].start - 90
+	lo := 0
+	if len(lead) > 4 {
+		lo = 1 // not the oldest segment of the window: it is the first to leave the CDN
+	}
+	k = max(lo, min(k, len(lead)-3))
+	// not in an ad break (it may be refused and nothing played yet to hold): in the programme before it,
+	// which keeps the delay, then the break plays or is held like any other
+	if adBreak(lead, k) {
+		j := k
+		for j > lo && lead[j-1].rep.pstart == lead[k].rep.pstart {
+			j--
+		}
+		k = max(lo, j-2) // two pieces before the break
+	}
+	return lead[k].start - 90
 }
 
 // ahead: the gap up to the live edge downloads in the background, in play order (each lead piece, then the
 // audio under it)
 func (p *dashPull) ahead(lead []piece, i int, delay time.Duration) {
-	budget := delay + 15*time.Second
-	horizon := lead[i].start + int64((delay+10*time.Second)/time.Millisecond)*90
+	win := min(delay, readAhead)
+	budget := win + 15*time.Second
+	horizon := lead[i].start + int64(win/time.Millisecond)*90
 	lines := make([][]piece, len(p.slots))
 	next := make([]int, len(p.slots))
 	for k := 1; k < len(p.slots); k++ {
@@ -861,6 +950,13 @@ func (p *dashPull) ahead(lead []piece, i int, delay time.Duration) {
 
 // failed: a lead piece could not be had in time; skipped, unless the channel is clearly down
 var errJump = errors.New("start further")
+
+// readAhead: how much of the delay is downloaded in advance (RAM: ~1 MB/s per 1080p channel); the rest of the
+// delay is margin (manifest outages, segments long published); usedKeep: a played segment stays for HLS viewers
+const (
+	readAhead = 30 * time.Second
+	usedKeep  = 15 * time.Second
+)
 
 var errInit = errors.New("init")
 
@@ -891,9 +987,12 @@ func periodAfter(l []piece, i int) int64 {
 	return l[i].end
 }
 
-func (p *dashPull) failed(pc piece, err error, stall time.Duration, nearLive bool) error {
+func (p *dashPull) failed(pc piece, err error, stall time.Duration, nearLive, ad bool) error {
 	if errors.Is(err, errNoKey) && p.first {
 		return err
+	}
+	if p.first && ad {
+		return errJump // a refused ad break before anything played says nothing about the channel: the programme after it
 	}
 	if hardErr(err) {
 		p.refused++
@@ -1021,7 +1120,11 @@ func (p *dashPull) video(pc piece, tr *mp4Track, ss []mp4Sample) []muxSample {
 		}
 		toKey = false
 		o.lastV = dts
-		batch = append(batch, muxSample{st: st, pts: pts, dts: dts, data: esData(tr, s), key: s.key})
+		data := esData(tr, s)
+		if s.key {
+			o.lastKey = data
+		}
+		batch = append(batch, muxSample{st: st, pts: pts, dts: dts, data: data, key: s.key})
 	}
 	o.outEnd = end
 	return batch
@@ -1094,7 +1197,7 @@ func (p *dashPull) addAudio(batch []muxSample, k int, ap piece, tr *mp4Track, ss
 			if pts+dur/2 < last {
 				continue // already covered (overlap)
 			}
-			if pts > last+dur*3/2 {
+			if pts > last+dur/2 { // a hole of a frame or more (period start, missing piece): silence
 				fill, t := silence(st, last, pts)
 				batch = append(batch, fill...)
 				p.ds.st.silenceMs.Add((t - last) / 90)

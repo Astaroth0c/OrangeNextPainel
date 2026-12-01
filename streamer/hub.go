@@ -65,6 +65,7 @@ type Hub struct {
 	dashPos    atomic.Int64 // DASH: source time (90 kHz) the TS output reached; HLS lists up to there
 	numMu      sync.Mutex
 	hlsNums    map[string]*hlsNum // DASH HLS renditions: sequence / discontinuity numbers
+	dashHeld   []span             // DASH source time held as a frozen picture (refused ad breaks): not listed in HLS
 	tracks     atomic.Value
 	lastUse    atomic.Int64
 	lastData   atomic.Int64

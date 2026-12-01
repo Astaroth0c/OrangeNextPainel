@@ -3,6 +3,26 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.112
+
+### Streams (DASH / ClearKey)
+- **Ad breaks the ad server refuses** (401, 403, 5xx on their init or segments, seen on several PrimeVideo channels):
+  like XUI, the break goes by in real time as a **frozen picture with silence**, then the programme follows at its
+  time. Before, the engine retried each ad for seconds and the channel could reconnect. The delay behind the live
+  edge is kept, viewers stay connected, the timeline stays continuous. HLS viewers get a discontinuity instead of
+  the missing segments.
+- A refused ad break when a channel starts no longer counts as "channel down": the channel starts with the
+  programme after it.
+- An init segment already refused is asked again briefly (2 s) and, refused again, is no longer waited for.
+- **RAM**: 30 s of the live delay are downloaded in advance (the rest of the delay is margin), a played segment is
+  freed after 15 s: about half the memory of 1.2.111 for DASH channels.
+- **CPU**: with the live delay, manifests are read every 6 s at most often (the needed segments are listed long
+  before), and an unchanged manifest is not parsed again.
+- Like dash.js, Shaka Player and ExoPlayer (DASH-IF timing model): the source clock comes from the MPD's
+  **UTCTiming** (http-xsdate, http-iso, http-head, direct; the manifest's Date header otherwise), and segments older
+  than **timeShiftBufferDepth** are not asked for.
+- One-frame audio holes at a period start are filled with silence.
+
 ## 1.2.111
 
 ### Streams (DASH / ClearKey)

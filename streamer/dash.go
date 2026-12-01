@@ -6,9 +6,11 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -88,9 +90,17 @@ type mpdDoc struct {
 	AST       string      `xml:"availabilityStartTime,attr"`
 	MinUpdate string      `xml:"minimumUpdatePeriod,attr"`
 	Delay     string      `xml:"suggestedPresentationDelay,attr"`
+	TSBD      string      `xml:"timeShiftBufferDepth,attr"`
+	UTC       []mpdUTC    `xml:"UTCTiming"`
 	Duration  string      `xml:"mediaPresentationDuration,attr"`
 	BaseURL   []string    `xml:"BaseURL"`
 	Periods   []mpdPeriod `xml:"Period"`
+}
+
+// mpdUTC: the source's reference clock (DASH-IF: a live MPD should carry one)
+type mpdUTC struct {
+	Scheme string `xml:"schemeIdUri,attr"`
+	Value  string `xml:"value,attr"`
 }
 
 var isoDur = regexp.MustCompile(`^P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$`)
@@ -307,6 +317,19 @@ func buildPeriods(doc *mpdDoc, mpdURL string, now time.Time) ([]dashPeriod, erro
 		base := joinBase(joinBase(mpdURL, doc.BaseURL), p.BaseURL)
 		out = append(out, dashPeriod{id: p.ID, start: starts[i], end: end, reps: periodReps(p, base, starts[i], end, ast, now, live, total)})
 	}
+	if tsbd := parseDur(doc.TSBD); live && tsbd > 0 && !ast.IsZero() {
+		// DASH-IF: a live segment is there for timeShiftBufferDepth after its end, older ones may be gone
+		from := now.Sub(ast).Seconds() - tsbd
+		for _, p := range out {
+			for _, r := range p.reps {
+				k := 0
+				for k < len(r.segs) && r.sec(r.segs[k].t+r.segs[k].d) < from {
+					k++
+				}
+				r.segs = r.segs[k:]
+			}
+		}
+	}
 	return out, nil
 }
 
@@ -432,7 +455,11 @@ type dashSession struct {
 	periods  []dashPeriod // every period, in order
 	fetched  time.Time
 	live     bool
-	clockOff time.Duration // source clock minus local clock (HTTP Date of the manifest)
+	clockOff time.Duration // source clock minus local clock (UTCTiming of the MPD, else HTTP Date of the manifest)
+	docSum   uint64        // hash of the manifest body d.doc was parsed from
+	utcAt    time.Time     // UTCTiming last read (refresh goroutine only)
+	utcOff   time.Duration
+	utcOK    bool
 	gen      int           // one per manifest refresh
 	upd      chan struct{} // closed at each refresh
 	lines    map[string][]piece
@@ -449,13 +476,14 @@ type dashSession struct {
 }
 
 // dashStats: how hard the source made us work (shown in the channel stats)
-type dashStats struct{ retried, hedged, skipped, silenceMs, periods atomic.Int64 }
+type dashStats struct{ retried, hedged, skipped, held, silenceMs, periods atomic.Int64 }
 
 type initEntry struct {
 	tracks map[uint32]*mp4Track
 	err    error
 	done   chan struct{}
 	at     time.Time
+	fails  int // refused so many times in a row
 }
 
 type segEntry struct {
@@ -579,12 +607,25 @@ func (d *dashSession) refresh(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("manifest: %w", err)
 	}
-	var doc mpdDoc
-	if err := xml.Unmarshal(b, &doc); err != nil {
-		return fmt.Errorf("manifest: %v", err)
+	// an unchanged manifest is not parsed again (big SSAI manifests: XML is most of the refresh cost); its
+	// segment lists are still rebuilt for the time now ($Number$ templates follow the clock)
+	sum := fnv.New64a()
+	sum.Write(b)
+	h := sum.Sum64()
+	d.mu.Lock()
+	doc, same := d.doc, d.docSum == h && d.doc != nil
+	d.mu.Unlock()
+	if !same {
+		doc = &mpdDoc{}
+		if err := xml.Unmarshal(b, doc); err != nil {
+			return fmt.Errorf("manifest: %v", err)
+		}
 	}
 	off := d.clockOffset(date)
-	ps, err := buildPeriods(&doc, final, time.Now().Add(off))
+	if u, ok := d.utcOffset(ctx, doc, final); ok {
+		off = u
+	}
+	ps, err := buildPeriods(doc, final, time.Now().Add(off))
 	if err != nil {
 		return err
 	}
@@ -600,7 +641,7 @@ func (d *dashSession) refresh(ctx context.Context) error {
 		}
 	}
 	d.mu.Lock()
-	d.doc, d.periods, d.reps, d.fetched, d.live, d.clockOff = &doc, ps, ps[len(ps)-1].reps, time.Now(), doc.Type == "dynamic", off
+	d.doc, d.docSum, d.periods, d.reps, d.fetched, d.live, d.clockOff = doc, h, ps, ps[len(ps)-1].reps, time.Now(), doc.Type == "dynamic", off
 	d.gen++
 	if edge > d.edge+0.001 || edge < d.edge-120 || d.edgeAt.IsZero() {
 		d.edge, d.edgeAt = edge, time.Now()
@@ -636,6 +677,104 @@ func (d *dashSession) fetchManifest(ctx context.Context) ([]byte, string, string
 	return b, final, date, err
 }
 
+// utcOffset: the source clock from the MPD's UTCTiming, like dash.js / Shaka / ExoPlayer, read again every
+// 10 min: http-xsdate / http-iso (GET -> a time), http-head (HEAD -> Date), direct (the time in the MPD)
+func (d *dashSession) utcOffset(ctx context.Context, doc *mpdDoc, base string) (time.Duration, bool) {
+	if len(doc.UTC) == 0 {
+		return 0, false
+	}
+	if !d.utcAt.IsZero() && time.Since(d.utcAt) < 10*time.Minute {
+		return d.utcOff, d.utcOK
+	}
+	d.utcAt = time.Now()
+	for pass := 0; pass < 2; pass++ { // a time server first, the time written in the MPD only without one
+		for _, u := range doc.UTC {
+			sch := strings.TrimSpace(u.Scheme)
+			direct := strings.HasPrefix(sch, "urn:mpeg:dash:utc:direct:")
+			if direct != (pass == 1) {
+				continue
+			}
+			for _, v := range strings.Fields(u.Value) {
+				t0 := time.Now()
+				var t time.Time
+				var err error
+				switch {
+				case direct:
+					t, err = parseXSDate(u.Value)
+				case strings.HasPrefix(sch, "urn:mpeg:dash:utc:http-xsdate:"), strings.HasPrefix(sch, "urn:mpeg:dash:utc:http-iso:"):
+					t, err = d.utcGet(ctx, "GET", resolveRef(base, v))
+				case strings.HasPrefix(sch, "urn:mpeg:dash:utc:http-head:"):
+					t, err = d.utcGet(ctx, "HEAD", resolveRef(base, v))
+				default:
+					err = errors.New("scheme not supported")
+				}
+				if err != nil {
+					if direct {
+						break
+					}
+					continue
+				}
+				off := t.Sub(t0.Add(time.Since(t0) / 2))
+				if off.Abs() < 200*time.Millisecond {
+					off = 0
+				}
+				d.utcOff, d.utcOK = off.Round(10*time.Millisecond), true
+				return d.utcOff, true
+			}
+		}
+	}
+	d.utcOK = false
+	return 0, false
+}
+
+func (d *dashSession) utcGet(ctx context.Context, method, u string) (time.Time, error) {
+	req, err := newUpstreamReq(method, u, &d.c)
+	if err != nil {
+		return time.Time{}, err
+	}
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	resp, err := client(d.c.Proxy).Do(req.WithContext(rctx))
+	if err != nil {
+		return time.Time{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return time.Time{}, newStatusErr(resp)
+	}
+	if method == "HEAD" {
+		return http.ParseTime(resp.Header.Get("Date"))
+	}
+	b, err := readBody(resp, 1<<10)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return parseXSDate(string(b))
+}
+
+// parseXSDate: xs:dateTime / ISO 8601 as time servers write it (with or without zone, fraction, quotes)
+func parseXSDate(s string) (time.Time, error) {
+	s = strings.Trim(strings.TrimSpace(s), `"`)
+	for _, f := range []string{time.RFC3339Nano, "2006-01-02T15:04:05.999999999", "2006-01-02T15:04:05.999999999Z0700"} {
+		if t, err := time.Parse(f, s); err == nil {
+			return t, nil
+		}
+	}
+	return http.ParseTime(s)
+}
+
+func resolveRef(base, ref string) string {
+	b, err := url.Parse(base)
+	if err != nil {
+		return ref
+	}
+	r, err := url.Parse(ref)
+	if err != nil {
+		return ref
+	}
+	return b.ResolveReference(r).String()
+}
+
 // clockOffset: source clock - local clock, ignored under 1.5 s (Date has a 1 s resolution)
 func (d *dashSession) clockOffset(date string) time.Duration {
 	t, err := http.ParseTime(date)
@@ -658,8 +797,11 @@ func (d *dashSession) updateEvery() time.Duration {
 	if d.doc == nil {
 		return 2 * time.Second
 	}
-	u := parseDur(d.doc.MinUpdate)
-	return time.Duration(math.Min(math.Max(u, 2), 10) * float64(time.Second))
+	u := math.Min(math.Max(parseDur(d.doc.MinUpdate), 2), 10)
+	if d.live && dashDelay() >= 20 {
+		u = math.Max(u, 6) // 60 s behind the live edge: what is needed is listed long before, a refresh every 6 s is plenty
+	}
+	return time.Duration(u * float64(time.Second))
 }
 
 func (d *dashSession) snapshot() []*dashRep {
@@ -685,7 +827,12 @@ func (d *dashSession) initTracks(ctx context.Context, r *dashRep) (map[uint32]*m
 		ok = false // failed a moment ago: asked again now
 	}
 	if !ok {
-		e = &initEntry{done: make(chan struct{})}
+		budget := 8 * time.Second
+		ne := &initEntry{done: make(chan struct{})}
+		if e != nil && e.err != nil {
+			ne.fails, budget = e.fails, 2*time.Second // already refused: asked again briefly
+		}
+		e = ne
 		if len(d.inits) > 256 {
 			for k, v := range d.inits {
 				if !v.at.IsZero() && time.Since(v.at) > 10*time.Minute {
@@ -695,7 +842,7 @@ func (d *dashSession) initTracks(ctx context.Context, r *dashRep) (map[uint32]*m
 		}
 		d.inits[u] = e
 		d.mu.Unlock()
-		b, err := d.load(ctx, u, r.initRng, 8*time.Second, 3*time.Second)
+		b, err := d.load(ctx, u, r.initRng, budget, 3*time.Second)
 		if err == nil {
 			e.tracks, err = parseInit(b)
 		}
@@ -709,6 +856,11 @@ func (d *dashSession) initTracks(ctx context.Context, r *dashRep) (map[uint32]*m
 				if t.lang == "" {
 					t.lang = iso639(r.lang)
 				}
+			}
+		}
+		if err != nil && ctx.Err() == nil {
+			if e.fails++; e.fails >= 2 && !errors.Is(err, errDead) {
+				err = fmt.Errorf("%w: %w", errDead, err) // refused again: not waited for any more
 			}
 		}
 		d.mu.Lock()
