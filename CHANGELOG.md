@@ -3,6 +3,16 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.108
+
+### Security
+- **Relays between servers always over the encrypted link**: a main server that takes a channel from a load balancer
+  now goes through the link too (before, the load balancer refused it and the channel could not start there).
+- A newly linked server's certificate reaches every engine 10 minutes after the link is set up (and every engine
+  reads its settings again every 10 minutes): from then on, a relay for that server without its certificate is
+  refused.
+- A server without its link certificate yet keeps serving relays in plain HTTP (no channel cut during an update).
+
 ## 1.2.107
 
 ### Import

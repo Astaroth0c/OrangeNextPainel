@@ -453,9 +453,12 @@ func cfg() Settings {
 	return set
 }
 
+// settings come with the panel's pushes; read again every 30 s without the websocket, and every 10 min anyway
+// (the pinned certificates of new encrypted links become due with time, not with a change)
 func settingsLoop() {
+	n := 0
 	for range time.Tick(30 * time.Second) {
-		if !wsUp.Load() {
+		if n++; !wsUp.Load() || n%20 == 0 {
 			loadSettings()
 		}
 	}

@@ -140,8 +140,10 @@ relay(Parent, Id, Child) ->
                        #{<<"private_ip">> := P} when Priv, P =/= <<>> -> url(S#{<<"ip">> := P});
                        _ -> url(S)
                    end,
-            Pin = case {[F || #{<<"id">> := I, <<"link_fp">> := F} <- Srv, I =:= Child, F =/= <<>>], S} of
-                      {[], _} -> <<>>;
+            %% over the encrypted link when the child has a certificate (the main server always has one)
+            Linked = Child =:= 1 orelse [F || #{<<"id">> := I, <<"link_fp">> := F} <- Srv, I =:= Child, F =/= <<>>] =/= [],
+            Pin = case {Linked, S} of
+                      {false, _} -> <<>>;
                       {_, #{<<"id">> := 1}} -> try np_link:main_fp() catch _:_ -> <<>> end;
                       {_, #{<<"link_fp">> := PF}} -> PF
                   end,
@@ -628,6 +630,8 @@ link_activate(Id, Fp) ->
     np_db:q("UPDATE servers SET link_since = CASE WHEN link_fp = $2 THEN link_since ELSE extract(epoch FROM now())::bigint END, link_fp = $2 WHERE id = $1",
             [Id, Fp]),
     invalidate(),
+    %% once the new certificate is pinned, every engine takes it (a relay from this server then needs the link)
+    _ = timer:apply_after((np_link:pin_delay() + 5) * 1000, np_admin, ctrl_all, ["/reload_settings", #{}]),
     log(Id, "Encrypted link with the main server: on").
 
 %% after a port change in Edit server: open the new ports in the server's firewall (ufw, when active), over the panel key

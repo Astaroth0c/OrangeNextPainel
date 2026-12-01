@@ -1,7 +1,7 @@
 -module(np_link).
 %% Encrypted link between the main server and its load balancers: TLS 1.3 on each server's own HTTP port, every server
 %% known by the SHA-256 of its self-signed certificate, handed over SSH at install / update (no certificate authority).
--export([ensure/0, main_fp/0, new_pair/0, pem_fp/1, http_opts/2, verify/3, allowed/2, pins/0, grace/0]).
+-export([ensure/0, main_fp/0, new_pair/0, pem_fp/1, http_opts/2, verify/3, allowed/2, pins/0, grace/0, pin_delay/0]).
 -include_lib("public_key/include/public_key.hrl").
 
 %% plain HTTP from a load balancer stays accepted this long after its link was set up (the engine before the update
@@ -10,6 +10,7 @@
 -define(PIN_DELAY_S, 600).
 
 grace() -> ?GRACE_S.
+pin_delay() -> ?PIN_DELAY_S.
 
 dir() -> os:getenv("NP_LINK_DIR", "/var/lib/nexpanel/link").
 

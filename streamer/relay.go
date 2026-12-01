@@ -26,8 +26,9 @@ func serveRelay(w http.ResponseWriter, r *http.Request, idS, childS, tokS string
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
-	// a child server with an encrypted link pulls the channel only through it (its own certificate)
-	if pin := cfg().LinkPins[childS]; pin != "" && !samePin(linkFP(r), pin) {
+	// a child server with an encrypted link pulls the channel only through it (its own certificate), once this server
+	// has its own certificate to answer on the link
+	if pin := cfg().LinkPins[childS]; pin != "" && linkState().cert != nil && !samePin(linkFP(r), pin) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
