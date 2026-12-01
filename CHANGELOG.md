@@ -3,6 +3,18 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.109
+
+### Channels
+- **Restart on edit** (like XUI), next to Save in a channel's edit window, off each time you open it:
+  - off: the channel keeps playing, nothing is cut; the new settings apply at its next restart (Restart button,
+    scheduled restart, or its next reconnection to the source: a channel that is down picks them up at its next try);
+  - on: the channel restarts where it is playing as soon as you save; its viewers reconnect by themselves.
+  - Turning a channel off, or taking it off a server, still stops it there.
+- **Mass Edit**: the same Restart on edit switch in step 3 (off by default); the check says what happens. Undo never
+  restarts the channels.
+- Other screens and the API work as before: a channel restarts only when its source settings change.
+
 ## 1.2.108
 
 ### Security

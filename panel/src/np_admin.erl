@@ -1,5 +1,5 @@
 -module(np_admin).
--export([logs/3, logs_meta/1, handle/4, stream_reload/1, ctrl_all/2, ctrl_ids/2, live_scope_qs/2]).
+-export([logs/3, logs_meta/1, handle/4, stream_reload/1, ctrl_all/2, ctrl_ids/2, ctrl_ids/3, restart_mode/1, live_scope_qs/2]).
 
 -define(RES, [<<"categories">>, <<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>, <<"bouquets">>, <<"packages">>,
               <<"lines">>, <<"resellers">>, <<"proxies">>, <<"epg_sources">>, <<"providers">>, <<"watch_folders">>, <<"watch_logs">>,
@@ -12,7 +12,14 @@ stream_reload(Id) -> ctrl_all("/control", #{<<"action">> => <<"reload">>, <<"id"
 
 %% one message per server for many channels
 ctrl_ids(_, []) -> ok;
-ctrl_ids(Act, Ids) -> ctrl_all("/control", #{<<"action">> => Act, <<"ids">> => Ids}).
+ctrl_ids(Act, Ids) -> ctrl_ids(Act, Ids, #{}).
+%% "Restart on edit" (like XUI): on, a saved channel restarts where it plays; off, it keeps playing and the change
+%% applies at its next restart; not sent (API, other screens), it restarts only when its source settings change
+restart_mode(true) -> #{<<"restart">> => <<"always">>};
+restart_mode(false) -> #{<<"restart">> => <<"never">>};
+restart_mode(_) -> #{}.
+ctrl_ids(_, [], _) -> ok;
+ctrl_ids(Act, Ids, Extra) -> ctrl_all("/control", Extra#{<<"action">> => Act, <<"ids">> => Ids}).
 
 %% Servers > Server tools (like XUI): main server through the root helper, load balancers / proxies over SSH
 server_action(I, Act, U, Ip) ->
@@ -701,7 +708,11 @@ create_res(Res, B0, R, U) ->
         E -> np_api:db_error(R, E)
     end.
 
-update_res(Res, Id, B0, R, U) ->
+update_res(Res, Id, B00, R, U) ->
+    B0 = case Res of
+             <<"streams">> -> put(np_restart_on_edit, maps:get(<<"restart_on_edit">>, B00, undefined)), maps:remove(<<"restart_on_edit">>, B00);
+             _ -> B00
+         end,
     _ = Res =:= <<"providers">> andalso put(np_old_provider, np_providers:row(np_util:int(Id))) =/= x,
     _ = Res =:= <<"epg_sources">> andalso put(np_old_epg, np_db:row("SELECT url, offset_min FROM epg_sources WHERE id = $1", [np_util:int(Id)])) =/= x,
     {B, Extra} = prep(Res, update, B0),
@@ -907,9 +918,10 @@ after_write(Res, Op, Obj) ->
     _ = lists:member(Res, ?CATALOG) andalso np_cache:bump() =:= ok,
     after_write1(Res, Op, Obj).
 
-after_write1(<<"streams">>, _, #{<<"id">> := Id}) ->
+after_write1(<<"streams">>, Op, #{<<"id">> := Id}) ->
     spawn(fun() -> catch np_epgmatch:match_streams([Id]) end),
-    ctrl_all("/control", #{<<"action">> => <<"reload">>, <<"id">> => Id});
+    Mode = case Op of update -> restart_mode(erase(np_restart_on_edit)); _ -> #{} end,
+    ctrl_all("/control", Mode#{<<"action">> => <<"reload">>, <<"id">> => Id});
 after_write1(<<"categories">>, _, #{<<"id">> := Id, <<"epg_source_id">> := S}) when is_integer(S) ->
     spawn(fun() -> catch np_epgmatch:match_category(Id), np_cache:bump() end);
 %% a new guide (or a new address / offset) is loaded right away

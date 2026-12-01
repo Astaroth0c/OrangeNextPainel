@@ -298,6 +298,9 @@ type ctrlReq struct {
 	ID     int64   `json:"id"`
 	IDs    []int64 `json:"ids,omitempty"`   // the same action for many channels (mass edit, quick tools)
 	Which  string  `json:"which,omitempty"` // restart_where: all | online | down | codecs
+	// reload (channel edit, Restart on edit like XUI): always = the playing channel restarts, never = it keeps playing and
+	// the new settings apply at its next restart, "" = it restarts when its source settings change
+	Restart string `json:"restart,omitempty"`
 }
 
 func handleControl(w http.ResponseWriter, r *http.Request) {
@@ -309,9 +312,14 @@ func handleControl(w http.ResponseWriter, r *http.Request) {
 	}
 	n := 0
 	switch req.Action {
-	case "start", "stop", "restart", "reload":
+	case "start", "stop", "restart":
 		for _, id := range ids {
 			controlOne(req.Action, id)
+		}
+		n = len(ids)
+	case "reload":
+		for _, id := range ids {
+			reloadStream(id, req.Restart)
 		}
 		n = len(ids)
 	case "restart_where":
@@ -331,7 +339,7 @@ func handleControl(w http.ResponseWriter, r *http.Request) {
 		}
 		hubsMu.RUnlock()
 		for _, id := range all {
-			reloadStream(id)
+			reloadStream(id, "")
 		}
 		n = len(all)
 	}
@@ -356,7 +364,7 @@ func controlOne(action string, id int64) {
 			getHub(id, cfg).pinned.Store(true)
 		}
 	case "reload":
-		reloadStream(id)
+		reloadStream(id, "")
 	}
 }
 
@@ -429,7 +437,7 @@ func (h *Hub) matches(which string) bool {
 	return false
 }
 
-func reloadStream(id int64) {
+func reloadStream(id int64, restart string) {
 	cfg, err := streamCfg(id)
 	if err != nil || !cfg.Enabled || !onNode(cfg) {
 		stopHub(id, true)
@@ -442,7 +450,7 @@ func reloadStream(id int64) {
 		}
 		return
 	}
-	if h.setCfg(cfg) {
+	if changed := h.setCfg(cfg); restart == "always" || changed && restart != "never" {
 		h.restart()
 	}
 }

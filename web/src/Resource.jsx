@@ -148,7 +148,7 @@ const BULK_LABEL = { enable: "Enable", disable: "Disable", delete: "Delete", ext
 export default function ResourcePage(props) {
   const { title, sub, endpoint, columns, fields, filters = [], bulk = ["enable", "disable", "delete"], defaults = {}, toForm = (r) => r,
     toBody = (f) => f, rowActions, header, decorate, canCreate = true, canEdit = true, canDelete = true, lookups, createLabel = "Add",
-    testid, perPage = 50, reloadKey, onRowClick, expand, beforeSave, onSaved, onLoad, modalWide, modalFull, baseQuery, compact, urlKeys = [], formTabs, bulkExtra, openNew } = props;
+    testid, perPage = 50, reloadKey, onRowClick, expand, beforeSave, onSaved, onLoad, modalWide, modalFull, baseQuery, compact, urlKeys = [], formTabs, bulkExtra, openNew, footerExtra } = props;
   const toast = useToast();
   const [sp, setSp] = useSearchParams();
   const [data, setData] = useState({ rows: [], total: 0 });
@@ -281,7 +281,7 @@ export default function ResourcePage(props) {
 
       <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? `Edit #${edit.id}${formTabs && edit.form.name ? ` · ${edit.form.name}` : ""}` : createLabel} wide={modalWide} full={modalFull} testid="resource-form-modal"
         top={tabsShown.length > 0 && <Tabs testid="form-tab" value={curTab} onChange={setFtab} tabs={tabsShown} />}
-        footer={<><Button onClick={() => setEdit(null)} data-testid="form-cancel-btn">Cancel</Button><Button variant="primary" loading={busy} onClick={save} data-testid="form-save-btn">Save</Button></>}>
+        footer={<>{footerExtra && edit && <div className="mr-auto flex items-center">{footerExtra(edit, set)}</div>}<Button onClick={() => setEdit(null)} data-testid="form-cancel-btn">Cancel</Button><Button variant="primary" loading={busy} onClick={save} data-testid="form-save-btn">Save</Button></>}>
         {edit && <FormFields fields={formTabs ? fields.filter((f) => f.tab === curTab) : fields} value={edit.form} set={set} lookups={lookups} />}
       </Modal>
 

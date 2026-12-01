@@ -5,7 +5,7 @@ import { useAuth } from "../App";
 import { can } from "../perms";
 import { DataTable, useLookups } from "../Resource";
 import { LookupSelect, Pager } from "../Filters";
-import { Button, Card, Confirm, Input, PageHead, Select, Tabs, Textarea, cx, useToast } from "../ui";
+import { Button, Card, Confirm, Input, PageHead, Select, Tabs, Textarea, Toggle, cx, useToast } from "../ui";
 import { FORMATS } from "./Business";
 import { KINDS, RENEW_SETS, ago, buildBody, fieldOf, keyLabel, missing, newChange, renewing, sentence, show } from "./massFields";
 import { AutoRestartField } from "./AutoRestart";
@@ -255,7 +255,7 @@ function Sample({ kind, pv, lookups }) {
   );
 }
 
-function StepCheck({ kind, it, changes, lookups, pv, pvBusy, apply }) {
+function StepCheck({ kind, it, changes, lookups, pv, pvBusy, apply, restart, setRestart }) {
   const K = KINDS[kind];
   const incomplete = changes.filter((c) => missing(c, fieldOf(kind, c.key))).length;
   const block = !it.count ? "Choose the items in step 1" : !changes.length ? "Add at least one change in step 2" : incomplete ? `Complete the highlighted change${incomplete > 1 ? "s" : ""} in step 2` : null;
@@ -270,6 +270,12 @@ function StepCheck({ kind, it, changes, lookups, pv, pvBusy, apply }) {
           {pv?.error && <p className="text-[11px] text-rose-300" data-testid="mass-preview-error">{pv.error}</p>}
           {pv && !pv.error && <><Impact items={pv.impact} /><Sample kind={kind} pv={pv} lookups={lookups} /></>}
         </>
+      )}
+      {kind === "streams" && (
+        <div className="space-y-1" data-testid="mass-restart-on-edit-row">
+          <Toggle checked={restart} onChange={setRestart} label="Restart on edit" testid="mass-restart-on-edit" />
+          <p className="text-[11px] text-slate-500">{restart ? "The channels playing restart when you apply." : "The channels playing keep playing: the changes apply at their next restart."}</p>
+        </div>
       )}
       <Button variant="primary" icon={ListChecks} className="w-full h-9" disabled={!!block || !pv || !!pv.error || pvBusy} onClick={apply} data-testid="mass-apply-btn">
         Apply to {it.count} {it.count === 1 ? K.one : K.label.toLowerCase()}
@@ -310,9 +316,10 @@ function KindEditor({ kind, lookups }) {
   const [confirm, setConfirm] = useState(false);
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
+  const [restart, setRestart] = useState(false);
   const seq = useRef(0);
   const ready = changes.length > 0 && changes.every((c) => !missing(c, fieldOf(kind, c.key)));
-  const body = useMemo(() => (ready ? buildBody(kind, changes) : null), [kind, changes, ready]);
+  const body = useMemo(() => (ready ? { ...buildBody(kind, changes), ...(kind === "streams" ? { restart_on_edit: restart } : {}) } : null), [kind, changes, ready, restart]);
   const key = JSON.stringify([body, it.target, version]);
   useEffect(() => {
     setPv(null);
@@ -330,7 +337,7 @@ function KindEditor({ kind, lookups }) {
     try {
       const r = await api(`/admin/mass/${kind}`, { method: "POST", body: { ...body, ...it.target } });
       toast(`${r.updated} ${r.updated === 1 ? K.one : K.label.toLowerCase()} updated${r.bouquets_changed ? ` · ${r.bouquets_changed} bouquet(s) changed` : ""}`);
-      setConfirm(false); setChanges([]); it.setSel([]); it.setAll(false); it.load(); setVersion((v) => v + 1);
+      setConfirm(false); setChanges([]); setRestart(false); it.setSel([]); it.setAll(false); it.load(); setVersion((v) => v + 1);
     } catch (e) { toast(e.message, "err"); }
     setBusy(false);
   };
@@ -342,7 +349,7 @@ function KindEditor({ kind, lookups }) {
         <StepItems kind={kind} it={it} lookups={lookups} />
         <div className="space-y-4">
           <StepChanges kind={kind} changes={changes} setChanges={setChanges} lookups={lookups} toast={toast} />
-          <StepCheck kind={kind} it={it} changes={changes} lookups={lookups} pv={pv} pvBusy={pvBusy} apply={() => setConfirm(true)} />
+          <StepCheck kind={kind} it={it} changes={changes} lookups={lookups} pv={pv} pvBusy={pvBusy} apply={() => setConfirm(true)} restart={restart} setRestart={setRestart} />
         </div>
       </div>
       <Confirm open={confirm} danger={warns.length > 0} busy={busy} title={`Apply to ${it.count} ${it.count === 1 ? K.one : K.label.toLowerCase()}`} onCancel={() => setConfirm(false)} onConfirm={apply}

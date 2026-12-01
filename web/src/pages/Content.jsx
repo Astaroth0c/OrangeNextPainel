@@ -201,6 +201,8 @@ export function Streams() {
       bulkExtra={(sel, done) => <><AddToBouquet kind="live" ids={sel} done={done} bouquets={lk.bouquets} /><Button icon={Layers} onClick={() => setBulkMap({ ids: sel, done })} data-testid="bulk-map-btn">Map</Button></>}
       defaults={{ stream_type: "live", playlist: [], enabled: true, on_demand: false, sources: [""], sort: 0, server_ids: [1], server_tree: {}, tree_fallback: false, tv_archive: false, tv_archive_days: 0, archive_server_id: null, tracks: {} }}
       toForm={(r) => ({ ...r, on_demand: !r.always_on, keys_shown: r.drm_keys !== undefined })}
+      footerExtra={(edit, set) => edit.id ? <Toggle checked={!!edit.form.restart_on_edit} onChange={(v) => set("restart_on_edit", v)} testid="form-restart-on-edit"
+        label={<span title="Like XUI: on, the channel restarts when you save. Off, it keeps playing and the changes apply at its next restart">Restart on edit</span>} /> : null}
       toBody={({ on_demand, drm_key_count, keys_shown, category_name, provider_name, proxy_name, probe: _p, _st, ...f }) => ({ ...f, always_on: !on_demand, sources: f.stream_type === "created" ? [] : cleanList(f.sources), playlist: f.stream_type === "created" ? f.playlist || [] : [] })}
       filters={[catFilter("live"), serverFilter("No servers"), { key: "state", label: "No filter", options: STREAM_STATES },
         { key: "stream_type", label: "All types", options: STREAM_TYPES.map((t) => ({ value: t.value, label: t.value === "created" ? "Created channel" : t.label })) }, enabledFilter,

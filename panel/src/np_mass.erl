@@ -100,7 +100,8 @@ plan(Res, B) ->
         andalso err(<<"Renew with a package already sets the package, connections, formats, bouquets and expiry: remove those changes">>),
     (Cols =:= [] andalso Ds =:= [] andalso Bq =:= none andalso Srv =:= none andalso Ext =:= 0 andalso Rn =:= none)
         andalso err(<<"Choose at least one change">>),
-    #{res => Res, cols => Cols, deltas => Ds, bq => Bq, srv => Srv, ext => Ext, renew => Rn}.
+    #{res => Res, cols => Cols, deltas => Ds, bq => Bq, srv => Srv, ext => Ext, renew => Rn,
+      restart => maps:get(<<"restart_on_edit">>, B, undefined)}.
 
 restart_sched(V) -> case np_autorestart:valid(V) of {ok, S} -> S; {error, M} -> err(M) end.
 
@@ -237,7 +238,7 @@ run(Pl, W, P, U, Ip) ->
     case R of
         {error, E} -> {error, E};
         {Ids, BqN, UndoId} ->
-            after_edit(Res, Ids, Cols, Srv),
+            after_edit(Res, Ids, Cols, maps:get(restart, Pl)),
             np_log:act(U, Ip, <<"mass_edit">>, Res, null,
                        #{<<"count">> => length(Ids), <<"fields">> => [atom_to_binary(C) || {C, _, _} <- Cols] ++ [atom_to_binary(C) || {C, _, _, _} <- Ds],
                          <<"bouquets">> => opj(Bq), <<"servers">> => opj(Srv), <<"extend_days">> => Ext,
@@ -272,10 +273,10 @@ bq_update(C, Col, M, Ids, Bs) ->
     count(np_db:cq(C, ["UPDATE bouquets SET ", Set, " WHERE id = ANY($2::bigint[])"], [Ids, Bs])).
 
 after_edit(_, [], _, _) -> ok;
-after_edit(Res, Ids, Cols, _Srv) ->
+after_edit(Res, Ids, Cols, Restart) ->
     _ = lists:member(Res, [<<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>]) andalso np_cache:bump() =:= ok,
     case Res of
-        <<"streams">> -> spawn(fun() -> np_admin:ctrl_ids(<<"reload">>, Ids) end);
+        <<"streams">> -> spawn(fun() -> np_admin:ctrl_ids(<<"reload">>, Ids, np_admin:restart_mode(Restart)) end);
         <<"lines">> ->
             case lists:keyfind(enabled, 1, Cols) of
                 {enabled, _, false} -> spawn(fun() -> [catch np_lines:kill_line(I) || I <- Ids] end);
@@ -329,8 +330,13 @@ impact(Pl, T, W, P, Count) ->
              <<"streams">> ->
                  Play = lists:any(fun({C, _, _}) -> playback(C) end, Cols) orelse lists:any(fun({C, _, _, _}) -> playback(C) end, Ds) orelse Srv =/= none,
                  Enabled = Cnt("t.enabled"),
-                 [{warn, <<(N(Enabled))/binary, " enabled channel(s) are reloaded: the ones whose source settings change restart and their viewers reconnect by themselves">>} || Play, Enabled > 0]
-                 ++ [{info, <<"Only the listing changes: no channel restarts">>} || not Play]
+                 case maps:get(restart, Pl) of
+                     true -> [{warn, <<(N(Enabled))/binary, " enabled channel(s) restart where they are playing (Restart on edit): their viewers reconnect by themselves">>} || Enabled > 0];
+                     false -> [{info, <<"Restart on edit is off: the channels playing keep playing, the changes apply at their next restart">>} || Play]
+                              ++ [{info, <<"Only the listing changes: no channel restarts">>} || not Play];
+                     _ -> [{warn, <<(N(Enabled))/binary, " enabled channel(s) are reloaded: the ones whose source settings change restart and their viewers reconnect by themselves">>} || Play, Enabled > 0]
+                          ++ [{info, <<"Only the listing changes: no channel restarts">>} || not Play]
+                 end
                  ++ [{warn, <<(N(Cnt("t.enabled")))/binary, " channel(s) stop and leave the playlists">>} || Set(enabled) =:= {ok, false}]
                  ++ [{warn, <<(N(Cnt("t.always_on")))/binary, " channel(s) become on demand: they stop until someone watches">>} || Set(always_on) =:= {ok, false}]
                  ++ [{warn, <<"Channels stop on the servers they leave">>} || Srv =/= none, element(1, Srv) =/= <<"add">>];
@@ -402,7 +408,7 @@ undo(Res, Id, U, Ip) ->
         {Ids, Cs, Rows, N} ->
             _ = lists:member(Res, [<<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>]) andalso np_cache:bump() =:= ok,
             case Res of
-                <<"streams">> -> spawn(fun() -> np_admin:ctrl_ids(<<"reload">>, Ids) end);
+                <<"streams">> -> spawn(fun() -> np_admin:ctrl_ids(<<"reload">>, Ids, np_admin:restart_mode(false)) end);
                 <<"lines">> ->
                     lists:member(<<"enabled">>, Cs) andalso
                         spawn(fun() -> [catch np_lines:kill_line(I) || #{<<"id">> := I, <<"enabled">> := false} <- json:decode(Rows)] end);
