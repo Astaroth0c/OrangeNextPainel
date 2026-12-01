@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.116
+
+### Streams (DASH)
+- **Sound-only DASH channels (radio) play**: with no video, no keyframe brought the MPEG-TS tables (PAT/PMT), so
+  players and the HLS output got none. Sound-only streams now get them first, then every second (radio and created
+  channels already did; the rule now lives in the muxer for every source, DASH and fMP4 HLS included).
+- **Durations written with years and months** (`P0Y0M0DT0H0M2.000S`, as some packagers write them) were read as 0:
+  now counted as dash.js does (a year = 365 days, a month = 30 days).
+- **availabilityStartTime without a time zone** was not read, which put the live point far off: now taken as UTC,
+  as dash.js does (the same reader as the other MPD dates).
+
 ## 1.2.115
 
 ### Streams (lip sync, MPEG-TS)

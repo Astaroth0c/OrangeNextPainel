@@ -141,7 +141,6 @@ func (h *Hub) playItem(ctx context.Context, src string, c *Content, prev **tsMux
 		started()
 		batch = batch[:0]
 	}
-	lastPSI := base
 	push := func(pk *avPacket) {
 		st := m.stream(pk.tr)
 		if st == nil {
@@ -153,10 +152,6 @@ func (h *Hub) playItem(ctx context.Context, src string, c *Content, prev **tsMux
 		}
 		batch = append(batch, muxSample{st: st, pts: pts, dts: dts, data: esData(pk.tr, &mp4Sample{data: pk.data, key: pk.key}), key: pk.key})
 		end = max(end, dts)
-		if m.pcrPID == st.pid && st.tr.kind != "vide" && dts-lastPSI >= 90000 {
-			m.psi()
-			lastPSI = dts
-		}
 		if dts-batchT >= 9000 || len(batch) >= 512 {
 			flush()
 			batchT = dts

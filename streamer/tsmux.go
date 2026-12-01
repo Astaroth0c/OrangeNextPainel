@@ -27,7 +27,10 @@ type tsMuxer struct {
 	pcrPID  uint16
 	patCC   byte
 	pmtCC   byte
-	ver     byte // PMT version (bumped when the tracks change, e.g. next item of a created channel)
+	ver     byte  // PMT version (bumped when the tracks change, e.g. next item of a created channel)
+	video   bool  // a video track brings the tables (PAT/PMT) before each keyframe
+	psiT    int64 // sound only: time of the last tables, sent every second (like ffmpeg, which sends them every 0.1 s)
+	psiOK   bool
 }
 
 type muxSample struct {
@@ -69,6 +72,7 @@ func newTSMux(tracks []*mp4Track) *tsMuxer {
 		}
 		if tr.kind == "vide" && m.pcrPID == 0 {
 			m.pcrPID = pid
+			m.video = true
 		}
 		m.streams = append(m.streams, st)
 		pid++
@@ -242,6 +246,10 @@ func (m *tsMuxer) write(ss []muxSample) {
 			}
 			m.pes(s.st, pts, dts-s.st.dtsShift, s.data, s.key)
 			continue
+		}
+		if !m.video && (!m.psiOK || pts-m.psiT >= 90000 || pts < m.psiT) {
+			m.psi()
+			m.psiT, m.psiOK = pts, true
 		}
 		m.pes(s.st, pts, pts, s.data, false)
 	}

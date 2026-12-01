@@ -109,7 +109,6 @@ func (h *Hub) pullAudio(ctx context.Context, cancel context.CancelFunc, r io.Rea
 	buf := make([]byte, 0, 64<<10)
 	tmp := make([]byte, 16<<10)
 	pts := int64(90000 * 10)
-	lastPSI := int64(-1 << 40)
 	first := true
 	for {
 		n, err := r.Read(tmp)
@@ -148,10 +147,6 @@ func (h *Hub) pullAudio(ctx context.Context, cancel context.CancelFunc, r io.Rea
 			}
 			buf = append(buf[:0], buf[i:]...)
 			if len(ss) > 0 {
-				if ss[0].pts-lastPSI >= 90000 {
-					m.psi()
-					lastPSI = ss[0].pts
-				}
 				m.write(ss)
 				out := m.take()
 				h.feed(out)

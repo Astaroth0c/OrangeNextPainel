@@ -103,15 +103,16 @@ type mpdUTC struct {
 	Value  string `xml:"value,attr"`
 }
 
-var isoDur = regexp.MustCompile(`^P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$`)
+var isoDur = regexp.MustCompile(`^P(?:(\d+(?:\.\d+)?)Y)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$`)
 
+// parseDur: xs:duration in seconds; years and months as dash.js counts them (365 and 30 days), e.g. P0Y0M0DT0H0M2.000S
 func parseDur(s string) float64 {
 	m := isoDur.FindStringSubmatch(strings.TrimSpace(s))
 	if m == nil {
 		return 0
 	}
 	f := func(i int) float64 { v, _ := strconv.ParseFloat(m[i], 64); return v }
-	return f(1)*86400 + f(2)*3600 + f(3)*60 + f(4)
+	return f(1)*365*86400 + f(2)*30*86400 + f(3)*86400 + f(4)*3600 + f(5)*60 + f(6)
 }
 
 // ---- resolved representation + its segments ----
@@ -288,7 +289,7 @@ func buildPeriods(doc *mpdDoc, mpdURL string, now time.Time) ([]dashPeriod, erro
 	if len(doc.Periods) == 0 {
 		return nil, errors.New("MPD has no period")
 	}
-	ast, _ := time.Parse(time.RFC3339, strings.TrimSpace(doc.AST))
+	ast, _ := parseXSDate(doc.AST) // without a zone: UTC, as dash.js reads it
 	live := doc.Type == "dynamic"
 	total := parseDur(doc.Duration)
 	starts := make([]float64, len(doc.Periods))
