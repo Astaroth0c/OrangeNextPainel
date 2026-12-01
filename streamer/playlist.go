@@ -559,6 +559,9 @@ func newMP4File(r io.ReaderAt, size int64, cl io.Closer) (demuxer, error) {
 	if err != nil {
 		return nil, err
 	}
+	for _, tr := range tracks {
+		tr.elst = 0 // its tables apply the edit list themselves
+	}
 	f := &mp4File{r: r, cl: cl}
 	boxes(child(moov, "moov"), func(t string, p []byte, _ int) error {
 		if t != "trak" {

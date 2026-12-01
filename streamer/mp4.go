@@ -33,6 +33,7 @@ type mp4Track struct {
 	defDur    uint32
 	defSize   uint32
 	defFlags  uint32
+	elst      int64 // edit list offset (track timescale): taken off its output timestamps, like ffmpeg / ExoPlayer
 }
 
 type subSample struct {
@@ -106,6 +107,10 @@ func parseInit(init []byte) (map[uint32]*mp4Track, error) {
 		return nil, errors.New("init segment has no moov")
 	}
 	tracks := map[uint32]*mp4Track{}
+	mvTS := uint32(0)
+	if mvhd := child(moov, "mvhd"); len(mvhd) >= 24 {
+		mvTS = u32(mvhd, map[bool]int{true: 20, false: 12}[mvhd[0] == 1])
+	}
 	err := boxes(moov, func(t string, p []byte, _ int) error {
 		if t != "trak" {
 			return nil
@@ -140,6 +145,7 @@ func parseInit(init []byte) (map[uint32]*mp4Track, error) {
 		if hdlr := child(mdia, "hdlr"); len(hdlr) >= 12 {
 			tr.kind = string(hdlr[8:12])
 		}
+		tr.elst = elstShift(child(p, "edts", "elst"), mvTS, tr.timescale)
 		if stsd := child(mdia, "minf", "stbl", "stsd"); len(stsd) > 8 {
 			parseStsd(tr, stsd[8:])
 		}
@@ -158,6 +164,40 @@ func parseInit(init []byte) (map[uint32]*mp4Track, error) {
 		return nil
 	})
 	return tracks, nil
+}
+
+// elstShift: the edit list offset as ffmpeg applies it: the start of the first media edit, less the empty edits
+// before it (track timescale); none when absurd (over 10 s: a live packager's stamp, not an offset)
+func elstShift(el []byte, movieTS, trackTS uint32) int64 {
+	if len(el) < 8 || movieTS == 0 || trackTS == 0 {
+		return 0
+	}
+	var empty int64
+	for i, o := 0, 8; i < int(u32(el, 4)); i++ {
+		var dur, mt int64
+		if el[0] == 1 {
+			if o+20 > len(el) {
+				return 0
+			}
+			dur, mt = int64(binary.BigEndian.Uint64(el[o:])), int64(binary.BigEndian.Uint64(el[o+8:]))
+			o += 20
+		} else {
+			if o+12 > len(el) {
+				return 0
+			}
+			dur, mt = int64(u32(el, o)), int64(int32(u32(el, o+4)))
+			o += 12
+		}
+		if mt == -1 {
+			empty += dur
+			continue
+		}
+		if s := mt - empty*int64(trackTS)/int64(movieTS); s >= -10*int64(trackTS) && s <= 10*int64(trackTS) {
+			return s
+		}
+		return 0
+	}
+	return 0
 }
 
 func parseStsd(tr *mp4Track, b []byte) {

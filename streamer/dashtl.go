@@ -1315,7 +1315,31 @@ func (p *dashPull) place(pc piece) {
 		return
 	}
 	if at := pc.start + o.off; at < o.outEnd-900 || at > o.outEnd+6*90000 {
-		o.off = o.outEnd - pc.start
+		d := o.outEnd - pc.start - o.off
+		o.off += d
+		p.shiftHeld(d)
+	}
+}
+
+// shiftHeld: the audio held for the next piece follows a rebase so the sound stays with the picture: on a source
+// going back it takes the new offset (silence over the gap it leaves), on a jump ahead it is past content: dropped
+func (p *dashPull) shiftHeld(d int64) {
+	o := p.o
+	for k, h := range o.held {
+		if len(h) == 0 {
+			continue
+		}
+		if d <= 0 || k >= len(p.streams) || p.streams[k] == nil {
+			o.aEnd[k], o.held[k] = h[0].pts, nil
+			continue
+		}
+		for i := range h {
+			h[i].pts += d
+			h[i].dts += d
+		}
+		gap, _ := silence(p.streams[k], h[0].pts-d, h[0].pts)
+		o.held[k] = append(gap, h...)
+		o.aEnd[k] += d
 	}
 }
 

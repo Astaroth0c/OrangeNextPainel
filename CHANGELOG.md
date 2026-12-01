@@ -3,6 +3,19 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.114
+
+### Streams (lip sync, MPEG-TS)
+- **TS clock aligned on ffmpeg / XC VM**: the PCR now runs 0.7 s behind the video decode time (was 0.1 s), the
+  room XC VM's output gives decoders. Players and boxes that follow the PCR (hardware decoding, VLC-based apps) had
+  too little time to get the sound out with the picture. Timestamps themselves were already exact: measured frame by
+  frame against the source, NexPanel and XC VM both play PrimeVideo channels with 0 ms between sound and picture.
+- **Edit lists applied** to DASH / fMP4 tracks (audio priming, composition compensation), as ffmpeg and ExoPlayer do;
+  absurd values (over 10 s) are ignored.
+- **Negative composition offsets** (trun version 1): decode times move back so PTS >= DTS, the picture keeps its time.
+- **Sound kept with the picture when a source goes back**: audio held for the next segment now follows the new
+  offset (0.6 s of sound ahead of the picture for about a segment before).
+
 ## 1.2.113
 
 ### Streams (DASH / ClearKey)

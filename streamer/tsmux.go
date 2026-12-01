@@ -8,14 +8,20 @@ import (
 // MPEG-TS muxer for fMP4 samples: codecs are copied as they are (H.264, H.265, AAC, MP3, AC-3, E-AC-3)
 
 type tsStream struct {
-	pid   uint16
-	typ   byte
-	sid   byte
-	tr    *mp4Track
-	cc    byte
-	pend  []byte
-	pendT int64
+	pid      uint16
+	typ      byte
+	sid      byte
+	tr       *mp4Track
+	cc       byte
+	pend     []byte
+	pendT    int64
+	shift    int64 // the track's edit list offset (90 kHz), taken off all its timestamps
+	dtsShift int64 // negative composition offsets: decode times moved back so that PTS >= DTS
 }
+
+// pcrDelay: the PCR runs this far behind the video decode time, the room decoders get to have each frame ready
+// (0.7 s: ffmpeg's muxdelay, what XC VM sends; players that follow the PCR need it to keep the sound with the picture)
+const pcrDelay = 63000
 
 type tsMuxer struct {
 	out     []byte
@@ -46,7 +52,7 @@ func newTSMux(tracks []*mp4Track) *tsMuxer {
 	m := &tsMuxer{}
 	pid := uint16(0x100)
 	for _, tr := range tracks {
-		st := &tsStream{pid: pid, tr: tr}
+		st := &tsStream{pid: pid, tr: tr, shift: to90k(tr.elst, tr.timescale)}
 		switch tr.codec {
 		case "avc":
 			st.typ, st.sid = 0x1B, 0xE0
@@ -181,7 +187,7 @@ func (m *tsMuxer) pes(st *tsStream, pts, dts int64, data []byte, key bool) {
 			af = append(af, 0, fl)
 			if st.pid == m.pcrPID {
 				af[1] |= 0x10
-				b := (dts - 9000) & 0x1FFFFFFFF
+				b := (dts - pcrDelay) & 0x1FFFFFFFF
 				af = append(af, byte(b>>25), byte(b>>17), byte(b>>9), byte(b>>1), byte(b&1)<<7|0x7E, 0)
 			}
 		}
@@ -234,15 +240,19 @@ func (m *tsMuxer) flushAudio(st *tsStream) {
 func (m *tsMuxer) write(ss []muxSample) {
 	sort.SliceStable(ss, func(i, j int) bool { return ss[i].dts < ss[j].dts })
 	for _, s := range ss {
+		pts, dts := s.pts-s.st.shift, s.dts-s.st.shift
 		if s.st.tr.kind == "vide" {
+			if pts < dts-s.st.dtsShift {
+				s.st.dtsShift = dts - pts // a negative composition offset: the picture keeps its time, decoding starts earlier
+			}
 			if s.key {
 				m.psi()
 			}
-			m.pes(s.st, s.pts, s.dts, s.data, s.key)
+			m.pes(s.st, pts, dts-s.st.dtsShift, s.data, s.key)
 			continue
 		}
 		if len(s.st.pend) == 0 {
-			s.st.pendT = s.pts
+			s.st.pendT = pts
 		}
 		s.st.pend = append(s.st.pend, s.data...)
 		if len(s.st.pend) >= 2900 {

@@ -1,13 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -408,4 +415,395 @@ func TestDashFillProbe(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestDashSyncProbe: the edit lists of a real source's init segments and where its audio and video frames sit on the
+// timeline at the same moment (lip sync as the source defines it)
+func TestDashSyncProbe(t *testing.T) {
+	src := os.Getenv("NP_FIELD_MPD")
+	if src == "" {
+		t.Skip("no NP_FIELD_MPD")
+	}
+	ctx := context.Background()
+	ds := newDashSession(src, Content{Sources: []string{src}, DRMKeys: os.Getenv("NP_FIELD_KEYS")})
+	if err := ds.refresh(ctx); err != nil {
+		t.Fatal(err)
+	}
+	for pi := len(ds.periods) - 1; pi >= 0; pi-- {
+		p := ds.periods[pi]
+		v := selVideo(p.reps, "")
+		as := selAudio(p.reps, nil)
+		if v == nil || len(as) == 0 || len(v.segs) < 4 {
+			continue
+		}
+		for _, r := range append([]*dashRep{v}, as...) {
+			b, err := ds.fetchOnce(ctx, client(""), r.initU(), r.initRng)
+			if err != nil {
+				t.Logf("%s init: %v", r.kind, err)
+				continue
+			}
+			boxes(child(b, "moov"), func(typ string, tk []byte, _ int) error {
+				if typ != "trak" {
+					return nil
+				}
+				ts := uint32(0)
+				if mdhd := child(tk, "mdia", "mdhd"); len(mdhd) >= 24 {
+					ts = u32(mdhd, map[bool]int{true: 20, false: 12}[mdhd[0] == 1])
+				}
+				el := child(tk, "edts", "elst")
+				desc := "none"
+				if len(el) >= 8 {
+					n := int(u32(el, 4))
+					desc = fmt.Sprintf("v%d entries=%d", el[0], n)
+					for i, o := 0, 8; i < n && i < 4; i++ {
+						if el[0] == 1 && o+20 <= len(el) {
+							desc += fmt.Sprintf(" [dur=%d media_time=%d]", binary.BigEndian.Uint64(el[o:]), int64(binary.BigEndian.Uint64(el[o+8:])))
+							o += 20
+						} else if o+12 <= len(el) {
+							desc += fmt.Sprintf(" [dur=%d media_time=%d]", u32(el, o), int32(u32(el, o+4)))
+							o += 12
+						}
+					}
+				}
+				t.Logf("period %d %s rep ts=%d pto=%d | track ts=%d elst %s", pi+1, r.kind, r.ts, r.pto, ts, desc)
+				return nil
+			})
+		}
+		at := v.at90(v.segs[len(v.segs)-3].t)
+		vs := v.segs[len(v.segs)-3]
+		tr, ss, err := ds.samples(ctx, v, vs)
+		if err != nil || len(ss) == 0 {
+			t.Fatalf("video segment: %v", err)
+		}
+		minPts := int64(math.MaxInt64)
+		for _, s := range ss {
+			minPts = min(minPts, v.sample90(tr, s.dts+int64(s.cto)))
+		}
+		t.Logf("video seg MPD t=%.3f s | first dts %.3f s, first shown (dts+cto) %.3f s, cto0=%d ticks, %d frames", float64(at)/90000,
+			float64(v.sample90(tr, ss[0].dts))/90000, float64(minPts)/90000, ss[0].cto, len(ss))
+		for _, a := range as {
+			for _, sg := range a.segs {
+				if a.at90(sg.t) <= at && a.at90(sg.t+sg.d) > at {
+					atr, ass, err := ds.samples(ctx, a, sg)
+					if err != nil || len(ass) == 0 {
+						t.Logf("audio %s: %v", a.lang, err)
+						break
+					}
+					t.Logf("audio %s seg MPD t=%.3f s | first frame %.3f s (%d frames) | audio-vs-video MPD %.3f s, media %.3f s", a.lang, float64(a.at90(sg.t))/90000,
+						float64(a.sample90(atr, ass[0].dts))/90000, len(ass), float64(a.at90(sg.t)-at)/90000, float64(a.sample90(atr, ass[0].dts)-v.sample90(tr, ss[0].dts))/90000)
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("no content period with video and audio")
+}
+
+// lip sync checks: every frame of an output (video: its biggest NAL, audio: its AAC frame) is found again in the
+// source by a hash of its content; output time minus source time must be the same offset for audio and video
+type syncKey [8]byte
+
+type syncSet struct {
+	mu                     sync.Mutex
+	outV, outA, srcV, srcA map[syncKey]int64
+	under                  map[syncKey]bool // frames of the programme under an ad break (not listed: read past a period's end)
+}
+
+const tsWrap = int64(1) << 33
+
+func newSyncSet() *syncSet {
+	return &syncSet{outV: map[syncKey]int64{}, outA: map[syncKey]int64{}, srcV: map[syncKey]int64{}, srcA: map[syncKey]int64{}, under: map[syncKey]bool{}}
+}
+
+func syncHash(b []byte) (k syncKey) { s := sha1.Sum(b); copy(k[:], s[:]); return }
+
+func biggestNAL(nals [][]byte) []byte {
+	var b []byte
+	for _, n := range nals {
+		if len(n) > len(b) {
+			b = n
+		}
+	}
+	return b
+}
+
+// pes: one output PES (video PID 0x100, audio otherwise)
+func (y *syncSet) pes(video bool, p []byte) {
+	if len(p) < 14 || p[0] != 0 || p[1] != 0 || p[2] != 1 {
+		return
+	}
+	pts := int64(p[9]>>1&7)<<30 | int64(p[10])<<22 | int64(p[11]>>1)<<15 | int64(p[12])<<7 | int64(p[13]>>1)
+	data := p[9+int(p[8]):]
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	if video {
+		var nals [][]byte
+		for _, n := range bytes.Split(data, []byte{0, 0, 1}) {
+			nals = append(nals, bytes.TrimRight(n, "\x00"))
+		}
+		if b := biggestNAL(nals); len(b) > 64 {
+			y.outV[syncHash(b)] = pts
+		}
+		return
+	}
+	for i, k := 0, int64(0); i+7 <= len(data) && data[i] == 0xFF; k++ {
+		n := int(data[i+3]&3)<<11 | int(data[i+4])<<3 | int(data[i+5])>>5
+		hl := 7
+		if data[i+1]&1 == 0 {
+			hl = 9
+		}
+		if n < hl || i+n > len(data) {
+			break
+		}
+		rate := []int64{96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350, 48000, 48000, 48000}[data[i+2]>>2&15]
+		y.outA[syncHash(data[i+hl:i+n])] = (pts + k*1024*90000/rate) % tsWrap
+		i += n
+	}
+}
+
+// source: every listed segment of the last `window` seconds, and the programme going on under the ad breaks
+func (y *syncSet) source(ctx context.Context, ds *dashSession, window float64, seen map[string]bool) {
+	if err := ds.refresh(ctx); err != nil {
+		return
+	}
+	edge := int64(0)
+	for _, p := range ds.periods {
+		for _, r := range p.reps {
+			if n := len(r.segs); n > 0 {
+				edge = max(edge, r.at90(r.segs[n-1].t))
+			}
+		}
+	}
+	for pi := range ds.periods {
+		p := ds.periods[pi]
+		v, as := selVideo(p.reps, ""), selAudio(p.reps, nil)
+		reps := as
+		if v != nil {
+			reps = append([]*dashRep{v}, as...)
+		}
+		for _, r := range reps {
+			segs := append([]dashSeg(nil), r.segs...)
+			listed := len(segs)
+			if n := len(segs); n > 0 && pi < len(ds.periods)-1 && !math.IsInf(r.pend, 1) && r.mediaTpl != "" {
+				for k, l := int64(1), segs[n-1]; k <= int64((ds.periods[pi+1].end-ds.periods[pi+1].start)/max(float64(l.d)/float64(r.ts), 0.5))+2 && k < 90; k++ {
+					segs = append(segs, dashSeg{t: l.t + k*l.d, d: l.d, num: l.num + k})
+				}
+			}
+			for si, sg := range segs {
+				u := r.segURL(sg)
+				if seen[u] || r.at90(sg.t) < edge-int64(window*90000) {
+					continue
+				}
+				seen[u] = true
+				tr, ss, err := ds.samples(ctx, r, sg)
+				if err != nil {
+					continue
+				}
+				y.mu.Lock()
+				for _, s := range ss {
+					if r.kind == "video" {
+						var nals [][]byte
+						for d := s.data; len(d) > tr.nalLen; {
+							n := 0
+							for _, x := range d[:tr.nalLen] {
+								n = n<<8 | int(x)
+							}
+							if n <= 0 || tr.nalLen+n > len(d) {
+								break
+							}
+							nals = append(nals, d[tr.nalLen:tr.nalLen+n])
+							d = d[tr.nalLen+n:]
+						}
+						if b := biggestNAL(nals); len(b) > 64 {
+							y.srcV[syncHash(b)] = r.sample90(tr, s.dts+int64(s.cto)) % tsWrap
+							y.under[syncHash(b)] = si >= listed
+						}
+					} else if r == as[0] {
+						y.srcA[syncHash(s.data)] = r.sample90(tr, s.dts) % tsWrap
+						y.under[syncHash(s.data)] = si >= listed
+					}
+				}
+				y.mu.Unlock()
+			}
+		}
+	}
+}
+
+func (y *syncSet) report(t *testing.T, id string) {
+	y.mu.Lock()
+	defer y.mu.Unlock()
+	type pt struct {
+		at, d int64
+		under bool
+	}
+	match := func(out, src map[syncKey]int64) (r []pt) {
+		for k, o := range out {
+			if s, ok := src[k]; ok {
+				d := ((o-s)%tsWrap + tsWrap) % tsWrap
+				if d > tsWrap/2 {
+					d -= tsWrap
+				}
+				r = append(r, pt{s, d, y.under[k]})
+			}
+		}
+		sort.Slice(r, func(i, j int) bool { return r[i].at < r[j].at })
+		return
+	}
+	mv, ma := match(y.outV, y.srcV), match(y.outA, y.srcA)
+	t.Logf("frames out: video %d audio %d | source: video %d audio %d | matched: video %d audio %d", len(y.outV), len(y.outA), len(y.srcV), len(y.srcA), len(mv), len(ma))
+	if len(mv) == 0 || len(ma) == 0 {
+		t.Fatal("nothing matched")
+	}
+	// lip sync error of an audio frame: its offset minus the offset of the video shown at that moment
+	e := func(a pt) float64 {
+		k := sort.Search(len(mv), func(k int) bool { return mv[k].at > a.at }) - 1
+		return float64(a.d-mv[max(k, 0)].d) / 90
+	}
+	var errs []float64
+	worst, worstUnder, bad := 0.0, 0.0, 0
+	nUnder, vUnder := 0, 0
+	for _, v := range mv {
+		if v.under {
+			vUnder++
+		}
+	}
+	for _, a := range ma {
+		x := e(a)
+		errs = append(errs, x)
+		if abs(x) > abs(worst) {
+			worst = x
+		}
+		if abs(x) > 45 {
+			bad++
+		}
+		if a.under {
+			nUnder++
+			if abs(x) > abs(worstUnder) {
+				worstUnder = x
+			}
+		}
+	}
+	sort.Float64s(errs)
+	offs := map[int64]int{}
+	for _, v := range mv {
+		offs[v.d/900]++
+	}
+	t.Logf("programme under ad breaks: matched video %d audio %d, worst lip sync error there %.1f ms", vUnder, nUnder, worstUnder)
+	for i := 0; i < len(ma); {
+		if abs(e(ma[i])) <= 45 {
+			i++
+			continue
+		}
+		j, w := i, 0.0
+		for ; j < len(ma) && abs(e(ma[j])) > 45; j++ {
+			w = max(w, abs(e(ma[j])))
+		}
+		t.Logf("OUT OF SYNC at source %.2f s for %.2f s (%d audio frames, up to %.0f ms, under a break: %v)", float64(ma[i].at)/90000, float64(ma[j-1].at-ma[i].at)/90000+0.021, j-i, w, ma[i].under)
+		i = j
+	}
+	t.Logf("video offset: %d distinct (10 ms buckets) | lip sync error (audio minus video, ms): median %.1f, p5 %.1f, p95 %.1f, worst %.1f | out of sync (>45 ms): %.2f%% of audio",
+		len(offs), errs[len(errs)/2], errs[len(errs)*5/100], errs[len(errs)*95/100], worst, float64(bad)*100/float64(len(errs)))
+	t.Logf("SYNC %s median_ms=%.1f worst_ms=%.1f out_of_sync_pct=%.2f", id, errs[len(errs)/2], worst, float64(bad)*100/float64(len(errs)))
+}
+
+// TestDashSyncCheck: lip sync of the engine's own output on a real source (NP_FIELD_MPD, NP_FIELD_KEYS, NP_FIELD_SECS)
+func TestDashSyncCheck(t *testing.T) {
+	src := os.Getenv("NP_FIELD_MPD")
+	if src == "" {
+		t.Skip("no NP_FIELD_MPD")
+	}
+	secs, _ := strconv.Atoi(os.Getenv("NP_FIELD_SECS"))
+	h := testHub()
+	testSettings(t, func(s *Settings) { s.StallTimeout, s.Prebuffer = 15, 10 })
+	c := Content{ID: 1, Sources: []string{src}, DRMKeys: os.Getenv("NP_FIELD_KEYS"), Enabled: true}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(secs)*time.Second)
+	defer cancel()
+	y := newSyncSet()
+	go func() { // the output, as a player reads it
+		var off int64
+		var rest []byte
+		pes := map[uint16][]byte{}
+		for ctx.Err() == nil {
+			time.Sleep(100 * time.Millisecond)
+			h.rmu.RLock()
+			end := h.w
+			b := rest
+			for off < end {
+				i := off % int64(ringSize)
+				k := min(end-off, int64(ringSize)-i)
+				b = append(b, h.buf[i:i+k]...)
+				off += k
+			}
+			h.rmu.RUnlock()
+			i := 0
+			for ; i+188 <= len(b); i += 188 {
+				pk := b[i : i+188]
+				pid := uint16(pk[1]&0x1f)<<8 | uint16(pk[2])
+				if pk[0] != 0x47 || pk[3]>>4&1 == 0 || (pid != 0x100 && pid != 0x101) {
+					continue
+				}
+				o := 4
+				if pk[3]>>4&2 != 0 {
+					o += 1 + int(pk[4])
+				}
+				if pk[1]&0x40 != 0 {
+					y.pes(pid == 0x100, pes[pid])
+					pes[pid] = nil
+				}
+				if o < 188 {
+					pes[pid] = append(pes[pid], pk[o:]...)
+				}
+			}
+			rest = append([]byte(nil), b[i:]...)
+		}
+	}()
+	go func() { // the source, read on its own
+		ds := newDashSession(src, Content{Sources: []string{src}, DRMKeys: os.Getenv("NP_FIELD_KEYS")})
+		seen := map[string]bool{}
+		for ctx.Err() == nil {
+			y.source(ctx, ds, 120, seen)
+			select {
+			case <-ctx.Done():
+			case <-time.After(8 * time.Second):
+			}
+		}
+	}()
+	for ctx.Err() == nil {
+		h.pull(ctx, src, &c, func() {})
+		time.Sleep(time.Second)
+	}
+	y.report(t, os.Getenv("NP_FIELD_ID"))
+}
+
+// TestDashSyncList: lip sync of another engine's output, given as a list of frame hashes ("V|A <hash hex> <pts>"
+// lines in NP_SYNC_LIST), against the same source read now (NP_FIELD_MPD, NP_FIELD_KEYS)
+func TestDashSyncList(t *testing.T) {
+	src, list := os.Getenv("NP_FIELD_MPD"), os.Getenv("NP_SYNC_LIST")
+	if src == "" || list == "" {
+		t.Skip("no NP_FIELD_MPD / NP_SYNC_LIST")
+	}
+	b, err := os.ReadFile(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	y := newSyncSet()
+	for _, l := range strings.Split(string(b), "\n") {
+		f := strings.Fields(l)
+		if len(f) != 3 || len(f[1]) != 16 {
+			continue
+		}
+		var k syncKey
+		if x, err := hex.DecodeString(f[1]); err == nil {
+			copy(k[:], x)
+		}
+		pts, _ := strconv.ParseInt(f[2], 10, 64)
+		if f[0] == "V" {
+			y.outV[k] = pts
+		} else {
+			y.outA[k] = pts
+		}
+	}
+	ds := newDashSession(src, Content{Sources: []string{src}, DRMKeys: os.Getenv("NP_FIELD_KEYS")})
+	y.source(context.Background(), ds, 600, map[string]bool{})
+	y.report(t, os.Getenv("NP_FIELD_ID"))
 }

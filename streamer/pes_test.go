@@ -36,7 +36,7 @@ func (m *tsMuxer) oldPes(st *tsStream, pts, dts int64, data []byte, key bool) {
 			af = []byte{0, fl}
 			if st.pid == m.pcrPID {
 				af[1] |= 0x10
-				b := (dts - 9000) & 0x1FFFFFFFF
+				b := (dts - pcrDelay) & 0x1FFFFFFFF
 				af = append(af, byte(b>>25), byte(b>>17), byte(b>>9), byte(b>>1), byte(b&1)<<7|0x7E, 0)
 			}
 		}

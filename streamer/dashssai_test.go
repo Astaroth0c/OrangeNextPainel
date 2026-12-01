@@ -540,6 +540,42 @@ func TestDashPlace(t *testing.T) {
 	}
 }
 
+// audio held for the next piece follows a rebase: a source going back 0.6 s keeps the sound with the picture (the
+// held audio moves by 0.6 s behind a silence), a jump ahead drops it (past content)
+func TestDashPlaceHeldAudio(t *testing.T) {
+	sec := func(t int64) float64 { return float64(t) / 90000 }
+	st := &tsStream{tr: &mp4Track{codec: "aac", asc: []byte{0x11, 0x90}, timescale: 48000}}
+	p := &dashPull{o: &dashOut{lastV: unset, held: make([][]muxSample, 1), aEnd: []int64{unset}}, streams: []*tsStream{st}}
+	p.place(piece{start: 100 * 90000, end: 102 * 90000})
+	p.o.outEnd = 102 * 90000
+	var held []muxSample
+	for t := int64(102 * 90000); t < 102*90000+45000; t += 1920 {
+		held = append(held, muxSample{st: st, pts: t, dts: t, data: []byte{1}, key: true})
+	}
+	p.o.held[0], p.o.aEnd[0] = held, held[len(held)-1].pts+1920
+	first := held[0].pts
+	p.place(piece{start: 1014 * 9000, end: 1034 * 9000}) // the source goes back 0.6 s
+	if p.o.off != 54000 {
+		t.Fatalf("offset %d, want 0.6 s", p.o.off)
+	}
+	h := p.o.held[0]
+	k := 0
+	for k < len(h) && len(h[k].data) != 1 {
+		k++
+	}
+	if k == 0 || k == len(h) || h[0].pts != first || abs(float64(h[k].pts-(first+54000))) > 1920 {
+		t.Fatalf("held audio: %d silent frames from %.3f, then the held sound at %.3f s, want silence from %.3f then %.3f", k, sec(h[0].pts), sec(h[k].pts), sec(first), sec(first+54000))
+	}
+	if p.o.aEnd[0] != held[len(held)-1].pts+1920 { // the held frames moved in place
+		t.Fatalf("aEnd %.3f", sec(p.o.aEnd[0]))
+	}
+	p.o.outEnd = 104 * 90000
+	p.place(piece{start: 300 * 90000, end: 302 * 90000}) // jump ahead
+	if len(p.o.held[0]) != 0 || p.o.aEnd[0] != first {
+		t.Fatalf("after a jump ahead: %d held frames, aEnd %.3f, want none and %.3f", len(p.o.held[0]), sec(p.o.aEnd[0]), sec(first))
+	}
+}
+
 // HLS numbers of a rendition survive refreshes and a source whose timeline goes back (backup source)
 func TestHLSNumbers(t *testing.T) {
 	h := &Hub{}
