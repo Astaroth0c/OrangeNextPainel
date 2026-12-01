@@ -42,8 +42,8 @@ parser), `streamer/tsmux.go` (MPEG-TS muxer), `streamer/dashhls.go` (HLS output 
 | `SegmentBase` + `sidx` (on-demand profile, byte ranges) | yes |
 | `BaseURL` at MPD, Period, AdaptationSet and Representation level | yes |
 | Manifest refresh | every `minimumUpdatePeriod`, kept between 2 and 10 s |
-| Live start | 3 segments behind the live edge (quick start, no stall) |
-| Several periods | the **last** period is played |
+| Live start | `dash_live_delay_s` (60 s by default, like XUI) behind the live edge; the viewers get a prebuffer at once, the gap up to the live edge downloads ahead |
+| Several periods (SSAI ad breaks) | **every** period is played in order, ads included (like XUI), on one continuous clock |
 | `SegmentList` | not supported |
 
 ### Encryption
@@ -82,7 +82,26 @@ and each chosen subtitle as a WebVTT track (captions marked CC). Each DASH segme
 kept 60 s, so many viewers on the same channel cost one conversion.
 
 Each DASH segment is **downloaded once**, even when the TS hub and many HLS viewers ask for it at the same time
-(single-flight cache, 20 s). Init segments are fetched once per channel.
+(single-flight cache, kept for the live delay). Init segments are fetched once per period.
+
+## Live delay and ad breaks (since 1.2.111)
+
+Like XUI's MPD proxy, a live DASH channel plays `dash_live_delay_s` seconds behind the live edge (**Settings >
+Source monitoring & reconnection**, 60 s by default, 6 to 120 s). The engine sends the channel to the viewers at
+real speed, a prebuffer ahead, and downloads everything between that point and the live edge in the background,
+a few segments at a time, in order:
+
+- a slow segment gets a second request in parallel, the first answer wins;
+- a segment not published yet (404) or a server error is asked again until it is needed;
+- a manifest or init hiccup shorter than the delay never reaches the viewers.
+
+**Ad breaks (SSAI, several periods)**: the content → ad → content switches are played on one continuous clock, so
+players see no jump back, no picture hole and no sound cut. A small gap between two periods is filled (the last
+picture stays, silence for the sound), an overlap is trimmed. If the ad server refuses an ad break (its segments or
+init keep failing), it is passed in one go and the programme after it follows without a stall.
+
+HLS viewers get the same delay: the playlists list what the TS output reached, with `#EXT-X-DISCONTINUITY` at
+each period change and numbers that keep counting up across ad breaks and reconnections.
 
 ## Adding a ClearKey channel
 
@@ -114,8 +133,9 @@ Clear errors make the channel switch or show the **"channel unavailable"** video
 (since 1.2.83):
 
 - MPD refused (401, 403, 404, 410), connection refused or unknown domain;
-- init segment refused, or two media segments refused before anything played (typical expired CDN token while
-  the MPD still answers);
+- init segment refused, or media segments refused up to the live edge before anything played (typical expired
+  CDN token while the MPD still answers); an older period that is gone from the CDN (an old ad break) is not
+  enough: the next one is tried;
 - **no ClearKey for the content** (its KID is not in the channel keys).
 
 Backup sources are tried first, at once. While the channel is down it is tried again every

@@ -9,7 +9,9 @@ import (
 )
 
 func testHub() *Hub {
+	setMu.Lock()
 	set.StallTimeout, set.HLSSegment = 10, 4
+	setMu.Unlock()
 	return &Hub{id: 1, buf: make([]byte, ringSize), notify: make(chan struct{}), seg: newSegmenter(), prober: newProber()}
 }
 

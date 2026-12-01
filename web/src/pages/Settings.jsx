@@ -81,6 +81,7 @@ const SECTIONS = {
     ]],
     ["Source monitoring & reconnection", [
       N("stall_timeout_s", "Source stall timeout (seconds)", "No data for this long = source considered down"),
+      N("dash_live_delay_s", "DASH live delay (seconds)", "DASH / ClearKey channels play this far behind live (like XUI: 60 s) and download the gap ahead, so a slow or missing segment, an ad break or a short source hiccup never reaches the viewers. 6 to 120"),
       N("reconnect_attempts", "Retries per source before the next source", "Like XUI: attempts on one source before switching to the next one"),
       N("reconnect_delay_s", "Delay between retries (seconds)", "Wait between two attempts while the sources are being tried"),
       N("down_retry_s", "Retry a down channel every (seconds)", "Once every source failed, the channel tries again at this pace. 0 = same as the delay between retries. A viewer arriving always triggers a new attempt at once."),

@@ -1,7 +1,7 @@
 -module(np_internal).
 -export([handle/2, engine_node/1, engine_keys/0, engine_settings/0]).
 
--define(ENGINE_KEYS, [<<"idle_timeout_s">>, <<"reconnect_delay_s">>, <<"reconnect_attempts">>, <<"stall_timeout_s">>, <<"default_user_agent">>,
+-define(ENGINE_KEYS, [<<"idle_timeout_s">>, <<"reconnect_delay_s">>, <<"reconnect_attempts">>, <<"stall_timeout_s">>, <<"default_user_agent">>, <<"dash_live_delay_s">>,
                       <<"hls_segment_s">>, <<"hls_list_size">>, <<"on_demand_wait_s">>, <<"client_prebuffer_s">>, <<"priority_backup">>,
                       <<"user_auto_kick_hours">>, <<"cloudflare">>, <<"flood_limit">>, <<"flood_seconds">>, <<"flood_ips_exclude">>,
                       <<"timezone">>, <<"archive_stop_disk_pct">>, <<"down_retry_s">>, <<"fast_reconnect">>, <<"primary_check_s">>,

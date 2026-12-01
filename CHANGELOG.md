@@ -3,6 +3,24 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.111
+
+### Streams (DASH / ClearKey)
+- **Ad breaks (SSAI) played like on XUI**: every period of the manifest is played in order, ads included, on one
+  continuous clock. Before, only the last period was read, so each content → ad switch could cut the channel
+  ("no new segments") and left picture holes and sound cuts at the transitions.
+- **Live delay** (new setting `dash_live_delay_s`, 60 s by default like XUI, in Settings > Source monitoring &
+  reconnection): the channel plays that far behind the live edge and the gap downloads ahead, so a slow or
+  missing segment, a manifest hiccup or a short source problem never reaches the viewers.
+- Segments download in the background, a few at a time and in order; a slow one gets a second request in
+  parallel; a segment not published yet is asked again until it is needed.
+- Small gaps are filled (last picture, AAC silence) and overlaps trimmed: no jump back, steady audio/video sync.
+- An ad break the ad server refuses is passed in one go and the programme after it follows without a stall.
+- Starting a channel in an old period gone from the CDN (an expired ad break) now starts at the next one instead
+  of failing; a source refused up to its live edge still switches to the "unavailable" video in about 0.1 s.
+- HLS from DASH: same delay, `#EXT-X-DISCONTINUITY` at each period change, numbers that keep counting up.
+- Read-ahead downloads stop with their channel.
+
 ## 1.2.110
 
 ### Security

@@ -283,6 +283,7 @@ type Settings struct {
 	ReconnTries    int    `json:"reconnect_attempts"`
 	StallTimeout   int    `json:"stall_timeout_s"`
 	DefaultUA      string `json:"default_user_agent"`
+	DashDelay      int    `json:"dash_live_delay_s"` // DASH live: the engine plays that far behind the live edge and downloads the gap ahead (like XUI's 60 s)
 	HLSSegment     int    `json:"hls_segment_s"`
 	HLSList        int    `json:"hls_list_size"`
 	OnDemandWait   int    `json:"on_demand_wait_s"`
@@ -340,7 +341,7 @@ type Settings struct {
 
 var (
 	setMu sync.RWMutex
-	set   = Settings{IdleTimeout: 60, ReconnDelay: 3, ReconnTries: 3, StallTimeout: 15, DefaultUA: "VLC/3.0.21 LibVLC/3.0.21", HLSSegment: 4,
+	set   = Settings{IdleTimeout: 60, ReconnDelay: 3, ReconnTries: 3, StallTimeout: 15, DefaultUA: "VLC/3.0.21 LibVLC/3.0.21", DashDelay: 60, HLSSegment: 4,
 		HLSList: 6, OnDemandWait: 20, Prebuffer: 10, PriorityBackup: true, FloodSeconds: 2, ArchiveStopPct: 90, PrimaryCheck: 60, CaseSensitive: true, AuthFloodLimit: 10, AuthFloodSeconds: 60, BanMinutes: 15}
 )
 
@@ -370,6 +371,9 @@ func applySettings(s Settings) {
 		}
 		if s.DefaultUA != "" {
 			set.DefaultUA = s.DefaultUA
+		}
+		if s.DashDelay > 0 {
+			set.DashDelay = min(max(s.DashDelay, 6), 120)
 		}
 		if s.HLSSegment > 0 {
 			set.HLSSegment = s.HLSSegment

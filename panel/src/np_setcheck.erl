@@ -16,7 +16,7 @@
     <<"playback_limit">> => {0, 72}, <<"primary_check_s">> => {0, 86400}, <<"reconnect_attempts">> => {0, 100},
     <<"reconnect_delay_s">> => {0, 300}, <<"refund_days">> => {0, 3650}, <<"reminders_hour">> => {0, 23},
     <<"resale_extra_ips">> => {0, 100}, <<"resale_max_countries">> => {1, 50}, <<"resale_window_min">> => {1, 10080},
-    <<"restreamer_prebuffer_s">> => {0, 120}, <<"stall_timeout_s">> => {3, 600}, <<"user_auto_kick_hours">> => {0, 720},
+    <<"restreamer_prebuffer_s">> => {0, 120}, <<"stall_timeout_s">> => {3, 600}, <<"dash_live_delay_s">> => {6, 120}, <<"user_auto_kick_hours">> => {0, 720},
     <<"watch_max_items">> => {0, 1000000}, <<"backup_hour">> => {0, 23}, <<"backup_keep_days">> => {1, 365},
     <<"lb_offline_after_s">> => {10, 300}, <<"lb_heartbeat_s">> => {1, 10}, <<"lb_orphan_conn_ttl_s">> => {30, 3600},
     <<"lb_partition_tolerance_h">> => {0, 720}}).

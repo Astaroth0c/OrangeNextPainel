@@ -61,6 +61,10 @@ type Hub struct {
 	movable    atomic.Int32 // TS viewers here that can move with their socket
 	arc        atomic.Pointer[archiver]
 	dash       atomic.Pointer[dashSession]
+	dout       *dashOut     // DASH TS output kept across reconnects (pull goroutine only)
+	dashPos    atomic.Int64 // DASH: source time (90 kHz) the TS output reached; HLS lists up to there
+	numMu      sync.Mutex
+	hlsNums    map[string]*hlsNum // DASH HLS renditions: sequence / discontinuity numbers
 	tracks     atomic.Value
 	lastUse    atomic.Int64
 	lastData   atomic.Int64
@@ -341,6 +345,9 @@ func (h *Hub) stats(hls int) map[string]any {
 		"source": h.srcIdx + 1, "sources": len(h.cfg.srcList()), "error": redact(h.lastErr), "name": h.cfg.Name, "pinned": h.pinned.Load(),
 		"via": via, "relays": int(h.relays.Load()), "recording": h.arc.Load() != nil && !arcPaused.Load(), "tracks": h.tracks.Load(),
 		"info": h.prober.get(), "kind": h.srcKind(), "recordings": h.recCount()}
+	if ds := h.dash.Load(); ds != nil {
+		m["dash"] = ds.stats()
+	}
 	if st != "online" && h.lastErr != "" {
 		m["fail_kind"] = h.lastKind
 		if !h.failFrom.IsZero() {

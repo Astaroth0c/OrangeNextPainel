@@ -913,3 +913,6 @@ ON CONFLICT (key) DO NOTHING;
 -- 1.2.101: prebuffer 10 s by default; servers still on the old default (4 s) move to 10 s once
 WITH m AS (INSERT INTO settings(key, value) VALUES ('prebuffer_default_10', 'true') ON CONFLICT (key) DO NOTHING RETURNING key)
 UPDATE settings SET value = '10' WHERE key = 'client_prebuffer_s' AND value = '4' AND EXISTS (SELECT 1 FROM m);
+
+-- 1.2.111: DASH live plays 60 s behind the live edge (the gap downloads ahead), like XUI's MPD proxy
+INSERT INTO settings(key, value) VALUES ('dash_live_delay_s', '60') ON CONFLICT (key) DO NOTHING;

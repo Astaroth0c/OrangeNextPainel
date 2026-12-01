@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -120,16 +121,40 @@ func renditionName(r *dashRep, i int) string {
 	return strings.ReplaceAll(n, `"`, "'")
 }
 
-func rid(r *dashRep) string { return hex.EncodeToString([]byte(r.key)) }
+func slotRID(s slot) string { return hex.EncodeToString([]byte(s.key())) }
+
+// slotFor: the HLS rendition named in the URL, if the admin's choice allows it
+func (d *dashSession) slotFor(rid string) (slot, bool) {
+	b, err := hex.DecodeString(rid)
+	if err != nil {
+		return slot{}, false
+	}
+	for _, s := range d.hlsSlots() {
+		if s.key() == string(b) {
+			return s, true
+		}
+	}
+	return slot{}, false
+}
 
 func serveDashMaster(w http.ResponseWriter, tok string, ds *dashSession) {
-	reps := ds.snapshot()
-	s := ds.c.Tracks
-	var vids []*dashRep
-	if v := selVideo(reps, s.Video); v != nil {
-		vids = append(vids, v)
+	reps := ds.refPeriod()
+	var vids, auds, subs []*dashRep
+	var vs, as, ss []slot
+	for _, s := range ds.hlsSlots() {
+		r := ds.pick(reps, s)
+		if r == nil {
+			continue
+		}
+		switch s.kind {
+		case "video":
+			vids, vs = append(vids, r), append(vs, s)
+		case "audio":
+			auds, as = append(auds, r), append(as, s)
+		default:
+			subs, ss = append(subs, r), append(ss, s)
+		}
 	}
-	auds, subs := selAudio(reps, s.Audio), selSubs(reps, s.Subs)
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-INDEPENDENT-SEGMENTS\n")
 	maxA := 0
@@ -154,7 +179,7 @@ func serveDashMaster(w http.ResponseWriter, tok string, ds *dashSession) {
 		if a.lang != "" {
 			lang = fmt.Sprintf(`,LANGUAGE="%s"`, a.lang)
 		}
-		fmt.Fprintf(&b, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"%s\"%s,DEFAULT=%s,AUTOSELECT=YES,URI=\"/hlsd/%s/%s.m3u8\"\n", name(a, i), lang, def, tok, rid(a))
+		fmt.Fprintf(&b, "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"%s\"%s,DEFAULT=%s,AUTOSELECT=YES,URI=\"/hlsd/%s/%s.m3u8\"\n", name(a, i), lang, def, tok, slotRID(as[i]))
 		maxA = max(maxA, a.bw)
 		if c := a.codecs; c != "" && !seen[c] {
 			seen[c] = true
@@ -166,9 +191,9 @@ func serveDashMaster(w http.ResponseWriter, tok string, ds *dashSession) {
 		if s.lang != "" {
 			lang = fmt.Sprintf(`,LANGUAGE="%s"`, s.lang)
 		}
-		fmt.Fprintf(&b, "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"sub\",NAME=\"%s\"%s,DEFAULT=NO,AUTOSELECT=NO,FORCED=NO,URI=\"/hlsd/%s/%s.m3u8\"\n", name(s, i), lang, tok, rid(s))
+		fmt.Fprintf(&b, "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"sub\",NAME=\"%s\"%s,DEFAULT=NO,AUTOSELECT=NO,FORCED=NO,URI=\"/hlsd/%s/%s.m3u8\"\n", name(s, i), lang, tok, slotRID(ss[i]))
 	}
-	for _, v := range vids {
+	for i, v := range vids {
 		attrs := fmt.Sprintf("BANDWIDTH=%d", v.bw+maxA)
 		if v.width > 0 {
 			attrs += fmt.Sprintf(",RESOLUTION=%dx%d", v.width, v.height)
@@ -182,10 +207,10 @@ func serveDashMaster(w http.ResponseWriter, tok string, ds *dashSession) {
 		if len(subs) > 0 {
 			attrs += `,SUBTITLES="sub"`
 		}
-		fmt.Fprintf(&b, "#EXT-X-STREAM-INF:%s\n/hlsd/%s/%s.m3u8\n", attrs, tok, rid(v))
+		fmt.Fprintf(&b, "#EXT-X-STREAM-INF:%s\n/hlsd/%s/%s.m3u8\n", attrs, tok, slotRID(vs[i]))
 	}
 	if len(vids) == 0 && len(auds) > 0 {
-		fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d\n/hlsd/%s/%s.m3u8\n", auds[0].bw, tok, rid(auds[0]))
+		fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d\n/hlsd/%s/%s.m3u8\n", auds[0].bw, tok, slotRID(as[0]))
 	}
 	w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 	w.Header().Set("Cache-Control", "no-store")
@@ -212,9 +237,9 @@ func dashSessFor(tok string) (*hlsSess, *Hub, *dashSession) {
 	return s, h, h.dash.Load()
 }
 
-// /hlsd/<tok>/<rid>.m3u8  and  /hlsd/<tok>/<rid>/<num>_<t>.ts|.vtt
+// /hlsd/<tok>/<rid>.m3u8  and  /hlsd/<tok>/<rid>/<seq>_<start>.ts|.vtt
 func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
-	s, _, ds := dashSessFor(p[1])
+	s, h, ds := dashSessFor(p[1])
 	toPeer := (s == nil || s.peer) && peerAlive.Load() && !fromPeer(r)
 	if ds == nil {
 		if toPeer {
@@ -224,13 +249,8 @@ func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
 		http.NotFound(w, r)
 		return
 	}
-	key, err := hex.DecodeString(strings.TrimSuffix(p[2], ".m3u8"))
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	rep := ds.rep(string(key))
-	if rep == nil || !ds.allowed(rep) {
+	sl, ok := ds.slotFor(strings.TrimSuffix(p[2], ".m3u8"))
+	if !ok {
 		if toPeer {
 			proxyToPeer(w, r)
 			return
@@ -239,7 +259,7 @@ func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
 		return
 	}
 	if len(p) == 3 {
-		serveDashMedia(w, rep, ds)
+		serveDashMedia(w, h, sl, ds)
 		return
 	}
 	name := p[3]
@@ -247,14 +267,19 @@ func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
 	if strings.HasSuffix(name, ".vtt") {
 		ext = ".vtt"
 	}
-	numS, tS, ok := strings.Cut(strings.TrimSuffix(name, ext), "_")
-	num, e1 := strconv.ParseInt(numS, 10, 64)
-	t, e2 := strconv.ParseInt(tS, 10, 64)
-	if !ok || e1 != nil || e2 != nil {
+	_, tS, ok := strings.Cut(strings.TrimSuffix(name, ext), "_")
+	t, e := strconv.ParseInt(tS, 10, 64)
+	l := ds.line(sl)
+	i := sort.Search(len(l), func(i int) bool { return l[i].start >= t })
+	if !ok || e != nil || i >= len(l) || l[i].start != t {
+		if toPeer {
+			proxyToPeer(w, r)
+			return
+		}
 		http.NotFound(w, r)
 		return
 	}
-	data, err := ds.rendition(r, rep, dashSeg{t: t, num: num})
+	data, err := ds.rendition(r, l[i])
 	if err != nil && toPeer {
 		proxyToPeer(w, r)
 		return
@@ -273,32 +298,118 @@ func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
 	out(w, liveIdle, nil).Write(data)
 }
 
-func serveDashMedia(w http.ResponseWriter, rep *dashRep, ds *dashSession) {
-	segs := rep.segs
-	live := ds.live
-	if live {
-		if n := max(cfg().HLSList, 6); len(segs) > n {
-			segs = segs[len(segs)-n:]
+// hlsNum: media sequence and discontinuity numbers of one rendition, kept by the hub so they keep counting up
+// across manifest refreshes, ad breaks and reconnects
+type hlsNum struct {
+	last    int64 // start of the last numbered piece
+	lastEnd int64
+	seq     int64
+	disc    int64
+	init    string
+	started bool
+	at      map[int64]hlsMark
+}
+
+type hlsMark struct {
+	seq, disc int64
+	tag       bool // EXT-X-DISCONTINUITY before it (other init segment: ad break / programme, or a jump in time)
+	ok        bool
+}
+
+func (h *Hub) number(key string, l []piece) []hlsMark {
+	h.numMu.Lock()
+	defer h.numMu.Unlock()
+	if h.hlsNums == nil {
+		h.hlsNums = map[string]*hlsNum{}
+	}
+	n := h.hlsNums[key]
+	if n == nil {
+		n = &hlsNum{last: unset, at: map[int64]hlsMark{}}
+		h.hlsNums[key] = n
+	}
+	if len(l) > 0 && n.last != unset && l[len(l)-1].start < n.last-60*90000 {
+		n.last, n.at = unset, map[int64]hlsMark{} // the source timeline went back (other source): numbers go on
+	}
+	out := make([]hlsMark, len(l))
+	for i, pc := range l {
+		if m, ok := n.at[pc.start]; ok {
+			out[i] = m
+			continue
+		}
+		if n.last != unset && pc.start <= n.last {
+			continue // older than what players already saw: never listed, numbers must not move
+		}
+		init := pc.rep.initU()
+		var m hlsMark
+		switch {
+		case !n.started:
+			n.seq, n.started = pc.start/90000, true
+		case n.last == unset:
+			n.seq, n.disc, m.tag = n.seq+1, n.disc+1, true
+		default:
+			n.seq++
+			if init != n.init || pc.start > n.lastEnd+6*90000 || pc.start < n.lastEnd-900 {
+				n.disc, m.tag = n.disc+1, true
+			}
+		}
+		m.seq, m.disc, m.ok = n.seq, n.disc, true
+		n.at[pc.start], n.last, n.lastEnd, n.init = m, pc.start, pc.end, init
+		out[i] = m
+	}
+	if len(n.at) > 4000 {
+		for t := range n.at {
+			if t < n.last-20*60*90000 {
+				delete(n.at, t)
+			}
 		}
 	}
+	return out
+}
+
+func serveDashMedia(w http.ResponseWriter, h *Hub, s slot, ds *dashSession) {
+	l := ds.line(s)
+	if ds.isLive() {
+		// like the TS output: the delay behind the live edge, only what is downloaded already
+		lim := h.dashPos.Load()
+		l = l[:sort.Search(len(l), func(i int) bool { return l[i].end > lim+90 })]
+	}
+	marks := h.number(s.key(), l)
+	var list []int
+	for i := range l {
+		if marks[i].ok {
+			list = append(list, i)
+		}
+	}
+	live := ds.isLive()
+	if n := max(cfg().HLSList, 6); live && len(list) > n {
+		list = list[len(list)-n:]
+	}
 	maxd := 1.0
-	for _, s := range segs {
-		maxd = math.Max(maxd, float64(s.d)/float64(rep.ts))
+	for _, i := range list {
+		maxd = math.Max(maxd, float64(l[i].end-l[i].start)/90000)
 	}
 	ext := ".ts"
-	if rep.kind == "text" {
+	if s.kind == "text" {
 		ext = ".vtt"
 	}
+	rid := slotRID(s)
 	var b strings.Builder
 	fmt.Fprintf(&b, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:%d\n", int(math.Ceil(maxd)))
-	if len(segs) > 0 {
-		fmt.Fprintf(&b, "#EXT-X-MEDIA-SEQUENCE:%d\n", segs[0].num)
+	if len(list) > 0 {
+		m := marks[list[0]]
+		fmt.Fprintf(&b, "#EXT-X-MEDIA-SEQUENCE:%d\n", m.seq)
+		if m.disc > 0 {
+			fmt.Fprintf(&b, "#EXT-X-DISCONTINUITY-SEQUENCE:%d\n", m.disc)
+		}
 	}
 	if !live {
 		b.WriteString("#EXT-X-PLAYLIST-TYPE:VOD\n")
 	}
-	for _, s := range segs {
-		fmt.Fprintf(&b, "#EXTINF:%.3f,\n%s/%d_%d%s\n", float64(s.d)/float64(rep.ts), rid(rep), s.num, s.t, ext)
+	for k, i := range list {
+		if k > 0 && marks[i].tag {
+			b.WriteString("#EXT-X-DISCONTINUITY\n")
+		}
+		fmt.Fprintf(&b, "#EXTINF:%.3f,\n%s/%d_%d%s\n", float64(l[i].end-l[i].start)/90000, rid, marks[i].seq, l[i].start, ext)
 	}
 	if !live {
 		b.WriteString("#EXT-X-ENDLIST\n")
@@ -320,29 +431,44 @@ type rendEntry struct {
 }
 
 // rendition converts one DASH segment to a single-track TS (video or audio) or a WebVTT file; cached 60 s
-func (d *dashSession) rendition(r *http.Request, rep *dashRep, s dashSeg) ([]byte, error) {
-	k := d.url + "|" + rep.key + "@" + strconv.FormatInt(s.t, 10)
+func (d *dashSession) rendition(r *http.Request, pc piece) ([]byte, error) {
+	k := d.url + "|" + pc.rep.segURL(pc.seg) + "#" + pc.seg.rng + "|" + strconv.FormatInt(pc.end, 10)
 	rendMu.Lock()
 	if e, ok := rendCache[k]; ok {
 		rendMu.Unlock()
 		return e.data, nil
 	}
 	rendMu.Unlock()
-	tr, ss, err := d.samples(r.Context(), rep, s)
+	tr, ss, err := d.samples(r.Context(), pc.rep, pc.seg)
 	if err != nil {
 		return nil, err
 	}
-	off := int64(math.Round(rep.pstart*90000)) - to90k(rep.pto, rep.ts)
 	var out []byte
-	if rep.kind == "text" {
-		out = buildVTT(tr, ss, to90k(s.t, rep.ts)+off, float64(s.t)/float64(max(rep.ts, 1)))
+	if pc.rep.kind == "text" {
+		out = buildVTT(tr, ss, pc.start, float64(pc.seg.t)/float64(max(pc.rep.ts, 1)))
 	} else {
 		if !tsSupported(tr.codec) {
 			return nil, fmt.Errorf("codec %s cannot be carried in MPEG-TS", tr.codec)
 		}
 		m := newTSMux([]*mp4Track{tr})
 		m.psi()
-		m.write(appendSamples(nil, m, rep, tr, ss))
+		st := m.streams[0]
+		var b []muxSample
+		toKey := false
+		for i := range ss {
+			s := &ss[i]
+			dts, pts := pc.rep.sample90(tr, s.dts), pc.rep.sample90(tr, s.dts+int64(s.cto))
+			if dts >= pc.end {
+				break // past the period end
+			}
+			if pts < pc.start-900 || toKey && !s.key {
+				toKey = tr.kind == "vide" // before the period start: not shown, nor what depends on it
+				continue
+			}
+			toKey = false
+			b = append(b, muxSample{st: st, pts: pts, dts: dts, data: esData(tr, s), key: s.key})
+		}
+		m.write(b)
 		out = m.take()
 	}
 	rendMu.Lock()

@@ -10,10 +10,10 @@ import (
 	"math"
 	"net/http"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -75,11 +75,12 @@ type mpdAS struct {
 }
 
 type mpdPeriod struct {
-	ID      string   `xml:"id,attr"`
-	Start   string   `xml:"start,attr"`
-	BaseURL []string `xml:"BaseURL"`
-	Tmpl    *mpdTmpl `xml:"SegmentTemplate"`
-	AS      []mpdAS  `xml:"AdaptationSet"`
+	ID       string   `xml:"id,attr"`
+	Start    string   `xml:"start,attr"`
+	Duration string   `xml:"duration,attr"`
+	BaseURL  []string `xml:"BaseURL"`
+	Tmpl     *mpdTmpl `xml:"SegmentTemplate"`
+	AS       []mpdAS  `xml:"AdaptationSet"`
 }
 
 type mpdDoc struct {
@@ -135,6 +136,7 @@ type dashRep struct {
 	ts       uint32
 	pto      int64
 	pstart   float64 // period start (s)
+	pend     float64 // period end (s): next period start, +Inf for an open live period
 	initURL  string
 	mediaTpl string
 	base     string
@@ -254,17 +256,62 @@ func asKind(as *mpdAS, rep *mpdRep) string {
 	return ""
 }
 
-// buildReps resolves the last period of the MPD into representations with their segment lists
+// dashPeriod: one Period of the MPD (a programme or an SSAI ad break) with its own representations
+type dashPeriod struct {
+	id         string
+	start, end float64 // seconds on the presentation timeline; end = next period start (+Inf: open live period)
+	reps       []*dashRep
+}
+
+// buildReps resolves the last period of the MPD (track lists of the panel)
 func buildReps(doc *mpdDoc, mpdURL string, now time.Time) ([]*dashRep, error) {
+	ps, err := buildPeriods(doc, mpdURL, now)
+	if err != nil {
+		return nil, err
+	}
+	return ps[len(ps)-1].reps, nil
+}
+
+// buildPeriods resolves every period: an SSAI live stream alternates programme and ad periods, each with its own
+// representations, timescale, offset, init segment and numbering
+func buildPeriods(doc *mpdDoc, mpdURL string, now time.Time) ([]dashPeriod, error) {
 	if len(doc.Periods) == 0 {
 		return nil, errors.New("MPD has no period")
 	}
-	p := doc.Periods[len(doc.Periods)-1]
-	base := joinBase(joinBase(mpdURL, doc.BaseURL), p.BaseURL)
 	ast, _ := time.Parse(time.RFC3339, strings.TrimSpace(doc.AST))
-	pstart := parseDur(p.Start)
 	live := doc.Type == "dynamic"
 	total := parseDur(doc.Duration)
+	starts := make([]float64, len(doc.Periods))
+	for i, p := range doc.Periods {
+		switch {
+		case strings.TrimSpace(p.Start) != "":
+			starts[i] = parseDur(p.Start)
+		case i > 0 && strings.TrimSpace(doc.Periods[i-1].Duration) != "":
+			starts[i] = starts[i-1] + parseDur(doc.Periods[i-1].Duration)
+		case i > 0:
+			starts[i] = starts[i-1]
+		}
+	}
+	out := make([]dashPeriod, 0, len(doc.Periods))
+	for i := range doc.Periods {
+		p := &doc.Periods[i]
+		end := math.Inf(1)
+		switch {
+		case i+1 < len(doc.Periods) && starts[i+1] > starts[i]:
+			end = starts[i+1]
+		case strings.TrimSpace(p.Duration) != "":
+			end = starts[i] + parseDur(p.Duration)
+		case !live && total > 0:
+			end = total
+		}
+		base := joinBase(joinBase(mpdURL, doc.BaseURL), p.BaseURL)
+		out = append(out, dashPeriod{id: p.ID, start: starts[i], end: end, reps: periodReps(p, base, starts[i], end, ast, now, live, total)})
+	}
+	return out, nil
+}
+
+func periodReps(p *mpdPeriod, base string, pstart, pend float64, ast, now time.Time, live bool, total float64) []*dashRep {
+	closed := !math.IsInf(pend, 1)
 	var reps []*dashRep
 	for ai := range p.AS {
 		as := &p.AS[ai]
@@ -279,7 +326,7 @@ func buildReps(doc *mpdDoc, mpdURL string, now time.Time) ([]*dashRep, error) {
 			if t.Media == "" && rp.SegBase != nil && rp.SegBase.IndexRange != "" {
 				r := &dashRep{key: fmt.Sprintf("%d/%s", ai, rp.ID), kind: kind, id: rp.ID, bw: rp.Bandwidth, width: rp.Width, height: rp.Height,
 					codecs: firstNonEmpty(rp.Codecs, as.Codecs), lang: as.Lang, label: firstNonEmpty(as.Label, strings.Join(as.Labels, " ")), role: asRole(as),
-					ts: uint32(atoiDef(rp.SegBase.Timescale, 1)), pto: atoiDef(rp.SegBase.PTO, 0), pstart: pstart, base: joinBase(ab, rp.BaseURL),
+					ts: uint32(atoiDef(rp.SegBase.Timescale, 1)), pto: atoiDef(rp.SegBase.PTO, 0), pstart: pstart, pend: pend, base: joinBase(ab, rp.BaseURL),
 					idxRange: rp.SegBase.IndexRange}
 				if rp.SegBase.Init != nil {
 					r.initRng = rp.SegBase.Init.Range
@@ -292,12 +339,20 @@ func buildReps(doc *mpdDoc, mpdURL string, now time.Time) ([]*dashRep, error) {
 			}
 			r := &dashRep{key: fmt.Sprintf("%d/%s", ai, rp.ID), kind: kind, id: rp.ID, bw: rp.Bandwidth, width: rp.Width, height: rp.Height,
 				codecs: firstNonEmpty(rp.Codecs, as.Codecs), lang: as.Lang, label: firstNonEmpty(as.Label, strings.Join(as.Labels, " ")), role: asRole(as),
-				ts: uint32(atoiDef(t.Timescale, 1)), pto: atoiDef(t.PTO, 0), pstart: pstart, initURL: t.Initialization, mediaTpl: t.Media,
+				ts: uint32(atoiDef(t.Timescale, 1)), pto: atoiDef(t.PTO, 0), pstart: pstart, pend: pend, initURL: t.Initialization, mediaTpl: t.Media,
 				base: joinBase(ab, rp.BaseURL)}
 			if r.ts == 0 {
 				r.ts = 1
 			}
 			start := atoiDef(t.StartNumber, 1)
+			// media time reached by the live edge, or by the period end
+			nowT := r.pto + int64((now.Sub(ast).Seconds()-pstart)*float64(r.ts))
+			if !live {
+				nowT = r.pto + int64((total-pstart)*float64(r.ts))
+			}
+			if closed {
+				nowT = min(nowT, r.pto+int64(math.Ceil((pend-pstart)*float64(r.ts))))
+			}
 			switch {
 			case t.Timeline != nil:
 				var cur int64
@@ -308,13 +363,9 @@ func buildReps(doc *mpdDoc, mpdURL string, now time.Time) ([]*dashRep, error) {
 					}
 					rep := s.R
 					if rep < 0 {
-						end := int64(0)
+						end := nowT
 						if i+1 < len(t.Timeline.S) && t.Timeline.S[i+1].T != nil {
 							end = *t.Timeline.S[i+1].T
-						} else if live {
-							end = r.pto + int64((now.Sub(ast).Seconds()-pstart)*float64(r.ts))
-						} else {
-							end = r.pto + int64((total-pstart)*float64(r.ts))
 						}
 						if s.D > 0 {
 							rep = int((end-cur)/s.D) - 1
@@ -333,11 +384,20 @@ func buildReps(doc *mpdDoc, mpdURL string, now time.Time) ([]*dashRep, error) {
 				}
 				segDur := float64(d) / float64(r.ts)
 				var first, last int64
-				if live {
+				switch {
+				case live && (!closed || now.Sub(ast).Seconds() < pend):
+					// available once complete
 					el := now.Sub(ast).Seconds() - pstart
+					if closed {
+						el = math.Min(el, pend-pstart)
+					}
 					last = start + int64(math.Floor(el/segDur)) - 1
 					first = max(start, last-int64(math.Max(30, 60/segDur)))
-				} else {
+				case closed:
+					// past period: every segment up to its end (the last one may be cut by the period end)
+					last = start + int64(math.Ceil((pend-pstart)/segDur-1e-6)) - 1
+					first = max(start, last-int64(math.Max(30, 60/segDur)))
+				default:
 					first, last = start, start+int64(math.Ceil((total-pstart)/segDur))-1
 				}
 				for n := first; n <= last; n++ {
@@ -347,7 +407,7 @@ func buildReps(doc *mpdDoc, mpdURL string, now time.Time) ([]*dashRep, error) {
 			reps = append(reps, r)
 		}
 	}
-	return reps, nil
+	return reps
 }
 
 func firstNonEmpty(a ...string) string {
@@ -362,24 +422,40 @@ func firstNonEmpty(a ...string) string {
 // ---- session: MPD state + init/segment cache, shared by the TS pull and the HLS output ----
 
 type dashSession struct {
-	mu      sync.Mutex
-	url     string
-	c       Content
-	keys    *keySet
-	doc     *mpdDoc
-	reps    []*dashRep
-	fetched time.Time
-	live    bool
-	inits   map[string]*initEntry
-	cache   map[string]*segEntry
-	sidx    map[string][]dashSeg
-	onKID   func(kid [16]byte, track string)
+	mu       sync.Mutex
+	ctx      context.Context // the pull: downloads started ahead or by HLS viewers stop with it
+	url      string
+	c        Content
+	keys     *keySet
+	doc      *mpdDoc
+	reps     []*dashRep   // last period
+	periods  []dashPeriod // every period, in order
+	fetched  time.Time
+	live     bool
+	clockOff time.Duration // source clock minus local clock (HTTP Date of the manifest)
+	gen      int           // one per manifest refresh
+	upd      chan struct{} // closed at each refresh
+	lines    map[string][]piece
+	linesGen int
+	edge     float64 // last media time listed (s) and when it last moved
+	edgeAt   time.Time
+	inits    map[string]*initEntry
+	cache    map[string]*segEntry
+	sidx     map[string][]dashSeg
+	onKID    func(kid [16]byte, track string)
+	played   atomic.Bool   // a segment played: refused / missing segments are asked again (late CDN edge, token turn)
+	slots    chan struct{} // downloads in flight for this channel
+	st       dashStats
 }
+
+// dashStats: how hard the source made us work (shown in the channel stats)
+type dashStats struct{ retried, hedged, skipped, silenceMs, periods atomic.Int64 }
 
 type initEntry struct {
 	tracks map[uint32]*mp4Track
 	err    error
 	done   chan struct{}
+	at     time.Time
 }
 
 type segEntry struct {
@@ -387,10 +463,36 @@ type segEntry struct {
 	err  error
 	done chan struct{}
 	at   time.Time
+	used time.Time // last handed to the TS pull or a viewer
+	// still being asked again: failures so far, since when, and the last error
+	fails     atomic.Int32
+	failSince atomic.Int64
+	lastErr   atomic.Value
+}
+
+// errDead: this segment has been refused for a while (read ahead since well before its time): not waited for
+var errDead = errors.New("refused for a while")
+
+func (e *segEntry) fail(err error) {
+	if e.fails.Add(1) == 1 {
+		e.failSince.Store(time.Now().UnixNano())
+	}
+	e.lastErr.Store(errVal{err}) // one concrete type: atomic.Value refuses mixed types
+}
+
+type errVal struct{ error }
+
+func (e *segEntry) dead() error {
+	if e.fails.Load() < 3 || time.Since(time.Unix(0, e.failSince.Load())) < 10*time.Second {
+		return nil
+	}
+	v, _ := e.lastErr.Load().(errVal)
+	return fmt.Errorf("%w: %w", errDead, v.error)
 }
 
 func newDashSession(u string, c Content) *dashSession {
-	return &dashSession{url: u, c: c, keys: parseKeys(c.DRMKeys), inits: map[string]*initEntry{}, cache: map[string]*segEntry{}, sidx: map[string][]dashSeg{}}
+	return &dashSession{ctx: context.Background(), url: u, c: c, keys: parseKeys(c.DRMKeys), upd: make(chan struct{}), lines: map[string][]piece{}, slots: make(chan struct{}, 8),
+		inits: map[string]*initEntry{}, cache: map[string]*segEntry{}, sidx: map[string][]dashSeg{}}
 }
 
 func (d *dashSession) get(ctx context.Context, u string, limit int64) ([]byte, string, error) {
@@ -473,7 +575,7 @@ func (d *dashSession) loadSidx(ctx context.Context, r *dashRep) {
 }
 
 func (d *dashSession) refresh(ctx context.Context) error {
-	b, final, err := d.get(ctx, d.url, 16<<20)
+	b, final, date, err := d.fetchManifest(ctx)
 	if err != nil {
 		return fmt.Errorf("manifest: %w", err)
 	}
@@ -481,19 +583,73 @@ func (d *dashSession) refresh(ctx context.Context) error {
 	if err := xml.Unmarshal(b, &doc); err != nil {
 		return fmt.Errorf("manifest: %v", err)
 	}
-	reps, err := buildReps(&doc, final, time.Now())
+	off := d.clockOffset(date)
+	ps, err := buildPeriods(&doc, final, time.Now().Add(off))
 	if err != nil {
 		return err
 	}
-	for _, r := range reps {
-		if r.idxRange != "" {
-			d.loadSidx(ctx, r)
+	edge := 0.0
+	for _, p := range ps {
+		for _, r := range p.reps {
+			if r.idxRange != "" {
+				d.loadSidx(ctx, r)
+			}
+			if n := len(r.segs); n > 0 && r.kind != "text" {
+				edge = math.Max(edge, math.Min(r.sec(r.segs[n-1].t+r.segs[n-1].d), p.end))
+			}
 		}
 	}
 	d.mu.Lock()
-	d.doc, d.reps, d.fetched, d.live = &doc, reps, time.Now(), doc.Type == "dynamic"
+	d.doc, d.periods, d.reps, d.fetched, d.live, d.clockOff = &doc, ps, ps[len(ps)-1].reps, time.Now(), doc.Type == "dynamic", off
+	d.gen++
+	if edge > d.edge+0.001 || edge < d.edge-120 || d.edgeAt.IsZero() {
+		d.edge, d.edgeAt = edge, time.Now()
+	}
+	close(d.upd)
+	d.upd = make(chan struct{})
 	d.mu.Unlock()
 	return nil
+}
+
+// fetchManifest also reads the source clock (Date), like players do when the MPD has no UTCTiming
+func (d *dashSession) fetchManifest(ctx context.Context) ([]byte, string, string, error) {
+	var date string
+	b, final, err := getRetry(ctx, func(u string) ([]byte, string, error) {
+		req, err := newUpstreamReq("GET", u, &d.c)
+		if err != nil {
+			return nil, "", err
+		}
+		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		defer cancel()
+		resp, err := client(d.c.Proxy).Do(req.WithContext(rctx))
+		if err != nil {
+			return nil, "", shortErr(err)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != 200 {
+			return nil, "", newStatusErr(resp)
+		}
+		date = resp.Header.Get("Date")
+		b, err := readBody(resp, 16<<20)
+		return b, resp.Request.URL.String(), err
+	}, d.url)
+	return b, final, date, err
+}
+
+// clockOffset: source clock - local clock, ignored under 1.5 s (Date has a 1 s resolution)
+func (d *dashSession) clockOffset(date string) time.Duration {
+	t, err := http.ParseTime(date)
+	if err != nil {
+		return d.clockOff
+	}
+	off := t.Add(500 * time.Millisecond).Sub(time.Now())
+	if off.Abs() < 1500*time.Millisecond {
+		return 0
+	}
+	if (off - d.clockOff).Abs() < time.Second {
+		return d.clockOff
+	}
+	return off.Round(100 * time.Millisecond)
 }
 
 func (d *dashSession) updateEvery() time.Duration {
@@ -525,11 +681,21 @@ func (d *dashSession) initTracks(ctx context.Context, r *dashRep) (map[uint32]*m
 	u := r.initU()
 	d.mu.Lock()
 	e, ok := d.inits[u]
+	if ok && e.err != nil && time.Since(e.at) > 3*time.Second {
+		ok = false // failed a moment ago: asked again now
+	}
 	if !ok {
 		e = &initEntry{done: make(chan struct{})}
+		if len(d.inits) > 256 {
+			for k, v := range d.inits {
+				if !v.at.IsZero() && time.Since(v.at) > 10*time.Minute {
+					delete(d.inits, k)
+				}
+			}
+		}
 		d.inits[u] = e
 		d.mu.Unlock()
-		b, _, err := getRetry(ctx, func(u string) ([]byte, string, error) { return d.getRange(ctx, u, r.initRng, 4<<20) }, u)
+		b, err := d.load(ctx, u, r.initRng, 8*time.Second, 3*time.Second)
 		if err == nil {
 			e.tracks, err = parseInit(b)
 		}
@@ -538,50 +704,17 @@ func (d *dashSession) initTracks(ctx context.Context, r *dashRep) (map[uint32]*m
 				d.onKID(t.enc.kid, trackLabel(r.kind, r.lang))
 			}
 		}
-		e.err = err
-		close(e.done)
-		if err != nil {
-			d.mu.Lock()
-			delete(d.inits, u)
-			d.mu.Unlock()
-		}
-	} else {
-		d.mu.Unlock()
-		<-e.done
-	}
-	if e.err == nil && r.kind != "text" {
-		for _, t := range e.tracks {
-			if t.lang == "" {
-				t.lang = iso639(r.lang)
+		if err == nil && r.kind != "text" {
+			for _, t := range e.tracks {
+				if t.lang == "" {
+					t.lang = iso639(r.lang)
+				}
 			}
 		}
-	}
-	return e.tracks, e.err
-}
-
-// segment fetches one media segment once, even if the TS pull and HLS viewers ask at the same time
-func (d *dashSession) segment(ctx context.Context, r *dashRep, s dashSeg) ([]byte, error) {
-	k := r.key + "@" + strconv.FormatInt(s.t, 10)
-	d.mu.Lock()
-	e, ok := d.cache[k]
-	if !ok {
-		e = &segEntry{done: make(chan struct{}), at: time.Now()}
-		d.cache[k] = e
-		for kk, v := range d.cache {
-			if time.Since(v.at) > 20*time.Second {
-				delete(d.cache, kk)
-			}
-		}
+		d.mu.Lock()
+		e.err, e.at = err, time.Now()
 		d.mu.Unlock()
-		var err error
-		e.data, _, err = getRetry(ctx, func(u string) ([]byte, string, error) { return d.getRange(ctx, u, s.rng, 64<<20) }, r.segURL(s))
-		e.err = err
 		close(e.done)
-		if err != nil {
-			d.mu.Lock()
-			delete(d.cache, k)
-			d.mu.Unlock()
-		}
 	} else {
 		d.mu.Unlock()
 		select {
@@ -590,14 +723,20 @@ func (d *dashSession) segment(ctx context.Context, r *dashRep, s dashSeg) ([]byt
 			return nil, ctx.Err()
 		}
 	}
-	return e.data, e.err
+	return e.tracks, e.err
+}
+
+// segment: one media segment, downloaded once for the TS pull, the read-ahead and the HLS viewers
+func (d *dashSession) segment(ctx context.Context, r *dashRep, s dashSeg) ([]byte, error) {
+	budget, slow := segTimes(float64(s.d) / float64(max(r.ts, 1)))
+	return d.load(ctx, r.segURL(s), s.rng, budget, slow)
 }
 
 // samples returns the decrypted samples of one segment with their track
 func (d *dashSession) samples(ctx context.Context, r *dashRep, s dashSeg) (*mp4Track, []mp4Sample, error) {
 	tracks, err := d.initTracks(ctx, r)
 	if err != nil {
-		return nil, nil, fmt.Errorf("init: %w", err)
+		return nil, nil, fmt.Errorf("%w: %w", errInit, err)
 	}
 	raw, err := d.segment(ctx, r, s)
 	if err != nil {
@@ -641,153 +780,6 @@ func pickTS(reps []*dashRep, s trackSel) []*dashRep {
 	return append(out, selAudio(reps, s.Audio)...)
 }
 
-// ---- TS pull for the hub: chosen video + audio tracks, muxed in decode order ----
-
-type dashTrackState struct {
-	rep  *dashRep
-	next int64 // next segment start (rep timescale), -1 = not started
-	tr   *mp4Track
-}
-
-func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func()) error {
-	ds := newDashSession(src, *c)
-	ds.onKID = h.noteKID
-	if err := ds.refresh(ctx); err != nil {
-		return err
-	}
-	h.dash.Store(ds)
-	defer h.dash.CompareAndSwap(ds, nil)
-	sel := pickTS(ds.snapshot(), c.Tracks)
-	if len(sel) == 0 {
-		return errors.New("no playable video/audio in the manifest (H.264/H.265 + AAC/AC-3/E-AC-3/MP3)")
-	}
-	var mux *tsMuxer
-	states := make([]*dashTrackState, len(sel))
-	for i, r := range sel {
-		states[i] = &dashTrackState{rep: r, next: -1}
-	}
-	first := true
-	refused := 0
-	startWall := time.Now()
-	var startSec float64 = -1
-	lastRefresh := time.Now()
-	idle := time.Now()
-	for ctx.Err() == nil {
-		if time.Since(lastRefresh) >= ds.updateEvery() && ds.live {
-			if err := ds.refresh(ctx); err != nil {
-				if time.Since(idle) > time.Duration(cfg().StallTimeout)*time.Second {
-					return err
-				}
-			}
-			lastRefresh = time.Now()
-		}
-		reps := ds.snapshot()
-		lead := states[0]
-		lr := findRep(reps, lead.rep.key)
-		if lr == nil {
-			return errors.New("video representation disappeared from the manifest")
-		}
-		lead.rep = lr
-		seg, ok := nextSeg(lr, lead.next, ds.live)
-		if !ok {
-			if !ds.live {
-				return errors.New("source ended")
-			}
-			if time.Since(idle) > time.Duration(cfg().StallTimeout+10)*time.Second {
-				return errors.New("no new segments (stalled)")
-			}
-			sleepCtx(ctx, 500*time.Millisecond)
-			continue
-		}
-		// static manifests (VOD) are played at real speed
-		if !ds.live {
-			if startSec < 0 {
-				startSec = lr.sec(seg.t)
-			}
-			wait := time.Duration((lr.sec(seg.t)-startSec)*float64(time.Second)) - time.Since(startWall) - 4*time.Second
-			if wait > 0 {
-				sleepCtx(ctx, wait)
-			}
-		}
-		tr, ss, err := ds.samples(ctx, lr, seg)
-		if err != nil {
-			if errors.Is(err, errNoKey) {
-				return err
-			}
-			// nothing played yet and two segments are refused (403, 404...): the channel is down, no need to wait
-			if hardErr(err) {
-				refused++
-			}
-			if first && refused >= 2 || time.Since(idle) > time.Duration(cfg().StallTimeout)*time.Second {
-				return fmt.Errorf("video segment: %w", err)
-			}
-			lead.next = seg.t + seg.d
-			continue
-		}
-		lead.tr = tr
-		endSec := lr.sec(seg.t + seg.d)
-		var batch []muxSample
-		if mux == nil {
-			var trs []*mp4Track
-			trs = append(trs, tr)
-			for _, st := range states[1:] {
-				if t, err := ds.initTracks(ctx, st.rep); err == nil {
-					for _, x := range t {
-						st.tr = x
-					}
-					if st.tr != nil && tsSupported(st.tr.codec) {
-						trs = append(trs, st.tr)
-					}
-				}
-			}
-			if !tsSupported(tr.codec) {
-				return fmt.Errorf("video codec %s cannot be carried in MPEG-TS", tr.codec)
-			}
-			mux = newTSMux(trs)
-			h.setTracks(trs, len(selSubs(ds.snapshot(), c.Tracks.Subs)))
-		}
-		batch = appendSamples(batch, mux, lr, tr, ss)
-		for _, st := range states[1:] {
-			ar := findRep(reps, st.rep.key)
-			if ar == nil || st.tr == nil || mux.stream(st.tr) == nil {
-				continue
-			}
-			st.rep = ar
-			if st.next < 0 {
-				// start the audio at the segment that contains the video start
-				st.next = alignStart(ar, lr.sec(seg.t))
-			}
-			for {
-				as, ok := nextSeg(ar, st.next, ds.live)
-				if !ok || ar.sec(as.t) >= endSec {
-					break
-				}
-				atr, ass, err := ds.samples(ctx, ar, as)
-				st.next = as.t + as.d
-				if err != nil {
-					continue
-				}
-				if atr != nil {
-					st.tr.asc, st.tr.lang = firstBytes(st.tr.asc, atr.asc), firstNonEmpty(st.tr.lang, atr.lang)
-				}
-				batch = appendSamples(batch, mux, ar, st.tr, ass)
-			}
-		}
-		lead.next = seg.t + seg.d
-		mux.write(batch)
-		if out := mux.take(); len(out) > 0 {
-			h.feed(out)
-			mux.recycle(out)
-			idle = time.Now()
-			if first {
-				first = false
-				onData()
-			}
-		}
-	}
-	return nil
-}
-
 func firstBytes(a, b []byte) []byte {
 	if len(a) > 0 {
 		return a
@@ -802,36 +794,6 @@ func findRep(reps []*dashRep, key string) *dashRep {
 		}
 	}
 	return nil
-}
-
-// nextSeg: the segment starting at next (or, the first time, ~3 segments behind the live edge)
-func nextSeg(r *dashRep, next int64, live bool) (dashSeg, bool) {
-	if len(r.segs) == 0 {
-		return dashSeg{}, false
-	}
-	if next < 0 {
-		if !live {
-			return r.segs[0], true
-		}
-		return r.segs[max(0, len(r.segs)-3)], true
-	}
-	i := sort.Search(len(r.segs), func(i int) bool { return r.segs[i].t+r.segs[i].d > next })
-	if i >= len(r.segs) {
-		return dashSeg{}, false
-	}
-	return r.segs[i], true
-}
-
-func alignStart(r *dashRep, sec float64) int64 {
-	for _, s := range r.segs {
-		if r.sec(s.t+s.d) > sec {
-			return s.t
-		}
-	}
-	if len(r.segs) > 0 {
-		return r.segs[len(r.segs)-1].t
-	}
-	return 0
 }
 
 func appendSamples(b []muxSample, m *tsMuxer, r *dashRep, tr *mp4Track, ss []mp4Sample) []muxSample {

@@ -1,0 +1,1110 @@
+package main
+
+import (
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net"
+	"net/http"
+	"net/url"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// DASH live played the way the big open-source players do it (Shaka, dash.js, ExoPlayer): every Period — the
+// programme and each SSAI ad break — sits on one presentation timeline and each output track is followed
+// across periods; segments download ahead and in parallel, are asked again until their deadline (a second
+// request on a fresh connection when one is slow) and are checked complete; the TS output keeps continuous
+// timestamps and counters, also across a reconnect.
+
+// piece: one media segment placed on the presentation timeline (90 kHz), cut at its period end
+type piece struct {
+	rep        *dashRep
+	seg        dashSeg
+	start, end int64
+}
+
+func (r *dashRep) at90(t int64) int64 {
+	return int64(math.Round(r.pstart*90000)) + to90k(t-r.pto, r.ts)
+}
+
+// sample90: presentation time (90 kHz) of a time of the track (its timescale may differ from the MPD's)
+func (r *dashRep) sample90(tr *mp4Track, t int64) int64 {
+	pto := r.pto
+	if tr.timescale != r.ts && r.ts > 0 {
+		pto = pto * int64(tr.timescale) / int64(r.ts)
+	}
+	return int64(math.Round(r.pstart*90000)) + to90k(t-pto, tr.timescale)
+}
+
+// slot: one output track followed across periods (the admin's video quality, an audio or subtitle track)
+type slot struct{ kind, id string }
+
+func (s slot) key() string { return s.kind + ":" + s.id }
+
+func (d *dashSession) pick(reps []*dashRep, s slot) *dashRep {
+	switch s.kind {
+	case "video":
+		return selVideo(reps, d.c.Tracks.Video)
+	case "audio":
+		return matchID(hlsAudio(reps), audioIDs, s.id, true)
+	}
+	return matchID(hlsText(reps), textIDs, s.id, false)
+}
+
+// matchID: the same track in another period (an ad break often has fewer languages / another codec)
+func matchID(rs []*dashRep, ids func([]*dashRep) []string, id string, loose bool) *dashRep {
+	if len(rs) == 0 {
+		return nil
+	}
+	l := ids(rs)
+	lang, rest, _ := strings.Cut(id, ":")
+	fam, _, _ := strings.Cut(rest, ":")
+	var sameLang, sameFam *dashRep
+	for i, x := range l {
+		if x == id {
+			return rs[i]
+		}
+		xl, xr, _ := strings.Cut(x, ":")
+		xf, _, _ := strings.Cut(xr, ":")
+		switch {
+		case xl == lang && xf == fam && sameLang == nil:
+			sameLang = rs[i]
+		case xl == lang && sameLang == nil:
+			sameLang = rs[i]
+		case xf == fam && sameFam == nil:
+			sameFam = rs[i]
+		}
+	}
+	switch {
+	case sameLang != nil:
+		return sameLang
+	case !loose:
+		return nil
+	case sameFam != nil:
+		return sameFam
+	}
+	return rs[0]
+}
+
+// refPeriod: the period the track choice is made on (the programme: the one with the most tracks, the latest on a tie)
+func (d *dashSession) refPeriod() []*dashRep {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	var best []*dashRep
+	for _, p := range d.periods {
+		if len(p.reps) >= len(best) {
+			best = p.reps
+		}
+	}
+	return best
+}
+
+func chosenIDs(ids, want []string, firstIfNone bool) []string {
+	var out []string
+	for _, id := range ids {
+		if len(want) == 0 && !firstIfNone || wanted(want, id) {
+			out = append(out, id)
+		}
+	}
+	if len(out) == 0 && firstIfNone && len(ids) > 0 {
+		out = ids[:1]
+	}
+	return out
+}
+
+// tsSlots: what the TS output carries (quality + audio tracks of the Map tab), video first
+func (d *dashSession) tsSlots() []slot {
+	reps := d.refPeriod()
+	var out []slot
+	if selVideo(reps, d.c.Tracks.Video) != nil {
+		out = append(out, slot{kind: "video"})
+	}
+	for _, id := range chosenIDs(audioIDs(hlsAudio(reps)), d.c.Tracks.Audio, true) {
+		out = append(out, slot{kind: "audio", id: id})
+	}
+	return out
+}
+
+// hlsSlots: the HLS renditions (TS tracks + the chosen subtitles)
+func (d *dashSession) hlsSlots() []slot {
+	out := d.tsSlots()
+	for _, id := range chosenIDs(textIDs(hlsText(d.refPeriod())), d.c.Tracks.Subs, false) {
+		out = append(out, slot{kind: "text", id: id})
+	}
+	return out
+}
+
+// line: the pieces of one slot over every period of the current manifest (built once per refresh)
+func (d *dashSession) line(s slot) []piece {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.linesGen != d.gen {
+		clear(d.lines)
+		d.linesGen = d.gen
+	}
+	if l, ok := d.lines[s.key()]; ok {
+		return l
+	}
+	var l []piece
+	for _, p := range d.periods {
+		r := d.pick(p.reps, s)
+		if r == nil {
+			continue
+		}
+		pst, end := int64(math.Round(p.start*90000)), int64(math.MaxInt64)
+		if !math.IsInf(p.end, 1) {
+			end = int64(math.Round(p.end * 90000))
+		}
+		for _, sg := range r.segs {
+			st := max(r.at90(sg.t), pst) // what a segment holds before its period start is not shown (MSE append window)
+			en := min(st+to90k(sg.d, r.ts), end)
+			n := len(l)
+			if en-st < 90 || n > 0 && st < l[n-1].start+90 {
+				continue // nothing left before the period end, or not after the previous piece
+			}
+			if n > 0 && st < l[n-1].end {
+				l[n-1].end = st // the previous period runs over this one: it stops where this one starts
+			}
+			l = append(l, piece{r, sg, st, en})
+		}
+	}
+	d.lines[s.key()] = l
+	return l
+}
+
+// nextPiece: index of the piece holding pos (or the first one after it)
+func nextPiece(l []piece, pos int64) int {
+	return sort.Search(len(l), func(i int) bool { return l[i].end > pos+90 })
+}
+
+func (d *dashSession) waitUpdate(ctx context.Context, most time.Duration) {
+	d.mu.Lock()
+	ch := d.upd
+	d.mu.Unlock()
+	t := time.NewTimer(most)
+	defer t.Stop()
+	select {
+	case <-ch:
+	case <-t.C:
+	case <-ctx.Done():
+	}
+}
+
+// keepFresh reads the manifest again in the background on its own rhythm (minimumUpdatePeriod, 2-10 s):
+// downloads never wait for it
+func (d *dashSession) keepFresh(ctx context.Context, errs *errBox) {
+	for {
+		t := time.NewTimer(d.updateEvery())
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+		errs.set(d.refresh(ctx))
+	}
+}
+
+type errBox struct {
+	mu  sync.Mutex
+	err error
+}
+
+func (e *errBox) set(err error) { e.mu.Lock(); e.err = err; e.mu.Unlock() }
+func (e *errBox) get() error    { e.mu.Lock(); defer e.mu.Unlock(); return e.err }
+
+func (d *dashSession) isLive() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.live
+}
+
+func (d *dashSession) edgeMoved() time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.edgeAt
+}
+
+func (d *dashSession) stats() map[string]any {
+	return map[string]any{"retried": d.st.retried.Load(), "hedged": d.st.hedged.Load(), "skipped": d.st.skipped.Load(),
+		"silence_ms": d.st.silenceMs.Load(), "periods": d.st.periods.Load()}
+}
+
+// ---- downloads ----
+
+const (
+	segIdle  = 8 * time.Second // no answer / no byte for that long: the connection is stuck
+	aheadMax = 90              // lead segments downloaded ahead at most (the gap to the live edge)
+)
+
+var segSlots = make(chan struct{}, 384) // media downloads in flight on the whole server
+
+var errCut = errors.New("segment cut short")
+
+// segTimes: how long a segment may take in all (asked again meanwhile), and when a second request starts
+func segTimes(dur float64) (budget, slow time.Duration) {
+	if dur <= 0 {
+		dur = 4
+	}
+	sec := func(f float64) time.Duration { return time.Duration(f * float64(time.Second)) }
+	return sec(math.Min(math.Max(4*dur, 8), 20)), sec(math.Min(math.Max(0.75*dur, 1.5), 4))
+}
+
+// load: one file of the source, downloaded once (the TS pull, the read-ahead and the HLS viewers share it)
+func (d *dashSession) load(ctx context.Context, u, rng string, budget, slow time.Duration) ([]byte, error) {
+	e := d.start(u, rng, budget, slow)
+	select {
+	case <-e.done:
+	default:
+		if err := e.dead(); err != nil {
+			return nil, err
+		}
+	}
+	select {
+	case <-e.done:
+		d.mu.Lock()
+		e.used = time.Now()
+		d.mu.Unlock()
+		return e.data, e.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (d *dashSession) start(u, rng string, budget, slow time.Duration) *segEntry {
+	k := u + "#" + rng
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if e, ok := d.cache[k]; ok {
+		return e
+	}
+	e := &segEntry{done: make(chan struct{}), at: time.Now()}
+	keep := time.Duration(dashDelay()+60) * time.Second // what was downloaded ahead stays until played
+	for kk, v := range d.cache {
+		if !v.used.IsZero() && time.Since(v.used) > 30*time.Second || time.Since(v.at) > keep {
+			delete(d.cache, kk)
+		}
+	}
+	d.cache[k] = e
+	go func() {
+		data, err := d.download(d.ctx, u, rng, time.Now().Add(budget), slow, e)
+		e.data, e.err = data, err
+		if err != nil {
+			d.mu.Lock()
+			if d.cache[k] == e {
+				delete(d.cache, k)
+			}
+			d.mu.Unlock()
+		}
+		close(e.done)
+	}()
+	return e
+}
+
+// warm starts the download of a piece (and of its init segment) without waiting for it
+func (d *dashSession) warm(p piece, budget time.Duration) {
+	d.mu.Lock()
+	_, ok := d.inits[p.rep.initU()]
+	d.mu.Unlock()
+	if !ok {
+		go d.initTracks(d.ctx, p.rep)
+	}
+	_, slow := segTimes(float64(p.seg.d) / float64(max(p.rep.ts, 1)))
+	d.start(p.rep.segURL(p.seg), p.seg.rng, budget, slow)
+}
+
+func dashDelay() int { return max(cfg().DashDelay, 2) }
+
+// download asks again until `by`: network trouble always, a refused / missing segment once the channel played
+// (the CDN edge often publishes a segment after the manifest lists it; XUI asks 55 s)
+func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time, slow time.Duration, e *segEntry) ([]byte, error) {
+	// first try in order, a few at a time per channel, so the next segment to play is not stuck behind the
+	// read-ahead; a segment asked again does not hold that place while it waits (or it could block the channel)
+	select {
+	case d.slots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	held := true
+	defer func() {
+		if held {
+			<-d.slots
+		}
+	}()
+	select {
+	case segSlots <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	defer func() { <-segSlots }()
+	for try := 0; ; try++ {
+		b, err := d.hedged(ctx, u, rng, max(time.Until(by), 3*time.Second), slow)
+		if held {
+			held = false
+			<-d.slots
+		}
+		if err == nil {
+			return b, nil
+		}
+		e.fail(err)
+		if !d.again(err) {
+			return nil, err
+		}
+		left := time.Until(by)
+		wait := backoff(min(try, 3), err)
+		if ctx.Err() != nil || left < wait+500*time.Millisecond {
+			return nil, err
+		}
+		d.st.retried.Add(1)
+		sleepCtx(ctx, wait)
+	}
+}
+
+func (d *dashSession) again(err error) bool {
+	if errors.Is(err, errNoKey) {
+		return false
+	}
+	if transient(err) {
+		return true
+	}
+	switch httpCode(err) {
+	case 403, 404, 410, 412:
+		return d.played.Load()
+	}
+	return false
+}
+
+// hedged: when the answer is slower than `slow`, the same request goes out again on another connection;
+// the first complete answer wins and the other one is cancelled
+func (d *dashSession) hedged(ctx context.Context, u, rng string, limit, slow time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	type res struct {
+		b   []byte
+		err error
+	}
+	ch := make(chan res, 2)
+	try := func(cl *http.Client) { b, err := d.fetchOnce(ctx, cl, u, rng); ch <- res{b, err} }
+	go try(client(d.c.Proxy))
+	timer := time.NewTimer(slow)
+	defer timer.Stop()
+	running, second := 1, false
+	var first error
+	for {
+		select {
+		case r := <-ch:
+			running--
+			if r.err == nil {
+				return r.b, nil
+			}
+			if first == nil {
+				first = r.err
+			}
+			if running == 0 {
+				return nil, first
+			}
+		case <-timer.C:
+			if !second {
+				second = true
+				running++
+				d.st.hedged.Add(1)
+				go try(hedgeClient(d.c.Proxy))
+			}
+		}
+	}
+}
+
+func (d *dashSession) fetchOnce(ctx context.Context, cl *http.Client, u, rng string) ([]byte, error) {
+	req, err := newUpstreamReq("GET", u, &d.c)
+	if err != nil {
+		return nil, err
+	}
+	if rng != "" {
+		req.Header.Set("Range", "bytes="+rng)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	quiet := time.AfterFunc(segIdle, cancel)
+	defer quiet.Stop()
+	resp, err := cl.Do(req.WithContext(ctx))
+	if err != nil {
+		return nil, shortErr(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 && resp.StatusCode != 206 {
+		return nil, newStatusErr(resp)
+	}
+	b, err := readQuiet(resp, 64<<20, quiet)
+	if err != nil {
+		return nil, shortErr(err)
+	}
+	if !isoComplete(b) {
+		return nil, errCut
+	}
+	return b, nil
+}
+
+// readQuiet reads the body; every byte received gives the connection segIdle more
+func readQuiet(resp *http.Response, limit int64, quiet *time.Timer) ([]byte, error) {
+	n := resp.ContentLength
+	buf := make([]byte, 0, max(min(n, limit), 64<<10))
+	for {
+		if n >= 0 && int64(len(buf)) >= n {
+			break
+		}
+		if len(buf) == cap(buf) {
+			buf = slices.Grow(buf, max(len(buf), 64<<10))
+		}
+		k, err := resp.Body.Read(buf[len(buf):cap(buf)])
+		buf = buf[:len(buf)+k]
+		if k > 0 {
+			quiet.Reset(segIdle)
+		}
+		if int64(len(buf)) > limit {
+			return nil, errors.New("segment too large")
+		}
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	if n >= 0 && int64(len(buf)) != n {
+		return nil, errCut
+	}
+	return buf, nil
+}
+
+// isoComplete: an MP4 answer whose boxes add up exactly; a cut one is asked again (other formats are not checked)
+func isoComplete(b []byte) bool {
+	if len(b) < 8 {
+		return len(b) > 0 && !isoStart(b)
+	}
+	if !isoStart(b) {
+		return true
+	}
+	for pos := 0; pos < len(b); {
+		if len(b)-pos < 8 {
+			return false
+		}
+		size := int(u32(b, pos))
+		switch size {
+		case 0:
+			return true
+		case 1:
+			if len(b)-pos < 16 {
+				return false
+			}
+			s64 := u64(b, pos+8)
+			if s64 < 16 || s64 > uint64(len(b)-pos) {
+				return false
+			}
+			size = int(s64)
+		}
+		if size < 8 || size > len(b)-pos {
+			return false
+		}
+		pos += size
+	}
+	return true
+}
+
+func isoStart(b []byte) bool {
+	if len(b) < 8 {
+		return false
+	}
+	switch string(b[4:8]) {
+	case "ftyp", "styp", "moof", "sidx", "emsg", "prft", "moov", "free", "mdat", "uuid", "skip":
+		return true
+	}
+	return false
+}
+
+func u64(b []byte, i int) uint64 { return uint64(u32(b, i))<<32 | uint64(u32(b, i+4)) }
+
+var (
+	hedgeMu  sync.Mutex
+	hedgeCls = map[string]*http.Client{}
+)
+
+// hedgeClient: HTTP/1.1 on its own connections, so a stuck HTTP/2 connection cannot hold the second request too
+func hedgeClient(proxy string) *http.Client {
+	if strings.HasPrefix(proxy, linkProxy) {
+		return client(proxy)
+	}
+	hedgeMu.Lock()
+	defer hedgeMu.Unlock()
+	if c, ok := hedgeCls[proxy]; ok {
+		return c
+	}
+	tr := &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}).DialContext,
+		TLSNextProto:          map[string]func(string, *tls.Conn) http.RoundTripper{},
+		MaxIdleConnsPerHost:   16,
+		IdleConnTimeout:       60 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		DisableCompression:    true,
+	}
+	if proxy != "" {
+		if u, err := url.Parse(proxy); err == nil {
+			tr.Proxy = http.ProxyURL(u)
+		}
+	}
+	c := &http.Client{Transport: tr}
+	hedgeCls[proxy] = c
+	return c
+}
+
+// ---- silence for a missing audio piece (AAC-LC frames, as hls.js does) ----
+
+func silentAAC(asc []byte) (frame []byte, rate int) {
+	if len(asc) < 2 {
+		return nil, 0
+	}
+	aot, fi, ch := int(asc[0]>>3), int(asc[0]&7)<<1|int(asc[1]>>7), int(asc[1]>>3)&15
+	if aot != 2 && aot != 5 && aot != 29 || fi >= len(aacRates) {
+		return nil, 0
+	}
+	switch ch {
+	case 1:
+		frame = []byte{0x00, 0xc8, 0x00, 0x80, 0x23, 0x80}
+	case 2:
+		frame = []byte{0x21, 0x00, 0x49, 0x90, 0x02, 0x19, 0x00, 0x23, 0x80}
+	case 3:
+		frame = []byte{0x00, 0xc8, 0x00, 0x80, 0x20, 0x84, 0x01, 0x26, 0x40, 0x08, 0x64, 0x00, 0x8e}
+	case 4:
+		frame = []byte{0x00, 0xc8, 0x00, 0x80, 0x20, 0x84, 0x01, 0x26, 0x40, 0x08, 0x64, 0x00, 0x80, 0x2c, 0x80, 0x08, 0x02, 0x38}
+	case 5:
+		frame = []byte{0x00, 0xc8, 0x00, 0x80, 0x20, 0x84, 0x01, 0x26, 0x40, 0x08, 0x64, 0x00, 0x82, 0x30, 0x04, 0x99, 0x00, 0x21, 0x90, 0x02, 0x38}
+	case 6:
+		frame = []byte{0x00, 0xc8, 0x00, 0x80, 0x20, 0x84, 0x01, 0x26, 0x40, 0x08, 0x64, 0x00, 0x82, 0x30, 0x04, 0x99, 0x00, 0x21, 0x90, 0x02, 0x00, 0xb2, 0x00, 0x20, 0x08, 0xe0}
+	default:
+		return nil, 0
+	}
+	return frame, aacRates[fi]
+}
+
+// silence: AAC frames covering [from, to) of the output timeline
+func silence(st *tsStream, from, to int64) ([]muxSample, int64) {
+	frame, rate := silentAAC(st.tr.asc)
+	if frame == nil || st.tr.codec != "aac" {
+		return nil, from
+	}
+	data := append(adtsHeader(st.tr.asc, len(frame)), frame...)
+	var out []muxSample
+	t := from
+	for k := int64(1); ; k++ {
+		next := from + k*1024*90000/int64(rate)
+		if next > to+(next-t)/2 {
+			break
+		}
+		out = append(out, muxSample{st: st, pts: t, dts: t, data: data, key: true})
+		t = next
+	}
+	return out, t
+}
+
+// ---- TS output of the hub ----
+
+// dashOut: the TS output of a DASH channel, kept by the hub across reconnects so viewers get one continuous
+// stream (same continuity counters, timestamps that never go back)
+type dashOut struct {
+	src      string
+	mux      *tsMuxer
+	sig      string        // codecs of the muxed streams
+	pos      int64         // source time (90 kHz) reached by the lead track
+	apos     []int64       // source time reached per audio slot
+	off      int64         // output time = source time + off
+	outEnd   int64         // output time reached by the lead track
+	aEnd     []int64       // output time reached per audio slot
+	held     [][]muxSample // audio past the lead piece end: sent with the next piece (tight A/V interleave)
+	lastV    int64         // last video DTS written
+	paceWall time.Time     // pacing: output time paceOut goes out at paceWall (real speed after the prebuffer)
+	paceOut  int64
+	started  bool
+}
+
+const unset = math.MinInt64
+
+type dashPull struct {
+	h        *Hub
+	ds       *dashSession
+	src      string
+	slots    []slot // [0] leads: the video (or the audio of a radio)
+	o        *dashOut
+	streams  []*tsStream // per slot, nil when not carried
+	onData   func()
+	first    bool
+	refused  int
+	lastOK   time.Time
+	skipLog  time.Time
+	period   float64 // start of the period playing (counts programme / ad switches)
+	inPeriod bool
+	errs     errBox
+	deadline time.Time // the lead piece being sent is given up past this (its audio too)
+}
+
+func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func()) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	ds := newDashSession(src, *c)
+	ds.ctx, ds.onKID = ctx, h.noteKID
+	if err := ds.refresh(ctx); err != nil {
+		return err
+	}
+	h.dash.Store(ds)
+	defer h.dash.CompareAndSwap(ds, nil)
+	p := &dashPull{h: h, ds: ds, src: src, slots: ds.tsSlots(), onData: onData, first: true, lastOK: time.Now()}
+	if o := h.dout; o != nil && o.started {
+		ds.played.Store(true) // a reconnect: the channel played, a late segment is worth asking again
+		p.o = o               // and the output goes on at its pace
+	}
+	if len(p.slots) == 0 {
+		return errors.New("no playable video/audio in the manifest (H.264/H.265 + AAC/AC-3/E-AC-3/MP3)")
+	}
+	if ds.isLive() {
+		go ds.keepFresh(ctx, &p.errs)
+	}
+	return p.run(ctx)
+}
+
+// run: like XUI (ffmpeg -re on mpdproxy with a 60 s delay), the output goes to the viewers at real speed, a
+// prebuffer ahead, while the gap up to the live edge downloads in the background: a slow or missing segment,
+// a manifest or init hiccup shorter than the delay never reaches the viewers
+func (p *dashPull) run(ctx context.Context) error {
+	ds := p.ds
+	stall := time.Duration(cfg().StallTimeout) * time.Second
+	delay := time.Duration(dashDelay()) * time.Second
+	prebuf := min(max(time.Duration(cfg().Prebuffer)*time.Second, 2*time.Second), max(delay-2*time.Second, 2*time.Second))
+	grace := min(max(prebuf/2, 3*time.Second), 8*time.Second)
+	pos := int64(unset)
+	for ctx.Err() == nil {
+		lead := ds.line(p.slots[0])
+		if pos == unset {
+			pos = p.startPos(lead)
+		}
+		i := nextPiece(lead, pos)
+		if i >= len(lead) {
+			if !ds.isLive() {
+				return errors.New("source ended")
+			}
+			if time.Since(ds.edgeMoved()) > stall+10*time.Second {
+				if err := p.errs.get(); err != nil {
+					return err
+				}
+				return errors.New("no new segments (stalled)")
+			}
+			ds.waitUpdate(ctx, time.Second)
+			continue
+		}
+		pc := lead[i]
+		p.ahead(lead, i, delay)
+		tr, ss, err := p.fetch(ctx, pc, delay, prebuf, grace)
+		if err == nil && p.streams == nil {
+			if err := p.setup(ctx, pc, tr); err != nil {
+				return err
+			}
+		}
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil
+			}
+			if adBreak(lead, i) && (errors.Is(err, errInit) || errors.Is(err, errDead)) && !(p.first && hardErr(err)) {
+				// an ad break that cannot be read (refused by the ad server): passed at once, the programme
+				// after it follows without a stall (the output stays continuous)
+				ds.st.skipped.Add(1)
+				if time.Since(p.skipLog) > time.Minute {
+					p.skipLog = time.Now()
+					streamEvent(p.h.id, "warning", fmt.Sprintf("ad break skipped (%s)", shortErr(err)))
+				}
+				pos = periodAfter(lead, i)
+				continue
+			}
+			e := p.failed(pc, err, stall, i >= len(lead)-3)
+			if errors.Is(e, errJump) {
+				pos = periodAfter(lead, i)
+				continue
+			}
+			if e != nil {
+				return e
+			}
+			pos = pc.end
+			continue
+		}
+		if p.o.paceWall.IsZero() {
+			p.place(pc)
+			p.o.anchor(pc.start+p.o.off, prebuf)
+		}
+		if pc.rep.pstart != p.period || !p.inPeriod {
+			if p.inPeriod {
+				ds.st.periods.Add(1)
+			}
+			p.period, p.inPeriod = pc.rep.pstart, true
+		}
+		batch := p.video(pc, tr, ss)
+		for k := 1; k < len(p.slots); k++ {
+			if p.streams[k] != nil {
+				batch = p.audio(ctx, k, pc, batch)
+			}
+		}
+		p.deadline = time.Time{}
+		pos = pc.end
+		p.o.pos, p.o.src = pc.end, p.src
+		p.o.mux.write(batch)
+		if out := p.o.mux.take(); len(out) > 0 {
+			p.h.feed(out)
+			p.o.mux.recycle(out)
+			p.h.dashPos.Store(pc.end)
+			p.lastOK = time.Now()
+			ds.played.Store(true)
+			if p.first {
+				p.first = false
+				p.onData()
+			}
+		}
+	}
+	return nil
+}
+
+// fetch: the samples of the lead piece, then a wait until it is due; once the output is paced, a piece not
+// there at its time (+ grace, taken from the viewers' prebuffer) is given up so the stream goes on
+func (p *dashPull) fetch(ctx context.Context, pc piece, delay, prebuf, grace time.Duration) (*mp4Track, []mp4Sample, error) {
+	o := p.o
+	if o == nil || o.paceWall.IsZero() {
+		return p.ds.samples(ctx, pc.rep, pc.seg)
+	}
+	p.place(pc)
+	at := pc.start + o.off
+	due := o.due(at)
+	if time.Since(due) > delay {
+		o.anchor(at, prebuf) // after a long outage the viewers' buffer is gone: a fresh prebuffer
+		due = o.due(at)
+	}
+	if at < o.paceOut {
+		return p.ds.samples(ctx, pc.rep, pc.seg) // filling the prebuffer: nobody waits on it yet
+	}
+	// the viewers hold prebuf ahead: a piece may come that much late (minus a margin) before it is given up
+	p.deadline = due.Add(max(prebuf-time.Second, grace))
+	sctx, cancel := context.WithDeadline(ctx, p.deadline)
+	defer cancel()
+	tr, ss, err := p.ds.samples(sctx, pc.rep, pc.seg)
+	if err != nil {
+		if ctx.Err() == nil && sctx.Err() != nil {
+			err = fmt.Errorf("segment late (%w)", err)
+		}
+		return nil, nil, err
+	}
+	sleepCtx(ctx, time.Until(due))
+	return tr, ss, nil
+}
+
+// anchor: the output time `at` goes out prebuf ahead of real time from now on
+func (o *dashOut) anchor(at int64, prebuf time.Duration) {
+	o.paceWall, o.paceOut = time.Now(), at+int64(prebuf/time.Millisecond)*90
+}
+
+func (o *dashOut) due(at int64) time.Time {
+	return o.paceWall.Add(time.Duration(at-o.paceOut) * time.Second / 90000)
+}
+
+// startPos: where the previous connection to this source stopped (nothing repeated, nothing lost), else
+// the delay behind the live edge (at least 3 segments)
+func (p *dashPull) startPos(lead []piece) int64 {
+	o := p.h.dout
+	if len(lead) == 0 {
+		return 0
+	}
+	if o != nil && o.src == p.src && o.pos >= lead[0].start && o.pos <= lead[len(lead)-1].end+30*90000 {
+		return o.pos
+	}
+	if o != nil {
+		for k := range o.apos {
+			o.apos[k] = unset
+		}
+	}
+	if !p.ds.isLive() {
+		return lead[0].start - 90
+	}
+	k := nextPiece(lead, lead[len(lead)-1].end-int64(dashDelay())*90000)
+	return lead[max(0, min(k, len(lead)-3))].start - 90
+}
+
+// ahead: the gap up to the live edge downloads in the background, in play order (each lead piece, then the
+// audio under it)
+func (p *dashPull) ahead(lead []piece, i int, delay time.Duration) {
+	budget := delay + 15*time.Second
+	horizon := lead[i].start + int64((delay+10*time.Second)/time.Millisecond)*90
+	lines := make([][]piece, len(p.slots))
+	next := make([]int, len(p.slots))
+	for k := 1; k < len(p.slots); k++ {
+		lines[k] = p.ds.line(p.slots[k])
+		next[k] = nextPiece(lines[k], lead[i].start)
+	}
+	for n := i; n < len(lead) && n < i+aheadMax && lead[n].start < horizon; n++ {
+		p.ds.warm(lead[n], budget)
+		for k := 1; k < len(p.slots); k++ {
+			for al := lines[k]; next[k] < len(al) && al[next[k]].start < lead[n].end; next[k]++ {
+				p.ds.warm(al[next[k]], budget)
+			}
+		}
+	}
+}
+
+// failed: a lead piece could not be had in time; skipped, unless the channel is clearly down
+var errJump = errors.New("start further")
+
+var errInit = errors.New("init")
+
+// adBreak: piece i is in a short period with another one after it (SSAI ads: periods of a few seconds to a few minutes)
+func adBreak(l []piece, i int) bool {
+	r := l[i].rep
+	if math.IsInf(r.pend, 1) || r.pend-r.pstart > 180 {
+		return false
+	}
+	for j := i + 1; j < len(l); j++ {
+		if l[j].rep.pstart != r.pstart {
+			return true
+		}
+	}
+	return false
+}
+
+// periodAfter: where to start when piece i cannot play before anything played: the next period, else near live
+func periodAfter(l []piece, i int) int64 {
+	for j := i + 1; j < len(l); j++ {
+		if l[j].rep.pstart != l[i].rep.pstart {
+			return l[j].start
+		}
+	}
+	if j := max(len(l)-3, i+1); j < len(l) {
+		return l[j].start
+	}
+	return l[i].end
+}
+
+func (p *dashPull) failed(pc piece, err error, stall time.Duration, nearLive bool) error {
+	if errors.Is(err, errNoKey) && p.first {
+		return err
+	}
+	if hardErr(err) {
+		p.refused++
+		if p.first {
+			// nothing played yet: an older period may be gone from the CDN (an ad, a purge), the next one is tried;
+			// still refused near the live edge = the channel is down, no need to wait
+			if nearLive && p.refused >= 2 || p.refused >= 6 {
+				return fmt.Errorf("video segment: %w", err)
+			}
+			return errJump
+		}
+	}
+	if p.first && p.refused >= 2 || time.Since(p.lastOK) > stall {
+		return fmt.Errorf("video segment: %w", err)
+	}
+	p.ds.st.skipped.Add(1)
+	if time.Since(p.skipLog) > time.Minute {
+		p.skipLog = time.Now()
+		streamEvent(p.h.id, "warning", fmt.Sprintf("segment skipped (%s)", shortErr(err)))
+	}
+	return nil
+}
+
+// setup: the TS streams, from the first piece that plays; the hub's previous muxer is kept when the tracks are the same
+func (p *dashPull) setup(ctx context.Context, pc piece, lead *mp4Track) error {
+	if !tsSupported(lead.codec) {
+		return fmt.Errorf("%s codec %s cannot be carried in MPEG-TS", p.slots[0].kind, lead.codec)
+	}
+	trs := []*mp4Track{lead}
+	carried := []int{0}
+	for k := 1; k < len(p.slots); k++ {
+		al := p.ds.line(p.slots[k])
+		j := nextPiece(al, pc.start)
+		if j >= len(al) {
+			continue
+		}
+		tracks, err := p.ds.initTracks(ctx, al[j].rep)
+		if err != nil {
+			continue
+		}
+		for _, t := range tracks {
+			if tsSupported(t.codec) {
+				trs = append(trs, t)
+				carried = append(carried, k)
+			}
+			break
+		}
+	}
+	var sig []string
+	for _, t := range trs {
+		sig = append(sig, t.codec+"/"+t.kind)
+	}
+	o := p.h.dout
+	if o == nil {
+		o = &dashOut{lastV: unset}
+		p.h.dout = o
+	}
+	if s := strings.Join(sig, ","); o.mux == nil || o.sig != s {
+		var ver byte
+		if o.mux != nil {
+			ver = (o.mux.ver + 1) & 31 // other tracks than before: players read the new PMT
+		}
+		o.mux, o.sig = newTSMux(trs), s
+		o.mux.ver = ver
+		o.held = nil
+	}
+	if len(o.aEnd) != len(p.slots) || len(o.held) != len(p.slots) {
+		o.aEnd, o.apos, o.held = make([]int64, len(p.slots)), make([]int64, len(p.slots)), make([][]muxSample, len(p.slots))
+		for k := range o.aEnd {
+			o.aEnd[k], o.apos[k] = unset, unset
+		}
+	}
+	p.o = o
+	p.streams = make([]*tsStream, len(p.slots))
+	for i, k := range carried {
+		p.streams[k] = o.mux.streams[i]
+	}
+	p.h.setTracks(trs, len(chosenIDs(textIDs(hlsText(p.ds.refPeriod())), p.ds.c.Tracks.Subs, false)))
+	return nil
+}
+
+// place: output position of a lead piece; the source going back, or jumping ahead (timeline hole, reconnect
+// after an outage), is rebased so the output keeps going without a jump
+func (p *dashPull) place(pc piece) {
+	o := p.o
+	if !o.started {
+		o.started, o.off, o.outEnd = true, 0, pc.start
+		return
+	}
+	if at := pc.start + o.off; at < o.outEnd-900 || at > o.outEnd+6*90000 {
+		o.off = o.outEnd - pc.start
+	}
+}
+
+func (p *dashPull) video(pc piece, tr *mp4Track, ss []mp4Sample) []muxSample {
+	p.place(pc)
+	o, st := p.o, p.streams[0]
+	if p.slots[0].kind != "video" {
+		return p.addAudio(nil, 0, pc, tr, ss)
+	}
+	start, end := pc.start+o.off, pc.end+o.off
+	var batch []muxSample
+	if tr.codec != st.tr.codec {
+		o.outEnd = end
+		return nil
+	}
+	toKey := false
+	for k := range ss {
+		s := &ss[k]
+		dts := pc.rep.sample90(tr, s.dts) + o.off
+		pts := pc.rep.sample90(tr, s.dts+int64(s.cto)) + o.off
+		if dts >= end {
+			break // past the period end
+		}
+		if pts < start-900 {
+			toKey = true // before the period start: not shown, nor what depends on it
+			continue
+		}
+		if o.lastV != unset && dts <= o.lastV {
+			toKey = toKey || s.key // already sent (overlap): skip, and what depends on it
+			continue
+		}
+		if toKey && !s.key {
+			continue
+		}
+		toKey = false
+		o.lastV = dts
+		batch = append(batch, muxSample{st: st, pts: pts, dts: dts, data: esData(tr, s), key: s.key})
+	}
+	o.outEnd = end
+	return batch
+}
+
+// audio: the audio pieces of slot k under the lead piece; a hole (missing piece, ad without this language)
+// becomes silence so players keep their clock and never wait for sound
+func (p *dashPull) audio(ctx context.Context, k int, pc piece, batch []muxSample) []muxSample {
+	ds, o := p.ds, p.o
+	al := ds.line(p.slots[k])
+	// audio published a moment after the video: give it a little time (not when it has been missing for a while)
+	for wait := time.Now(); ds.isLive() && len(al) > 0 && al[len(al)-1].end < pc.end-90 && al[len(al)-1].end > pc.start-10*90000 &&
+		time.Since(wait) < 1500*time.Millisecond && ctx.Err() == nil; {
+		ds.waitUpdate(ctx, 500*time.Millisecond)
+		al = ds.line(p.slots[k])
+	}
+	pos := o.apos[k]
+	if pos == unset || pos < pc.start-2*90000 {
+		pos = pc.start // fresh start, or the video jumped ahead (timeline hole)
+	}
+	as := o.held[k]
+	for j := nextPiece(al, pos); j < len(al) && al[j].start < pc.end; j = nextPiece(al, pos) {
+		ap := al[j]
+		pos = ap.end
+		actx, cancel := ctx, context.CancelFunc(func() {})
+		if !p.deadline.IsZero() {
+			actx, cancel = context.WithDeadline(ctx, p.deadline)
+		}
+		atr, ass, err := ds.samples(actx, ap.rep, ap.seg)
+		cancel()
+		if err != nil || atr.codec != p.streams[k].tr.codec {
+			continue
+		}
+		as = p.addAudio(as, k, ap, atr, ass)
+	}
+	o.apos[k] = pos
+	end := pc.end + o.off
+	st := p.streams[k]
+	from := o.aEnd[k]
+	if from == unset {
+		from = pc.start + o.off
+	}
+	if fill, t := silence(st, from, end); len(fill) > 0 {
+		as = append(as, fill...)
+		ds.st.silenceMs.Add((t - from) / 90)
+		o.aEnd[k] = t
+	}
+	i := sort.Search(len(as), func(i int) bool { return as[i].pts >= end })
+	o.held[k] = append([]muxSample(nil), as[i:]...)
+	return append(batch, as[:i]...)
+}
+
+func (p *dashPull) addAudio(batch []muxSample, k int, ap piece, tr *mp4Track, ss []mp4Sample) []muxSample {
+	o, st := p.o, p.streams[k]
+	start, end := ap.start+o.off, ap.end+o.off
+	for i := range ss {
+		s := &ss[i]
+		pts := ap.rep.sample90(tr, s.dts) + o.off
+		dur := to90k(int64(s.dur), tr.timescale)
+		if dur <= 0 {
+			dur = 1920
+		}
+		if pts >= end {
+			break // past the period end
+		}
+		if pts+dur/2 < start {
+			continue // before the period start
+		}
+		if last := o.aEnd[k]; last != unset {
+			if pts+dur/2 < last {
+				continue // already covered (overlap)
+			}
+			if pts > last+dur*3/2 {
+				fill, t := silence(st, last, pts)
+				batch = append(batch, fill...)
+				p.ds.st.silenceMs.Add((t - last) / 90)
+			}
+		}
+		batch = append(batch, muxSample{st: st, pts: pts, dts: pts, data: esData(tr, s), key: true})
+		o.aEnd[k] = pts + dur
+	}
+	if k == 0 {
+		o.outEnd = max(o.outEnd, min(end, o.aEnd[k]))
+	}
+	return batch
+}
