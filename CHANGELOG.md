@@ -3,6 +3,26 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.113
+
+### Streams (DASH / ClearKey)
+- **Refused ad breaks now show the programme under them**, like XC VM. On SSAI channels (AWS MediaTailor:
+  PrimeVideo FX, FXX, Citytv, Global News...) the ad server refuses many ads for everyone (401 / 503, checked from
+  the XC VM server too), but the broadcast under the break is still on the content server, numbered on. When an ad
+  break is refused, the engine now plays the programme's own segments for that time (same init, keys and tracks:
+  nothing switches for the players) instead of a frozen picture. Ads that answer still play. The refusal is seen in
+  the read-ahead, so the programme under the break is downloaded ahead and nothing waits. The frozen picture with
+  silence stays only as the last resort (nothing under the break either).
+- Each programme segment under a break plays at its **real time**: encoders cut short segments at every splice
+  (0.7 s, 1.3 s...), so the times are learned from the segments themselves, not computed.
+- **No picture hole at splices**: a segment running over a period boundary goes on from where it stopped (its key
+  frame already went out) instead of waiting for the next key frame (1 to 2 s of frozen picture before).
+- Channel stats: `filled` = pieces of programme played under refused ad breaks.
+
+### Security
+- Regression test: a viewer cannot pass a forged address, country, load-balancer certificate or internal key to the
+  panel through the engine.
+
 ## 1.2.112
 
 ### Streams (DASH / ClearKey)

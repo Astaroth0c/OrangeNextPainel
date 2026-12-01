@@ -473,10 +473,12 @@ type dashSession struct {
 	played   atomic.Bool   // a segment played: refused / missing segments are asked again (late CDN edge, token turn)
 	slots    chan struct{} // downloads in flight for this channel
 	st       dashStats
+	refused  map[float64]time.Time        // ad breaks (period start) the ad server refuses: the programme under them plays
+	fillReal map[string]map[int64]dashSeg // programme segments under those breaks, on their real time (by init, number)
 }
 
 // dashStats: how hard the source made us work (shown in the channel stats)
-type dashStats struct{ retried, hedged, skipped, held, silenceMs, periods atomic.Int64 }
+type dashStats struct{ retried, hedged, skipped, held, filled, silenceMs, periods atomic.Int64 }
 
 type initEntry struct {
 	tracks map[uint32]*mp4Track

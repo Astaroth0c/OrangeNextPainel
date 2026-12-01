@@ -28,6 +28,7 @@ type piece struct {
 	rep        *dashRep
 	seg        dashSeg
 	start, end int64
+	fill       bool // the programme under a refused ad break
 }
 
 func (r *dashRep) at90(t int64) int64 {
@@ -153,7 +154,7 @@ func (d *dashSession) line(s slot) []piece {
 		return l
 	}
 	var l []piece
-	for _, p := range d.periods {
+	for pi, p := range d.periods {
 		r := d.pick(p.reps, s)
 		if r == nil {
 			continue
@@ -162,7 +163,14 @@ func (d *dashSession) line(s slot) []piece {
 		if !math.IsInf(p.end, 1) {
 			end = int64(math.Round(p.end * 90000))
 		}
-		for _, sg := range r.segs {
+		segs, fill := r.segs, false
+		if _, ok := d.refused[p.start]; ok && len(r.segs) > 0 {
+			last := r.segs[len(r.segs)-1]
+			if c := d.under(s, pi, pst, min(end, r.at90(last.t)+to90k(last.d, r.ts))); c != nil {
+				r, segs, fill = c, c.segs, true
+			}
+		}
+		for _, sg := range segs {
 			st := max(r.at90(sg.t), pst) // what a segment holds before its period start is not shown (MSE append window)
 			en := min(st+to90k(sg.d, r.ts), end)
 			n := len(l)
@@ -172,11 +180,204 @@ func (d *dashSession) line(s slot) []piece {
 			if n > 0 && st < l[n-1].end {
 				l[n-1].end = st // the previous period runs over this one: it stops where this one starts
 			}
-			l = append(l, piece{r, sg, st, en})
+			l = append(l, piece{r, sg, st, en, fill})
 		}
 	}
 	d.lines[s.key()] = l
 	return l
+}
+
+// under: the programme's own segments for a refused ad break [pst, end) (90 kHz). The broadcast under the ad stays
+// on the content server, numbered on (as XC VM plays it): the programme's representation (most time listed) goes
+// on over the break with its init, keys and tracks, so nothing switches for the viewers. Called with d.mu held.
+func (d *dashSession) under(s slot, pi int, pst, end int64) *dashRep {
+	tot := map[string]int64{}
+	for _, p := range d.periods {
+		if r := d.pick(p.reps, s); r != nil && r.ts > 0 {
+			for _, sg := range r.segs {
+				tot[r.initU()] += to90k(sg.d, r.ts)
+			}
+		}
+	}
+	dom, most := "", int64(0)
+	for u, v := range tot {
+		if v > most {
+			dom, most = u, v
+		}
+	}
+	var c *dashRep
+	for j := pi - 1; j >= 0 && c == nil; j-- {
+		if r := d.pick(d.periods[j].reps, s); r != nil && len(r.segs) > 0 && r.initU() == dom {
+			c = r
+		}
+	}
+	for j := pi + 1; j < len(d.periods) && c == nil; j++ {
+		if r := d.pick(d.periods[j].reps, s); r != nil && len(r.segs) > 0 && r.initU() == dom {
+			c = r
+		}
+	}
+	if ad := d.pick(d.periods[pi].reps, s); c == nil || c.mediaTpl == "" || ad != nil && ad.initU() == dom {
+		return nil
+	}
+	step := usualDur(c.segs)
+	d90 := to90k(step, c.ts)
+	if d90 <= 0 {
+		return nil
+	}
+	cp := *c
+	cp.pstart, cp.pend = d.periods[pi].start, d.periods[pi].end
+	cp.pto = c.pto + int64(math.Round((cp.pstart-c.pstart)*float64(c.ts))) // same clock as the programme
+	cp.segs = nil
+	known := d.fillReal[dom]
+	add := func(sg dashSeg) bool {
+		st := c.at90(sg.t)
+		if st >= end || len(cp.segs) >= 4000 {
+			return false
+		}
+		if st+to90k(sg.d, c.ts) > pst && sg.num >= 0 {
+			cp.segs = append(cp.segs, sg)
+		}
+		return true
+	}
+	if c.pstart <= d.periods[pi].start {
+		// on from the programme before the break: each number after the other, at the real time learned for it
+		// when it played (the encoder cuts short segments at each splice), else one usual duration on
+		a := c.segs[len(c.segs)-1] // from its last segment: it may run over the splice (the rest of it plays first)
+		for n, t := a.num, a.t; ; n++ {
+			sg := dashSeg{t: t, d: step, num: n}
+			if k, ok := known[n]; ok {
+				sg = k
+			}
+			if !add(sg) {
+				break
+			}
+			t = sg.t + sg.d
+		}
+	} else {
+		b := c.segs[0] // the programme after the break, counted back
+		for k := floorDiv(pst-c.at90(b.t), d90); add(dashSeg{t: b.t + k*step, d: step, num: b.num + k}); k++ {
+		}
+	}
+	if len(cp.segs) == 0 {
+		return nil
+	}
+	return &cp
+}
+
+// realFill: a piece of programme under a refused break on the real time of its samples; what differs from the
+// computed time is learned for the pieces after it (their lines are built again)
+func (p *dashPull) realFill(pc piece, tr *mp4Track, ss []mp4Sample) piece {
+	if !pc.fill || len(ss) == 0 || tr.timescale == 0 {
+		return pc
+	}
+	r := pc.rep
+	last := ss[len(ss)-1]
+	t, e := ss[0].dts, last.dts+int64(last.dur)
+	if tr.timescale != r.ts {
+		t, e = t*int64(r.ts)/int64(tr.timescale), e*int64(r.ts)/int64(tr.timescale)
+	}
+	if tol := int64(r.ts) / 50; max(t-pc.seg.t, pc.seg.t-t) <= tol && max(e-t-pc.seg.d, pc.seg.d-e+t) <= tol {
+		return pc // as computed (20 ms)
+	}
+	p.ds.learnFill(r, dashSeg{t: t, d: e - t, num: pc.seg.num})
+	pst, pend := int64(math.Round(r.pstart*90000)), int64(math.MaxInt64)
+	if !math.IsInf(r.pend, 1) {
+		pend = int64(math.Round(r.pend * 90000))
+	}
+	pc.seg.t, pc.seg.d = t, e-t
+	pc.start, pc.end = max(r.at90(t), pst), min(r.at90(e), pend)
+	return pc
+}
+
+func (d *dashSession) learnFill(r *dashRep, sg dashSeg) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.fillReal == nil || len(d.fillReal) > 64 {
+		d.fillReal = map[string]map[int64]dashSeg{}
+	}
+	m := d.fillReal[r.initU()]
+	if m == nil || len(m) > 4000 {
+		m = map[int64]dashSeg{}
+		d.fillReal[r.initU()] = m
+	}
+	m[sg.num] = sg
+	clear(d.lines)
+}
+
+// usualDur: the most common segment duration of a representation
+func usualDur(segs []dashSeg) int64 {
+	n := map[int64]int{}
+	best := int64(0)
+	for _, sg := range segs {
+		if n[sg.d]++; n[sg.d] > n[best] {
+			best = sg.d
+		}
+	}
+	return best
+}
+
+func floorDiv(a, b int64) int64 {
+	q := a / b
+	if a%b != 0 && (a < 0) != (b < 0) {
+		q--
+	}
+	return q
+}
+
+// filled: the programme stands in at pos (its ad break is refused, maybe marked by the read-ahead meanwhile)
+func (d *dashSession) filled(s slot, pos int64) bool {
+	l := d.line(s)
+	j := nextPiece(l, pos)
+	return j < len(l) && l[j].fill
+}
+
+// refusing: the read-ahead of this piece (or its init) is being refused
+func (d *dashSession) refusing(pc piece) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if e, ok := d.inits[pc.rep.initU()]; ok && e.err != nil {
+		return true
+	}
+	e, ok := d.cache[pc.rep.segURL(pc.seg)+"#"+pc.seg.rng]
+	return ok && e.fails.Load() >= 2
+}
+
+// markRefused: the ad server refuses the ad break of r: from now on the programme under it plays (true the first
+// time, for an ad break only: a short closed period with another after it, or a new open one in its first 3 min)
+func (d *dashSession) markRefused(r *dashRep) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if _, ok := d.refused[r.pstart]; ok {
+		return false
+	}
+	i := -1
+	for k, p := range d.periods {
+		if p.start == r.pstart {
+			i = k
+		}
+	}
+	if i <= 0 && (i < 0 || len(d.periods) < 2) {
+		return false
+	}
+	p := d.periods[i]
+	if math.IsInf(p.end, 1) {
+		if len(r.segs) == 0 || float64(r.at90(r.segs[len(r.segs)-1].t))/90000-p.start > 180 {
+			return false
+		}
+	} else if p.end-p.start > 180 || i == len(d.periods)-1 {
+		return false
+	}
+	if d.refused == nil {
+		d.refused = map[float64]time.Time{}
+	}
+	for k := range d.refused {
+		if k < d.periods[0].start {
+			delete(d.refused, k) // gone from the manifest
+		}
+	}
+	d.refused[p.start] = time.Now()
+	clear(d.lines)
+	return true
 }
 
 // nextPiece: index of the piece holding pos (or the first one after it)
@@ -233,7 +434,7 @@ func (d *dashSession) edgeMoved() time.Time {
 }
 
 func (d *dashSession) stats() map[string]any {
-	return map[string]any{"retried": d.st.retried.Load(), "hedged": d.st.hedged.Load(), "skipped": d.st.skipped.Load(), "held": d.st.held.Load(),
+	return map[string]any{"retried": d.st.retried.Load(), "hedged": d.st.hedged.Load(), "skipped": d.st.skipped.Load(), "held": d.st.held.Load(), "filled": d.st.filled.Load(),
 		"silence_ms": d.st.silenceMs.Load(), "periods": d.st.periods.Load()}
 }
 
@@ -314,7 +515,11 @@ func (d *dashSession) warm(p piece, budget time.Duration) {
 	_, ok := d.inits[p.rep.initU()]
 	d.mu.Unlock()
 	if !ok {
-		go d.initTracks(d.ctx, p.rep)
+		go func() {
+			if _, err := d.initTracks(d.ctx, p.rep); err != nil && d.ctx.Err() == nil && !p.fill {
+				d.markRefused(p.rep) // an ad break the ad server refuses: the programme under it is downloaded ahead instead
+			}
+		}()
 	}
 	_, slow := segTimes(float64(p.seg.d) / float64(max(p.rep.ts, 1)))
 	d.start(p.rep.segURL(p.seg), p.seg.rng, budget, slow)
@@ -631,6 +836,7 @@ type dashOut struct {
 	paceWall time.Time     // pacing: output time paceOut goes out at paceWall (real speed after the prebuffer)
 	paceOut  int64
 	lastKey  []byte // last key frame sent (Annex B, parameter sets in): the frozen picture of a held ad break
+	vSeg     string // segment (URL # range) of the last video piece
 	started  bool
 }
 
@@ -649,7 +855,8 @@ type dashPull struct {
 	lastOK             time.Time
 	skipLog            time.Time
 	holdSince, holdLog time.Time // ad break held (frozen picture + silence) since
-	period             float64   // start of the period playing (counts programme / ad switches)
+	fillLog, lateOK    time.Time
+	period             float64 // start of the period playing (counts programme / ad switches)
 	inPeriod           bool
 	errs               errBox
 	deadline           time.Time // the lead piece being sent is given up past this (its audio too)
@@ -720,7 +927,16 @@ func (p *dashPull) run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			if p.holdAd(lead, i, err) {
+			hold := p.holdAd(lead, i, err)
+			if hold && !pc.fill && (ds.markRefused(pc.rep) || ds.filled(p.slots[0], pc.start)) {
+				if time.Since(p.fillLog) > time.Minute {
+					p.fillLog = time.Now()
+					streamEvent(p.h.id, "warning", fmt.Sprintf("ad break refused (%s): the programme under it plays instead", shortErr(err)))
+				}
+				p.lateOK = time.Now().Add(grace) // the break used the wait: the programme gets a moment of its own
+				continue                         // the same time again, from the programme
+			}
+			if hold {
 				// an ad break the ad server refuses: like XUI, it goes by in real time as a frozen picture with
 				// silence, so the viewers stay, the delay is kept and the programme follows at its time
 				if p.holdSince.IsZero() {
@@ -760,6 +976,13 @@ func (p *dashPull) run(ctx context.Context) error {
 			pos = pc.end
 			continue
 		}
+		if pc.fill {
+			at := pc.start
+			if pc = p.realFill(pc, tr, ss); pc.end <= at {
+				pos = lead[i].end // nothing of it inside the break
+				continue
+			}
+		}
 		if p.o.paceWall.IsZero() {
 			p.place(pc)
 			p.o.anchor(pc.start+p.o.off, prebuf)
@@ -777,6 +1000,9 @@ func (p *dashPull) run(ctx context.Context) error {
 			}
 		}
 		p.holdSince = time.Time{}
+		if pc.fill {
+			ds.st.filled.Add(1)
+		}
 		p.emit(pc, batch)
 		pos = pc.end
 	}
@@ -868,6 +1094,9 @@ func (p *dashPull) fetch(ctx context.Context, pc piece, delay, prebuf, grace tim
 	}
 	// the viewers hold prebuf ahead: a piece may come that much late (minus a margin) before it is given up
 	p.deadline = due.Add(max(prebuf-time.Second, grace))
+	if p.lateOK.After(p.deadline) {
+		p.deadline = p.lateOK
+	}
 	sctx, cancel := context.WithDeadline(ctx, p.deadline)
 	defer cancel()
 	tr, ss, err := p.ds.samples(sctx, pc.rep, pc.seg)
@@ -939,6 +1168,9 @@ func (p *dashPull) ahead(lead []piece, i int, delay time.Duration) {
 		next[k] = nextPiece(lines[k], lead[i].start)
 	}
 	for n := i; n < len(lead) && n < i+aheadMax && lead[n].start < horizon; n++ {
+		if !lead[n].fill && p.ds.refusing(lead[n]) && p.ds.markRefused(lead[n].rep) {
+			return // an ad break the ad server refuses, seen ahead: the programme under it is downloaded instead
+		}
 		p.ds.warm(lead[n], budget)
 		for k := 1; k < len(p.slots); k++ {
 			for al := lines[k]; next[k] < len(al) && al[next[k]].start < lead[n].end; next[k]++ {
@@ -1099,6 +1331,11 @@ func (p *dashPull) video(pc piece, tr *mp4Track, ss []mp4Sample) []muxSample {
 		o.outEnd = end
 		return nil
 	}
+	// the rest of the segment the last piece stopped at a period end (a splice, or the programme under a refused
+	// break going on): its key frame went out, so it goes on from where it stopped
+	seg := pc.rep.segURL(pc.seg) + "#" + pc.seg.rng
+	same := seg == o.vSeg
+	o.vSeg = seg
 	toKey := false
 	for k := range ss {
 		s := &ss[k]
@@ -1107,12 +1344,14 @@ func (p *dashPull) video(pc piece, tr *mp4Track, ss []mp4Sample) []muxSample {
 		if dts >= end {
 			break // past the period end
 		}
-		if pts < start-900 {
+		if pts < start-900 && !same {
 			toKey = true // before the period start: not shown, nor what depends on it
 			continue
 		}
 		if o.lastV != unset && dts <= o.lastV {
-			toKey = toKey || s.key // already sent (overlap): skip, and what depends on it
+			if !same {
+				toKey = toKey || s.key // already sent (overlap): skip, and what depends on it
+			}
 			continue
 		}
 		if toKey && !s.key {
@@ -1157,6 +1396,12 @@ func (p *dashPull) audio(ctx context.Context, k int, pc piece, batch []muxSample
 		cancel()
 		if err != nil || atr.codec != p.streams[k].tr.codec {
 			continue
+		}
+		if ap.fill {
+			if rp := p.realFill(ap, atr, ass); rp.end != ap.end || rp.start != ap.start {
+				pos = max(rp.end, ap.start+90) // on from its real end, never back
+				ap, al = rp, ds.line(p.slots[k])
+			}
 		}
 		as = p.addAudio(as, k, ap, atr, ass)
 	}

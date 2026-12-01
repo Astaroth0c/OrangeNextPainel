@@ -104,9 +104,11 @@ The source clock follows the DASH-IF timing model like dash.js, Shaka Player and
 **Ad breaks (SSAI, several periods)**: the content → ad → content switches are played on one continuous clock, so
 players see no jump back, no picture hole and no sound cut. A small gap between two periods is filled (the last
 picture stays, silence for the sound), an overlap is trimmed. If the ad server refuses an ad break (its segments or
-init keep failing: 401, 403, 5xx), it goes by in real time as a frozen picture with silence, like on XUI: viewers
-stay connected, the delay is kept and the programme follows at its time (10 minutes at most, then the channel
-reconnects). HLS viewers get an `#EXT-X-DISCONTINUITY` instead of the missing segments.
+init keep failing: 401, 403, 5xx), the programme under it plays instead, like on XC VM: the broadcast stays on the
+content server during the break, numbered on, so the engine asks the programme's own segments for that time (same
+init, keys and tracks). The refusal is seen in the read-ahead, so this is downloaded ahead too. Only when nothing is
+there either does the break go by in real time as a frozen picture with silence (10 minutes at most, then the
+channel reconnects); HLS viewers then get an `#EXT-X-DISCONTINUITY` instead of the missing segments.
 
 HLS viewers get the same delay: the playlists list what the TS output reached, with `#EXT-X-DISCONTINUITY` at
 each period change and numbers that keep counting up across ad breaks and reconnections.

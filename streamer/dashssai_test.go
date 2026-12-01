@@ -126,18 +126,44 @@ func audioFrag(from, to int64) []byte {
 // ---- an SSAI live source: programme, a 5.5 s ad break (own init, numbering, timescale), programme again ----
 
 type ssaiSrc struct {
-	ast    time.Time
-	adFrom float64 // presentation time (s) of the ad break
-	adTo   float64
-	mu     sync.Mutex
-	hits   map[string]int
-	late   string // answered 404 the first time (published late)
-	slow   string // first answer 2.5 s late
-	cut    string // first answer cut in half
-	gone   string // always 404
-	dead   string // always 401
-	down   string // every path starting with it answers 503 (an ad server refusing)
-	initOK bool   // ... except the init segments
+	ast     time.Time
+	adFrom  float64 // presentation time (s) of the ad break
+	adTo    float64
+	mu      sync.Mutex
+	hits    map[string]int
+	late    string // answered 404 the first time (published late)
+	slow    string // first answer 2.5 s late
+	cut     string // first answer cut in half
+	gone    string // always 404
+	dead    string // always 401
+	down    string // every path starting with it answers 503 (an ad server refusing)
+	initOK  bool   // ... except the init segments
+	noUnder bool   // the content server has nothing under the ad break either
+	splice  bool   // programme numbered ($Number$) with a short segment where the break starts, like a real encoder
+}
+
+// spliceT: start (s) of programme segment n in splice mode: 1 s segments, the one at the break start 0.4 s long
+func (s *ssaiSrc) spliceT(n int64) float64 {
+	if a := int64(s.adFrom); n > a {
+		return float64(n) - 0.6
+	}
+	return float64(n)
+}
+
+// spliceTimeline: the numbered programme segments fully inside [from, to) and published by now
+func (s *ssaiSrc) spliceTimeline(from, to float64, ts int64) (string, int64) {
+	var t strings.Builder
+	first := int64(-1)
+	for n := int64(max(0, s.now()-31)); s.spliceT(n+1) <= min(to, s.now()); n++ {
+		if s.spliceT(n) < from-0.001 || s.spliceT(n) < s.now()-30 {
+			continue
+		}
+		if first < 0 {
+			first = n
+		}
+		fmt.Fprintf(&t, `<S t="%d" d="%d"/>`, int64(math.Round(s.spliceT(n)*float64(ts))), int64(math.Round((s.spliceT(n+1)-s.spliceT(n))*float64(ts))))
+	}
+	return t.String(), max(first, 0)
 }
 
 func (s *ssaiSrc) hit(p string) int {
@@ -156,7 +182,7 @@ func (s *ssaiSrc) mpd() string {
 		s.ast.UTC().Format(time.RFC3339))
 	timeline := func(from, to float64, ts int64) string {
 		var t strings.Builder
-		for k := int64(max(from, now-30)); float64(k+1) <= min(to, now); k++ {
+		for k := int64(max(from, now-30)); float64(k) < to && float64(k+1) <= now; k++ { // a period lists what starts in it
 			if float64(k+1) <= from {
 				continue
 			}
@@ -165,6 +191,15 @@ func (s *ssaiSrc) mpd() string {
 		return t.String()
 	}
 	content := func(id string, start, end float64) {
+		if s.splice {
+			fmt.Fprintf(&b, `<Period id="%s" start="PT%.3fS">`, id, start)
+			vt, vn := s.spliceTimeline(start, end, 30000)
+			at, an := s.spliceTimeline(start, end, 48000)
+			fmt.Fprintf(&b, `<AdaptationSet contentType="video" mimeType="video/mp4"><SegmentTemplate timescale="30000" presentationTimeOffset="%d" startNumber="%d" initialization="/c/v/init.mp4" media="/n/v/$Number$.m4s"><SegmentTimeline>%s</SegmentTimeline></SegmentTemplate><Representation id="v" bandwidth="3000000" width="1280" height="720" codecs="avc1.64001f"/></AdaptationSet>`, int64(start*30000), vn, vt)
+			fmt.Fprintf(&b, `<AdaptationSet contentType="audio" mimeType="audio/mp4" lang="fr"><SegmentTemplate timescale="48000" presentationTimeOffset="%d" startNumber="%d" initialization="/c/a/init.mp4" media="/n/a/$Number$.m4s"><SegmentTimeline>%s</SegmentTimeline></SegmentTemplate><Representation id="a" bandwidth="128000" codecs="mp4a.40.2"/></AdaptationSet>`, int64(start*48000), an, at)
+			b.WriteString(`</Period>`)
+			return
+		}
 		fmt.Fprintf(&b, `<Period id="%s" start="PT%.3fS">`, id, start)
 		pv, pa := int64(start*30000), int64(start*48000)
 		fmt.Fprintf(&b, `<AdaptationSet contentType="video" mimeType="video/mp4"><SegmentTemplate timescale="30000" presentationTimeOffset="%d" initialization="/c/v/init.mp4" media="/c/v/$Time$.m4s"><SegmentTimeline>%s</SegmentTimeline></SegmentTemplate><Representation id="v" bandwidth="3000000" width="1280" height="720" codecs="avc1.64001f"/></AdaptationSet>`, pv, timeline(start, end, 30000))
@@ -186,7 +221,11 @@ func (s *ssaiSrc) mpd() string {
 		b.WriteString(`</Period>`)
 	}
 	if now >= s.adTo {
-		content("c2", s.adTo, 1e9)
+		if s.splice {
+			content("c2", s.spliceT(int64(s.adTo)+1), 1e9) // the programme comes back where its next segment starts
+		} else {
+			content("c2", s.adTo, 1e9)
+		}
 	}
 	b.WriteString(`</MPD>`)
 	return b.String()
@@ -210,6 +249,21 @@ func (s *ssaiSrc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == s.dead:
 		http.Error(w, "expired", http.StatusUnauthorized)
 		return
+	case s.noUnder && underAd(s, p):
+		http.NotFound(w, r)
+		return
+	case strings.HasPrefix(p, "/n/"):
+		fmt.Sscanf(p[len("/n/v/"):], "%d", &num)
+		from, to := s.spliceT(num), s.spliceT(num+1)
+		if s.noUnder && from >= s.adFrom-0.01 && from < s.adTo {
+			http.NotFound(w, r)
+			return
+		}
+		if strings.HasPrefix(p, "/n/v/") {
+			body = testFrag(int64(math.Round(from*30000)), videoSamples(int(math.Round((to-from)*25)), 1200, 1200))
+		} else {
+			body = audioFrag(int64(math.Round(from*48000)), int64(math.Round(to*48000)))
+		}
 	case p == "/c/v/init.mp4":
 		body = testInit(true, 30000, testSPS)
 	case p == "/c/a/init.mp4", p == "/ad/a/init.mp4":
@@ -241,6 +295,23 @@ func (s *ssaiSrc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Write(body)
+}
+
+// underAd: a programme segment of the time of the ad break
+func underAd(s *ssaiSrc, p string) bool {
+	var t float64
+	if !strings.HasPrefix(p, "/c/") || strings.HasSuffix(p, "init.mp4") {
+		return false
+	}
+	if _, err := fmt.Sscanf(p[len("/c/v/"):], "%f", &t); err != nil {
+		return false
+	}
+	if strings.HasPrefix(p, "/c/v/") {
+		t /= 30000
+	} else {
+		t /= 48000
+	}
+	return t >= s.adFrom-0.01 && t < s.adTo-0.01
 }
 
 // ---- reading our TS output back ----
@@ -536,19 +607,36 @@ func TestDashStartDeadAd(t *testing.T) {
 	}
 }
 
-// an ad break the ad server refuses (503 on everything) while playing: it goes by in real time as a frozen
-// picture with silence (no stall, no jump, the delay is kept) and the programme follows at its time
-func TestDashDeadAdMid(t *testing.T) { deadAd(t, 14, 3, true) }
+// an ad break the ad server refuses (503 on everything) while playing: like XC VM, the programme under it (the
+// broadcast, still on the content server) plays instead, with no stall, no jump, the delay kept
+func TestDashDeadAdMid(t *testing.T) { deadAd(t, 14, 3, true, true, false) }
 
 // the same at the live edge (the refused ad is the newest, still open period, as on Citytv)
-func TestDashDeadAdEdge(t *testing.T) { deadAd(t, 4, 2, false) }
+func TestDashDeadAdEdge(t *testing.T) { deadAd(t, 4, 2, false, true, false) }
 
-// initOK: the ad's init answers, only its segments are refused (known dead from the read-ahead: no wait at all)
-func deadAd(t *testing.T, delay, prebuf int, initOK bool) {
+// nothing under the refused break either: it goes by in real time as a frozen picture with silence
+func TestDashDeadAdNoProgramme(t *testing.T) { deadAd(t, 14, 3, false, false, false) }
+
+// the programme under the break is numbered and its encoder cut a short segment at the splice (as on FX): each
+// segment plays at its real time, no frame refused, no sound lost
+func TestDashDeadAdSplice(t *testing.T) { deadAd(t, 14, 3, false, true, true) }
+
+// the break starts and ends inside a programme segment (it runs over the splice): its rest plays on from its
+// key frame already sent, no picture hole at either end
+func TestDashDeadAdStraddle(t *testing.T) { deadAdAt(t, 14, 3, false, true, false, 0.5) }
+
+// initOK: the ad's init answers, only its segments are refused (known dead from the read-ahead: no wait at all);
+// under: the content server has the programme under the break
+func deadAd(t *testing.T, delay, prebuf int, initOK, under, splice bool) {
+	deadAdAt(t, delay, prebuf, initOK, under, splice, 0)
+}
+
+// deadAdAt: the same with the break shifted by off seconds (off the programme's segment boundaries)
+func deadAdAt(t *testing.T, delay, prebuf int, initOK, under, splice bool, off float64) {
 	if testing.Short() {
 		t.Skip("real time")
 	}
-	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-60 * time.Second), adFrom: 63, adTo: 71, hits: map[string]int{}, down: "/ad/", initOK: initOK}
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-60 * time.Second), adFrom: 63 + off, adTo: 71 + off, hits: map[string]int{}, down: "/ad/", initOK: initOK, noUnder: !under, splice: splice}
 	srv := httptest.NewServer(s)
 	defer srv.Close()
 	h := testHub()
@@ -603,8 +691,27 @@ func deadAd(t *testing.T, delay, prebuf int, initOK bool) {
 	if gap := math.Abs(sec(out.vDTS[len(out.vDTS)-1]) - sec(out.aPTS[len(out.aPTS)-1])); gap > 1.5 {
 		t.Errorf("audio and video end %.2f s apart", gap)
 	}
-	if stats["held"].(int64) == 0 || stats["skipped"].(int64) != 0 {
-		t.Errorf("want the ad held, not skipped: %v", stats)
+	if stats["skipped"].(int64) != 0 {
+		t.Errorf("nothing may be skipped: %v", stats)
+	}
+	inAd := 0
+	for _, v := range out.vDTS {
+		if sec(v) >= s.adFrom+0.5 && sec(v) < s.adTo-0.5 {
+			inAd++
+		}
+	}
+	if under {
+		for i := 1; i < len(out.vDTS); i++ { // the programme all along: one frame after the other
+			if d := out.vDTS[i] - out.vDTS[i-1]; d > 3600*2 {
+				t.Errorf("video hole %.3f s at %.3f s under the break", sec(d), sec(out.vDTS[i-1]))
+				break
+			}
+		}
+		if stats["filled"].(int64) == 0 || stats["held"].(int64) != 0 || inAd < 25*int(s.adTo-s.adFrom-1)*9/10 {
+			t.Errorf("want the programme under the break (%d frames in it): %v", inAd, stats)
+		}
+	} else if stats["held"].(int64) == 0 || inAd > 2*int(s.adTo-s.adFrom) {
+		t.Errorf("want the break held as a frozen picture (%d frames in it): %v", inAd, stats)
 	}
 	after := 0
 	for _, v := range out.vDTS {

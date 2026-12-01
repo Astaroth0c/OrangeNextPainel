@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -299,6 +300,12 @@ func TestDashInitProbe(t *testing.T) {
 			if r.kind != "video" || r != selVideo(p.reps, "") {
 				continue
 			}
+			if f := os.Getenv("NP_FIELD_URLS"); f != "" && len(r.segs) > 0 { // the URLs for a probe from another host (kept in a file, never logged)
+				fh, _ := os.OpenFile(f, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+				fmt.Fprintf(fh, "%d %.1f %s\n%d %.1f %s\n", pi+1, p.end-p.start, r.initU(), pi+1, p.end-p.start, r.segURL(r.segs[len(r.segs)-1]))
+				fh.Close()
+				continue
+			}
 			if n := len(r.segs); n > 0 {
 				b, err := ds.fetchOnce(context.Background(), client(""), r.segURL(r.segs[n-1]), "")
 				t.Logf("period %d/%d newest segment: %d bytes err=%v", pi+1, len(ds.periods), len(b), err)
@@ -309,6 +316,95 @@ func TestDashInitProbe(t *testing.T) {
 				h2, err2 := ds.fetchOnce(context.Background(), hedgeClient(""), r.initU(), r.initRng)
 				t.Logf("period %d/%d start=%.1f segs=%d init try %d: %d bytes err=%v (%s) | fresh conn: %d bytes err=%v", pi+1, len(ds.periods), p.start, len(r.segs), try, len(b), err, time.Since(t0).Round(time.Millisecond), len(h2), err2)
 				time.Sleep(time.Second)
+			}
+		}
+	}
+}
+
+// NP_FIELD_MPD=<url> go test -run TestDashGapProbe : during an SSAI break, are the programme's own segments (the
+// broadcast under the ad) still on the content server? (numbers / times between the programme before and after)
+func TestDashGapProbe(t *testing.T) {
+	src := os.Getenv("NP_FIELD_MPD")
+	if src == "" {
+		t.Skip("no NP_FIELD_MPD")
+	}
+	ds := newDashSession(src, Content{Sources: []string{src}})
+	if err := ds.refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]*dashRep{}
+	var prev *dashRep
+	for pi, p := range ds.periods {
+		r := selVideo(p.reps, "")
+		if r == nil || len(r.segs) == 0 {
+			continue
+		}
+		before := seen[r.initU()]
+		seen[r.initU()] = r
+		if before != nil && prev != nil && prev.initU() != r.initU() && strings.Contains(r.segURL(r.segs[0]), "/out/") {
+			prev = before
+			a, b := prev.segs[len(prev.segs)-1], r.segs[0]
+			d := a.d
+			gap := float64(b.t-(a.t+a.d)) / float64(r.ts)
+			codes := map[string]int{}
+			for k := int64(1); a.t+k*d < b.t && k < 200; k++ {
+				s := dashSeg{t: a.t + k*d, d: d, num: a.num + k}
+				_, err := ds.fetchOnce(context.Background(), client(""), r.segURL(s), "")
+				st := "200"
+				if err != nil {
+					st = shortErr(err).Error()
+				}
+				codes[st]++
+			}
+			t.Logf("programme resumes at period %d/%d: gap %.1f s (numbers %d..%d) under the break; the content server answers %v", pi+1, len(ds.periods), gap, a.num+1, b.num-1, codes)
+		}
+		prev = r
+	}
+}
+
+// NP_FIELD_MPD=<url> go test -run TestDashFillProbe : the programme under the newest refused-looking ad break, as
+// the engine would play it: computed time of each piece vs the real time of its first sample
+func TestDashFillProbe(t *testing.T) {
+	src := os.Getenv("NP_FIELD_MPD")
+	if src == "" {
+		t.Skip("no NP_FIELD_MPD")
+	}
+	ds := newDashSession(src, Content{Sources: []string{src}, DRMKeys: os.Getenv("NP_FIELD_KEYS")})
+	if err := ds.refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	vs := slot{kind: "video"}
+	l := ds.line(vs)
+	var ad *dashRep
+	for i := len(l) - 1; i >= 0 && ad == nil; i-- {
+		if adBreak(l, i) {
+			ad = l[i].rep
+		}
+	}
+	if ad == nil {
+		t.Skip("no ad break listed")
+	}
+	t.Logf("ad break at %.1f s (%.1f s long): marked %v", ad.pstart, ad.pend-ad.pstart, ds.markRefused(ad))
+	n := 0
+	for _, pc := range ds.line(vs) {
+		if !pc.fill || n >= 4 {
+			continue
+		}
+		n++
+		tr, ss, err := ds.samples(context.Background(), pc.rep, pc.seg)
+		if err != nil {
+			t.Logf("fill piece %.2f-%.2f num %d t %d: %v", float64(pc.start)/90000, float64(pc.end)/90000, pc.seg.num, pc.seg.t, err)
+			continue
+		}
+		first := pc.rep.sample90(tr, ss[0].dts)
+		t.Logf("fill piece %.2f-%.2f num %d t %d (rep ts %d, track ts %d): first sample at %.2f s (tfdt %d), %d samples, off by %.2f s",
+			float64(pc.start)/90000, float64(pc.end)/90000, pc.seg.num, pc.seg.t, pc.rep.ts, tr.timescale, float64(first)/90000, ss[0].dts, len(ss), float64(first-pc.start)/90000)
+	}
+	for i, pc := range l {
+		if i > 0 && l[i-1].rep.pstart != pc.rep.pstart && !adBreak(l, i) {
+			tr, ss, err := ds.samples(context.Background(), pc.rep, pc.seg)
+			if err == nil {
+				t.Logf("programme piece %.2f (num %d t %d): first sample at %.2f s", float64(pc.start)/90000, pc.seg.num, pc.seg.t, float64(pc.rep.sample90(tr, ss[0].dts))/90000)
 			}
 		}
 	}

@@ -50,8 +50,13 @@ func TestPortChangeKeepsViewers(t *testing.T) {
 	if err := p.set(b); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", a), time.Second); err == nil {
-		t.Fatal("old port still accepts new connections")
+	// our server no longer answers there (the freed port may be taken meanwhile by another test's listener)
+	if r, err := (&http.Client{Timeout: time.Second}).Get(fmt.Sprintf("http://127.0.0.1:%d/", a)); err == nil {
+		body, _ := io.ReadAll(r.Body)
+		r.Body.Close()
+		if string(body) == "ok" {
+			t.Fatal("old port still accepts new connections")
+		}
 	}
 	r2, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", b))
 	if err != nil {
