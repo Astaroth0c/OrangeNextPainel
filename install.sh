@@ -273,7 +273,7 @@ cat > /etc/systemd/system/nexpanel-valkey.service <<EOF
 Description=NexPanel Valkey (in-memory store)
 After=network.target
 [Service]
-Type=notify
+Type=simple
 User=nexpanel
 Group=nexpanel
 UMask=0077

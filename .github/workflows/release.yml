@@ -35,10 +35,12 @@ jobs:
             grep -qF -- "$p" install.sh || { echo "install.sh no longer has: $p"; exit 1; }
           done
           grep -q 'crypto:hash(sha256, Tok)' panel/src/np_auth.erl || { echo "session tokens must be stored hashed in Valkey"; exit 1; }
+          # the bundled Valkey is built without systemd support: a Type=notify unit would restart it every 90 s
+          if grep -q '^Type=notify' install.sh; then echo "install.sh: Valkey unit must not be Type=notify"; exit 1; fi
 
       - uses: erlef/setup-beam@v1
         with:
-          otp-version: "27.2"
+          otp-version: "27.3.4.20"
           rebar3-version: "3.24.0"
 
       - uses: actions/setup-go@v5

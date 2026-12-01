@@ -3,6 +3,20 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.103
+
+### Fixed
+- **Valkey restarting every 90 seconds after updating to 1.2.102**: the bundled Valkey 8.1.12 cannot tell systemd it has
+  started, so systemd stopped it after 90 s and started it again (the update also stopped before restarting the panel).
+  The Valkey service now starts as a simple service. Servers already on 1.2.102 are fixed by this update.
+
+### Security
+- **Streaming engine built with Go 1.26.11** (was Go 1.25): fixes 33 Go security issues that reach the engine
+  (HTTP server, TLS, certificate checks, URL and header parsing). `govulncheck` reports none left in the engine's code.
+  The engine is switched during this update: TS viewers stay connected, HTTPS, VOD and catch-up viewers may reconnect.
+- **Panel built with Erlang/OTP 27.3.4.20** (was 27.2): every OTP security fix since (SSH used to install load
+  balancers and import over SSH, TLS, HTTP client).
+
 ## 1.2.102
 
 ### Security
