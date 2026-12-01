@@ -3,6 +3,13 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.107
+
+### Import
+- **An import from XUI brings each channel's scheduled restart** (days and time), like its other settings, for every
+  channel. A channel with no schedule in XUI keeps the one set in NexPanel (none by default). Without an import, a
+  fresh install has no scheduled restart.
+
 ## 1.2.106
 
 ### Channels
