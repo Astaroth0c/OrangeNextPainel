@@ -30,6 +30,7 @@ type Content struct {
 	ServerIDs []int64  `json:"server_ids"`
 	// server tree: pull from the parent server (relay) instead of the source; fallback = sources after the relay
 	Relay         string   `json:"relay"`
+	RelayPin      string   `json:"relay_pin"` // the parent's certificate when the relay goes over the encrypted link
 	RelayFallback bool     `json:"relay_fallback"`
 	ArchiveDays   int      `json:"archive_days"`
 	DRMKeys       string   `json:"drm_keys"`
@@ -60,6 +61,9 @@ func (c Content) srcList() []string {
 func (c Content) srcCfg(src string) Content {
 	if src == c.Relay && c.Relay != "" {
 		c.Proxy, c.UserAgent, c.Headers = "", "NexPanel-Relay/"+engineVersion, ""
+		if c.RelayPin != "" {
+			c.Proxy = linkProxy + c.RelayPin
+		}
 	}
 	return c
 }
@@ -93,14 +97,14 @@ func (e *httpErr) Error() string { return e.msg }
 
 func panelPost(path string, body, out any) error {
 	b, _ := json.Marshal(body)
-	req, _ := http.NewRequest("POST", panelAddr()+path, bytes.NewReader(b))
+	req, _ := http.NewRequest("POST", panelLinkAddr()+path, bytes.NewReader(b))
 	req.Header.Set("X-Np-Key", key)
 	req.Header.Set("Content-Type", "application/json")
 	return doPanel(req, out)
 }
 
 func panelGet(path string, out any) error {
-	req, _ := http.NewRequest("GET", panelAddr()+path, nil)
+	req, _ := http.NewRequest("GET", panelLinkAddr()+path, nil)
 	req.Header.Set("X-Np-Key", key)
 	return doPanel(req, out)
 }
@@ -130,7 +134,7 @@ func (t panelRetry) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func doPanel(req *http.Request, out any) error {
-	resp, err := panelClient.Do(req)
+	resp, err := panelHTTP(panelClient).Do(req)
 	if err != nil {
 		return &httpErr{503, "panel unavailable"}
 	}
@@ -326,6 +330,8 @@ type Settings struct {
 	BlockVPN     bool   `json:"block_proxies"`
 	// servers whose SSL is turned off in Servers > Domain & SSL
 	SSLOff []int64 `json:"ssl_off_nodes"`
+	// certificates of the servers with an encrypted link (server id -> SHA-256), for the relays between them
+	LinkPins map[string]string `json:"link_pins"`
 	// Settings > Load balancing, like XC VM: heartbeat interval, viewers admitted while the main server is unreachable
 	HeartbeatS       int    `json:"lb_heartbeat_s"`
 	OfflineAdmission string `json:"lb_offline_admission"`
@@ -398,7 +404,7 @@ func applySettings(s Settings) {
 		set.AllowCC, set.BlockHosting, set.BlockVPN = s.AllowCC, s.BlockHosting, s.BlockVPN
 		set.DownRetry = max(0, s.DownRetry)
 		set.FastReconnect = s.FastReconnect
-		set.SSLOff = s.SSLOff
+		set.SSLOff, set.LinkPins = s.SSLOff, s.LinkPins
 		set.HeartbeatS, set.OfflineAdmission, set.PartitionHours = s.HeartbeatS, s.OfflineAdmission, max(0, s.PartitionHours)
 		set.PrimaryCheck = 60
 		if s.PrimaryCheck > 0 {
@@ -465,6 +471,11 @@ func client(proxy string) *http.Client {
 	trMu.Lock()
 	defer trMu.Unlock()
 	if c, ok := trs[proxy]; ok {
+		return c
+	}
+	if pin, ok := strings.CutPrefix(proxy, linkProxy); ok {
+		c := &http.Client{Transport: linkTransport(pin)}
+		trs[proxy] = c
 		return c
 	}
 	// dead links are found in seconds (TCP keepalive, HTTP/2 pings) instead of waiting for a read timeout

@@ -3,6 +3,25 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.104
+
+### Security
+- **Encrypted link between the main server and its load balancers**: the panel's orders, the load balancers' requests,
+  the local copy of lines and the channel settings (source URLs, ClearKeys) no longer travel in clear between servers.
+  TLS 1.3 on each server's existing HTTP port (no firewall change, viewers keep the same plain ports and URLs), each
+  server known by the SHA-256 of its own certificate, handed over SSH (no certificate authority). The load balancer's
+  private key is made once and never leaves it.
+- **The load balancer key alone no longer works**: once a load balancer has its link, the main server accepts its
+  requests only with its certificate, and the load balancer takes orders only from the main server's certificate.
+  Plain HTTP stays accepted 6 hours after the link is set up (the previous engine finishes its last viewers), so a key
+  seen on the network before is useless afterwards. Relays between servers use the link too.
+- The engine's HTTP port answers TLS only to a NexPanel server (anyone else gets no certificate).
+
+### How to turn it on
+Update the main server, then click **Update** on each load balancer (Servers page or Updates page, one by one): the
+Servers page then shows **encrypted link** next to it. TS viewers stay connected during the engine switch; HTTPS, VOD
+and catch-up viewers may reconnect.
+
 ## 1.2.103
 
 ### Fixed

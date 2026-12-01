@@ -1,5 +1,5 @@
 -module(np_cluster).
--export([tls_url/1, redirect/1, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay_url/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
+-export([tls_url/1, redirect/1, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
          install/4, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1,
          action/2, main_action/1, main_action_status/0]).
 
@@ -15,7 +15,7 @@ servers() ->
 
 load() ->
     L = np_db:rows("SELECT id, name, role, ip, http_port, https_port, domain, ssl_status, ssl_enabled, enabled, max_clients, api_key, enable_proxy, parent_ids, "
-                    "net_speed_mbps, timeshift_only, geoip_enabled, geoip_countries, geoip_mode, private_ip FROM servers ORDER BY id", []),
+                    "net_speed_mbps, timeshift_only, geoip_enabled, geoip_countries, geoip_mode, private_ip, link_fp, link_since FROM servers ORDER BY id", []),
     np_cache:lput(np_servers, {erlang:system_time(second) + 10, L}),
     L.
 
@@ -126,9 +126,10 @@ geo_rank(#{<<"geoip_enabled">> := true, <<"geoip_countries">> := Cs, <<"geoip_mo
     end;
 geo_rank(_, _) -> 0.
 
-%% URL a child server uses to pull a channel from its parent server (signed with the parent's key); when both have a
-%% private IP (Edit server, like XC VM), through the internal network
-relay_url(Parent, Id, Child) ->
+%% {URL, Pin} a child server uses to pull a channel from its parent server (signed with the parent's key); when both have a
+%% private IP (Edit server, like XC VM), through the internal network; when both have the encrypted link, through it
+%% (Pin = the parent's certificate)
+relay(Parent, Id, Child) ->
     Srv = servers(),
     case [S || S = #{<<"id">> := I, <<"enabled">> := true} <- Srv, I =:= Parent] of
         [S] ->
@@ -139,11 +140,21 @@ relay_url(Parent, Id, Child) ->
                        #{<<"private_ip">> := P} when Priv, P =/= <<>> -> url(S#{<<"ip">> := P});
                        _ -> url(S)
                    end,
-            iolist_to_binary([Base, "/relay/", integer_to_binary(Id), "/", integer_to_binary(Child), "/", Tok, ".ts"]);
-        [] -> <<>>
+            Pin = case {[F || #{<<"id">> := I, <<"link_fp">> := F} <- Srv, I =:= Child, F =/= <<>>], S} of
+                      {[], _} -> <<>>;
+                      {_, #{<<"id">> := 1}} -> try np_link:main_fp() catch _:_ -> <<>> end;
+                      {_, #{<<"link_fp">> := PF}} -> PF
+                  end,
+            B = case Pin of <<>> -> Base; _ -> <<"https", (binary:part(Base, 4, byte_size(Base) - 4))/binary>> end,
+            {iolist_to_binary([B, "/relay/", integer_to_binary(Id), "/", integer_to_binary(Child), "/", Tok, ".ts"]), Pin};
+        [] -> {<<>>, <<>>}
     end.
 
 url(S = #{<<"ip">> := Ip}) -> <<"http://", Ip/binary, ":", (integer_to_binary(live_port(S, <<"http">>, <<"http_port">>)))/binary>>.
+
+%% the address the panel calls a server's engine at: its HTTP port, over the encrypted link once it has one
+link_url(S = #{<<"link_fp">> := Fp}) when Fp =/= <<>> -> <<"https", (binary:part(url(S), 4, byte_size(url(S)) - 4))/binary>>;
+link_url(S) -> url(S).
 
 %% the port the server's engine really opened (a port chosen in Edit server that failed to open is never handed out)
 live_port(S = #{<<"id">> := I}, K, Col) ->
@@ -262,19 +273,19 @@ lb_ssl(Id, Mode, Domain0, Test) ->
 
 %% call one server's engine (main = local control port, LB = /ctrl over its port) -> {HttpCode, Body} | {error, E}
 node_call(Id, Path, Body, Timeout) ->
-    {Url, Key} = case Id of
-                     1 -> {np_util:env("NP_CTRL_URL") ++ Path, np_util:env("NP_INTERNAL_KEY")};
-                     _ ->
-                         case [S || S = #{<<"id">> := I} <- servers(), I =:= Id] of
-                             [S] -> {binary_to_list(url(S)) ++ "/ctrl" ++ Path, binary_to_list(maps:get(<<"api_key">>, S))};
-                             [] -> {undefined, undefined}
-                         end
-                 end,
+    {Url, Key, Ssl} = case Id of
+                          1 -> {np_util:env("NP_CTRL_URL") ++ Path, np_util:env("NP_INTERNAL_KEY"), []};
+                          _ ->
+                              case [S || S = #{<<"id">> := I} <- servers(), I =:= Id] of
+                                  [S] -> {binary_to_list(link_url(S)) ++ "/ctrl" ++ Path, binary_to_list(maps:get(<<"api_key">>, S)), np_link:http_opts(S, [])};
+                                  [] -> {undefined, undefined, []}
+                              end
+                      end,
     case Url of
         undefined -> {error, no_server};
         _ ->
             case httpc:request(post, {Url, [{"x-np-key", Key}], "application/json", np_util:enc(Body)},
-                               [{timeout, Timeout}, {connect_timeout, 5000}], [{body_format, binary}]) of
+                               [{timeout, Timeout}, {connect_timeout, 5000} | Ssl], [{body_format, binary}]) of
                 {ok, {{_, Code, _}, _, RB}} -> {Code, RB};
                 {error, E} -> {error, E}
             end
@@ -283,8 +294,8 @@ node_call(Id, Path, Body, Timeout) ->
 %% send a control command to every load balancer currently reporting
 broadcast(Path, Body) ->
     [spawn(fun() ->
-        httpc:request(post, {binary_to_list(url(S)) ++ "/ctrl" ++ Path, [{"x-np-key", binary_to_list(K)}], "application/json", np_util:enc(Body)},
-                      [{timeout, 5000}, {connect_timeout, 3000}], [{body_format, binary}])
+        httpc:request(post, {binary_to_list(link_url(S)) ++ "/ctrl" ++ Path, [{"x-np-key", binary_to_list(K)}], "application/json", np_util:enc(Body)},
+                      np_link:http_opts(S, [{timeout, 5000}, {connect_timeout, 3000}]), [{body_format, binary}])
      end) || S = #{<<"id">> := I, <<"role">> := <<"lb">>, <<"enabled">> := true, <<"api_key">> := K} <- servers(), node_stats(I) =/= undefined],
     ok.
 
@@ -451,6 +462,7 @@ do_install(Id, User, Pass, SshPort) ->
                 case run(Conn, binary_to_list(script(Port, Tls, Tmp, Sum)), 120000) of
                     {0, Out} ->
                         binary:match(Out, <<"UFW_OPENED">>) =/= nomatch andalso log(Id, ["Firewall: port ", integer_to_binary(Port), " opened"]),
+                        Role =:= <<"lb">> andalso link_activate(Id, link_prepare(Id, Conn)),
                         log(Id, "Service started. Waiting for the first heartbeat..."),
                         wait_online(Id, 30);
                     {St, Out} ->
@@ -530,17 +542,19 @@ main_action_status() ->
 update_sync(Id) -> locked(Id, fun() -> do_update(Id) end).
 
 do_update(Id) ->
-    [#{<<"ip">> := Ip, <<"ssh_port">> := P}] = np_db:rows("SELECT ip, ssh_port FROM servers WHERE id = $1", [Id]),
+    [#{<<"ip">> := Ip, <<"ssh_port">> := P, <<"role">> := Role}] = np_db:rows("SELECT ip, ssh_port, role FROM servers WHERE id = $1", [Id]),
     log(Id, "Updating streaming engine..."),
     R = case connect(Id, Ip, P, <<"root">>, undefined) of
             {ok, Conn} ->
                 try
+                    Link = case Role of <<"lb">> -> link_prepare(Id, Conn); _ -> undefined end,
                     {ok, Bin} = file:read_file("/opt/nexpanel/bin/nexstream"),
                     {Tmp, Sum} = put_engine(Conn, Bin),
                     ok = put(Conn, "/tmp/np_nexlb.service", unit()),
                     case run(Conn, update_cmd(Tmp, Sum), 180000) of
                         {0, Out0} ->
                             O = iolist_to_binary(Out0),
+                            link_activate(Id, Link),
                             case {binary:match(O, <<"NP_SEAMLESS">>), binary:match(O, <<"NP_SAME">>)} of
                                 {_, {_, _}} -> {ok, same};
                                 {nomatch, _} -> ok;
@@ -583,6 +597,38 @@ update_cmd(Tmp, Sum) ->
     "if [ -f $B.prev ]; then cp -p $B.prev $B.new && mv -f $B.new $B; systemctl restart nexlb-stream; fi; echo NP_START_FAILED; exit 9; fi; fi".
 
 lb_ctrl_port() -> lists:last(string:split(?LB_CTRL, ":", trailing)).
+
+%% ---- encrypted link (np_link): the load balancer gets the main server's fingerprint and keeps its own certificate
+%% (made here once, then kept on every update); -> its fingerprint, or undefined (the link stays as it was) ----
+-define(LINK_DIR, "/var/lib/nexlb/link").
+
+link_prepare(Id, Conn) ->
+    try
+        {0, Have} = run(Conn, "id nexlb >/dev/null 2>&1 || exit 3; install -d -m 700 -o nexlb -g nexlb " ?LINK_DIR "; "
+                              "if [ -s " ?LINK_DIR "/cert.pem ] && [ -s " ?LINK_DIR "/key.pem ]; then cat " ?LINK_DIR "/cert.pem; fi", 20000),
+        Fp = case string:trim(Have) of
+                 <<>> ->
+                     {CP, KP, F} = np_link:new_pair(),
+                     ok = put(Conn, ?LINK_DIR "/key.pem.new", KP),
+                     ok = put(Conn, ?LINK_DIR "/cert.pem.new", CP),
+                     F;
+                 Pem -> np_link:pem_fp(Pem)
+             end,
+        ok = put(Conn, ?LINK_DIR "/main.pin.new", np_link:main_fp()),
+        {0, _} = run(Conn, "cd " ?LINK_DIR " && for f in key.pem cert.pem main.pin; do [ -f $f.new ] || continue; chown nexlb:nexlb $f.new; "
+                           "chmod 600 $f.new; mv -f $f.new $f; done", 20000),
+        Fp
+    catch _:E ->
+        log(Id, ["Encrypted link not set up (", np_util:bin(E), "): the panel keeps the previous link"]),
+        undefined
+    end.
+
+link_activate(_, undefined) -> ok;
+link_activate(Id, Fp) ->
+    np_db:q("UPDATE servers SET link_since = CASE WHEN link_fp = $2 THEN link_since ELSE extract(epoch FROM now())::bigint END, link_fp = $2 WHERE id = $1",
+            [Id, Fp]),
+    invalidate(),
+    log(Id, "Encrypted link with the main server: on").
 
 %% after a port change in Edit server: open the new ports in the server's firewall (ufw, when active), over the panel key
 open_ports(Id) ->

@@ -37,6 +37,9 @@ jobs:
           grep -q 'crypto:hash(sha256, Tok)' panel/src/np_auth.erl || { echo "session tokens must be stored hashed in Valkey"; exit 1; }
           # the bundled Valkey is built without systemd support: a Type=notify unit would restart it every 90 s
           if grep -q '^Type=notify' install.sh; then echo "install.sh: Valkey unit must not be Type=notify"; exit 1; fi
+          # a load balancer with its encrypted link: the main server and the load balancer must keep refusing plain HTTP
+          grep -q 'np_link:allowed(N' panel/src/np_internal.erl || { echo "the main server must check the load balancer's link certificate"; exit 1; }
+          grep -qF 'lbLink() && !samePin(linkFP(r), linkState().pin)' streamer/main.go || { echo "the load balancer must take orders only over its link"; exit 1; }
 
       - uses: erlef/setup-beam@v1
         with:

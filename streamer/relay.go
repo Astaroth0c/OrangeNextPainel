@@ -26,6 +26,11 @@ func serveRelay(w http.ResponseWriter, r *http.Request, idS, childS, tokS string
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	// a child server with an encrypted link pulls the channel only through it (its own certificate)
+	if pin := cfg().LinkPins[childS]; pin != "" && !samePin(linkFP(r), pin) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
 	c, err := streamCfg(id)
 	if err != nil || !c.Enabled || !onNode(c) {
 		http.Error(w, "channel not on this server", http.StatusNotFound)

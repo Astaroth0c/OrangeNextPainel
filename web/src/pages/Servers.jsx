@@ -68,6 +68,17 @@ function HealthBadge({ s }) {
   );
 }
 
+// main <-> load balancer traffic: encrypted once the load balancer was updated (np_link)
+function LinkBadge({ s }) {
+  const on = !!s.link_fp;
+  return (
+    <span data-testid={`srv-link-${s.id}`} title={on ? "Panel traffic with this load balancer is encrypted (TLS 1.3, pinned certificates)" : "Click Update on this load balancer to encrypt its traffic with the main server"}
+      className={`inline-flex items-center gap-1 px-2 h-6 rounded-md border text-[11px] font-mono ${on ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" : "border-amber-500/30 bg-amber-500/10 text-amber-300"}`}>
+      {on ? "encrypted link" : "link not encrypted · update"}
+    </span>
+  );
+}
+
 function LbSsl({ s, reload }) {
   const toast = useToast();
   const live = s.live?.ssl;
@@ -497,7 +508,7 @@ export default function Servers({ view, addTick }) {
                 <div className="text-[11px] font-mono text-slate-500" data-testid={`lb-addr-${s.id}`}>{s.ip}:{httpPort(s)} · {s.streams_assigned} channel(s){!s.enabled && " · not receiving viewers"}</div>
                 <PortWarn s={s} />
               </div>
-              <div className="flex items-center gap-2"><HealthBadge s={s} /><ProxyBadge s={s} rows={rows} /><Status value={s.status === "installing" || s.status === "failed" ? s.status : online(s) ? "online" : "offline"} testid={`lb-status-${s.id}`} /></div>
+              <div className="flex items-center gap-2"><HealthBadge s={s} /><LinkBadge s={s} /><ProxyBadge s={s} rows={rows} /><Status value={s.status === "installing" || s.status === "failed" ? s.status : online(s) ? "online" : "offline"} testid={`lb-status-${s.id}`} /></div>
             </div>
             <Load s={s} />
             <LbSsl s={s} reload={load} />

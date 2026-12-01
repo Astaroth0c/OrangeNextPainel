@@ -24,7 +24,8 @@ engine_keys() -> ?ENGINE_KEYS.
 %% + the servers whose SSL is turned off: their engine sends HTTPS requests to its HTTP address (like XC VM)
 engine_settings() ->
     (maps:with(?ENGINE_KEYS, np_db:settings()))#{<<"ssl_off_nodes">> =>
-        [I || #{<<"id">> := I, <<"role">> := R, <<"ssl_enabled">> := E} <- np_cluster:servers(), R =/= <<"proxy">>, E =/= true]}.
+        [I || #{<<"id">> := I, <<"role">> := R, <<"ssl_enabled">> := E} <- np_cluster:servers(), R =/= <<"proxy">>, E =/= true],
+                                                         <<"link_pins">> => np_link:pins()}.
 
 %% API for the streaming engines: the local one (node 1) and the load balancers (own key + registered IP)
 handle(Path, Req) ->
@@ -44,7 +45,16 @@ engine_node(Req) ->
     Local = list_to_binary(np_util:env("NP_INTERNAL_KEY")),
     case {Peer, cowboy_req:header(<<"x-real-ip">>, Req)} of
         {{127, 0, 0, 1}, undefined} when Key =:= Local -> 1;
-        {{127, 0, 0, 1}, Ip} when is_binary(Ip), is_binary(Key), byte_size(Key) >= 20 -> np_cluster:node_by_key(Key, Ip);
+        {{127, 0, 0, 1}, Ip} when is_binary(Ip), is_binary(Key), byte_size(Key) >= 20 ->
+            %% a load balancer with the encrypted link: only through it (its certificate, given by the local engine)
+            case np_cluster:node_by_key(Key, Ip) of
+                undefined -> undefined;
+                N ->
+                    case np_link:allowed(N, cowboy_req:header(<<"x-np-link-fp">>, Req)) of
+                        true -> N;
+                        false -> logger:warning("engine ~p refused: not over its encrypted link (from ~s)", [N, Ip]), undefined
+                    end
+            end;
         _ -> undefined
     end.
 

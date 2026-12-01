@@ -179,9 +179,9 @@ func syncClips(ver map[string]int64) {
 var clipClient = &http.Client{Timeout: 10 * time.Minute}
 
 func fetchClip(kind string) ([]byte, error) {
-	req, _ := http.NewRequest("GET", panelAddr()+"/internal/video/"+kind, nil)
+	req, _ := http.NewRequest("GET", panelLinkAddr()+"/internal/video/"+kind, nil)
 	req.Header.Set("X-Np-Key", key)
-	resp, err := clipClient.Do(req)
+	resp, err := panelHTTP(clipClient).Do(req)
 	if err != nil {
 		return nil, err
 	}

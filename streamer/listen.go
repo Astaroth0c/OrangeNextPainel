@@ -69,6 +69,9 @@ func (p *portListener) apply() error {
 		log.Printf("%s: %s", p.name, p.err)
 		return errors.New(p.err)
 	}
+	if !p.tls {
+		ln = linkListener(ln)
+	}
 	old := p.ln
 	p.ln, p.port, p.err = ln, p.want, ""
 	go func(srv *http.Server, ln net.Listener, tls bool) {
@@ -173,6 +176,8 @@ func bootPorts() savedPorts {
 
 func initEdge(h http.Handler) {
 	edgeHTTP.srv, edgeTLS.srv = newEdgeServer(h), newEdgeServer(h)
+	edgeHTTP.srv.ConnContext = linkConnCtx
+	edgeHTTP.srv.ErrorLog = log.New(quietLog{}, "", log.LstdFlags)
 	tlsConfig(edgeTLS.srv)
 }
 
@@ -246,9 +251,13 @@ func movePanel(u string) {
 	}
 	go func() {
 		defer panelMove.Store(false)
-		c := &http.Client{Timeout: 5 * time.Second}
+		c := panelHTTP(&http.Client{Timeout: 5 * time.Second})
+		probe := u
+		if lbLink() {
+			probe = strings.Replace(u, "http://", "https://", 1)
+		}
 		for i := 0; i < 36; i++ {
-			req, _ := http.NewRequest("GET", u+"/internal/settings", nil)
+			req, _ := http.NewRequest("GET", probe+"/internal/settings", nil)
 			req.Header.Set("X-Np-Key", key)
 			if resp, err := c.Do(req); err == nil {
 				resp.Body.Close()

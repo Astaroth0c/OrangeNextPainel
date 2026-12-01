@@ -110,6 +110,11 @@ func main() {
 		if !strings.HasPrefix(r.URL.Path, "/internal/") {
 			r.Header.Del("X-Np-Key")
 		}
+		// the load balancer's certificate on the encrypted link, checked by the panel
+		r.Header.Del("X-Np-Link-Fp")
+		if fp := linkFP(r); fp != "" && strings.HasPrefix(r.URL.Path, "/internal/") {
+			r.Header.Set("X-Np-Link-Fp", fp)
+		}
 	}
 	rp.Transport = panelRetry{http.DefaultTransport}
 	handler := edge(rp)
@@ -192,7 +197,7 @@ func edge(panel http.Handler) http.Handler {
 		}
 		p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		// SSL turned off for this server, like XC VM: an HTTPS request is sent to the same address over HTTP
-		if r.TLS != nil && p[0] != "internal" && p[0] != "ctrl" && sslOff() {
+		if r.TLS != nil && !linkConn(r) && p[0] != "internal" && p[0] != "ctrl" && sslOff() {
 			http.Redirect(w, r, httpURL(r), http.StatusFound)
 			return
 		}
@@ -207,6 +212,11 @@ func edge(panel http.Handler) http.Handler {
 		if isLB {
 			switch {
 			case len(p) == 2 && p[0] == "ctrl":
+				// with the encrypted link set up, only the main server (its pinned certificate) gives orders
+				if lbLink() && !samePin(linkFP(r), linkState().pin) {
+					http.Error(w, "forbidden", 403)
+					return
+				}
 				r.URL.Path = "/" + p[1]
 				ctrlMux.ServeHTTP(w, r)
 				return

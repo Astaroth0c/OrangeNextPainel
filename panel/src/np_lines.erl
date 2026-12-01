@@ -233,16 +233,16 @@ node_content(C, Node) ->
               true -> np_util:int(maps:get(<<"tv_archive_days">>, C, 0), 0);
               false -> 0
           end,
-    Relay = case np_util:int(maps:get(integer_to_binary(Node), Tree, 0), 0) of
-                P when P =:= 0; P =:= Node -> <<>>;
-                P -> np_cluster:relay_url(P, maps:get(<<"id">>, C), Node)
-            end,
+    {Relay, RelayPin} = case np_util:int(maps:get(integer_to_binary(Node), Tree, 0), 0) of
+                            P when P =:= 0; P =:= Node -> {<<>>, <<>>};
+                            P -> np_cluster:relay(P, maps:get(<<"id">>, C), Node)
+                        end,
     C0 = case maps:get(<<"type">>, C, <<"live">>) of
              <<"created">> -> C#{<<"sources">> => playlist_sources(maps:get(<<"playlist">>, C, <<"[]">>), Node)};
              _ -> C
          end,
     C1 = maps:without([<<"server_tree">>, <<"tree_fallback">>, <<"tv_archive">>, <<"tv_archive_days">>, <<"archive_server_id">>, <<"playlist">>], C0),
-    C1#{<<"relay">> => Relay, <<"relay_fallback">> => maps:get(<<"tree_fallback">>, C, false) =:= true, <<"tracks">> => tracks(maps:get(<<"tracks">>, C, #{})),
+    C1#{<<"relay">> => Relay, <<"relay_pin">> => RelayPin, <<"relay_fallback">> => maps:get(<<"tree_fallback">>, C, false) =:= true, <<"tracks">> => tracks(maps:get(<<"tracks">>, C, #{})),
         <<"archive_days">> => Arc, <<"always_on">> => maps:get(<<"always_on">>, C, false) =:= true orelse Arc > 0}.
 
 %% quality / audio / subtitles chosen by the admin, always in the shape the engine expects
@@ -409,7 +409,7 @@ connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, _LidB, Cid) ->
             stats(R, L, Ip, Ua, Type, Id, Cid),
             {ok, #{<<"conn_id">> => Cid, <<"line_id">> => Lid, <<"close">> => Close, <<"restreamer">> => maps:get(<<"is_restreamer">>, L, false) =:= true,
                    <<"content">> => maps:with([<<"id">>, <<"name">>, <<"sources">>, <<"user_agent">>, <<"headers">>, <<"proxy">>, <<"container">>, <<"server_ids">>, <<"enabled">>,
-                                            <<"always_on">>, <<"relay">>, <<"relay_fallback">>, <<"archive_days">>, <<"drm_keys">>, <<"type">>, <<"subtitles">>, <<"tracks">>], C)}}
+                                            <<"always_on">>, <<"relay">>, <<"relay_pin">>, <<"relay_fallback">>, <<"archive_days">>, <<"drm_keys">>, <<"type">>, <<"subtitles">>, <<"tracks">>], C)}}
     end.
 
 fields(L, Type, Id, Name, Ip, Ua, Fmt) ->

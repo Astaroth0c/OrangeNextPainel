@@ -346,6 +346,9 @@ func listenerFiles() ([]*os.File, []string) {
 	var files []*os.File
 	var names []string
 	add := func(name string, ln net.Listener) {
+		if w, ok := ln.(*linkLn); ok {
+			ln = w.Listener
+		}
 		if tl, ok := ln.(*net.TCPListener); ok {
 			if f, err := tl.File(); err == nil {
 				files, names = append(files, f), append(names, name)

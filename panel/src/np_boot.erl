@@ -9,9 +9,12 @@ start_link() ->
 run(0) -> ok;
 run(N) ->
     case catch np_db:val("SELECT count(*) FROM users WHERE role = 'admin'", []) of
-        C0 when is_integer(C0) -> np_cluster:ensure_main(), np_cluster:ensure_key(), np_cache:bump(), admin(C0);
+        C0 when is_integer(C0) -> np_cluster:ensure_main(), np_cluster:ensure_key(), link(), np_cache:bump(), admin(C0);
         _ -> timer:sleep(1000), run(N - 1)
     end.
+
+link() ->
+    try np_link:ensure() catch C:E -> logger:error("encrypted link certificate: ~p:~p", [C, E]) end.
 
 admin(C1) ->
     case C1 of

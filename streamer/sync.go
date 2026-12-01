@@ -76,7 +76,7 @@ func wsSend(v any) bool {
 
 func syncLoop() {
 	for delay := time.Second; ; {
-		u := strings.Replace(panelAddr(), "http", "ws", 1) + "/internal/ws"
+		u := strings.Replace(panelLinkAddr(), "http", "ws", 1) + "/internal/ws"
 		start := time.Now()
 		err := syncSession(u)
 		wsUp.Store(false)
@@ -92,7 +92,8 @@ func syncLoop() {
 func syncSession(u string) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	c, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: http.Header{"X-Np-Key": {key}}, CompressionMode: websocket.CompressionContextTakeover})
+	c, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPClient: panelHTTP(http.DefaultClient), HTTPHeader: http.Header{"X-Np-Key": {key}},
+		CompressionMode: websocket.CompressionContextTakeover})
 	if err != nil {
 		return err
 	}
@@ -124,6 +125,12 @@ func syncSession(u string) error {
 					return
 				}
 			case <-t.C:
+				// the encrypted link was just set up (install / update): the panel link moves to it
+				if !strings.HasPrefix(u, "wss:") && lbLink() {
+					log.Printf("encrypted link ready: reconnecting the panel link through it")
+					cancel()
+					return
+				}
 				pc, pcancel := context.WithTimeout(ctx, 15*time.Second)
 				err := c.Ping(pc)
 				pcancel()

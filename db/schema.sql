@@ -901,6 +901,9 @@ ALTER TABLE servers ADD COLUMN IF NOT EXISTS geoip_enabled boolean NOT NULL DEFA
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS geoip_countries text[] NOT NULL DEFAULT '{}';
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS geoip_mode text NOT NULL DEFAULT 'high_priority';
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS private_ip text NOT NULL DEFAULT '';
+-- 1.2.104: encrypted link main <-> load balancer (SHA-256 of the load balancer's certificate, unix time it was set up)
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS link_fp text NOT NULL DEFAULT '';
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS link_since bigint NOT NULL DEFAULT 0;
 INSERT INTO settings(key, value) VALUES ('ondemand_balance_equal', 'true'), ('lb_offline_after_s', '30'), ('lb_heartbeat_s', '10'),
   ('lb_orphan_conn_ttl_s', '45'), ('lb_offline_admission', '"local"'), ('lb_partition_tolerance_h', '0'), ('auto_update_lbs', 'true')
 ON CONFLICT (key) DO NOTHING;
