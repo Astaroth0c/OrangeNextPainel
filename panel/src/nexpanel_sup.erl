@@ -21,6 +21,7 @@ init([]) ->
         #{id => np_resale, start => {np_resale, start_link, []}},
         #{id => np_alerts, start => {np_alerts, start_link, []}},
         #{id => np_remind, start => {np_remind, start_link, []}},
+        #{id => np_autorestart, start => {np_autorestart, start_link, []}},
         #{id => np_update, start => {np_update, start_link, []}},
         #{id => np_boot, start => {np_boot, start_link, []}, restart => transient}
     ],

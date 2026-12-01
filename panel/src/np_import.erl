@@ -224,12 +224,12 @@ spec(<<"categories">>, _) ->
 
 spec(<<"live">>, _) ->
     {["SELECT JSON_OBJECT('id', s.id, 't', s.type, 'n', s.stream_display_name, 'cat', s.category_id, 'src', s.stream_source, 'logo', s.stream_icon, "
-      "'epg', s.channel_id, 'esrc', s.epg_id, 'elang', s.epg_lang, 'ord', s.`order`, 'notes', s.notes, 'arch', s.tv_archive_duration, 'ua', ", ?OPT("user_agent"), ", 'px', ", ?OPT("proxy"),
+      "'epg', s.channel_id, 'esrc', s.epg_id, 'elang', s.epg_lang, 'ord', s.`order`, 'notes', s.notes, 'arch', s.tv_archive_duration, 'arst', s.auto_restart, 'ua', ", ?OPT("user_agent"), ", 'px', ", ?OPT("proxy"),
       ", 'pid', ", ?OPT("proxy_id"), ", 'hd', ", ?OPT("headers"), ", 'srv', (SELECT COUNT(*) FROM streams_servers ss WHERE ss.stream_id = s.id)) "
       "FROM streams s WHERE s.type IN (1, 4) ORDER BY s.id"],
      fun live_row/2,
      "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, name text, type text, cat text, sources text[], keys text, ua text, "
-     "headers text, pref text, purl text, epg text, esrc text, elang text, logo text, sort int, notes text, arch int, enabled boolean)), "
+     "headers text, pref text, purl text, epg text, esrc text, elang text, logo text, sort int, notes text, arch int, arst jsonb, enabled boolean)), "
      "px AS (INSERT INTO source_proxies(name, url, import_ref) SELECT DISTINCT ON (x.pref) 'Imported proxy', x.purl, x.pref FROM x "
      "  WHERE x.purl <> '' AND NOT EXISTS (SELECT 1 FROM source_proxies p WHERE p.import_ref = x.pref) ON CONFLICT DO NOTHING RETURNING id, import_ref), "
      "y AS (SELECT x.*, (SELECT id FROM categories c WHERE c.import_ref = x.cat) AS cid, (SELECT id FROM epg_sources e WHERE e.import_ref = x.esrc) AS eid, "
@@ -237,11 +237,11 @@ spec(<<"live">>, _) ->
      "u AS (UPDATE streams s SET name = y.name, stream_type = y.type, category_id = y.cid, sources = y.sources, drm_keys = y.keys, user_agent = y.ua, "
      "  headers = y.headers, proxy_id = y.pid, epg_channel_id = y.epg, epg_source_id = y.eid, epg_lang = coalesce(y.elang, ''), "
      "  epg_auto = CASE WHEN y.eid IS NOT NULL AND coalesce(y.epg, '') <> '' THEN 'manual' ELSE s.epg_auto END, "
-     "  logo = y.logo, sort = y.sort, notes = y.notes FROM y WHERE s.import_ref = y.ref RETURNING s.id) "
+     "  logo = y.logo, sort = y.sort, notes = y.notes, auto_restart = coalesce(y.arst, s.auto_restart) FROM y WHERE s.import_ref = y.ref RETURNING s.id) "
      "INSERT INTO streams(name, stream_type, category_id, sources, drm_keys, user_agent, headers, proxy_id, epg_channel_id, epg_source_id, epg_lang, epg_auto, logo, sort, notes, "
-     "  always_on, enabled, tv_archive, tv_archive_days, import_ref) "
+     "  always_on, enabled, tv_archive, tv_archive_days, auto_restart, import_ref) "
      "SELECT y.name, y.type, y.cid, y.sources, y.keys, y.ua, y.headers, y.pid, y.epg, y.eid, coalesce(y.elang, ''), "
-     "  CASE WHEN y.eid IS NOT NULL AND coalesce(y.epg, '') <> '' THEN 'manual' ELSE '' END, y.logo, y.sort, y.notes, false, y.enabled, false, y.arch, y.ref FROM y "
+     "  CASE WHEN y.eid IS NOT NULL AND coalesce(y.epg, '') <> '' THEN 'manual' ELSE '' END, y.logo, y.sort, y.notes, false, y.enabled, false, y.arch, coalesce(y.arst, '{}'), y.ref FROM y "
      "WHERE NOT EXISTS (SELECT 1 FROM streams s WHERE s.import_ref = y.ref) ON CONFLICT DO NOTHING", "streams"};
 
 spec(<<"movies">>, _) ->
@@ -501,7 +501,12 @@ live_row(R, P) ->
       <<"headers">> => binary:replace(s(R, <<"hd">>), <<"\\n">>, <<"\n">>, [global]), <<"pref">> => Pref, <<"purl">> => Purl2,
       <<"epg">> => s(R, <<"epg">>), <<"esrc">> => case int(g(R, <<"esrc">>), 0) of 0 -> null; Es -> ref(P, Es) end, <<"elang">> => s(R, <<"elang">>),
       <<"logo">> => s(R, <<"logo">>), <<"sort">> => int(g(R, <<"ord">>), 0), <<"notes">> => s(R, <<"notes">>),
-      <<"arch">> => max(0, min(365, int(g(R, <<"arch">>), 0))), <<"enabled">> => int(g(R, <<"srv">>), 0) > 0}.
+      <<"arch">> => max(0, min(365, int(g(R, <<"arch">>), 0))), <<"arst">> => restart_sched(Keys, s(R, <<"arst">>)), <<"enabled">> => int(g(R, <<"srv">>), 0) > 0}.
+
+%% the scheduled restart of the panel's channel, kept only for the ClearKey channels (null = leave it as it is)
+restart_sched([], _) -> null;
+restart_sched(_, J) ->
+    try np_autorestart:valid(json:decode(J)) of {ok, M} when map_size(M) > 0 -> M; _ -> null catch _:_ -> null end.
 
 movie_row(R, P) ->
     {Src, _} = vod_source(g(R, <<"src">>)),

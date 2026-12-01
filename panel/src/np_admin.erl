@@ -747,7 +747,12 @@ validate(<<"streams">>, B, Id) ->
     Items = case G(<<"playlist">>, []) of Lp when is_list(Lp) -> Lp; _ -> [] end,
     BadItems = [I || I <- Items, not is_map(I) orelse not lists:member(maps:get(<<"type">>, I, <<>>), [<<"movie">>, <<"episode">>, <<"series">>, <<"file">>])],
     Srcs = [S || S <- case G(<<"sources">>, []) of Sl when is_list(Sl) -> Sl; _ -> [] end, is_binary(S), string:trim(S) =/= <<>>],
+    {ArErr, B1} = case maps:find(<<"auto_restart">>, B) of
+                      error -> {none, B};
+                      {ok, Ar0} -> case np_autorestart:valid(Ar0) of {ok, Ar} -> {none, B#{<<"auto_restart">> => Ar}}; {error, Me} -> {Me, B} end
+                  end,
     if
+        ArErr =/= none -> {error, ArErr};
         not (Kind =:= <<"live">> orelse Kind =:= <<"radio">> orelse Kind =:= <<"created">>) -> {error, <<"Unknown channel type">>};
         Kind =:= <<"created">>, Items =:= [] -> {error, <<"A created channel needs at least one movie, episode, series or file">>};
         BadItems =/= [] -> {error, <<"The created channel has an item that is not a movie, episode, series or file">>};
@@ -758,10 +763,10 @@ validate(<<"streams">>, B, Id) ->
         Arc andalso (Days < 1 orelse Days > 365) -> {error, <<"Timeshift: choose how many days to keep (1 to 365)">>};
         Arc andalso not is_integer(ArcSrv) -> {error, <<"Timeshift: choose the server that records the channel">>};
         Arc -> case lists:member(ArcSrv, Sids) of
-                   true -> {ok, B#{<<"server_tree">> => Tree}};
+                   true -> {ok, B1#{<<"server_tree">> => Tree}};
                    false -> {error, <<"Timeshift: the recording server must be one of the channel's servers">>}
                end;
-        true -> {ok, case maps:is_key(<<"server_tree">>, B) orelse maps:is_key(<<"server_ids">>, B) of true -> B#{<<"server_tree">> => Tree}; false -> B end}
+        true -> {ok, case maps:is_key(<<"server_tree">>, B1) orelse maps:is_key(<<"server_ids">>, B1) of true -> B1#{<<"server_tree">> => Tree}; false -> B1 end}
     end;
 validate(<<"groups">>, B, Id) ->
     Cur = case Id of

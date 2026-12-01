@@ -8,6 +8,7 @@ import { LookupSelect, Pager } from "../Filters";
 import { Button, Card, Confirm, Input, PageHead, Select, Tabs, Textarea, cx, useToast } from "../ui";
 import { FORMATS } from "./Business";
 import { KINDS, RENEW_SETS, ago, buildBody, fieldOf, keyLabel, missing, newChange, renewing, sentence, show } from "./massFields";
+import { AutoRestartField } from "./AutoRestart";
 
 const withLive = (kind, f) => (kind === "streams" && !f.stream_type ? { ...f, stream_type: "live" } : f);
 
@@ -83,6 +84,7 @@ function ChangeEditor({ kind, c, set, lookups }) {
       {f.type === "list" && <Chips options={f.options(lookups)} value={c.value} onChange={(value) => set({ value })} testid={tid} />}
       {f.type === "list" && c.mode === "replace" && <p className="text-[11px] text-amber-300/90">Removed from every other {f.label.toLowerCase().replace(/s$/, "")}{c.value.length ? "" : " (none picked: removed from all)"}.</p>}
       {f.type === "expiry" && <ExpiryEditor c={c} set={set} lookups={lookups} tid={tid} />}
+      {f.type === "restart" && <AutoRestartField value={c.value} onChange={(value) => set({ value })} testid={tid} />}
     </div>
   );
 }

@@ -316,6 +316,8 @@ func handleControl(w http.ResponseWriter, r *http.Request) {
 		n = len(ids)
 	case "restart_where":
 		n = restartWhere(req.Which)
+	case "restart_running":
+		n = restartRunning(ids)
 	}
 	// a channel stopped or changed also concerns the viewers the previous engine still serves
 	if req.Action != "start" && peerAlive.Load() && !fromPeer(r) {
@@ -356,6 +358,29 @@ func controlOne(action string, id int64) {
 	case "reload":
 		reloadStream(id)
 	}
+}
+
+// restartRunning restarts the given channels that run here (scheduled restart), a little apart so the sources are not
+// all asked again at once; a channel that does not run here is not started
+func restartRunning(ids []int64) int {
+	var list []*Hub
+	for _, id := range ids {
+		if h := findHub(id); h != nil {
+			list = append(list, h)
+		}
+	}
+	go func() {
+		for i, h := range list {
+			if i > 0 {
+				time.Sleep(100 * time.Millisecond)
+			}
+			if cfg, err := streamCfg(h.id); err == nil {
+				h.setCfg(cfg)
+			}
+			h.restart()
+		}
+	}()
+	return len(list)
 }
 
 // restartWhere restarts the channels of this server in the given state (quick tools): a healthy copy on another server is not touched

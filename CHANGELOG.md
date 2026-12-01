@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.105
+
+### Channels
+- **Scheduled restart per channel** (like XUI): in a channel's Advanced tab, pick the days (or Every day) and the time
+  (HH:MM, 24 h) it restarts. The time is the panel's time zone (Settings). At that minute, every server that runs the
+  channel restarts it, a few channels per second; viewers stay connected while the source reconnects. A channel that
+  is not running (on demand, nobody watching) is left off. Each restart is written to the Activity log.
+- The Live Streams list shows the restart time next to the mode; Mass Edit can set or remove the schedule on many
+  channels at once (undo included).
+- Import from XUI: a ClearKey channel takes the restart schedule it has in XUI (other channels keep theirs).
+
 ## 1.2.104
 
 ### Security

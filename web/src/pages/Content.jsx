@@ -8,6 +8,7 @@ import { Button, Card, Go, IconBtn, Input, Modal, PageHead, Status, Tabs, Textar
 import { DrmKids, DrmWarning, PlaylistField, ProbeField, ProbeModal, StreamDetails, SubtitlesField, cleanSubs, infoLine } from "./Media";
 import { BulkMap, TracksField } from "./Tracks";
 import { AddToBouquet } from "./BouquetEditor";
+import { AutoRestartField, restartOn, restartText } from "./AutoRestart";
 
 // registered provider of the source playing now (source 1 when the channel is off)
 const srcProvider = (r) => (r.source_providers || [])[Math.max(0, (r._st?.source || 1) - 1)] || ((r._st?.source || 1) === 1 ? r.provider_name : "") || "";
@@ -172,6 +173,7 @@ const streamFields = [
   { key: "proxy_id", tab: "advanced", label: "Source proxy", type: "select", optionsFrom: proxyOpts, placeholder: "Direct (no proxy)", show: notCreated },
   { key: "user_agent", tab: "advanced", label: "User agent", placeholder: "Default from settings", show: notCreated },
   { key: "headers", tab: "advanced", label: "Extra source headers", type: "textarea", show: notCreated, placeholder: "Referer: https://example.com\nOrigin: https://example.com" },
+  { key: "auto_restart", tab: "advanced", label: "Auto restart", type: "custom", full: true, render: (v, set) => <AutoRestartField value={v.auto_restart} onChange={(x) => set("auto_restart", x)} />, hint: "Like XUI: the channel restarts on the chosen days at the chosen time, in the panel time zone (Settings). Only a channel running at that time restarts, on every server that runs it; viewers stay connected while the source reconnects." },
   { key: "drm_keys", tab: "advanced", label: "ClearKey keys", type: "custom", full: true, show: (v) => v.stream_type !== "created" && v.stream_type !== "radio", render: (v, set) => <DrmKeys v={v} set={set} />, hint: "For encrypted DASH (.mpd) or fMP4 HLS sources. Codecs are kept as they are (H.264, H.265, AAC, AC-3, E-AC-3). The quality, audio tracks and subtitles clients receive are chosen in the Map tab." },
   { key: "epg_channel_id", tab: "epg", label: "TV guide", type: "custom", render: (v, set) => <StreamGuide v={v} set={set} /> },
   { key: "tracks", tab: "map", label: "Sent to clients", type: "custom", show: (v) => (v.stream_type || "live") === "live", render: (v, set) => <TracksField v={v} set={set} />, hint: "Clients receive only what is selected here, in HLS and in MPEG-TS. Until you choose: best quality, first audio track, all subtitles offered (off at start in the client's app). Subtitles reach HLS (m3u8) clients only: MPEG-TS cannot carry them." },
@@ -210,7 +212,7 @@ export function Streams() {
         { key: "category_name", label: "Category", render: catLink },
         { key: "status", label: "Status", render: (r) => <Status value={status(r)} testid={`stream-status-${r.id}`} /> },
         { key: "servers", label: "Servers", render: (r) => <Go to="/servers" testid={`stream-servers-${r.id}`} className="text-[11px] font-mono text-slate-400">{(r.server_ids || []).map((i) => ((lk.servers || []).find((s) => s.id === i)?.name || `#${i}`) + ((r.server_tree || {})[String(i)] ? ` ← ${(lk.servers || []).find((s) => s.id === r.server_tree[String(i)])?.name || "#" + r.server_tree[String(i)]}` : "")).join(", ") || "—"}</Go> },
-        { key: "mode", label: "Mode", render: (r) => <span data-testid={`stream-mode-${r.id}`} className={r.always_on ? "text-[11px] font-mono text-emerald-300" : "text-[11px] font-mono text-amber-300"}>{r.always_on ? "24/7" : "On demand"}{r.tv_archive ? <span className="ml-1.5 text-purple-300" data-testid={`stream-timeshift-${r.id}`}>· TS {r.tv_archive_days}d</span> : null}</span> },
+        { key: "mode", label: "Mode", render: (r) => <span data-testid={`stream-mode-${r.id}`} className={r.always_on ? "text-[11px] font-mono text-emerald-300" : "text-[11px] font-mono text-amber-300"}>{r.always_on ? "24/7" : "On demand"}{r.tv_archive ? <span className="ml-1.5 text-purple-300" data-testid={`stream-timeshift-${r.id}`}>· TS {r.tv_archive_days}d</span> : null}{restartOn(r.auto_restart) ? <span className="ml-1.5 text-sky-300" title={`Scheduled restart: ${restartText(r.auto_restart)}`} data-testid={`stream-autorestart-${r.id}`}>· <RotateCw size={10} className="inline -mt-0.5" /> {r.auto_restart.at}</span> : null}</span> },
         { key: "viewers", label: "Viewers", render: (r) => <span className="font-mono text-blue-300">{r._st?.viewers ?? 0}</span> },
         { key: "bps", label: "Bitrate", render: (r) => <span className="font-mono text-slate-400">{r._st ? fmt.kbps(r._st.bps) : "—"}</span> },
         { key: "uptime", label: "Uptime", render: (r) => <span className="font-mono text-slate-400">{r._st?.uptime ? fmt.dur(r._st.uptime) : "—"}</span> },

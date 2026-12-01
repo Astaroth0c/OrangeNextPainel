@@ -10,7 +10,7 @@ spec(<<"categories">>) ->
                "ELSE (SELECT count(*) FROM series WHERE category_id = t.id) END) AS items"};
 spec(<<"streams">>) ->
     #{t => "streams", cols => [name, category_id, sources, proxy_id, user_agent, headers, epg_channel_id, epg_source_id, epg_lang, logo, always_on, enabled, sort, notes, server_ids,
-                         server_tree, tree_fallback, tv_archive, tv_archive_days, archive_server_id, drm_keys, stream_type, playlist, tracks],
+                         server_tree, tree_fallback, tv_archive, tv_archive_days, archive_server_id, drm_keys, stream_type, playlist, tracks, auto_restart],
       search => [id, name, notes, epg_channel_id, sources], filters => [category_id, enabled, provider_id, stream_type], order => "t.sort, t.id", hide => [<<"drm_keys">>],
       conds => [{<<"server_id">>, fun(<<"none">>) -> {"cardinality(t.server_ids) = 0", none}; (V) -> {"?::bigint = ANY(t.server_ids)", np_util:int(V)} end},
                 {<<"state">>, fun(<<"on_demand">>) -> {"NOT t.always_on", none}; (<<"timeshift">>) -> {"t.tv_archive", none};

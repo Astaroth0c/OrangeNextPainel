@@ -12,7 +12,7 @@ page(R) -> R.
 fields(<<"streams">>) ->
     [{category_id, "bigint"}, {enabled, "boolean"}, {always_on, "boolean"}, {proxy_id, "bigint"}, {user_agent, "text"}, {headers, "text"},
      {tv_archive, "boolean"}, {tv_archive_days, "int"}, {archive_server_id, "bigint"}, {tree_fallback, "boolean"}, {epg_source_id, "bigint"},
-     {epg_lang, "text"}, {notes, "text"}];
+     {epg_lang, "text"}, {notes, "text"}, {auto_restart, "jsonb"}];
 fields(<<"movies">>) ->
     [{category_id, "bigint"}, {enabled, "boolean"}, {proxy_id, "bigint"}, {user_agent, "text"}, {headers, "text"}, {container, "text"},
      {server_id, "bigint"}, {year, "int"}, {genre, "text"}];
@@ -84,7 +84,8 @@ plan(Res, B) ->
     Fs = fields(Res),
     Fs =:= [] andalso err(<<"Mass edit is not available here">>),
     Set = case maps:get(<<"set">>, B, #{}) of M when is_map(M) -> M; _ -> #{} end,
-    Cols = [{C, Cast, maps:get(atom_to_binary(C), Set)} || {C, Cast} <- Fs, maps:is_key(atom_to_binary(C), Set)],
+    Cols = [case C of auto_restart -> {C, Cast, restart_sched(maps:get(<<"auto_restart">>, Set))}; _ -> {C, Cast, maps:get(atom_to_binary(C), Set)} end
+            || {C, Cast} <- Fs, maps:is_key(atom_to_binary(C), Set)],
     [err(<<(atom_to_binary(C))/binary, " must be a whole number">>) || {C, "int", V} <- Cols, not (is_integer(V) orelse V =:= null)],
     [err(<<"Max connections must be at least 1">>) || {max_connections, _, V} <- Cols, not (is_integer(V) andalso V >= 1)],
     Ds = deltas(Res, B),
@@ -100,6 +101,8 @@ plan(Res, B) ->
     (Cols =:= [] andalso Ds =:= [] andalso Bq =:= none andalso Srv =:= none andalso Ext =:= 0 andalso Rn =:= none)
         andalso err(<<"Choose at least one change">>),
     #{res => Res, cols => Cols, deltas => Ds, bq => Bq, srv => Srv, ext => Ext, renew => Rn}.
+
+restart_sched(V) -> case np_autorestart:valid(V) of {ok, S} -> S; {error, M} -> err(M) end.
 
 apply(Res, B, U, Ip) ->
     try

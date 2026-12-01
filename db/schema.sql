@@ -694,6 +694,8 @@ ON CONFLICT (key) DO NOTHING;
 -- v1.2.78: TV guide per channel like XUI (guide source + language per stream)
 ALTER TABLE streams ADD COLUMN IF NOT EXISTS epg_source_id bigint REFERENCES epg_sources(id) ON DELETE SET NULL;
 ALTER TABLE streams ADD COLUMN IF NOT EXISTS epg_lang text NOT NULL DEFAULT '';
+-- scheduled restart (like XUI): {"days": ["Monday", ...], "at": "04:00"} in the panel's time zone, {} = none
+ALTER TABLE streams ADD COLUMN IF NOT EXISTS auto_restart jsonb NOT NULL DEFAULT '{}';
 CREATE INDEX IF NOT EXISTS epg_programmes_src_ch_idx ON epg_programmes(source_id, channel_id, start_at);
 
 -- v1.2.78: server of each stream error (XUI "Stream errors" server filter); older rows read their "[server N]" prefix once

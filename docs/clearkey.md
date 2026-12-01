@@ -123,6 +123,14 @@ Backup sources are tried first, at once. While the channel is down it is tried a
 soon as the channel plays again so the player reconnects straight to it. Timeouts and 5xx errors keep the
 normal retries, and a single lost segment during playback is skipped instead of cutting the viewers.
 
+## Scheduled restart (since 1.2.105)
+
+Like XUI, each channel can restart on chosen days at a chosen time: channel > **Advanced** > **Auto restart**
+(days, or Every day, and the time as HH:MM, 24 h, in the panel's time zone set in Settings). At that minute every
+server running the channel restarts it, a few channels per second, and viewers stay connected while the source
+reconnects; a channel that is not running is left off. **Mass Edit** sets or removes the schedule on many channels,
+and an import from XUI gives each ClearKey channel the schedule it has in XUI. Restarts appear in the Activity log.
+
 ## Expired tokens and missing keys (since 1.2.84)
 
 - **Dashboard**: the card *ClearKey channels refused by the provider* lists every ClearKey channel that is down

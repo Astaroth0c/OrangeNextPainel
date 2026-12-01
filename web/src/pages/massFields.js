@@ -1,6 +1,7 @@
 import { Radio, Film, Clapperboard, ListVideo, Users } from "lucide-react";
 import { fmt } from "../api";
 import { FORMATS, LINE_STATUS } from "./Business";
+import { DAYS, restartText, restartProblem } from "./AutoRestart";
 
 const CONTAINERS = ["mp4", "mkv", "avi", "ts", "m4v", "mov", "webm"].map((v) => ({ value: v, label: v }));
 const STATES = [["online", "Online"], ["down", "Down"], ["stopped", "Stopped"], ["starting", "Starting"], ["on_demand", "On demand"], ["timeshift", "Timeshift"]]
@@ -38,6 +39,7 @@ export const KINDS = {
       { key: "always_on", label: "Always on (24/7)", type: "bool", group: "Playback", hint: "Off = on demand: starts with the first viewer", on: "24/7", off: "On demand" },
       { ...F.proxy, group: "Playback" }, { ...F.ua, group: "Playback" }, { ...F.headers, group: "Playback" },
       { key: "tree_fallback", label: "Fallback to the source when the parent server is down", type: "bool", group: "Playback" },
+      { key: "auto_restart", label: "Auto restart", type: "restart", group: "Playback", hint: "Restarts the channels that are running on these days at this time (panel time zone). No day = no scheduled restart" },
       { ...F.bouquets, group: "Distribution" }, { key: "servers", label: "Servers", type: "list", options: (l) => opts(l.servers), group: "Distribution", hint: "Servers that broadcast the channel" },
       { key: "tv_archive", label: "Timeshift (catch-up)", type: "bool", group: "Timeshift" }, { key: "tv_archive_days", label: "Timeshift days", type: "int", rel: true, group: "Timeshift" },
       { key: "archive_server_id", label: "Timeshift server", type: "select", options: (l) => opts(l.servers), none: "None", group: "Timeshift" },
@@ -103,6 +105,7 @@ export function newChange(f) {
     case "list": return { key: f.key, mode: "add", value: [] };
     case "expiry": return { key: f.key, mode: "extend", value: 30 };
     case "text": return { key: f.key, value: "" };
+    case "restart": return { key: f.key, value: { days: DAYS.map(([d]) => d), at: "04:00" } };
     default: return { key: f.key, value: undefined };
   }
 }
@@ -115,6 +118,7 @@ export function missing(c, f) {
     case "select": return c.value === undefined ? "Choose a value" : null;
     case "list": return c.mode !== "replace" && !c.value.length ? "Pick at least one" : null;
     case "formats": return c.value.length ? null : "Keep at least one format";
+    case "restart": return restartProblem(c.value);
     case "notes": return c.mode === "append" && !c.value ? "Enter the line to add" : null;
     case "expiry": return { date: c.value ? null : "Pick a date", never: null, extend: Number(c.value) > 0 ? null : "Enter a number of days", renew: c.value ? null : "Choose a package" }[c.mode];
     default: return null;
@@ -151,6 +155,7 @@ export function sentence(kind, c, l) {
     case "int": return c.mode === "set" ? `${f.label} = ${c.value}` : `${f.label} ${c.mode === "add" ? "+" : "−"}${c.value}`;
     case "notes": return c.mode === "append" ? `${f.label}: add “${c.value}”` : c.value ? `${f.label} replaced` : `${f.label} cleared`;
     case "bool": return `${f.label}: ${c.value ? f.on || "Yes" : f.off || "No"}`;
+    case "restart": return `${f.label}: ${restartText(c.value) || "none"}`;
     default: return `${f.label} = ${v(c.value)}`;
   }
 }
@@ -160,6 +165,7 @@ const NAMES = { bouquet_ids: "Bouquets", server_ids: "Servers", expires_at: "Exp
 export const keyLabel = (kind, k) => fieldOf(kind, k)?.label || NAMES[k] || k;
 
 export function show(k, v, l) {
+  if (k === "auto_restart") return restartText(v) || "none";
   if (v === null || v === undefined || v === "") return k === "owner_id" ? "Admin" : k === "expires_at" ? "Never" : "—";
   if (typeof v === "boolean") return v ? "Yes" : "No";
   if (LOOK[k]) return (l[LOOK[k]] || []).find((x) => x.id === v)?.name || `#${v}`;
