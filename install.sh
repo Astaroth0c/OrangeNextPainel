@@ -448,6 +448,29 @@ elif [ "$STREAM_CHANGED" = 1 ] || ! systemctl is-active -q nexpanel-stream; then
 else
   say "Streaming engine: unchanged in this version, left running (channels stay connected to their sources)"
 fi
+
+# ---- SSH guard (Security center): a root copy of the engine that reads the SSH logins and blocks brute force
+# in its own firewall table (fail2ban, ufw and the other tables are left alone); stopping it removes the table ----
+cmp -s $ROOT/bin/nexstream $ROOT/bin/nexguard || { install -m 755 $ROOT/bin/nexstream $ROOT/bin/nexguard.new && mv -f $ROOT/bin/nexguard.new $ROOT/bin/nexguard; }
+cat > /etc/systemd/system/nexpanel-sshguard.service <<EOF
+[Unit]
+Description=NexPanel SSH guard (Security center: SSH brute force)
+After=network-online.target nexpanel-stream.service
+[Service]
+EnvironmentFile=$ENV_FILE
+ExecStart=$ROOT/bin/nexguard
+Restart=always
+RestartSec=5
+ExecStopPost=-/usr/sbin/nft delete table inet nexpanel_guard
+NoNewPrivileges=yes
+ProtectHome=read-only
+PrivateTmp=yes
+[Install]
+WantedBy=multi-user.target
+EOF
+systemctl daemon-reload
+systemctl enable nexpanel-sshguard >/dev/null 2>&1
+if systemctl restart nexpanel-sshguard; then say "SSH guard: running (SSH brute force is blocked on every server, see the Security center)"; else warn "SSH guard did not start: journalctl -u nexpanel-sshguard -n 30"; fi
 sleep 2
 systemctl is-active -q nexpanel-stream || die "the streaming engine did not start: journalctl -u nexpanel-stream -n 50"
 

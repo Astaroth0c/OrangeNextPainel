@@ -177,7 +177,7 @@ public(<<"stb">>, <<"get_modules">>, _P, _D, _Ip, Req) ->
               <<"switchable_modules">> => [<<"sclub">>, <<"vlub">>],
               <<"disabled_modules">> => [<<"records">>, <<"downloads">>, <<"settings.update">>, <<"settings.common">>, <<"pvr_local">>, <<"media_browser">>],
               <<"restricted_modules">> => [], <<"template">> => <<"default">>, <<"launcher_url">> => <<>>, <<"launcher_profile_url">> => <<>>});
-public(_, _, _, undefined, _, Req) ->
+public(_, _, _, D, _, Req) when D =:= undefined; map_get(<<"enabled">>, D) =:= false ->
     cowboy_req:reply(200, #{<<"content-type">> => <<"text/javascript">>}, <<"Authorization failed.">>, Req);
 public(T, A, P, D, _Ip, Req) -> authed(T, A, P, D, Req).
 

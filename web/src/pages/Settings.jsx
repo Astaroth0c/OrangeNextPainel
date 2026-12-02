@@ -304,7 +304,9 @@ function BlockedIps() {
           {rows.map((r) => (
             <div key={r.ip} className="flex items-center justify-between py-1.5" data-testid={`blocked-ip-${r.ip}`}>
               <span className="font-mono text-xs">{r.ip}</span>
-              <span className="flex items-center gap-3"><span className="font-mono text-[11px] text-slate-500">{fmt.dur(r.ttl)} left</span>
+              <span className="flex items-center gap-3">{r.ttl < 0
+                ? <span className="font-mono text-[11px] text-rose-300" data-testid={`blocked-left-${r.ip}`}>permanent</span>
+                : <span className="font-mono text-[11px] text-slate-500" data-testid={`blocked-left-${r.ip}`}>{fmt.dur(r.ttl)} left</span>}
                 <IconBtn icon={Trash2} tone="danger" title="Unblock" onClick={() => unban(r.ip)} data-testid={`unban-${r.ip}`} /></span>
             </div>
           ))}

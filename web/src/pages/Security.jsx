@@ -1,18 +1,18 @@
 import { useEffect, useState } from "react";
-import { Ban, CheckCircle2, ChevronDown, Crosshair, RefreshCw, Save, ShieldAlert, ShieldCheck, ShieldOff, Stethoscope, Trash2 } from "lucide-react";
+import { Ban, CheckCircle2, ChevronDown, Crosshair, KeyRound, RefreshCw, Save, ShieldAlert, ShieldCheck, ShieldOff, Stethoscope, Terminal, Trash2, Tv } from "lucide-react";
 import { api, fmt } from "../api";
 import { FormFields, useLookups } from "../Resource";
 import { LogTable } from "./Logs";
-import { Button, Card, Field, IconBtn, Input, PageHead, cx, usePoll, useToast } from "../ui";
+import { Button, Card, Field, IconBtn, Input, PageHead, Toggle, cx, usePoll, useToast } from "../ui";
 
 export const KINDS = {
   sqli: "SQL injection", xss: "Script injection (XSS)", traversal: "File access (path traversal)", cmd: "Command injection",
   scanner: "Attack tool", probe: "Secret file probe", flood404: "Page scanning", denied: "Session guessing", banned_ip: "Banned IP retrying",
   auth_flood: "Wrong logins (apps)", bruteforce: "Brute force", login_failed: "Wrong panel password", login_flood: "Panel login flood",
-  admin_ip: "Admin IP not allowed", forbidden_area: "Area not allowed", manual: "Banned by an admin",
+  admin_ip: "Admin IP not allowed", forbidden_area: "Area not allowed", manual: "Banned by an admin", ssh: "SSH brute force",
 };
-const ACT = { banned: "bg-rose-500/10 text-rose-300 border-rose-500/30", blocked: "bg-amber-500/10 text-amber-300 border-amber-500/30",
-  logged: "bg-slate-500/10 text-slate-400 border-slate-500/30" };
+const ACT = { permanent: "bg-rose-600/25 text-rose-200 border-rose-400/60", banned: "bg-rose-500/10 text-rose-300 border-rose-500/30",
+  blocked: "bg-amber-500/10 text-amber-300 border-amber-500/30", logged: "bg-slate-500/10 text-slate-400 border-slate-500/30" };
 
 const Badge = ({ cls, children, testid }) => <span data-testid={testid} className={cx("inline-flex px-1.5 py-0.5 rounded border text-[11px] font-mono", cls)}>{children}</span>;
 const H2 = ({ icon: Icon, tone, children }) => <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><Icon className={cx("w-4 h-4", tone)} />{children}</h2>;
@@ -32,7 +32,7 @@ const COLS = [
 ];
 const FILTERS = [
   { key: "kind", label: "All attacks", options: Object.entries(KINDS).map(([value, label]) => ({ value, label })) },
-  { key: "action", label: "All results", options: ["banned", "blocked", "logged"].map((x) => ({ value: x, label: x })) },
+  { key: "action", label: "All results", options: ["permanent", "banned", "blocked", "logged"].map((x) => ({ value: x, label: x })) },
   { key: "server_id", label: "All servers", options: (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.name })) },
 ];
 
@@ -96,23 +96,30 @@ function TopIps({ s, ban, unban }) {
   );
 }
 
+const BanLeft = ({ ttl, testid }) => ttl < 0
+  ? <Badge cls={ACT.permanent} testid={testid}>permanent</Badge>
+  : <span className="font-mono text-[11px] text-slate-500" data-testid={testid}>{fmt.dur(ttl)} left</span>;
+
 function Bans({ s, ban, unban }) {
-  const [f, setF] = useState({ ip: "", minutes: 60 });
+  const [f, setF] = useState({ ip: "", minutes: 60, permanent: false });
   const rows = s.bans || [];
+  const perm = rows.filter((r) => r.ttl < 0).length;
   return (
     <Card className="p-5 space-y-4" data-testid="security-bans">
-      <H2 icon={Ban} tone="text-rose-300">Banned IPs ({rows.length})</H2>
-      <div className="flex flex-wrap items-end gap-2">
+      <H2 icon={Ban} tone="text-rose-300"><span data-testid="bans-title">{`Banned IPs (${rows.length}${perm > 0 ? `, ${perm} permanent` : ""})`}</span></H2>
+      <p className="text-xs text-slate-500">An attack or a brute force first blocks the IP for a few minutes. If it keeps going while blocked, it is banned permanently, until you unban it.</p>
+      <div className="flex flex-wrap items-end gap-3">
         <Field label="IP address" className="flex-1 min-w-[160px]"><Input data-testid="ban-ip-input" value={f.ip} placeholder="203.0.113.5" onChange={(e) => setF({ ...f, ip: e.target.value })} /></Field>
-        <Field label="Minutes" className="w-24"><Input data-testid="ban-minutes-input" type="number" value={f.minutes} onChange={(e) => setF({ ...f, minutes: Number(e.target.value) })} /></Field>
-        <Button variant="danger" icon={Ban} data-testid="ban-submit-btn" onClick={async () => { if (await ban(f.ip.trim(), f.minutes)) setF({ ...f, ip: "" }); }}>Ban</Button>
+        <Field label="Minutes" className="w-24"><Input data-testid="ban-minutes-input" type="number" disabled={f.permanent} className="disabled:opacity-40" value={f.minutes} onChange={(e) => setF({ ...f, minutes: Number(e.target.value) })} /></Field>
+        <div className="h-9 flex items-center"><Toggle testid="ban-permanent-toggle" checked={f.permanent} label="Permanent" onChange={(x) => setF({ ...f, permanent: x })} /></div>
+        <Button variant="danger" icon={Ban} data-testid="ban-submit-btn" onClick={async () => { if (await ban(f.ip.trim(), f.minutes, f.permanent)) setF({ ...f, ip: "" }); }}>Ban</Button>
       </div>
       {rows.length === 0 ? <p className="text-[11px] text-slate-500" data-testid="bans-empty">No IP is banned right now.</p> : (
         <div className="divide-y divide-white/5 max-h-72 overflow-y-auto">
-          {rows.map((r) => (
+          {[...rows].sort((a, b) => (a.ttl < 0) - (b.ttl < 0) || b.ttl - a.ttl).map((r) => (
             <div key={r.ip} className="flex items-center justify-between py-1.5" data-testid={`ban-row-${r.ip}`}>
               <span><span className="font-mono text-xs">{r.ip}</span><span className="ml-2 text-[11px] text-slate-500">{KINDS[r.reason] || r.reason}</span></span>
-              <span className="flex items-center gap-3"><span className="font-mono text-[11px] text-slate-500">{fmt.dur(r.ttl)} left</span>
+              <span className="flex items-center gap-3"><BanLeft ttl={r.ttl} testid={`ban-left-${r.ip}`} />
                 <IconBtn icon={Trash2} tone="danger" title="Unban" onClick={() => unban(r.ip)} data-testid={`unban-btn-${r.ip}`} /></span>
             </div>
           ))}
@@ -124,16 +131,45 @@ function Bans({ s, ban, unban }) {
 
 const T = (key, label, hint) => ({ key, label, hint, type: "toggle" });
 const N = (key, label, hint) => ({ key, label, hint, type: "number" });
-const FIELDS = [
-  T("waf_enabled", "Attack protection", "Every request to the panel, the API, apps and streams is checked, on every server"),
-  { key: "waf_mode", label: "When an attack is seen", type: "select", stringValue: true, noEmpty: true,
-    options: [{ value: "block", label: "Block it and ban the IP everywhere" }, { value: "log", label: "Log only (nothing blocked)" }] },
-  T("waf_sqli", "SQL injection"), T("waf_xss", "Script injection (XSS)"), T("waf_traversal", "File access (path traversal)"), T("waf_cmd", "Command injection"),
-  T("waf_scanners", "Attack tools", "sqlmap, Nikto, Nmap, Nuclei, WPScan…"), T("waf_probes", "Secret file probes", ".env, .git, wp-login, phpMyAdmin, database dumps…"),
-  N("waf_ban_minutes", "Ban duration (minutes)"), N("keep_security_days", "Keep the security log (days)"),
-  N("waf_404_limit", "Missing pages before a ban", "Per IP within 60 s. 0 = off."), N("waf_denied_limit", "Refused API calls before a ban", "Wrong or stolen panel sessions, per IP within 60 s. 0 = off."),
-  { key: "waf_whitelist", label: "Never block these IPs", type: "textarea",
-    hint: "One IP or CIDR per line. Your servers and the \"Never block\" and \"Allowed admin IPs\" lists of Settings > Security are never blocked either." },
+// tolerant defaults: a customer who mistypes a password, or an app retrying an old one, is never banned
+const GROUPS = [
+  { id: "web", title: "Web attacks", icon: ShieldCheck, tone: "text-emerald-300", fields: [
+    T("waf_enabled", "Attack protection", "Every request to the panel, the API, apps and streams is checked, on every server"),
+    { key: "waf_mode", label: "When an attack is seen", type: "select", stringValue: true, noEmpty: true,
+      options: [{ value: "block", label: "Block the IP everywhere (a few minutes, permanently if it keeps going)" }, { value: "log", label: "Log only (nothing blocked)" }] },
+    T("waf_sqli", "SQL injection"), T("waf_xss", "Script injection (XSS)"), T("waf_traversal", "File access (path traversal)"), T("waf_cmd", "Command injection"),
+    T("waf_scanners", "Attack tools", "sqlmap, Nikto, Nmap, Nuclei, WPScan…"), T("waf_probes", "Secret file probes", ".env, .git, wp-login, phpMyAdmin, database dumps…"),
+    N("waf_404_limit", "Missing pages before a block", "Per IP within 60 s. 0 = off. Recommended: 40."),
+    N("waf_denied_limit", "Refused API calls before a block", "Wrong or stolen panel sessions, per IP within 60 s. 0 = off. Recommended: 30."),
+  ] },
+  { id: "ban", title: "Block, then permanent ban", icon: Ban, tone: "text-rose-300", fields: [
+    N("waf_ban_minutes", "First block (minutes)", "An attack or a brute force first blocks the IP on every server for this long. Recommended: 5."),
+    N("waf_perm_attacks", "New attacks while blocked before a permanent ban", "Real viewers never send one; an app retrying the same request is not counted. 0 = never permanent. Recommended: 1."),
+  ] },
+  { id: "lines", title: "Brute force: app logins (lines)", icon: KeyRound, tone: "text-amber-300", fields: [
+    N("bruteforce_username_attempts", "Different usernames or passwords before a block", "From one IP (or for one username) within the window below. A customer fixing a typo tries 1 to 3. 0 = off. Recommended: 10."),
+    N("bruteforce_frequency", "Brute force window (seconds)", "For lines and MAC addresses. Recommended: 600 (10 minutes)."),
+    N("waf_perm_logins", "New logins while blocked before a permanent ban", "Different usernames, passwords or MAC addresses within 30 s while blocked. A person retyping is slower, an app retrying the same login is not counted. 0 = never permanent. Recommended: 3."),
+    N("auth_flood_limit", "Same wrong login repeated before a short block", "An app with an old password retrying: blocked for a moment, never banned permanently. 0 = off. Recommended: 20."),
+    N("auth_flood_seconds", "…within (seconds)", "Recommended: 60."),
+    N("ban_minutes", "Block for repeated wrong logins (minutes)", "Recommended: 5."),
+  ] },
+  { id: "mac", title: "Brute force: MAG / Enigma2 boxes (MAC)", icon: Tv, tone: "text-sky-300", fields: [
+    N("bruteforce_mac_attempts", "Different unknown MAC addresses before a block", "From one IP within the brute force window. A shop setting up a few new boxes stays below it. 0 = off. Recommended: 10."),
+  ] },
+  { id: "ssh", title: "Brute force: SSH (server access)", icon: Terminal, tone: "text-violet-300", fields: [
+    T("waf_ssh", "SSH protection", "Reads the SSH logins of every server and blocks brute force (SSH, panel and streams, on every server). fail2ban keeps working alongside."),
+    N("ssh_bf_users", "Different usernames before a block", "Robots try root, admin, test, ubuntu… You use one or two. 0 = off. Recommended: 4."),
+    N("ssh_bf_fails", "Failed logins before a block", "Within the window below. A typo or two never blocks you. 0 = off. Recommended: 10."),
+    N("ssh_bf_fast", "Failed logins within 15 s before a block", "Faster than a person can type. 0 = off. Recommended: 5."),
+    N("ssh_bf_window", "SSH window (seconds)", "Recommended: 600 (10 minutes)."),
+    N("ssh_perm_tries", "New SSH connections within 30 s while blocked before a permanent ban", "0 = never permanent. Recommended: 5."),
+  ] },
+  { id: "misc", title: "Never block and log", icon: ShieldAlert, tone: "text-slate-300", fields: [
+    { key: "waf_whitelist", label: "Never block these IPs", type: "textarea",
+      hint: "One IP or CIDR per line. Your servers and the \"Never block\" and \"Allowed admin IPs\" lists of Settings > Security are never blocked either." },
+    N("keep_security_days", "Keep the security log (days)"),
+  ] },
 ];
 
 function Protection({ s, saved }) {
@@ -147,9 +183,14 @@ function Protection({ s, saved }) {
     setBusy(false);
   };
   return (
-    <Card className="p-5 space-y-4" data-testid="security-settings">
+    <Card className="p-5 space-y-5" data-testid="security-settings">
       <H2 icon={ShieldCheck} tone="text-emerald-300">Protection</H2>
-      <FormFields fields={FIELDS} value={v} set={(k, x) => setV({ ...v, [k]: x })} />
+      {GROUPS.map((g) => (
+        <section key={g.id} className="space-y-3 border-t border-white/5 pt-4 first-of-type:border-0 first-of-type:pt-0" data-testid={`security-group-${g.id}`}>
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-2"><g.icon className={cx("w-3.5 h-3.5", g.tone)} />{g.title}</h3>
+          <FormFields fields={g.fields} value={v} set={(k, x) => setV({ ...v, [k]: x })} />
+        </section>
+      ))}
       <div className="flex justify-end"><Button variant="primary" icon={Save} loading={busy} onClick={save} data-testid="security-save-btn">Save</Button></div>
     </Card>
   );
@@ -231,8 +272,8 @@ export default function Security() {
   const load = () => api("/admin/security").then(setS).catch((e) => toast(e.message, "err"));
   usePoll(load, 15000);
   const reload = () => { load(); setTick((t) => t + 1); };
-  const ban = async (ip, minutes) => {
-    try { await api("/admin/security/ban", { method: "POST", body: { ip, minutes } }); toast(`${ip} banned on every server`); reload(); return true; } catch (e) { toast(e.message, "err"); return false; }
+  const ban = async (ip, minutes, permanent = false) => {
+    try { await api("/admin/security/ban", { method: "POST", body: { ip, minutes, permanent } }); toast(`${ip} banned on every server${permanent ? " (permanent)" : ""}`); reload(); return true; } catch (e) { toast(e.message, "err"); return false; }
   };
   const unban = async (ip) => {
     try { await api(`/admin/bans/${encodeURIComponent(ip)}`, { method: "DELETE" }); toast(`${ip} unbanned`); reload(); } catch (e) { toast(e.message, "err"); }
@@ -261,7 +302,10 @@ export default function Security() {
         <div className="px-4 pt-4"><H2 icon={ShieldAlert} tone="text-blue-300">Security log</H2></div>
         <LogTable key={tick} base="/admin/security" kind="events" columns={COLS} filters={FILTERS} lookups={lk} testid="security" />
       </Card>
-      <div className="grid lg:grid-cols-2 gap-4"><Bans s={s} ban={ban} unban={unban} /><Protection s={s} saved={reload} /></div>
+      <div className="grid lg:grid-cols-5 gap-4 items-start">
+        <div className="lg:col-span-2 lg:sticky lg:top-20"><Bans s={s} ban={ban} unban={unban} /></div>
+        <div className="lg:col-span-3"><Protection s={s} saved={reload} /></div>
+      </div>
     </div>
   );
 }

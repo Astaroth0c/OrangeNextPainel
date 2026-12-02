@@ -156,7 +156,7 @@ export function ResellerLines() {
     ...(lock ? [ipField, { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" }, ...ispFields] : []),
     ...(can(user, "edit_bouquets") ? [{ key: "bouquet_ids", label: "Bouquets (in order)", type: "custom", render: (v, set) => (
       <BouquetOrder options={pk.find((p) => p.id === v.package_id)?.bouquets || []} value={v.bouquet_ids} onChange={(x) => set("bouquet_ids", x)} testid="line-bouquets" />) }] : []),
-    { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect" },
+    { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect", hint: "A line disabled by an administrator can only be enabled again by an administrator" },
     { key: "contact", label: "Customer contact", placeholder: "Phone, email or Telegram" },
     { key: "notes", label: "Notes", type: "textarea" },
   ];

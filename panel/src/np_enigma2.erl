@@ -17,7 +17,7 @@ menu(Req0) ->
             Base = <<(np_util:public_base(Req))/binary, "/">>,
             Auth = <<"username=", (uri_string:quote(maps:get(<<"username">>, L)))/binary, "&password=", (uri_string:quote(maps:get(<<"password">>, L)))/binary>>,
             Body = page(maps:get(<<"type">>, P, <<>>), P, L, Base, Auth),
-            cowboy_req:reply(200, #{<<"content-type">> => <<"application/xml; charset=utf-8">>}, Body, Req)
+            cowboy_req:reply(200, #{<<"content-type">> => <<"application/xml; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, Body, Req)
     end.
 
 bq(L) -> case maps:get(<<"bouquet_ids">>, L) of null -> []; B -> B end.
@@ -129,8 +129,10 @@ auth(P, Ip, Ua) ->
         bad -> {400, <<"INVALID_CREDENTIALS">>};
         Mac ->
             case np_devices:line_device(<<"enigma2">>, Mac) of
-                undefined -> np_lines:auth_fail(Ip), {401, <<"INVALID_CREDENTIALS">>};
+                undefined -> np_lines:auth_fail(Ip), np_lines:brute(Ip, <<"bruteforce_mac_attempts">>, <<"m:", Ip/binary>>, Mac),
+                             {401, <<"INVALID_CREDENTIALS">>};
                 #{<<"lock_device">> := true, <<"modem_mac">> := M} when M =/= <<>>, M =/= Mmac -> np_lines:auth_fail(Ip), {403, <<"E2_DEVICE_LOCK_FAILED">>};
+                #{<<"enabled">> := false} -> {403, <<"BANNED">>};
                 D = #{<<"id">> := Id} ->
                     Token = string:uppercase(binary:encode_hex(crypto:strong_rand_bytes(16))),
                     Wd = 60 + rand:uniform(10),

@@ -861,6 +861,7 @@ ALTER TABLE lines ADD COLUMN IF NOT EXISTS isp_asn bigint;
 ALTER TABLE lines ADD COLUMN IF NOT EXISTS isp_name text NOT NULL DEFAULT '';
 ALTER TABLE lines ADD COLUMN IF NOT EXISTS admin_notes text NOT NULL DEFAULT '';
 ALTER TABLE lines ADD COLUMN IF NOT EXISTS contact text NOT NULL DEFAULT '';
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS admin_locked boolean NOT NULL DEFAULT false;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS dns text NOT NULL DEFAULT '';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS package_prices jsonb NOT NULL DEFAULT '{}';
 INSERT INTO settings(key, value) VALUES
@@ -938,7 +939,14 @@ CREATE TABLE IF NOT EXISTS security_events (
 );
 CREATE INDEX IF NOT EXISTS security_events_last ON security_events(last_at DESC);
 CREATE INDEX IF NOT EXISTS security_events_ip ON security_events(ip, last_at DESC);
-INSERT INTO settings(key, value) VALUES ('waf_enabled', 'true'), ('waf_mode', '"block"'), ('waf_ban_minutes', '60'), ('waf_sqli', 'true'),
+INSERT INTO settings(key, value) VALUES ('waf_enabled', 'true'), ('waf_mode', '"block"'), ('waf_ban_minutes', '5'), ('waf_sqli', 'true'),
   ('waf_xss', 'true'), ('waf_traversal', 'true'), ('waf_cmd', 'true'), ('waf_scanners', 'true'), ('waf_probes', 'true'),
   ('waf_404_limit', '40'), ('waf_denied_limit', '30'), ('waf_whitelist', '""'), ('keep_security_days', '30')
 ON CONFLICT (key) DO NOTHING;
+-- 1.2.120: block 5 min first, permanent if it keeps going; brute force tuned for real viewers (a typo is never blocked).
+-- Applied once (before waf_perm_logins exists), only over the old defaults: values an admin changed are kept.
+UPDATE settings s SET value = v.new::jsonb FROM (VALUES ('waf_ban_minutes', '60', '5'), ('ban_minutes', '15', '5'), ('auth_flood_limit', '10', '20'),
+  ('bruteforce_username_attempts', '0', '10'), ('bruteforce_mac_attempts', '0', '10'), ('bruteforce_frequency', '300', '600')) v(key, old, new)
+WHERE s.key = v.key AND s.value = v.old::jsonb AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'waf_perm_logins');
+INSERT INTO settings(key, value) VALUES ('waf_perm_attacks', '1'), ('waf_perm_logins', '3'), ('waf_ssh', 'true'), ('ssh_bf_users', '4'),
+  ('ssh_bf_fails', '10'), ('ssh_bf_fast', '5'), ('ssh_bf_window', '600'), ('ssh_perm_tries', '5') ON CONFLICT (key) DO NOTHING;

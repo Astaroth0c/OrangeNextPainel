@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Coins, Link2, CalendarPlus, KeyRound } from "lucide-react";
+import { Coins, Link2, CalendarPlus, KeyRound, Lock } from "lucide-react";
 import { api, fmt, lineStatus } from "../api";
 import { useAuth } from "../App";
 import ResourcePage, { useLookups } from "../Resource";
@@ -30,7 +30,8 @@ export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers
   { key: "password", label: "Password", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-slate-400">{r.password}</span><CopyBtn text={r.password} what="Password" testid={`copy-pass-${r.id}`} /></span> },
   { key: "status", label: "Status", render: (r) => (
     <span className="inline-flex items-center gap-1.5"><Status value={lineStatus(r)} testid={`line-status-${r.id}`} />
-      {r.is_restreamer && <span className="px-1.5 py-0.5 rounded border border-cyan-500/30 bg-cyan-500/10 text-[10px] font-medium text-cyan-300" title="Restreamer line" data-testid={`line-restreamer-${r.id}`}>Restreamer</span>}</span>) },
+      {r.is_restreamer && <span className="px-1.5 py-0.5 rounded border border-cyan-500/30 bg-cyan-500/10 text-[10px] font-medium text-cyan-300" title="Restreamer line" data-testid={`line-restreamer-${r.id}`}>Restreamer</span>}
+      {r.admin_locked && !r.enabled && <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] font-medium text-rose-300" title="Disabled by an administrator: only an administrator can enable it again" data-testid={`line-admin-lock-${r.id}`}><Lock size={10} />Admin lock</span>}</span>) },
   ...(showOwner ? [{ key: "owner_name", label: "Owner", render: (r) => <Go to={ownerLink(r)} testid={`line-owner-${r.id}`} className="text-slate-400">{r.owner_name || "Admin"}</Go> }] : []),
   { key: "package_name", label: "Package", render: (r) => <Go to={showOwner === true && r.package_id ? `/packages?open=${r.package_id}` : null} testid={`line-package-${r.id}`} className="text-slate-400">{r.package_name || "—"}</Go> },
   { key: "expires_at", label: "Expires", sort: true, render: (r) => <span className="font-mono">{r.expires_at ? fmt.date(r.expires_at) : "Never"}</span> },

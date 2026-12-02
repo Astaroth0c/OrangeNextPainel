@@ -106,11 +106,11 @@ tool(<<"remove_expired_lines">>) -> N = delete_lines("l.expires_at < now()" ++ n
 tool(<<"remove_trial_lines">>) -> N = delete_lines("l.is_trial" ++ no_device()), ok(N, [n(N), " trial line(s) deleted"]);
 tool(<<"remove_expired_trial_lines">>) -> N = delete_lines("l.is_trial AND l.expires_at < now()" ++ no_device()), ok(N, [n(N), " expired trial line(s) deleted"]);
 tool(<<"block_trial_lines">>) ->
-    Ids = ids("UPDATE lines SET enabled = false WHERE is_trial AND enabled RETURNING id", []),
+    Ids = ids("UPDATE lines SET enabled = false, admin_locked = true WHERE is_trial AND enabled RETURNING id", []),
     [catch np_lines:kill_line(I) || I <- Ids],
     ok(length(Ids), [n(length(Ids)), " trial line(s) disabled"]);
 tool(<<"unblock_trial_lines">>) ->
-    N = q("UPDATE lines SET enabled = true WHERE is_trial AND NOT enabled", []), ok(N, [n(N), " trial line(s) enabled"]);
+    N = q("UPDATE lines SET enabled = true, admin_locked = false WHERE is_trial AND NOT enabled", []), ok(N, [n(N), " trial line(s) enabled"]);
 tool(<<"flush_ip_locks">>) -> N = q("UPDATE lines SET lock_ip = '' WHERE lock_ip <> ''", []), ok(N, [n(N), " IP lock(s) removed"]);
 tool(<<"flush_ua_locks">>) -> N = q("UPDATE lines SET lock_ua = '' WHERE lock_ua <> ''", []), ok(N, [n(N), " app (user agent) lock(s) removed"]);
 tool(<<"kill_all_connections">>) ->

@@ -414,22 +414,22 @@ spec(<<"lines">>, _) ->
          #{<<"ref">> => ref(P, g(R, <<"id">>)), <<"username">> => s(R, <<"u">>), <<"password">> => s(R, <<"p">>),
            <<"oref">> => ref(P, g(R, <<"owner">>)), <<"pref">> => ref(P, g(R, <<"pkg">>)), <<"exp">> => int(g(R, <<"exp">>), 0),
            <<"mc">> => max(1, int(g(R, <<"mc">>), 1)), <<"bq">> => [ref(P, I) || I <- ids(g(R, <<"bq">>))], <<"fmts">> => formats(g(R, <<"fmt">>)),
-           <<"trial">> => g(R, <<"trial">>) =:= 1, <<"enabled">> => g(R, <<"en">>) =:= 1 andalso g(R, <<"aen">>) =/= 0,
+           <<"trial">> => g(R, <<"trial">>) =:= 1, <<"enabled">> => g(R, <<"en">>) =:= 1 andalso g(R, <<"aen">>) =/= 0, <<"locked">> => g(R, <<"aen">>) =:= 0,
            <<"ip">> => iolist_to_binary(lists:join(<<",">>, strings(g(R, <<"ips">>)))), <<"ua">> => first_str(g(R, <<"uas">>)),
            <<"notes">> => s(R, <<"rn">>), <<"anotes">> => s(R, <<"an">>), <<"rs">> => g(R, <<"rs">>) =:= 1, <<"isp">> => g(R, <<"isp">>) =:= 1,
            <<"lastip">> => s(R, <<"lastip">>), <<"created">> => int(g(R, <<"created">>), 0)}
      end,
      "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, username text, password text, oref text, pref text, exp bigint, mc int, "
-     "bq text[], fmts text[], trial boolean, enabled boolean, ip text, ua text, notes text, anotes text, rs boolean, isp boolean, lastip text, created bigint)), "
+     "bq text[], fmts text[], trial boolean, enabled boolean, locked boolean, ip text, ua text, notes text, anotes text, rs boolean, isp boolean, lastip text, created bigint)), "
      "y AS (SELECT x.*, (SELECT id FROM users u WHERE u.import_ref = x.oref) AS oid, (SELECT id FROM packages p WHERE p.import_ref = x.pref) AS pid, "
      "  ARRAY(SELECT b.id FROM unnest(x.bq) WITH ORDINALITY e(v, o) JOIN bouquets b ON b.import_ref = e.v ORDER BY e.o) AS bids FROM x), "
      "u AS (UPDATE lines l SET password = y.password, owner_id = y.oid, package_id = y.pid, expires_at = CASE WHEN y.exp > 0 THEN to_timestamp(y.exp) END, "
-     "  max_connections = y.mc, bouquet_ids = y.bids, allowed_formats = y.fmts, is_trial = y.trial, enabled = y.enabled, lock_ip = y.ip, lock_ua = y.ua, "
+     "  max_connections = y.mc, bouquet_ids = y.bids, allowed_formats = y.fmts, is_trial = y.trial, enabled = y.enabled, admin_locked = coalesce(y.locked, false), lock_ip = y.ip, lock_ua = y.ua, "
      "  notes = y.notes, admin_notes = coalesce(y.anotes, ''), is_restreamer = coalesce(y.rs, false), isp_lock = coalesce(y.isp, false) "
      "  FROM y WHERE l.import_ref = y.ref RETURNING l.id) "
-     "INSERT INTO lines(username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, enabled, "
+     "INSERT INTO lines(username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, enabled, admin_locked, "
      "  lock_ip, lock_ua, notes, admin_notes, is_restreamer, isp_lock, last_ip, created_at, import_ref) "
-     "SELECT y.username, y.password, y.oid, y.pid, CASE WHEN y.exp > 0 THEN to_timestamp(y.exp) END, y.mc, y.bids, y.fmts, y.trial, y.enabled, "
+     "SELECT y.username, y.password, y.oid, y.pid, CASE WHEN y.exp > 0 THEN to_timestamp(y.exp) END, y.mc, y.bids, y.fmts, y.trial, y.enabled, coalesce(y.locked, false), "
      "  y.ip, y.ua, y.notes, coalesce(y.anotes, ''), coalesce(y.rs, false), coalesce(y.isp, false), y.lastip, CASE WHEN y.created > 0 THEN to_timestamp(y.created) ELSE now() END, y.ref FROM y "
      "WHERE NOT EXISTS (SELECT 1 FROM lines l WHERE l.import_ref = y.ref OR l.username = y.username) ON CONFLICT DO NOTHING", "lines"}.
 

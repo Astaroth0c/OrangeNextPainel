@@ -5,7 +5,20 @@
 %% and the bans, never on our own servers nor on the never-block lists
 
 -define(KEYS, [<<"waf_enabled">>, <<"waf_mode">>, <<"waf_ban_minutes">>, <<"waf_sqli">>, <<"waf_xss">>, <<"waf_traversal">>, <<"waf_cmd">>,
-               <<"waf_scanners">>, <<"waf_probes">>, <<"waf_404_limit">>, <<"waf_denied_limit">>, <<"waf_whitelist">>, <<"keep_security_days">>]).
+               <<"waf_scanners">>, <<"waf_probes">>, <<"waf_404_limit">>, <<"waf_denied_limit">>, <<"waf_perm_attacks">>, <<"waf_perm_logins">>,
+               <<"waf_whitelist">>, <<"keep_security_days">>,
+               %% brute force: app logins (lines), MAG / Enigma2 boxes (MAC), SSH
+               <<"bruteforce_username_attempts">>, <<"bruteforce_mac_attempts">>, <<"bruteforce_frequency">>, <<"auth_flood_limit">>,
+               <<"auth_flood_seconds">>, <<"ban_minutes">>, <<"waf_ssh">>, <<"ssh_bf_users">>, <<"ssh_bf_fails">>, <<"ssh_bf_fast">>,
+               <<"ssh_bf_window">>, <<"ssh_perm_tries">>]).
+
+%% number settings: lowest, highest
+-define(RANGES, #{<<"waf_ban_minutes">> => {1, 525600}, <<"keep_security_days">> => {1, 3650}, <<"waf_404_limit">> => {0, 100000},
+                  <<"waf_denied_limit">> => {0, 100000}, <<"waf_perm_attacks">> => {0, 100}, <<"waf_perm_logins">> => {0, 100},
+                  <<"bruteforce_username_attempts">> => {0, 1000}, <<"bruteforce_mac_attempts">> => {0, 1000}, <<"bruteforce_frequency">> => {10, 86400},
+                  <<"auth_flood_limit">> => {0, 10000}, <<"auth_flood_seconds">> => {10, 3600}, <<"ban_minutes">> => {1, 525600},
+                  <<"ssh_bf_users">> => {0, 100}, <<"ssh_bf_fails">> => {0, 1000}, <<"ssh_bf_fast">> => {0, 100}, <<"ssh_bf_window">> => {60, 86400},
+                  <<"ssh_perm_tries">> => {0, 100}}).
 
 settings_keys() -> ?KEYS.
 
@@ -38,7 +51,7 @@ is_trusted(Ip) -> Ip =:= <<"127.0.0.1">> orelse Ip =:= <<"::1">> orelse np_util:
 
 %% batch from an engine: {ip, kind, rule, action, method, path, detail, ua, country, hits}
 report(Node, Evs) when is_list(Evs) ->
-    Ttl = 60 * max(1, np_util:si(<<"waf_ban_minutes">>, 60)),
+    Ttl = np_lines:block_ttl(),
     [one(Node, E, Ttl) || E <- lists:sublist(Evs, 2000), is_map(E)],
     ok;
 report(_, _) -> ok.
@@ -53,7 +66,11 @@ one(Node, E, Ttl) ->
             log(Ip, Kind, Act, #{rule => txt(E, <<"rule">>, 60), method => txt(E, <<"method">>, 10), path => txt(E, <<"path">>, 300),
                                  detail => txt(E, <<"detail">>, 200), ua => txt(E, <<"ua">>, 200), country => txt(E, <<"country">>, 4),
                                  hits => np_util:int(maps:get(<<"hits">>, E, 1), 1), server => Node}),
-            _ = Act =:= <<"banned">> andalso np_lines:ban(Ip, Kind, Ttl),
+            case Act of
+                <<"banned">> -> np_lines:ban(Ip, Kind, Ttl);
+                <<"permanent">> -> np_lines:ban(Ip, Kind, permanent);
+                _ -> ok
+            end,
             ok
     end.
 
@@ -72,13 +89,18 @@ note(Ip, Kind, Act, Info) when is_binary(Ip), Ip =/= <<>> ->
     end;
 note(_, _, _, _) -> ok.
 
-%% the same IP and kind within 2 minutes adds to the same entry (an attack is one line with its count, not 10 000)
+%% the same IP and kind within 2 minutes adds to the same entry (an attack is one line with its count, not 10 000);
+%% the permanent ban is a line of its own
 log(Ip, Kind, Act, I) ->
-    K = <<"np:sev:", Kind/binary, ":", Ip/binary>>,
+    K = case Act of
+            <<"permanent">> -> <<"np:sev:", Kind/binary, ":p:", Ip/binary>>;
+            _ -> <<"np:sev:", Kind/binary, ":", Ip/binary>>
+        end,
     Hits = max(1, maps:get(hits, I, 1)),
     case np_kv:q(["GET", K]) of
         Id when is_binary(Id) ->
-            np_db:q("UPDATE security_events SET hits = hits + $2, last_at = now(), action = CASE WHEN $3::text = 'banned' THEN $3::text ELSE action END "
+            np_db:q("UPDATE security_events SET hits = hits + $2, last_at = now(), "
+                    "action = CASE WHEN $3::text = 'banned' AND action <> 'permanent' THEN $3::text ELSE action END "
                     "WHERE id = $1", [np_util:int(Id), Hits, Act]);
         _ ->
             Id = np_db:val("INSERT INTO security_events(ip, server_id, kind, rule, action, method, path, detail, ua, country, hits) "
@@ -95,45 +117,44 @@ summary() ->
         "'by_kind', coalesce((SELECT json_agg(x ORDER BY x.hits DESC) FROM (SELECT kind, sum(hits)::bigint AS hits, count(DISTINCT ip) AS ips "
         "  FROM security_events WHERE last_at > now() - interval '24 hours' GROUP BY kind) x), '[]'),"
         "'top_ips', coalesce((SELECT json_agg(x ORDER BY x.hits DESC) FROM (SELECT ip, max(country) AS country, sum(hits)::bigint AS hits, "
-        "  array_agg(DISTINCT kind) AS kinds, bool_or(action = 'banned') AS banned, max(last_at) AS last_at FROM security_events "
+        "  array_agg(DISTINCT kind) AS kinds, bool_or(action IN ('banned', 'permanent')) AS banned, max(last_at) AS last_at FROM security_events "
         "  WHERE last_at > now() - interval '24 hours' AND kind NOT IN ('login_failed', 'banned_ip') GROUP BY ip ORDER BY 3 DESC LIMIT 8) x), '[]'),"
         "'hourly', (SELECT json_agg(coalesce(e.hits, 0) ORDER BY h.h) FROM generate_series(date_trunc('hour', now()) - interval '23 hours', "
         "  date_trunc('hour', now()), interval '1 hour') h(h) LEFT JOIN (SELECT date_trunc('hour', created_at) AS h, sum(hits)::bigint AS hits "
         "  FROM security_events WHERE created_at > now() - interval '24 hours' AND kind NOT IN ('login_failed', 'banned_ip') GROUP BY 1) e ON e.h = h.h),"
         "'attacks_24h', (SELECT coalesce(sum(hits), 0) FROM security_events WHERE last_at > now() - interval '24 hours' AND kind NOT IN ('login_failed', 'banned_ip')),"
-        "'banned_24h', (SELECT count(DISTINCT ip) FROM security_events WHERE action = 'banned' AND last_at > now() - interval '24 hours'))", []),
+        "'banned_24h', (SELECT count(DISTINCT ip) FROM security_events WHERE action IN ('banned', 'permanent') AND last_at > now() - interval '24 hours'))", []),
     (json:decode(J))#{<<"bans">> => np_lines:bans(), <<"settings">> => maps:with(?KEYS, np_db:settings()),
                       <<"servers_trusted">> => length([S || S <- np_cluster:servers(), is_binary(maps:get(<<"ip">>, S, null))])}.
 
-%% Security center > Ban an IP
+%% Security center > Ban an IP (for some minutes, or permanently: until unbanned)
 manual(B, U, From) ->
     Typed = string:trim(np_util:bin(maps:get(<<"ip">>, B, <<>>))),
+    Perm = maps:get(<<"permanent">>, B, false) =:= true,
     Min = np_util:int(maps:get(<<"minutes">>, B, 60), 60),
     Parsed = inet:parse_strict_address(binary_to_list(Typed)),
     Ip = case Parsed of {ok, A} -> list_to_binary(inet:ntoa(A)); _ -> Typed end,
     case {Parsed, Min} of
         {{error, _}, _} -> {error, <<"Enter a valid IP address">>};
-        {_, M} when M < 1; M > 525600 -> {error, <<"Duration: 1 minute to 1 year">>};
+        {_, M} when not Perm, M < 1 orelse M > 525600 -> {error, <<"Duration: 1 minute to 1 year">>};
         _ ->
             case is_trusted(Ip) of
                 true -> {error, <<"This IP is one of your servers or in a never-block list">>};
                 false ->
-                    np_lines:ban(Ip, <<"manual">>, 60 * Min),
-                    log(Ip, <<"manual">>, <<"banned">>, #{detail => <<"banned by ", (maps:get(<<"username">>, U, <<>>))/binary>>}),
-                    np_log:act(U, From, <<"ban">>, <<"ip">>, null, #{<<"ip">> => Ip, <<"minutes">> => Min}),
+                    {Ttl, Act} = case Perm of true -> {permanent, <<"permanent">>}; false -> {60 * Min, <<"banned">>} end,
+                    np_lines:ban(Ip, <<"manual">>, Ttl),
+                    log(Ip, <<"manual">>, Act, #{detail => <<"banned by ", (maps:get(<<"username">>, U, <<>>))/binary>>}),
+                    np_log:act(U, From, <<"ban">>, <<"ip">>, null, #{<<"ip">> => Ip, <<"minutes">> => case Perm of true -> <<"permanent">>; false -> Min end}),
                     {ok, #{<<"ok">> => true}}
             end
     end.
 
 check(B) ->
     Bad = [K || {K, V} <- maps:to_list(B),
-                not case K of
-                        <<"waf_mode">> -> lists:member(V, [<<"block">>, <<"log">>]);
-                        <<"waf_whitelist">> -> is_binary(V);
-                        <<"waf_ban_minutes">> -> is_integer(V) andalso V >= 1 andalso V =< 525600;
-                        <<"keep_security_days">> -> is_integer(V) andalso V >= 1 andalso V =< 3650;
-                        <<"waf_404_limit">> -> is_integer(V) andalso V >= 0;
-                        <<"waf_denied_limit">> -> is_integer(V) andalso V >= 0;
+                not case {K, maps:find(K, ?RANGES)} of
+                        {_, {ok, {Lo, Hi}}} -> is_integer(V) andalso V >= Lo andalso V =< Hi;
+                        {<<"waf_mode">>, _} -> lists:member(V, [<<"block">>, <<"log">>]);
+                        {<<"waf_whitelist">>, _} -> is_binary(V);
                         _ -> is_boolean(V)
                     end],
     Wrong = case maps:get(<<"waf_whitelist">>, B, <<>>) of

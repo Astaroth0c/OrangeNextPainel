@@ -3,6 +3,7 @@
 
 %% settings that hold a secret: shown as ******** (kept when saved unchanged)
 -define(SECRET_SETTINGS, [<<"tmdb_api_key">>, <<"reminders_webhook">>]).
+-define(RANK, <<"You cannot give or manage more rights than your own">>).
 
 -define(RES, [<<"categories">>, <<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>, <<"bouquets">>, <<"packages">>,
               <<"lines">>, <<"resellers">>, <<"proxies">>, <<"epg_sources">>, <<"providers">>, <<"watch_folders">>, <<"watch_logs">>,
@@ -483,8 +484,7 @@ handle(<<"GET">>, [<<"content">>, Kind], Req, _U) ->
     {ok, J} = np_db:json(Sql, []),
     np_util:ok(Req, J);
 handle(<<"GET">>, [<<"settings">>], Req, _U) ->
-    S = np_db:settings(),
-    np_util:ok(Req, maps:merge(S, maps:from_list([{K, <<"********">>} || K <- ?SECRET_SETTINGS, maps:get(K, S, <<>>) =/= <<>>])));
+    np_util:ok(Req, masked_settings());
 handle(<<"PUT">>, [<<"settings">>], Req, U) ->
     {B0, R} = np_util:body(Req),
     B = maps:filter(fun(K, V) -> not (lists:member(K, ?SECRET_SETTINGS) andalso V =:= <<"********">>) end, maps:remove(<<"status_video_ver">>, B0)),
@@ -659,24 +659,29 @@ crud(<<"GET">>, Res, [Id], Req, U) ->
     end;
 crud(<<"POST">>, Res, [], Req, U) ->
     {B00, R} = np_util:body(Req),
-    case validate(Res, B00, undefined) of
+    case rank_ok(Res, undefined, B00, U) andalso validate(Res, B00, undefined) of
+        false -> np_util:err(R, 403, ?RANK);
         {error, Msg} -> np_util:err(R, 400, Msg);
         {ok, B0} -> create_res(Res, B0, R, U)
     end;
 crud(<<"PUT">>, Res, [Id], Req, U) ->
     {B00, R} = np_util:body(Req),
-    case self_guard(Res, np_util:int(Id), B00, U) andalso validate(Res, B00, np_util:int(Id)) of
-        false -> np_util:err(R, 400, <<"You cannot disable your own account or change your own group">>);
-        {error, Msg} -> np_util:err(R, 400, Msg);
-        {ok, B0} -> update_res(Res, Id, B0, R, U)
+    case rank_ok(Res, np_util:int(Id), B00, U) of
+        false -> np_util:err(R, 403, ?RANK);
+        true ->
+            case self_guard(Res, np_util:int(Id), B00, U) andalso validate(Res, B00, np_util:int(Id)) of
+                false -> np_util:err(R, 400, <<"You cannot disable your own account or change your own group">>);
+                {error, Msg} -> np_util:err(R, 400, Msg);
+                {ok, B0} -> update_res(Res, Id, B0, R, U)
+            end
     end;
 crud(<<"DELETE">>, <<"admins">>, [Id], Req, U = #{<<"id">> := Me}) ->
     case np_util:int(Id) of
         Me -> np_util:err(Req, 400, <<"You cannot delete your own account">>);
-        _ -> crud_delete(<<"admins">>, Id, Req, U)
+        _ -> rank_delete(<<"admins">>, Id, Req, U)
     end;
 crud(<<"DELETE">>, <<"groups">>, [<<"1">>], Req, _U) -> np_util:err(Req, 400, <<"The Administrators group cannot be removed">>);
-crud(<<"DELETE">>, Res, [Id], Req, U) -> crud_delete(Res, Id, Req, U);
+crud(<<"DELETE">>, Res, [Id], Req, U) -> rank_delete(Res, Id, Req, U);
 crud(_, _, _, Req, _) -> np_util:err(Req, 405, <<"Method not allowed">>).
 
 %% XUI stream filters that need the engines' live state: Online / Down / Starting / Stopped, resolution, video and audio codec
@@ -742,6 +747,7 @@ update_res(Res, Id, B00, R, U) ->
         {ok, <<"null">>} -> np_util:err(R, 404, <<"Not found">>);
         {ok, J} ->
             after_write(Res, update, json:decode(J)),
+            _ = lists:member(password_hash, Extra) andalso np_auth:drop_sessions(np_util:int(Id), R) =:= ok,
             np_log:act(U, np_util:ip(R), <<"update">>, Res, np_util:int(Id), maps:without([<<"password">>, <<"drm_keys">>, <<"code">>], B0)),
             np_util:ok(R, fresh(Res, np_util:int(Id), J));
         E -> np_api:db_error(R, E)
@@ -751,6 +757,38 @@ update_res(Res, Id, B00, R, U) ->
 fresh(Res, Id, J) when is_integer(Id) ->
     case np_crud:get(np_crud:spec(Res), Id, []) of {ok, J2} when J2 =/= <<"null">> -> J2; _ -> J end;
 fresh(_, _, J) -> J.
+
+rank_delete(Res, Id, Req, U) ->
+    case rank_ok(Res, np_util:int(Id), #{}, U) of
+        true -> crud_delete(Res, Id, Req, U);
+        false -> np_util:err(Req, 403, ?RANK)
+    end.
+
+%% a limited admin never reaches rights he lacks: not his own group, no stronger admin or group, no grant beyond his pages
+rank_ok(Res, Id, B, U) when Res =:= <<"groups">>; Res =:= <<"admins">> -> np_perm:has(U, <<"*">>) orelse rank_ok1(Res, Id, B, U);
+rank_ok(_, _, _, _) -> true.
+
+rank_ok1(<<"groups">>, Id, B, U) ->
+    Cur = group_rights(Id),
+    Adm = maps:get(<<"is_admin">>, B, maps:get(adm, Cur)) =:= true,
+    New = case maps:get(<<"permissions">>, B, undefined) of L when is_list(L) -> L; _ -> maps:get(perms, Cur) end,
+    Id =/= maps:get(<<"group_id">>, U) andalso covers(U, rights(Cur)) andalso (not Adm orelse covers(U, New));
+rank_ok1(<<"admins">>, Id, B, U) ->
+    Target = case Id of undefined -> []; _ -> rights(group_rights(np_db:val("SELECT group_id FROM users WHERE id = $1 AND role = 'admin'", [Id]))) end,
+    New = case maps:get(<<"group_id">>, B, undefined) of undefined -> []; G -> rights(group_rights(np_util:int(G, 0))) end,
+    covers(U, Target) andalso covers(U, New).
+
+group_rights(G) when is_integer(G) ->
+    case np_db:row("SELECT is_admin, coalesce(permissions, '{}') AS permissions FROM member_groups WHERE id = $1", [G]) of
+        #{<<"is_admin">> := A, <<"permissions">> := P} when is_list(P) -> #{adm => A =:= true, perms => P};
+        _ -> #{adm => false, perms => []}
+    end;
+group_rights(_) -> #{adm => false, perms => []}.
+
+rights(#{adm := true, perms := P}) -> P;
+rights(_) -> [].
+
+covers(U, Ps) -> lists:all(fun(K) -> K =/= <<"*">> andalso np_perm:has(U, K) end, Ps).
 
 %% an admin cannot lock himself out
 self_guard(<<"admins">>, Id, B, #{<<"id">> := Id, <<"group_id">> := G}) ->
@@ -928,7 +966,9 @@ prep(<<"lines">>, create, B) ->
                       <<"max_connections">> => np_util:int(np_db:setting(<<"new_line_max_connections">>), 1),
                       <<"allowed_formats">> => np_db:setting(<<"new_line_formats">>)}, maps:filter(fun(_, V) -> V =/= <<>> end, B)),
     B2 = case maps:get(<<"username">>, B1, <<>>) of <<>> -> B1#{<<"username">> => np_util:rand_str(10)}; _ -> B1 end,
-    {B2, []};
+    {B2#{<<"admin_locked">> => maps:get(<<"enabled">>, B2, true) =:= false}, [admin_locked]};
+%% a line disabled by an admin can only be enabled again by an admin
+prep(<<"lines">>, update, B = #{<<"enabled">> := E}) when is_boolean(E) -> {B#{<<"admin_locked">> => not E}, [admin_locked]};
 prep(_, _, B) -> {B, []}.
 
 %% ClearKey keys are write-only: empty on edit keeps them, drm_keys_clear removes them
@@ -978,10 +1018,10 @@ bulk(Res, Req, U) ->
     Spec = np_crud:spec(Res),
     Out = case Act of
               <<"delete">> -> before_delete(Res, Ids), np_crud:delete(Spec, Ids, []);
-              <<"enable">> -> np_crud:bulk_set(Spec, Ids, "enabled = true", []);
+              <<"enable">> -> np_crud:bulk_set(Spec, Ids, case Res of <<"lines">> -> "enabled = true, admin_locked = false"; _ -> "enabled = true" end, []);
               <<"disable">> ->
                   case Res of <<"lines">> -> [np_lines:kill_line(I) || I <- Ids]; _ -> ok end,
-                  np_crud:bulk_set(Spec, Ids, "enabled = false", []);
+                  np_crud:bulk_set(Spec, Ids, case Res of <<"lines">> -> "enabled = false, admin_locked = true"; _ -> "enabled = false" end, []);
               <<"extend">> when Res =:= <<"lines">> ->
                   Days = np_util:int(maps:get(<<"days">>, B, 30)),
                   np_crud:bulk_set(Spec, Ids, "expires_at = greatest(now(), coalesce(t.expires_at, now())) + make_interval(days => "
@@ -1140,7 +1180,11 @@ ports_changed(I, _) -> np_cluster:open_ports(I).
 %% only the settings that changed go to the activity log, keys and passwords hidden
 save_settings(B, R, U) ->
     store_settings(B, R, U),
-    np_util:ok(R, np_db:settings()).
+    np_util:ok(R, masked_settings()).
+
+masked_settings() ->
+    S = np_db:settings(),
+    maps:merge(S, maps:from_list([{K, <<"********">>} || K <- ?SECRET_SETTINGS, maps:get(K, S, <<>>) =/= <<>>])).
 
 store_settings(B, R, U) ->
     Old = np_db:settings(),

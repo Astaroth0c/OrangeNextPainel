@@ -10,7 +10,8 @@
                       <<"auth_flood_limit">>, <<"auth_flood_seconds">>, <<"ban_minutes">>,
                       %% security center (attack blocking on every server)
                       <<"waf_enabled">>, <<"waf_mode">>, <<"waf_ban_minutes">>, <<"waf_sqli">>, <<"waf_xss">>, <<"waf_traversal">>, <<"waf_cmd">>,
-                      <<"waf_scanners">>, <<"waf_probes">>, <<"waf_404_limit">>, <<"waf_denied_limit">>,
+                      <<"waf_scanners">>, <<"waf_probes">>, <<"waf_404_limit">>, <<"waf_denied_limit">>, <<"waf_perm_attacks">>, <<"waf_perm_logins">>,
+                      <<"waf_ssh">>, <<"ssh_bf_users">>, <<"ssh_bf_fails">>, <<"ssh_bf_fast">>, <<"ssh_bf_window">>, <<"ssh_perm_tries">>,
                       <<"status_videos">>, <<"status_video_ver">>,
                       %% restreamer lines
                       <<"restreamer_multi_ip">>, <<"restreamer_no_flood">>, <<"restreamer_no_kick">>, <<"restreamer_own_prebuffer">>,

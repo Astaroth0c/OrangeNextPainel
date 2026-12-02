@@ -821,7 +821,7 @@ func (e *shortE) Unwrap() error { return e.err }
 
 func shortErr(err error) error {
 	s := err.Error()
-	if i := strings.LastIndex(s, ": "); i > 0 && len(s) > 120 {
+	if i := strings.LastIndex(s, ": "); i > 0 && (len(s) > 120 || strings.Contains(s[:i], "://")) {
 		s = s[i+2:]
 	}
 	return &shortE{s, err}

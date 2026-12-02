@@ -135,7 +135,7 @@ handle(<<"POST">>, [<<"lines">>, <<"bulk">>], Req, U) ->
     Spec = lspec(),
     Act = maps:get(<<"action">>, B, <<>>),
     Out = case Act of
-              <<"enable">> -> np_crud:bulk_set(Spec, Ids, "enabled = true", scope(U));
+              <<"enable">> -> np_crud:bulk_set(Spec, Ids, "enabled = true", scope(U) ++ [{"NOT t.admin_locked", none}]);
               <<"disable">> -> [np_lines:kill_line(I) || I <- owned(U, Ids)], np_crud:bulk_set(Spec, Ids, "enabled = false", scope(U));
               <<"delete">> ->
                   case can(U, <<"delete_lines">>) of
@@ -300,6 +300,7 @@ update_sub(R, U, I, B, Pw) ->
             B2 = case Extra of [] -> Set; _ -> Set#{<<"password_hash">> => np_util:hash_pw(Pw)} end,
             case np_crud:update(np_crud:spec(<<"resellers">>), I, B2, [], Extra) of
                 {ok, J} ->
+                    _ = Extra =/= [] andalso np_auth:drop_sessions(I, R) =:= ok,
                     np_log:act(U, np_util:ip(R), <<"update">>, <<"subresellers">>, I, maps:without([<<"password">>], B)),
                     np_util:ok(R, J);
                 E -> np_api:db_error(R, E)
@@ -318,6 +319,9 @@ create_sub(C, U, G, B) ->
     Price = float(maps:get(<<"subreseller_price">>, G)),
     _ = Price > 0 andalso is_tuple(np_db:cq(C, "SELECT np_credit($1, $2::numeric, $3, $1, NULL)", [uid(U), -Price, <<"New sub-reseller ", Name/binary>>])),
     {ok, Id}.
+
+admin_locked(U, Id) ->
+    np_db:val("SELECT t.admin_locked FROM lines t WHERE t.id = $1 AND t.owner_id IN (SELECT id FROM np_tree($2))", [Id, uid(U)]) =:= true.
 
 owned(U, Ids) ->
     [I || #{<<"id">> := I} <- np_db:rows("SELECT id FROM lines WHERE owner_id IN (SELECT id FROM np_tree($1)) AND id = ANY($2::bigint[])", [uid(U), Ids])].
@@ -384,6 +388,8 @@ create_line(U, G, B) ->
 
 %% what a reseller may change on a line depends on its group
 line_changes(U, G, Id, B0) ->
+    _ = maps:get(<<"enabled">>, B0, undefined) =:= true andalso admin_locked(U, Id)
+        andalso biz(<<"This line was disabled by an administrator: only an administrator can enable it again">>),
     Keys = [<<"notes">>, <<"enabled">>]
         ++ [<<"password">> || can(U, <<"change_passwords">>)]
         ++ [<<"username">> || can(U, <<"change_usernames">>)]

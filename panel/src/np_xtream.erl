@@ -302,7 +302,7 @@ m3u(P, L, Req) ->
     Tpl = np_cache:xt(Key, 300, fun() -> m3u_body(bq(L), Ext, Plus, Base) end),
     Body = binary:replace(binary:replace(Tpl, <<"{{U}}">>, U, [global]), <<"{{P}}">>, Pw, [global]),
     Name = <<"playlist_", U/binary, ".m3u">>,
-    cowboy_req:reply(200, #{<<"content-type">> => <<"audio/x-mpegurl">>,
+    cowboy_req:reply(200, #{<<"content-type">> => <<"audio/x-mpegurl">>, <<"cache-control">> => <<"no-store">>,
                             <<"content-disposition">> => <<"attachment; filename=\"", Name/binary, "\"">>}, Body, Req).
 
 %% playlist template: credentials are filled in per request
@@ -343,7 +343,7 @@ xmltv(Req0) ->
         true ->
             dl(L, Req, fun() ->
                 Body = np_cache:xt(["xmltv:", bqk(L)], 600, fun() -> xmltv_body(bq(L)) end),
-                cowboy_req:reply(200, #{<<"content-type">> => <<"application/xml; charset=utf-8">>}, Body, Req)
+                cowboy_req:reply(200, #{<<"content-type">> => <<"application/xml; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, Body, Req)
             end)
     end.
 

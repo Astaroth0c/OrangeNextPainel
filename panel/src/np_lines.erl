@@ -1,5 +1,5 @@
 -module(np_lines).
--export([rs/2, node_content/2, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/1, auth_fail/3, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3]).
+-export([rs/2, node_content/2, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/1, auth_fail/3, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
 
 -define(STALE, 45).
 
@@ -44,7 +44,7 @@ brute(Ip, Setting, Key, Val) when is_binary(Val), Val =/= <<>> ->
                 <<"OK">> ->
                     [N, _] = np_kv:qp([["INCR", Cnt], ["EXPIRE", Cnt, Win, "NX"]]),
                     case np_util:int(N) >= Lim of
-                        true -> ban(Ip), np_kv:q(["DEL", Cnt]),
+                        true -> ban(Ip, <<"bruteforce">>, block_ttl()), np_kv:q(["DEL", Cnt]),
                                 np_security:note(Ip, <<"bruteforce">>, <<"banned">>, #{detail => <<"too many different usernames, passwords or MAC addresses">>}), ok;
                         false -> ok
                     end;
@@ -56,12 +56,23 @@ brute(_, _, _, _) -> ok.
 %% blocked on every engine at once (the load balancers check bans locally); never our servers / never-block lists
 ban(Ip) -> ban(Ip, <<"auth_flood">>, 60 * max(1, np_util:si(<<"ban_minutes">>, 15))).
 
+%% Security center > first block (an attack or a brute force); kept going while blocked: permanent (until an admin unbans)
+block_ttl() -> 60 * max(1, np_util:si(<<"waf_ban_minutes">>, 5)).
+
 ban(Ip, Why, Ttl) ->
+    K = <<"np:ban:", Ip/binary>>,
     case np_security:is_trusted(Ip) of
         true -> ok;
+        false when Ttl =:= permanent ->
+            np_kv:q(["SET", K, Why]),
+            np_sync:broadcast(#{t => ban, ip => Ip, ttl => -1, why => Why});
         false ->
-            np_kv:q(["SET", <<"np:ban:", Ip/binary>>, Why, "EX", Ttl]),
-            np_sync:broadcast(#{t => ban, ip => Ip, ttl => Ttl})
+            %% a temporary ban never shortens a permanent one
+            case np_util:int(np_kv:q(["TTL", K])) of
+                -1 -> ok;
+                _ -> np_kv:q(["SET", K, Why, "EX", Ttl]),
+                     np_sync:broadcast(#{t => ban, ip => Ip, ttl => Ttl, why => Why})
+            end
     end.
 
 %% a load balancer saw too many failed logins from this IP while the panel was unreachable

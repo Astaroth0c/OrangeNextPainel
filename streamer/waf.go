@@ -1,11 +1,14 @@
 package main
 
 // Security center, engine side: every public request (panel, API, apps, streams) is checked before it is served.
-// Injections, path traversal, attack tools and probes of files that do not exist here ban the IP on every server;
-// in "block" mode a banned IP is refused everywhere (panel and API included). Events go to the panel's security log.
+// Injections, path traversal, attack tools and probes of files that do not exist here block the IP on every server for a few
+// minutes; if it keeps attacking (or brute forcing logins) while blocked it is banned until an admin unbans it.
+// In "block" mode a banned IP is refused everywhere (panel and API included). Events go to the panel's security log.
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -172,16 +175,187 @@ func secFlusher() {
 			}
 		}
 		secMu.Unlock()
+		wafPrune(now)
 		if len(batch) > 0 {
 			panelPost("/internal/security", map[string]any{"events": batch}, nil)
 		}
 	}
 }
 
-func wafBan(ip string, s Settings) {
+// first offence: a short block (waf_ban_minutes); a permanent ban is never shortened
+func wafBan(ip, why string, s Settings) {
 	repMu.Lock()
-	bans[ip] = time.Now().Unix() + 60*int64(max(1, s.WafBanMinutes))
+	if bans[ip] < permBan {
+		bans[ip] = time.Now().Unix() + 60*int64(max(1, s.WafBanMinutes))
+	}
+	banWhy[ip] = why
 	repMu.Unlock()
+}
+
+// permBan: banned until an admin unbans the IP
+const permBan = int64(1) << 62
+
+func banUntil(now, ttl, least int64) int64 {
+	if ttl < 0 {
+		return permBan
+	}
+	return now + max(ttl, least)
+}
+
+type banTrack struct {
+	seen   map[string]bool
+	atk    int
+	logins []int64
+}
+
+var banTr = map[string]*banTrack{} // ip -> what it tried while temporarily blocked (secMu)
+
+// a block after a brute force or an attack: new logins tried while blocked count towards a permanent ban
+// (not after wrong logins repeated by an app, page scans, refused sessions or an admin's ban)
+var loginEsc = map[string]bool{"bruteforce": true, "ssh": true, "sqli": true, "xss": true, "traversal": true, "cmd": true, "scanner": true, "probe": true}
+
+// a blocked IP that keeps going is banned for good: waf_perm_attacks new attacks, or waf_perm_logins new logins within 30 s
+// (a person retyping a password is slower). Only what it had not tried yet counts: an app retrying the same request
+// or the same wrong password never turns the short block into a permanent ban.
+func wafEscalate(r *http.Request, ip string, s Settings) bool {
+	repMu.RLock()
+	exp, why := bans[ip], banWhy[ip]
+	repMu.RUnlock()
+	if exp >= permBan {
+		return false
+	}
+	if kind, rule, detail := wafInspect(r, s); kind != "" {
+		isNew, perm := wafStrike(ip, wafAttackID(r, kind, rule, detail), true, s)
+		switch {
+		case perm:
+			wafPermBan(ip)
+			wafEvent(r, ip, kind, rule, detail, "permanent")
+		case isNew:
+			wafEvent(r, ip, kind, rule, detail, "blocked")
+		}
+		return isNew
+	}
+	id := wafLogin(r)
+	if id == "" || !loginEsc[why] {
+		return false
+	}
+	if _, perm := wafStrike(ip, id, false, s); perm {
+		wafPermBan(ip)
+		wafEvent(r, ip, "bruteforce", "kept trying logins while blocked", strconv.Itoa(s.WafPermLogins)+" different logins within 30 s while blocked", "permanent")
+		return true
+	}
+	return false
+}
+
+func wafStrike(ip, id string, atk bool, s Settings) (isNew, perm bool) {
+	now := time.Now().Unix()
+	secMu.Lock()
+	defer secMu.Unlock()
+	t := banTr[ip]
+	if t == nil {
+		if len(banTr) >= 20000 {
+			return false, false
+		}
+		t = &banTrack{seen: map[string]bool{}}
+		banTr[ip] = t
+	}
+	if t.seen[id] {
+		return false, false
+	}
+	if len(t.seen) < 512 {
+		t.seen[id] = true
+	}
+	if atk {
+		t.atk++
+		return true, s.WafPermAttacks > 0 && t.atk >= s.WafPermAttacks
+	}
+	n := 0
+	for _, x := range t.logins {
+		if x > now-30 {
+			t.logins[n] = x
+			n++
+		}
+	}
+	t.logins = append(t.logins[:n], now)
+	return true, s.WafPermLogins > 0 && len(t.logins) >= s.WafPermLogins
+}
+
+// the request that got the IP blocked: retried as is, it is not a new attack
+func wafSeen(ip, id string) {
+	secMu.Lock()
+	banTr[ip] = &banTrack{seen: map[string]bool{id: true}}
+	secMu.Unlock()
+}
+
+func wafPermBan(ip string) {
+	repMu.Lock()
+	bans[ip] = permBan
+	repMu.Unlock()
+	wafForget(ip)
+}
+
+func wafForget(ip string) {
+	secMu.Lock()
+	delete(banTr, ip)
+	secMu.Unlock()
+}
+
+// trackers of blocks that ended (expired or unbanned)
+func wafPrune(now int64) {
+	secMu.Lock()
+	ips := make([]string, 0, len(banTr))
+	for ip := range banTr {
+		ips = append(ips, ip)
+	}
+	secMu.Unlock()
+	if len(ips) == 0 {
+		return
+	}
+	repMu.RLock()
+	dead := ips[:0]
+	for _, ip := range ips {
+		if bans[ip] <= now {
+			dead = append(dead, ip)
+		}
+	}
+	repMu.RUnlock()
+	secMu.Lock()
+	for _, ip := range dead {
+		delete(banTr, ip)
+	}
+	secMu.Unlock()
+}
+
+func wafAttackID(r *http.Request, kind, rule, detail string) string {
+	return wafHash(kind + "\x00" + rule + "\x00" + detail + "\x00" + r.URL.Path)
+}
+
+// the login a request carries, hashed (never kept): an app's username + password (query, form or stream URL) or a box's MAC
+func wafLogin(r *http.Request) string {
+	p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if i := wafPassSeg(p); i > 0 && p[0] != "hls" && p[0] != "hlsd" && p[0] != "tsarc" && p[0] != "relay" && p[0] != "streaming" {
+		return wafHash(p[i-1] + "\x00" + p[i])
+	}
+	if r.Method == http.MethodPost && r.Body != nil {
+		r.Body = io.NopCloser(io.LimitReader(r.Body, 64<<10))
+	}
+	r.ParseForm()
+	u, pw, mac := r.Form.Get("username"), r.Form.Get("password"), r.Form.Get("mac")
+	switch {
+	case u != "" || pw != "":
+		return wafHash(u + "\x00" + pw)
+	case mac != "":
+		return wafHash("mac\x00" + strings.ToLower(mac))
+	}
+	if c, err := r.Cookie("mac"); err == nil && c.Value != "" {
+		return wafHash("mac\x00" + strings.ToLower(qUnescape(c.Value)))
+	}
+	return ""
+}
+
+func wafHash(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:12])
 }
 
 func wafEvent(r *http.Request, ip, kind, rule, detail, action string) {
@@ -199,7 +373,9 @@ func wafStop(w http.ResponseWriter, r *http.Request, ip string) bool {
 	// an IP an admin signed in from is never blocked (a false alarm cannot lock the owner out), only logged
 	block := s.WafMode != "log" && !ipIn(ip, s.WafSoft)
 	if block && isBanned(ip) && !strings.HasPrefix(r.URL.Path, acmePrefix) {
-		wafEvent(r, ip, "banned_ip", "request refused", "", "blocked")
+		if !wafEscalate(r, ip, s) {
+			wafEvent(r, ip, "banned_ip", "request refused", "", "blocked")
+		}
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return true
 	}
@@ -211,7 +387,8 @@ func wafStop(w http.ResponseWriter, r *http.Request, ip string) bool {
 		wafEvent(r, ip, kind, rule, detail, "logged")
 		return false
 	}
-	wafBan(ip, s)
+	wafBan(ip, kind, s)
+	wafSeen(ip, wafAttackID(r, kind, rule, detail))
 	wafEvent(r, ip, kind, rule, detail, "banned")
 	http.Error(w, "forbidden", http.StatusForbidden)
 	return true
@@ -412,7 +589,11 @@ func wafAfter(w *outWriter, r *http.Request, ip string, p []string) {
 	if !over {
 		return
 	}
-	wafBan(ip, s)
+	if slot == 0 {
+		wafBan(ip, "flood404", s)
+	} else {
+		wafBan(ip, "denied", s)
+	}
 	if slot == 0 {
 		wafEvent(r, ip, "flood404", "missing pages", "too many missing pages within 60 s", "banned")
 	} else {

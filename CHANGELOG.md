@@ -3,6 +3,33 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.120
+
+### Security Center
+- **Two-stage bans**: the first attack blocks the IP for 5 minutes on every server; a new attack during that block makes
+  the ban permanent (until an admin unbans it). Ordinary retries while blocked never make it permanent.
+- **Brute force settings per type, tolerant of real customers** (Security center > Settings): line / Xtream logins,
+  MAG / Enigma2 MAC addresses and SSH each have their own thresholds. Defaults: 10 wrong usernames or 10 unknown MACs
+  from one IP in 10 minutes; a mistyped password never bans.
+- **Permanent bans**: badge and count in the bans list, manual permanent ban, unban.
+- **SSH brute force guard** on the main server and every load balancer (`nexpanel-sshguard` / `nexlb-sshguard`): a
+  small root service that reads the SSH logins and blocks an attacker on all servers in its own nftables table. It
+  works next to fail2ban (left as is). Defaults: 4 usernames, 10 failures, or 5 failures within 15 s, in 10 minutes;
+  trying again while blocked makes the ban permanent. Installed and refreshed by the normal update.
+
+### Access rights and sessions
+- A limited admin can no longer edit his own group, manage groups or admins stronger than himself, nor grant pages he
+  does not have (only full admins can).
+- A new password ends the user's other sessions (own change, admin reset, parent reseller reset).
+- **Admin lock**: a line disabled by an admin (form, bulk, mass edit, trial tool) can only be enabled again by an admin;
+  its reseller sees an "Admin lock" badge. The XUI import keeps admin-disabled lines locked.
+- MAG portal and Enigma2 sign-in refuse a disabled line (no channel list, no credentials).
+
+### Privacy
+- Playlists (get.php), XMLTV and Enigma2 menus are sent with `Cache-Control: no-store`.
+- Secret settings stay masked in the answer of a settings save.
+- Load balancers compare line passwords in constant time; provider addresses no longer appear in stream error logs.
+
 ## 1.2.119
 
 ### Security Center

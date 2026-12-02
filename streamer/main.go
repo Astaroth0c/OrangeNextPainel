@@ -14,6 +14,7 @@ import (
 	"net/http/pprof"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -38,6 +39,10 @@ func mustEnv(k string) string {
 }
 
 func main() {
+	if filepath.Base(os.Args[0]) == "nexguard" {
+		guardMain()
+		return
+	}
 	memInit()
 	handoverInit()
 	if isProxy {
@@ -74,6 +79,8 @@ func main() {
 	ctrl.HandleFunc("/rec_delete", localOnly(handleRecDelete))
 	ctrl.HandleFunc("/ssl", localOnly(handleSSL))
 	ctrl.HandleFunc("/sec_probe", localOnly(handleSecProbe))
+	ctrl.HandleFunc("/ssh_bans", localOnly(handleSSHBans))
+	ctrl.HandleFunc("/ssh_report", localOnly(handleSSHReport))
 	ctrl.HandleFunc("/debug/pprof/", localOnly(pprof.Index))
 	ctrl.HandleFunc("/debug/pprof/profile", localOnly(pprof.Profile))
 	ctrl.HandleFunc("/reload_settings", localOnly(func(w http.ResponseWriter, r *http.Request) { loadSettings(); w.Write([]byte(`{"ok":true}`)) }))

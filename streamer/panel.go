@@ -325,6 +325,14 @@ type Settings struct {
 	WafProbes      bool   `json:"waf_probes"`
 	Waf404Limit    int    `json:"waf_404_limit"`
 	WafDeniedLimit int    `json:"waf_denied_limit"`
+	WafPermAttacks int    `json:"waf_perm_attacks"` // new attacks while blocked before a permanent ban (0 = never)
+	WafPermLogins  int    `json:"waf_perm_logins"`  // new logins within 30 s while blocked after a brute force (0 = never)
+	WafSSH         bool   `json:"waf_ssh"`          // SSH brute force (the nexguard service reads the SSH logins)
+	SSHBfUsers     int    `json:"ssh_bf_users"`     // different usernames within the window
+	SSHBfFails     int    `json:"ssh_bf_fails"`     // failed logins within the window
+	SSHBfFast      int    `json:"ssh_bf_fast"`      // failed logins within 15 s
+	SSHBfWindow    int    `json:"ssh_bf_window"`    // seconds
+	SSHPermTries   int    `json:"ssh_perm_tries"`   // new SSH connections within 30 s while blocked before a permanent ban
 	WafTrusted     string `json:"waf_trusted"`
 	WafSoft        string `json:"waf_soft"` // IPs an admin signed in from: checked and logged, never blocked
 	// status videos: which are on, and the version of the admin's own clips
@@ -413,6 +421,9 @@ func applySettings(s Settings) {
 		set.WafSoft = s.WafSoft
 		set.WafSQLi, set.WafXSS, set.WafTraversal, set.WafCmd, set.WafScanners, set.WafProbes = s.WafSQLi, s.WafXSS, s.WafTraversal, s.WafCmd, s.WafScanners, s.WafProbes
 		set.Waf404Limit, set.WafDeniedLimit = max(0, s.Waf404Limit), max(0, s.WafDeniedLimit)
+		set.WafPermAttacks, set.WafPermLogins = max(0, s.WafPermAttacks), max(0, s.WafPermLogins)
+		set.WafSSH, set.SSHBfUsers, set.SSHBfFails, set.SSHBfFast = s.WafSSH, max(0, s.SSHBfUsers), max(0, s.SSHBfFails), max(0, s.SSHBfFast)
+		set.SSHBfWindow, set.SSHPermTries = max(60, s.SSHBfWindow), max(0, s.SSHPermTries)
 		set.Timezone = s.Timezone
 		set.Videos = s.Videos
 		if fmt.Sprint(set.VideoVer) != fmt.Sprint(s.VideoVer) {

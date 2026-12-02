@@ -6,6 +6,7 @@ package main
 import (
 	"crypto/md5"
 	"crypto/sha1"
+	"crypto/subtle"
 	"encoding/gob"
 	"encoding/hex"
 	"encoding/json"
@@ -98,7 +99,8 @@ var (
 	rep      *replica // nil until a snapshot (or the saved copy) is loaded
 	staging  *replica // snapshot being received
 	repDirty bool
-	bans     = map[string]int64{} // ip -> unix expiry (repMu)
+	bans     = map[string]int64{} // ip -> unix expiry, permBan = until unbanned (repMu)
+	banWhy   = map[string]string{}
 	fails    = map[string][2]int64{}
 )
 
@@ -164,6 +166,7 @@ type syncMsg struct {
 	D    json.RawMessage `json:"d"`
 	IP   string          `json:"ip"`
 	TTL  int64           `json:"ttl"`
+	Why  string          `json:"why"`
 }
 
 // applyRows: upsert rows of one kind; returns lines whose viewers must stop (password changed, disabled, expired)
@@ -323,7 +326,7 @@ func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res 
 	var c *Content
 	var soft *httpErr
 	switch {
-	case l == nil || l.P != pass:
+	case l == nil || subtle.ConstantTimeCompare([]byte(l.P), []byte(pass)) != 1:
 		soft = deny(401, "invalid credentials")
 	case ua == "" && s.NoEmptyUA:
 		repMu.RUnlock()

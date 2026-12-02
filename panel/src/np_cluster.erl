@@ -378,6 +378,21 @@ unit() ->
       "NotifyAccess=all\nExecReload=/bin/kill -USR2 $MAINPID\nRuntimeDirectory=nexlb-stream\n"
       "AmbientCapabilities=CAP_NET_BIND_SERVICE\n[Install]\nWantedBy=multi-user.target\n">>.
 
+%% SSH guard (Security center): a root copy of the engine reading the SSH logins, blocking brute force in its own
+%% firewall table (fail2ban, ufw and the XC_VM rules are left alone); stopping it removes the table
+guard_unit() ->
+    <<"[Unit]\nDescription=NexPanel SSH guard (Security center: SSH brute force)\nAfter=network-online.target nexlb-stream.service\n[Service]\n"
+      "EnvironmentFile=/etc/nexlb.env\nExecStart=/opt/nexlb/bin/nexguard\nRestart=always\nRestartSec=5\n"
+      "ExecStopPost=-/usr/sbin/nft delete table inet nexpanel_guard\nNoNewPrivileges=yes\nProtectHome=read-only\nPrivateTmp=yes\n"
+      "[Install]\nWantedBy=multi-user.target\n">>.
+
+%% installs / refreshes the SSH guard from the engine in place (only after the new engine is running)
+-define(GUARD_FN, "np_guard() { B=/opt/nexlb/bin/nexstream; G=/opt/nexlb/bin/nexguard; GU=/etc/systemd/system/nexlb-sshguard.service; C=0; "
+        "cmp -s $B $G || { install -m 755 $B $G.new && mv -f $G.new $G; C=1; }; "
+        "if [ -f /tmp/np_nexlb_guard.service ]; then cmp -s /tmp/np_nexlb_guard.service $GU || { install -m 644 /tmp/np_nexlb_guard.service $GU; systemctl daemon-reload; C=1; }; rm -f /tmp/np_nexlb_guard.service; fi; "
+        "[ -f $GU ] || return 0; systemctl enable nexlb-sshguard >/dev/null 2>&1 || true; "
+        "if [ $C = 1 ] || ! systemctl is-active -q nexlb-sshguard; then systemctl restart nexlb-sshguard || true; fi; }; ").
+
 script(Port, Tls, Tmp, Sum) ->
     Pub = pubkey(),
     P = integer_to_binary(Port),
@@ -402,6 +417,7 @@ script(Port, Tls, Tmp, Sum) ->
         "grep -qF '", Pub, "' /root/.ssh/authorized_keys || echo '", Pub, "' >> /root/.ssh/authorized_keys\n",
         "if command -v ufw >/dev/null && ufw status | grep -q 'Status: active'; then ufw allow ", P, "/tcp >/dev/null; ufw allow ", integer_to_binary(Tls), "/tcp >/dev/null; echo UFW_OPENED; fi\n",
         "systemctl daemon-reload\nsystemctl enable nexlb-stream >/dev/null 2>&1\nsystemctl restart nexlb-stream\nsleep 2\n",
+        ?GUARD_FN, "\nnp_guard\n",
         "systemctl is-active nexlb-stream\n"]).
 
 install(Id, User, Pass, SshPort) ->
@@ -460,6 +476,7 @@ do_install(Id, User, Pass, SshPort) ->
                 {Tmp, Sum} = put_engine(Conn, Bin),
                 ok = put(Conn, "/tmp/np_nexlb.env", lb_env(Id, Key, Port, Tls, Role)),
                 ok = put(Conn, "/tmp/np_nexlb.service", unit()),
+                ok = put(Conn, "/tmp/np_nexlb_guard.service", guard_unit()),
                 log(Id, "Installing service, tuning network and adding the panel key..."),
                 case run(Conn, binary_to_list(script(Port, Tls, Tmp, Sum)), 120000) of
                     {0, Out} ->
@@ -553,6 +570,7 @@ do_update(Id) ->
                     {ok, Bin} = file:read_file("/opt/nexpanel/bin/nexstream"),
                     {Tmp, Sum} = put_engine(Conn, Bin),
                     ok = put(Conn, "/tmp/np_nexlb.service", unit()),
+                    ok = put(Conn, "/tmp/np_nexlb_guard.service", guard_unit()),
                     case run(Conn, update_cmd(Tmp, Sum), 180000) of
                         {0, Out0} ->
                             O = iolist_to_binary(Out0),
@@ -581,10 +599,10 @@ do_update(Id) ->
 %% a failed handover puts the previous binary back (the previous engine kept serving); after a plain restart the
 %% engine must be running and listening within 30 s, else the previous binary is put back
 update_cmd(Tmp, Sum) ->
-    "set -e; U=/etc/systemd/system/nexlb-stream.service; B=/opt/nexlb/bin/nexstream; T=" ++ Tmp ++ "; "
+    "set -e; " ?GUARD_FN "U=/etc/systemd/system/nexlb-stream.service; B=/opt/nexlb/bin/nexstream; T=" ++ Tmp ++ "; "
     "np_up() { for i in $(seq 1 30); do sleep 1; systemctl is-active -q nexlb-stream && ss -Hltn 'sport = :" ++ lb_ctrl_port() ++ "' | grep -q . && return 0; done; return 1; }; "
     "echo '" ++ Sum ++ "  '$T | sha256sum -c --status || { rm -f $T; echo NP_BAD_UPLOAD; exit 8; }; "
-    "if cmp -s $T $B && cmp -s /tmp/np_nexlb.service $U && systemctl is-active -q nexlb-stream; then rm -f $T /tmp/np_nexlb.service; echo NP_SAME; exit 0; fi; "
+    "if cmp -s $T $B && cmp -s /tmp/np_nexlb.service $U && systemctl is-active -q nexlb-stream; then rm -f $T /tmp/np_nexlb.service; np_guard; echo NP_SAME; exit 0; fi; "
     "install -m 755 $T $B.new && rm -f $T; "
     "if ! cmp -s /tmp/np_nexlb.service $U; then install -m 644 /tmp/np_nexlb.service $U; systemctl daemon-reload; fi; rm -f /tmp/np_nexlb.service; "
     "MP=$(systemctl show -p MainPID --value nexlb-stream); "
@@ -592,10 +610,10 @@ update_cmd(Tmp, Sum) ->
     "cp -p $B $B.prev; mv -f $B.new $B; systemctl reload nexlb-stream; "
     "for i in $(seq 1 90); do sleep 1; N=$(systemctl show -p MainPID --value nexlb-stream); "
     "if [ \"$N\" != \"$MP\" ] && [ \"$N\" != 0 ] && [ \"$(cat /run/nexlb-stream/handover.pid 2>/dev/null)\" = \"$N\" ]; then "
-    "sleep 5; if systemctl is-active -q nexlb-stream; then echo NP_SEAMLESS; exit 0; fi; fi; done; "
+    "sleep 5; if systemctl is-active -q nexlb-stream; then np_guard; echo NP_SEAMLESS; exit 0; fi; fi; done; "
     "cp -p $B.prev $B.new && mv -f $B.new $B; echo NP_HANDOVER_FAILED; exit 7; "
     "else if [ -f $B ]; then cp -p $B $B.prev; fi; mv -f $B.new $B; systemctl restart nexlb-stream; "
-    "if np_up; then echo NP_RESTARTED; else "
+    "if np_up; then np_guard; echo NP_RESTARTED; else "
     "if [ -f $B.prev ]; then cp -p $B.prev $B.new && mv -f $B.new $B; systemctl restart nexlb-stream; fi; echo NP_START_FAILED; exit 9; fi; fi".
 
 lb_ctrl_port() -> lists:last(string:split(?LB_CTRL, ":", trailing)).
@@ -664,7 +682,8 @@ uninstall(Id, Ip, P, Force) ->
     Res = Force orelse case connect(Id, Ip, P, <<"root">>, undefined) of
               {ok, Conn} ->
                   R = run(Conn, binary_to_list(iolist_to_binary([
-                      "systemctl disable --now nexlb-stream >/dev/null 2>&1; rm -f /etc/systemd/system/nexlb-stream.service /etc/nexlb.env /etc/sysctl.d/90-nexlb.conf; "
+                      "systemctl disable --now nexlb-sshguard nexlb-stream >/dev/null 2>&1; nft delete table inet nexpanel_guard >/dev/null 2>&1; "
+                      "rm -f /etc/systemd/system/nexlb-stream.service /etc/systemd/system/nexlb-sshguard.service /etc/nexlb.env /etc/sysctl.d/90-nexlb.conf; "
                       "rm -rf /opt/nexlb; userdel nexlb >/dev/null 2>&1; systemctl daemon-reload; "
                       "grep -vF '", Pub, "' /root/.ssh/authorized_keys > /root/.ssh/ak.tmp; cat /root/.ssh/ak.tmp > /root/.ssh/authorized_keys; rm -f /root/.ssh/ak.tmp; echo REMOVED"])), 60000),
                   ssh:close(Conn),

@@ -133,6 +133,7 @@ tbl(Res) -> maps:get(t, np_crud:spec(Res)).
 snap_cols(#{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext := Ext, renew := Rn}) ->
     lists:usort([C || {C, _, _} <- Cols] ++ [C || {C, _, _, _} <- Ds]
                 ++ [bouquet_ids || Res =:= <<"lines">>, Bq =/= none]
+                ++ [admin_locked || Res =:= <<"lines">>, lists:keymember(enabled, 1, Cols)]
                 ++ lists:append([[server_ids, server_tree] || Srv =/= none])
                 ++ [expires_at || Ext > 0]
                 ++ lists:append([[package_id, max_connections, allowed_formats, is_trial, bouquet_ids, expires_at] || Rn =/= none])).
@@ -145,7 +146,8 @@ update_sql(Pl, W, N0) ->
     #{res := Res} = Pl,
     T = tbl(Res),
     {Sets, Params} = sets(Pl, N0),
-    {["UPDATE ", T, " t SET ", lists:join(", ", Sets), " FROM jsonb_populate_record(NULL::", T, ", $", integer_to_list(N0 + 1),
+    Lock = [<<"admin_locked = NOT r.enabled">> || Res =:= <<"lines">>, lists:keymember(enabled, 1, maps:get(cols, Pl))],
+    {["UPDATE ", T, " t SET ", lists:join(", ", Sets ++ Lock), " FROM jsonb_populate_record(NULL::", T, ", $", integer_to_list(N0 + 1),
       "::jsonb) r WHERE ", W, " RETURNING t.id"], Params}.
 
 has_sets(#{cols := Cols, deltas := Ds, srv := Srv, ext := Ext, renew := Rn, res := Res, bq := Bq}) ->

@@ -189,25 +189,34 @@ func handleMsg(data []byte) {
 		setProxies(m.V)
 	case "bans":
 		var bl []struct {
-			IP  string `json:"ip"`
-			TTL int64  `json:"ttl"`
+			IP     string `json:"ip"`
+			TTL    int64  `json:"ttl"`
+			Reason string `json:"reason"`
 		}
 		json.Unmarshal(m.V, &bl)
 		repMu.Lock()
-		bans = map[string]int64{}
+		bans, banWhy = map[string]int64{}, map[string]string{}
 		for _, b := range bl {
-			bans[b.IP] = now.Unix() + max(b.TTL, 1)
+			bans[b.IP], banWhy[b.IP] = banUntil(now.Unix(), b.TTL, 1), b.Reason
 		}
 		repMu.Unlock()
 	case "ban":
+		// ttl -1: permanent; a temporary ban never shortens a permanent one
 		repMu.Lock()
-		bans[m.IP] = now.Unix() + max(m.TTL, 60)
+		if bans[m.IP] < permBan {
+			bans[m.IP] = banUntil(now.Unix(), m.TTL, 60)
+		}
+		if m.Why != "" {
+			banWhy[m.IP] = m.Why
+		}
 		repMu.Unlock()
 	case "unban":
 		repMu.Lock()
 		delete(bans, m.IP)
 		delete(fails, m.IP)
+		delete(banWhy, m.IP)
 		repMu.Unlock()
+		wafForget(m.IP)
 	case "kill":
 		var ids []string
 		json.Unmarshal(m.IDs, &ids)

@@ -1,5 +1,5 @@
 -module(np_auth).
--export([login/2, logout/1, user/1, change_pw/2, admin_ip_ok/1, maint_msg/0, maint_on/0]).
+-export([login/2, logout/1, user/1, change_pw/2, drop_sessions/2, admin_ip_ok/1, maint_msg/0, maint_on/0]).
 
 %% only an existing account is named: a password typed in the username box is never written down
 login_txt(undefined, _) -> <<"wrong panel login (unknown username)">>;
@@ -109,8 +109,26 @@ change_pw(Req, U) ->
         {_, false} -> np_util:err(R, 400, <<"New password must be at least 8 characters">>);
         _ ->
             np_db:q("UPDATE users SET password_hash = $2 WHERE id = $1", [Id, np_util:hash_pw(New)]),
+            drop_sessions(Id, R),
             np_log:act(U, np_util:ip(R), <<"change_password">>, <<"user">>, Id, #{}),
             np_util:ok(R, #{<<"ok">> => true})
+    end.
+
+%% a new password ends every other session of that user (the caller's own session stays)
+drop_sessions(Id, Req) ->
+    Keep = case token(Req) of undefined -> none; T -> skey(T) end,
+    Ks = [K || K <- sess_keys(<<"0">>, []), K =/= Keep],
+    Vs = case Ks of [] -> []; _ -> np_kv:q(["MGET" | Ks]) end,
+    _ = [np_kv:q(["DEL", K]) || {K, V} <- lists:zip(Ks, Vs), is_binary(V), sess_id(V) =:= Id],
+    ok.
+
+sess_id(V) -> case catch json:decode(V) of #{<<"id">> := I} -> I; _ -> undefined end.
+
+sess_keys(Cur, Acc) ->
+    case np_kv:q(["SCAN", Cur, "MATCH", "np:sess:*", "COUNT", 500]) of
+        [<<"0">>, Ks] -> Acc ++ Ks;
+        [Next, Ks] -> sess_keys(Next, Acc ++ Ks);
+        _ -> Acc
     end.
 
 logout(Req) ->
