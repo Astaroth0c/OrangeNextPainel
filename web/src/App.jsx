@@ -13,6 +13,7 @@ import Epg from "./pages/Epg";
 import { Lines, Resellers, Packages } from "./pages/Business";
 import ProxiesHub from "./pages/ProxiesHub";
 import Logs from "./pages/Logs";
+import Security from "./pages/Security";
 import SettingsPage from "./pages/Settings";
 import Servers from "./pages/Servers";
 import WatchFolders from "./pages/WatchFolders";
@@ -83,7 +84,7 @@ const PAGES = {
   servers: <Servers />, watch_folders: <WatchFolders />, providers: <Providers />, settings: <SettingsPage />, groups: <Groups />, admins: <Admins />,
   access_codes: <AccessCodes />, recordings: <Recordings />, import: <Import />, backups: <Backups />, updates: <Updates />,
   tickets: <Tickets admin />, blocks: <Blocks />, alerts: <ResaleAlerts />, devices: <Devices admin />, mass_edit: <MassEdit />,
-  telegram: <TelegramBot />,
+  telegram: <TelegramBot />, security: <Security />,
 };
 
 // admins only get the pages their group allows (the API checks the same rules)

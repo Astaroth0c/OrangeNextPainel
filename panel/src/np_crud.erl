@@ -91,6 +91,10 @@ spec(<<"watch_logs">>) ->
 spec(<<"epg_sources">>) ->
     #{t => "epg_sources", cols => [name, url, enabled, days_keep, offset_min], search => [id, name, url], filters => [enabled], order => "t.id",
       extra => ", (SELECT count(*) FROM epg_channels WHERE source_id = t.id) AS channel_count"};
+spec(<<"security_events">>) ->
+    #{t => "security_events", cols => [ip, kind, action, server_id, country, hits, last_at], search => [ip, path, ua, detail, rule],
+      filters => [kind, action, server_id], order => "t.last_at DESC", hide => [],
+      extra => ", (SELECT name FROM servers WHERE id = t.server_id) AS server_name"};
 spec(_) -> undefined.
 
 %% where-builder: fragments use ? placeholders

@@ -8,6 +8,9 @@
                       %% used by the load balancers' local authorization
                       <<"case_sensitive_line">>, <<"disallow_empty_user_agents">>, <<"disable_ts">>, <<"disable_hls">>, <<"disallow_2nd_ip_con">>,
                       <<"auth_flood_limit">>, <<"auth_flood_seconds">>, <<"ban_minutes">>,
+                      %% security center (attack blocking on every server)
+                      <<"waf_enabled">>, <<"waf_mode">>, <<"waf_ban_minutes">>, <<"waf_sqli">>, <<"waf_xss">>, <<"waf_traversal">>, <<"waf_cmd">>,
+                      <<"waf_scanners">>, <<"waf_probes">>, <<"waf_404_limit">>, <<"waf_denied_limit">>,
                       <<"status_videos">>, <<"status_video_ver">>,
                       %% restreamer lines
                       <<"restreamer_multi_ip">>, <<"restreamer_no_flood">>, <<"restreamer_no_kick">>, <<"restreamer_own_prebuffer">>,
@@ -25,7 +28,7 @@ engine_keys() -> ?ENGINE_KEYS.
 engine_settings() ->
     (maps:with(?ENGINE_KEYS, np_db:settings()))#{<<"ssl_off_nodes">> =>
         [I || #{<<"id">> := I, <<"role">> := R, <<"ssl_enabled">> := E} <- np_cluster:servers(), R =/= <<"proxy">>, E =/= true],
-                                                         <<"link_pins">> => np_link:pins()}.
+                                                         <<"link_pins">> => np_link:pins(), <<"waf_trusted">> => np_security:trusted()}.
 
 %% API for the streaming engines: the local one (node 1) and the load balancers (own key + registered IP)
 handle(Path, Req) ->
@@ -33,7 +36,7 @@ handle(Path, Req) ->
         undefined -> np_util:err(Req, 403, <<"forbidden">>);
         N ->
             %% a proxy server only reads the settings and reports its load
-            case lists:member(Path, [[<<"internal">>, <<"settings">>], [<<"internal">>, <<"heartbeat">>]]) orelse np_cluster:role(N) =/= <<"proxy">> of
+            case lists:member(Path, [[<<"internal">>, <<"settings">>], [<<"internal">>, <<"heartbeat">>], [<<"internal">>, <<"security">>]]) orelse np_cluster:role(N) =/= <<"proxy">> of
                 true -> route(Path, Req, N);
                 false -> np_util:err(Req, 403, <<"forbidden">>)
             end
@@ -88,6 +91,10 @@ route([<<"internal">>, <<"video">>, Kind], Req, _Node) ->
         _ -> np_util:err(Req, 404, <<"No video">>)
     end;
 route([<<"internal">>, <<"settings">>], Req, _Node) -> np_util:ok(Req, engine_settings());
+route([<<"internal">>, <<"security">>], Req, Node) ->
+    {B, R} = np_util:body(Req),
+    np_security:report(Node, maps:get(<<"events">>, B, [])),
+    np_util:ok(R, #{<<"ok">> => true});
 route([<<"internal">>, <<"stream_event">>], Req, Node) ->
     {B, R} = np_util:body(Req),
     Msg = case Node of 1 -> maps:get(<<"message">>, B, <<>>); _ -> <<"[server ", (integer_to_binary(Node))/binary, "] ", (maps:get(<<"message">>, B, <<>>))/binary>> end,

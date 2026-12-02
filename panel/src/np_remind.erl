@@ -104,5 +104,6 @@ webhook(Url, Due) ->
     Body = np_util:enc(#{<<"event">> => <<"lines.expiring">>,
                          <<"lines">> => [maps:with([<<"id">>, <<"username">>, <<"owner">>, <<"date">>, <<"days_left">>, <<"exp">>, <<"message">>], R#{<<"message">> => text(R)})
                                          || R <- Due]}),
+    ok = np_util:safe_url(Url),
     httpc:request(post, {binary_to_list(Url), [{"user-agent", "NexPanel"}], "application/json", Body},
-                  [{timeout, 10000}, {connect_timeout, 5000}], []).
+                  [{timeout, 10000}, {connect_timeout, 5000}, {autoredirect, false}], []).

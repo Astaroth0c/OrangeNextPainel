@@ -436,6 +436,9 @@ func TestDashSyncProbe(t *testing.T) {
 		if v == nil || len(as) == 0 || len(v.segs) < 4 {
 			continue
 		}
+		for i, r := range hlsAudio(p.reps) {
+			t.Logf("period %d audio #%d id=%s lang=%s role=%s label=%q codecs=%s bw=%d ts=%d pto=%d selected=%v", pi+1, i, r.id, r.lang, r.role, r.label, r.codecs, r.bw, r.ts, r.pto, len(as) > 0 && r == as[0])
+		}
 		for _, r := range append([]*dashRep{v}, as...) {
 			b, err := ds.fetchOnce(ctx, client(""), r.initU(), r.initRng)
 			if err != nil {

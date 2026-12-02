@@ -751,7 +751,7 @@ func hedgeClient(proxy string) *http.Client {
 		return c
 	}
 	tr := &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}).DialContext,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second, Control: guardDial}).DialContext,
 		TLSNextProto:          map[string]func(string, *tls.Conn) http.RoundTripper{},
 		MaxIdleConnsPerHost:   16,
 		IdleConnTimeout:       60 * time.Second,

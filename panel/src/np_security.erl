@@ -1,0 +1,140 @@
+-module(np_security).
+-export([report/2, log/4, note/4, trusted/0, is_trusted/1, summary/0, manual/3, settings_keys/0, check/1]).
+
+%% Security center, panel side: the security log (attacks seen by the engines, panel logins, refused areas, bans)
+%% and the bans, never on our own servers nor on the never-block lists
+
+-define(KEYS, [<<"waf_enabled">>, <<"waf_mode">>, <<"waf_ban_minutes">>, <<"waf_sqli">>, <<"waf_xss">>, <<"waf_traversal">>, <<"waf_cmd">>,
+               <<"waf_scanners">>, <<"waf_probes">>, <<"waf_404_limit">>, <<"waf_denied_limit">>, <<"waf_whitelist">>, <<"keep_security_days">>]).
+
+settings_keys() -> ?KEYS.
+
+%% our servers (public and private address) + Settings never-block lists, one IP or CIDR per line
+trusted() ->
+    Srv = np_cluster:servers(),
+    Ips = [Ip || S <- Srv, K <- [<<"ip">>, <<"private_ip">>], Ip <- [maps:get(K, S, null)], is_binary(Ip), Ip =/= <<>>],
+    Lists = [V || K <- [<<"waf_whitelist">>, <<"flood_ips_exclude">>, <<"allowed_ips_admin">>], V <- [np_util:ss(K)], V =/= <<>>],
+    iolist_to_binary(lists:join(<<"\n">>, Ips ++ Lists)).
+
+is_trusted(Ip) -> Ip =:= <<"127.0.0.1">> orelse Ip =:= <<"::1">> orelse np_util:ip_in(Ip, trusted()).
+
+%% batch from an engine: {ip, kind, rule, action, method, path, detail, ua, country, hits}
+report(Node, Evs) when is_list(Evs) ->
+    Ttl = 60 * max(1, np_util:si(<<"waf_ban_minutes">>, 60)),
+    [one(Node, E, Ttl) || E <- lists:sublist(Evs, 2000), is_map(E)],
+    ok;
+report(_, _) -> ok.
+
+one(Node, E, Ttl) ->
+    Ip = txt(E, <<"ip">>, 64),
+    case Ip =/= <<>> andalso not is_trusted(Ip) of
+        false -> ok;
+        true ->
+            Kind = txt(E, <<"kind">>, 24),
+            Act = txt(E, <<"action">>, 16),
+            log(Ip, Kind, Act, #{rule => txt(E, <<"rule">>, 60), method => txt(E, <<"method">>, 10), path => txt(E, <<"path">>, 300),
+                                 detail => txt(E, <<"detail">>, 200), ua => txt(E, <<"ua">>, 200), country => txt(E, <<"country">>, 4),
+                                 hits => np_util:int(maps:get(<<"hits">>, E, 1), 1), server => Node}),
+            _ = Act =:= <<"banned">> andalso np_lines:ban(Ip, Kind, Ttl),
+            ok
+    end.
+
+txt(M, K, N) ->
+    case maps:get(K, M, <<>>) of
+        V when is_binary(V), byte_size(V) > N -> binary:part(V, 0, N);
+        V when is_binary(V) -> V;
+        _ -> <<>>
+    end.
+
+%% from a panel request: written in the background, the request never waits for it
+note(Ip, Kind, Act, Info) when is_binary(Ip), Ip =/= <<>> ->
+    case is_trusted(Ip) of
+        true -> ok;
+        false -> spawn(fun() -> catch log(Ip, Kind, Act, Info) end), ok
+    end;
+note(_, _, _, _) -> ok.
+
+%% the same IP and kind within 2 minutes adds to the same entry (an attack is one line with its count, not 10 000)
+log(Ip, Kind, Act, I) ->
+    K = <<"np:sev:", Kind/binary, ":", Ip/binary>>,
+    Hits = max(1, maps:get(hits, I, 1)),
+    case np_kv:q(["GET", K]) of
+        Id when is_binary(Id) ->
+            np_db:q("UPDATE security_events SET hits = hits + $2, last_at = now(), action = CASE WHEN $3::text = 'banned' THEN $3::text ELSE action END "
+                    "WHERE id = $1", [np_util:int(Id), Hits, Act]);
+        _ ->
+            Id = np_db:val("INSERT INTO security_events(ip, server_id, kind, rule, action, method, path, detail, ua, country, hits) "
+                           "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id",
+                           [Ip, maps:get(server, I, 1), Kind, maps:get(rule, I, <<>>), Act, maps:get(method, I, <<>>), maps:get(path, I, <<>>),
+                            maps:get(detail, I, <<>>), maps:get(ua, I, <<>>), maps:get(country, I, <<>>), Hits]),
+            np_kv:q(["SET", K, integer_to_binary(Id), "EX", 120])
+    end,
+    ok.
+
+summary() ->
+    {ok, J} = np_db:json(
+        "SELECT json_build_object("
+        "'by_kind', coalesce((SELECT json_agg(x ORDER BY x.hits DESC) FROM (SELECT kind, sum(hits)::bigint AS hits, count(DISTINCT ip) AS ips "
+        "  FROM security_events WHERE last_at > now() - interval '24 hours' GROUP BY kind) x), '[]'),"
+        "'top_ips', coalesce((SELECT json_agg(x ORDER BY x.hits DESC) FROM (SELECT ip, max(country) AS country, sum(hits)::bigint AS hits, "
+        "  array_agg(DISTINCT kind) AS kinds, bool_or(action = 'banned') AS banned, max(last_at) AS last_at FROM security_events "
+        "  WHERE last_at > now() - interval '24 hours' AND kind NOT IN ('login_failed', 'banned_ip') GROUP BY ip ORDER BY 3 DESC LIMIT 8) x), '[]'),"
+        "'hourly', (SELECT json_agg(coalesce(e.hits, 0) ORDER BY h.h) FROM generate_series(date_trunc('hour', now()) - interval '23 hours', "
+        "  date_trunc('hour', now()), interval '1 hour') h(h) LEFT JOIN (SELECT date_trunc('hour', created_at) AS h, sum(hits)::bigint AS hits "
+        "  FROM security_events WHERE created_at > now() - interval '24 hours' AND kind NOT IN ('login_failed', 'banned_ip') GROUP BY 1) e ON e.h = h.h),"
+        "'attacks_24h', (SELECT coalesce(sum(hits), 0) FROM security_events WHERE last_at > now() - interval '24 hours' AND kind NOT IN ('login_failed', 'banned_ip')),"
+        "'banned_24h', (SELECT count(DISTINCT ip) FROM security_events WHERE action = 'banned' AND last_at > now() - interval '24 hours'))", []),
+    (json:decode(J))#{<<"bans">> => np_lines:bans(), <<"settings">> => maps:with(?KEYS, np_db:settings()),
+                      <<"servers_trusted">> => length([S || S <- np_cluster:servers(), is_binary(maps:get(<<"ip">>, S, null))])}.
+
+%% Security center > Ban an IP
+manual(B, U, From) ->
+    Typed = string:trim(np_util:bin(maps:get(<<"ip">>, B, <<>>))),
+    Min = np_util:int(maps:get(<<"minutes">>, B, 60), 60),
+    Parsed = inet:parse_strict_address(binary_to_list(Typed)),
+    Ip = case Parsed of {ok, A} -> list_to_binary(inet:ntoa(A)); _ -> Typed end,
+    case {Parsed, Min} of
+        {{error, _}, _} -> {error, <<"Enter a valid IP address">>};
+        {_, M} when M < 1; M > 525600 -> {error, <<"Duration: 1 minute to 1 year">>};
+        _ ->
+            case is_trusted(Ip) of
+                true -> {error, <<"This IP is one of your servers or in a never-block list">>};
+                false ->
+                    np_lines:ban(Ip, <<"manual">>, 60 * Min),
+                    log(Ip, <<"manual">>, <<"banned">>, #{detail => <<"banned by ", (maps:get(<<"username">>, U, <<>>))/binary>>}),
+                    np_log:act(U, From, <<"ban">>, <<"ip">>, null, #{<<"ip">> => Ip, <<"minutes">> => Min}),
+                    {ok, #{<<"ok">> => true}}
+            end
+    end.
+
+check(B) ->
+    Bad = [K || {K, V} <- maps:to_list(B),
+                not case K of
+                        <<"waf_mode">> -> lists:member(V, [<<"block">>, <<"log">>]);
+                        <<"waf_whitelist">> -> is_binary(V);
+                        <<"waf_ban_minutes">> -> is_integer(V) andalso V >= 1 andalso V =< 525600;
+                        <<"keep_security_days">> -> is_integer(V) andalso V >= 1 andalso V =< 3650;
+                        <<"waf_404_limit">> -> is_integer(V) andalso V >= 0;
+                        <<"waf_denied_limit">> -> is_integer(V) andalso V >= 0;
+                        _ -> is_boolean(V)
+                    end],
+    Wrong = case maps:get(<<"waf_whitelist">>, B, <<>>) of
+                W when is_binary(W) -> [E || E <- re:split(W, "[\\s,;]+", [trim]), E =/= <<>>, not cidr(E)];
+                _ -> []
+            end,
+    case {Bad, Wrong} of
+        {[], []} -> ok;
+        {[K | _], _} -> {error, K, <<"invalid value">>};
+        _ -> {error, <<"waf_whitelist">>, iolist_to_binary(["not an IP or IP/mask: ", lists:join(", ", lists:sublist(Wrong, 5))])}
+    end.
+
+cidr(E) ->
+    case binary:split(E, <<"/">>) of
+        [A] -> element(1, inet:parse_strict_address(binary_to_list(A))) =:= ok;
+        [A, M] ->
+            case {inet:parse_strict_address(binary_to_list(A)), catch binary_to_integer(M)} of
+                {{ok, Ip}, N} when is_integer(N), N >= 0 -> N =< (case tuple_size(Ip) of 4 -> 32; _ -> 128 end);
+                _ -> false
+            end;
+        _ -> false
+    end.

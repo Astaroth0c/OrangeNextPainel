@@ -1,5 +1,5 @@
 -module(np_lines).
--export([rs/2, node_content/2, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/1, auth_fail/3, brute/4, api_ok/2, line_sql/0, bans/0, unban/1]).
+-export([rs/2, node_content/2, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/1, auth_fail/3, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3]).
 
 -define(STALE, 45).
 
@@ -17,7 +17,8 @@ auth_fail(Ip) ->
             K = <<"np:af:", Ip/binary>>,
             [N, _] = np_kv:qp([["INCR", K], ["EXPIRE", K, max(10, np_util:si(<<"auth_flood_seconds">>, 60)), "NX"]]),
             case np_util:int(N) >= Lim of
-                true -> ban(Ip), np_kv:q(["DEL", K]), ok;
+                true -> ban(Ip), np_kv:q(["DEL", K]),
+                        np_security:note(Ip, <<"auth_flood">>, <<"banned">>, #{detail => <<"too many wrong logins on apps and streams">>}), ok;
                 false -> ok
             end
     end.
@@ -43,7 +44,8 @@ brute(Ip, Setting, Key, Val) when is_binary(Val), Val =/= <<>> ->
                 <<"OK">> ->
                     [N, _] = np_kv:qp([["INCR", Cnt], ["EXPIRE", Cnt, Win, "NX"]]),
                     case np_util:int(N) >= Lim of
-                        true -> ban(Ip), np_kv:q(["DEL", Cnt]), ok;
+                        true -> ban(Ip), np_kv:q(["DEL", Cnt]),
+                                np_security:note(Ip, <<"bruteforce">>, <<"banned">>, #{detail => <<"too many different usernames, passwords or MAC addresses">>}), ok;
                         false -> ok
                     end;
                 _ -> ok
@@ -51,23 +53,35 @@ brute(Ip, Setting, Key, Val) when is_binary(Val), Val =/= <<>> ->
     end;
 brute(_, _, _, _) -> ok.
 
-%% blocked on every engine at once (the load balancers check bans locally)
-ban(Ip) ->
-    Ttl = 60 * max(1, np_util:si(<<"ban_minutes">>, 15)),
-    np_kv:q(["SET", <<"np:ban:", Ip/binary>>, "1", "EX", Ttl]),
-    np_sync:broadcast(#{t => ban, ip => Ip, ttl => Ttl}).
+%% blocked on every engine at once (the load balancers check bans locally); never our servers / never-block lists
+ban(Ip) -> ban(Ip, <<"auth_flood">>, 60 * max(1, np_util:si(<<"ban_minutes">>, 15))).
+
+ban(Ip, Why, Ttl) ->
+    case np_security:is_trusted(Ip) of
+        true -> ok;
+        false ->
+            np_kv:q(["SET", <<"np:ban:", Ip/binary>>, Why, "EX", Ttl]),
+            np_sync:broadcast(#{t => ban, ip => Ip, ttl => Ttl})
+    end.
 
 %% a load balancer saw too many failed logins from this IP while the panel was unreachable
 remote_ban(Ip) when is_binary(Ip), Ip =/= <<>> ->
     case np_util:ip_in(Ip, np_util:ss(<<"flood_ips_exclude">>)) of
         true -> ok;
-        false -> ban(Ip)
+        false -> ban(Ip), np_security:note(Ip, <<"auth_flood">>, <<"banned">>, #{detail => <<"too many wrong logins (seen by a load balancer)">>})
     end;
 remote_ban(_) -> ok.
 
 bans() ->
-    Keys = scan(<<"0">>, []),
-    [#{<<"ip">> => binary:part(K, 7, byte_size(K) - 7), <<"ttl">> => np_util:int(T)} || {K, T} <- lists:zip(Keys, np_kv:qp([["TTL", K] || K <- Keys]))].
+    case scan(<<"0">>, []) of
+        [] -> [];
+        Keys -> ban_rows(Keys, np_kv:qp(lists:append([[["TTL", K], ["GET", K]] || K <- Keys])))
+    end.
+
+ban_rows([K | Ks], [T, V | Vs]) ->
+    Why = case V of <<"1">> -> <<"auth_flood">>; _ when is_binary(V) -> V; _ -> <<>> end,
+    [#{<<"ip">> => binary:part(K, 7, byte_size(K) - 7), <<"ttl">> => np_util:int(T), <<"reason">> => Why} | ban_rows(Ks, Vs)];
+ban_rows(_, _) -> [].
 
 scan(Cur, Acc) ->
     case np_kv:q(["SCAN", Cur, "MATCH", "np:ban:*", "COUNT", 500]) of
@@ -114,9 +128,10 @@ authorize1(B) ->
     IpOk = case Row of #{<<"lock_ip">> := LI} when is_binary(LI), LI =/= <<>> -> np_util:ip_in(Ip, LI); _ -> true end,
     IspOk = isp_ok(Row),
     Net = case maps:get(<<"net">>, B, <<>>) of N when is_binary(N) -> N; _ -> <<>> end,
+    PassOk = case Row of #{<<"password">> := P0} -> np_util:same(P0, Pass); _ -> false end,
     case Row of
         undefined -> auth_fail(Ip, User, <<>>), deny(401, <<"invalid credentials">>);
-        #{<<"password">> := P} when P =/= Pass -> auth_fail(Ip, User, Pass), deny(401, <<"invalid credentials">>);
+        _ when not PassOk -> auth_fail(Ip, User, Pass), deny(401, <<"invalid credentials">>);
         _ when EmptyUa -> deny(403, <<"empty user agent">>);
         _ when FmtOff -> deny(403, <<"output format disabled">>);
         #{<<"enabled">> := false} -> deny(403, <<"line disabled">>);

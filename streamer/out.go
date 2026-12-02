@@ -24,6 +24,14 @@ type outWriter struct {
 	kill  <-chan struct{}
 	count bool
 	at    time.Time
+	code  int // first status sent (0 = 200 by default), read by the security counters
+}
+
+func (o *outWriter) WriteHeader(c int) {
+	if o.code == 0 {
+		o.code = c
+	}
+	o.ResponseWriter.WriteHeader(c)
 }
 
 // out returns the writer of this request (made by the edge) with the idle limit and kill channel of the handler;

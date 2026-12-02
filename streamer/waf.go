@@ -1,0 +1,420 @@
+package main
+
+// Security center, engine side: every public request (panel, API, apps, streams) is checked before it is served.
+// Injections, path traversal, attack tools and probes of files that do not exist here ban the IP on every server;
+// in "block" mode a banned IP is refused everywhere (panel and API included). Events go to the panel's security log.
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+type wafRule struct {
+	kind, rule string
+	re         *regexp.Regexp
+}
+
+var wafRules = []wafRule{
+	{"sqli", "union select", regexp.MustCompile(`(?i)\bunion\b(?:\s|/\*.*?\*/|\+|\()+(?:(?:all|distinct)\b(?:\s|/\*.*?\*/|\+|\()+)?select\b`)},
+	{"sqli", "always true", regexp.MustCompile(`(?i)['"\x60)]\s*(?:\b(?:or|and|xor)\b|\|\||&&)\s*\(?\s*['"]?[\w.]*['"]?\s*(?:=|<>|!=|<=>|\blike\b|\bis\b)\s*\(?\s*['"]?[\w.]*`)},
+	{"sqli", "time delay", regexp.MustCompile(`(?i)\b(?:pg_sleep|sleep|benchmark)\s*\(\s*\d|\bwaitfor\s+delay\s+'`)},
+	{"sqli", "system tables", regexp.MustCompile(`(?i)\b(?:information_schema|pg_catalog|pg_shadow|pg_authid|pg_user|mysql\.user|sysobjects|sqlite_master)\b`)},
+	{"sqli", "stacked query", regexp.MustCompile(`(?i);\s*(?:drop|truncate|alter|create|insert|update|delete|select|copy|exec|declare|shutdown)\b\s+[\w*@(]`)},
+	{"sqli", "comment", regexp.MustCompile(`['"]\s*(?:--(?:\s|-|$)|#|/\*)`)},
+	{"sqli", "functions", regexp.MustCompile(`(?i)\b(?:load_file|extractvalue|updatexml|xp_cmdshell|lo_import|lo_export|dblink_connect|current_setting|pg_read_file|pg_ls_dir)\s*\(|\binto\s+(?:out|dump)file\b|\bfrom\s+program\b`)},
+	{"xss", "html tag", regexp.MustCompile(`(?i)<\s*/?\s*(?:script|iframe|frame|object|embed|applet|meta|base|form|svg|math|style|link)\b`)},
+	{"xss", "event handler", regexp.MustCompile(`(?i)<[^>]*\bon[a-z]{3,20}\s*=`)},
+	{"xss", "script url", regexp.MustCompile(`(?i)\b(?:javascript|vbscript|livescript)\s*:|\bdata\s*:\s*text/html`)},
+	{"xss", "dom access", regexp.MustCompile(`(?i)\bdocument\s*\.\s*(?:cookie|domain|write|location)\b|\bwindow\s*\.\s*location\b|\beval\s*\(|\balert\s*\(`)},
+	{"traversal", "parent folder", regexp.MustCompile(`(?i)(?:\.\.|%2e%2e|\.%2e|%2e\.)(?:[/\\]|%2f|%5c)|[/\\]\.\.$`)},
+	{"traversal", "system files", regexp.MustCompile(`(?i)/etc/(?:passwd|shadow|group|hosts|issue|nexpanel|nexlb)|/proc/(?:self|\d+)/|/var/lib/nexpanel|/opt/nexpanel|/root/|c:[/\\]windows|\b(?:win|boot)\.ini\b`)},
+	{"traversal", "null byte", regexp.MustCompile(`\x00`)},
+	{"traversal", "file wrapper", regexp.MustCompile(`(?i)\b(?:file|php|phar|zip|expect|gopher|dict|jar|glob)://`)},
+	{"cmd", "shell command", regexp.MustCompile("(?i)(?:;|\\||&&|\\$\\(|`)\\s*(?:cat|wget|curl|bash|sh|zsh|nc|ncat|netcat|python[23]?|perl|ruby|php|chmod|chown|rm|whoami|uname|id|ping|nslookup|powershell|cmd(?:\\.exe)?)\\b")},
+	{"cmd", "log4shell", regexp.MustCompile(`(?i)\$\{\s*(?:jndi|env|sys|java|lower|upper|base64|date|ctx|main|bundle|spring)\s*:|\$\{[^{}]{0,30}\$\{|\$\{[^{}]{0,20}:-[^{}]{0,8}\}`)},
+	{"cmd", "shellshock", regexp.MustCompile(`\(\s*\)\s*\{\s*:\s*;\s*\}\s*;`)},
+	{"cmd", "template", regexp.MustCompile(`\{\{\s*\d+\s*\*\s*\d+\s*\}\}|\$\{\s*\d+\s*\*\s*\d+\s*\}`)},
+}
+
+// attack tools that announce themselves
+var wafTools = []string{"sqlmap", "nikto", "nmap scripting engine", "masscan", "zgrab", "nuclei", "wpscan", "dirbuster", "gobuster",
+	"feroxbuster", "ffuf", "wfuzz", "acunetix", "netsparker", "nessus", "openvas", "w3af", "havij", "fimap", "jaeles", "xsstrike",
+	"commix", "arachni", "skipfish", "whatweb", "zmeu", "morfeus"}
+
+// first folders and file endings of well-known secrets and admin tools: none exists on a NexPanel server
+var wafProbeDirs = map[string]bool{".env": true, ".git": true, ".svn": true, ".hg": true, ".bzr": true, ".aws": true, ".ssh": true,
+	".docker": true, ".kube": true, ".ds_store": true, ".htaccess": true, ".htpasswd": true, ".vscode": true, ".idea": true, ".npmrc": true,
+	".bash_history": true, "wp-admin": true, "wp-login.php": true, "wp-content": true, "wp-includes": true, "wp-json": true,
+	"wp-config.php": true, "xmlrpc.php": true, "phpmyadmin": true, "pma": true, "myadmin": true, "mysqladmin": true, "sqladmin": true,
+	"adminer": true, "adminer.php": true, "phpinfo.php": true, "info.php": true, "vendor": true, "cgi-bin": true, "actuator": true,
+	"server-status": true, "server-info": true, "boaform": true, "hnap1": true, "solr": true, "jenkins": true, "_ignition": true,
+	"telescope": true, "owa": true, "autodiscover": true, "ecp": true, "geoserver": true, "druid": true, "nacos": true,
+	"jmx-console": true, "invoker": true, "shell.php": true, "wso.php": true, "c99.php": true, "r57.php": true, "config.php": true,
+	"configuration.php": true, "settings.php": true, "database.yml": true, "docker-compose.yml": true, "db.sql": true, "dump.sql": true,
+	"backup.sql": true, "backup.zip": true, "backup.tar.gz": true}
+var wafProbeEnds = []string{".sql", ".sql.gz", ".sql.zip", ".bak", ".old", ".orig", ".swp", "~", ".asp", ".aspx", ".jsp", ".jspx",
+	".cgi", ".pl", ".env", "/.git/config", ".pem", ".key", ".pfx", ".p12", ".ini", ".log", ".yml", ".yaml", ".conf", ".tgz", ".7z", ".rar"}
+
+type secEvent struct {
+	IP      string `json:"ip"`
+	Kind    string `json:"kind"`
+	Rule    string `json:"rule"`
+	Action  string `json:"action"`
+	Method  string `json:"method"`
+	Path    string `json:"path"`
+	Detail  string `json:"detail"`
+	UA      string `json:"ua"`
+	Country string `json:"country"`
+	Hits    int    `json:"hits"`
+}
+
+var (
+	secMu  sync.Mutex
+	secAgg = map[string]*secEvent{}
+	wafCnt = map[string]*[3]int64{} // ip -> 404s, refused API calls, window end (secMu)
+)
+
+func (s Settings) wafOn(kind string) bool {
+	switch kind {
+	case "sqli":
+		return s.WafSQLi
+	case "xss":
+		return s.WafXSS
+	case "traversal":
+		return s.WafTraversal
+	case "cmd":
+		return s.WafCmd
+	}
+	return false
+}
+
+func wafTrusted(ip string, s Settings) bool {
+	return ip == "127.0.0.1" || ip == "::1" || ipIn(ip, s.WafTrusted)
+}
+
+// stream URLs carry the line's username / password and HLS tokens: never written to the security log
+func wafPath(r *http.Request) string {
+	p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	switch {
+	case len(p) >= 3 && (p[0] == "live" || p[0] == "movie" || p[0] == "series" || p[0] == "timeshift" || p[0] == "subtitle"):
+		p[2] = "***"
+	case len(p) >= 2 && (p[0] == "hls" || p[0] == "hlsd" || p[0] == "tsarc"):
+		p[1] = "***"
+	case len(p) == 3 && !reserved[p[0]]:
+		p[1] = "***"
+	}
+	out := "/" + strings.Join(p, "/")
+	if r.URL.RawQuery != "" {
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			return secClip(out+"?(unreadable query)", 300)
+		}
+		for k := range q {
+			switch strings.ToLower(k) {
+			case "password", "pass", "pwd", "token", "key", "auth", "signature":
+				q.Set(k, "***")
+			}
+		}
+		out += "?" + q.Encode()
+	}
+	return secClip(out, 300)
+}
+
+func secClip(s string, n int) string {
+	s = strings.Map(func(r rune) rune {
+		if r < 32 || r == 127 {
+			return '?'
+		}
+		return r
+	}, s)
+	if len(s) > n {
+		return s[:n]
+	}
+	return s
+}
+
+func secReport(e secEvent) {
+	k := e.IP + "|" + e.Kind + "|" + e.Action
+	secMu.Lock()
+	defer secMu.Unlock()
+	if x := secAgg[k]; x != nil {
+		x.Hits++
+		return
+	}
+	if len(secAgg) >= 2000 {
+		return
+	}
+	e.Hits = 1
+	secAgg[k] = &e
+}
+
+// every 3 s the events go to the panel (which logs them, and bans the IP on every server)
+func secFlusher() {
+	for range time.Tick(3 * time.Second) {
+		secMu.Lock()
+		batch := make([]*secEvent, 0, len(secAgg))
+		for _, e := range secAgg {
+			batch = append(batch, e)
+		}
+		secAgg = map[string]*secEvent{}
+		now := time.Now().Unix()
+		for ip, c := range wafCnt {
+			if c[2] < now {
+				delete(wafCnt, ip)
+			}
+		}
+		secMu.Unlock()
+		if len(batch) > 0 {
+			panelPost("/internal/security", map[string]any{"events": batch}, nil)
+		}
+	}
+}
+
+func wafBan(ip string, s Settings) {
+	repMu.Lock()
+	bans[ip] = time.Now().Unix() + 60*int64(max(1, s.WafBanMinutes))
+	repMu.Unlock()
+}
+
+func wafEvent(r *http.Request, ip, kind, rule, detail, action string) {
+	cc, _ := geo(ip)
+	secReport(secEvent{IP: ip, Kind: kind, Rule: rule, Action: action, Method: r.Method, Path: wafPath(r), Detail: secClip(detail, 200),
+		UA: secClip(r.UserAgent(), 200), Country: cc})
+}
+
+// wafStop: true when the request was refused (banned IP or attack in block mode)
+func wafStop(w http.ResponseWriter, r *http.Request, ip string) bool {
+	s := cfg()
+	if !s.WafEnabled || wafTrusted(ip, s) {
+		return false
+	}
+	block := s.WafMode != "log"
+	if block && isBanned(ip) && !strings.HasPrefix(r.URL.Path, acmePrefix) {
+		wafEvent(r, ip, "banned_ip", "request refused", "", "blocked")
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return true
+	}
+	kind, rule, detail := wafInspect(r, s)
+	if kind == "" {
+		return false
+	}
+	if !block {
+		wafEvent(r, ip, kind, rule, detail, "logged")
+		return false
+	}
+	wafBan(ip, s)
+	wafEvent(r, ip, kind, rule, detail, "banned")
+	http.Error(w, "forbidden", http.StatusForbidden)
+	return true
+}
+
+func wafInspect(r *http.Request, s Settings) (kind, rule, detail string) {
+	ua := r.UserAgent()
+	if s.WafScanners {
+		l := strings.ToLower(ua)
+		for _, t := range wafTools {
+			if strings.Contains(l, t) {
+				return "scanner", t, ua
+			}
+		}
+	}
+	for _, h := range []string{ua, r.Referer()} {
+		if h == "" {
+			continue
+		}
+		for _, ru := range wafRules {
+			if (ru.rule == "log4shell" || ru.rule == "shellshock" || ru.rule == "union select" || ru.rule == "html tag" || ru.rule == "event handler") && s.wafOn(ru.kind) {
+				if m := ru.re.FindString(h); m != "" {
+					return ru.kind, ru.rule, m
+				}
+			}
+		}
+	}
+	// log4shell / shellshock hide in any header (X-Api-Version, X-Forwarded-For, Cookie...) and never appear in real traffic
+	for name, vs := range r.Header {
+		if name == "User-Agent" || name == "Referer" {
+			continue
+		}
+		for _, v := range vs {
+			for _, ru := range wafRules {
+				if (ru.rule == "log4shell" || ru.rule == "shellshock") && s.wafOn(ru.kind) {
+					if m := ru.re.FindString(v); m != "" {
+						return ru.kind, ru.rule, name + ": " + m
+					}
+				}
+			}
+		}
+	}
+	p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	switch {
+	case p[0] == "hls" || p[0] == "hlsd" || p[0] == "tsarc":
+		return // segment URLs: a token the engine checks itself
+	}
+	if s.WafProbes && !wafStreamURL(p) {
+		low := strings.ToLower(r.URL.Path)
+		if wafProbeDirs[strings.ToLower(p[0])] {
+			return "probe", "/" + p[0], r.URL.Path
+		}
+		for _, e := range wafProbeEnds {
+			if strings.HasSuffix(low, e) && p[0] != "api" {
+				return "probe", e, r.URL.Path
+			}
+		}
+	}
+	// line passwords may hold any character: never checked (nor logged)
+	vals := []string{r.URL.Path}
+	if i := wafPassSeg(p); i > 0 {
+		pp := append([]string(nil), p...)
+		pp[i] = "x"
+		vals[0] = "/" + strings.Join(pp, "/")
+	}
+	if q, err := url.ParseQuery(r.URL.RawQuery); err == nil {
+		for k, vs := range q {
+			vals = append(vals, k)
+			if !strings.EqualFold(k, "password") {
+				vals = append(vals, vs...)
+			}
+		}
+	} else {
+		// broken escapes (%zz) or ';' make the strict parser give up: read it leniently (';' stays in the value), never skip it
+		for _, part := range strings.Split(r.URL.RawQuery, "&") {
+			k, v, _ := strings.Cut(part, "=")
+			k = lenientUnescape(k)
+			vals = append(vals, k)
+			if !strings.EqualFold(k, "password") {
+				vals = append(vals, lenientUnescape(v))
+			}
+		}
+	}
+	vals = append(vals, loginFields(r)...)
+	// signed-in admin API: folder pickers legitimately send ".." in their parameters (the URL itself is still checked)
+	authAPI := p[0] == "api" && r.Header.Get("Authorization") != ""
+	for n, v := range vals {
+		for i, x := range []string{v, qUnescape(v)} {
+			if i == 1 && x == v {
+				break
+			}
+			for _, ru := range wafRules {
+				if s.wafOn(ru.kind) && !(authAPI && n > 0 && ru.kind == "traversal") {
+					if m := ru.re.FindString(x); m != "" {
+						return ru.kind, ru.rule, m
+					}
+				}
+			}
+		}
+	}
+	return
+}
+
+// %XX sequences decoded, broken ones kept as typed
+func lenientUnescape(v string) string {
+	b := make([]byte, 0, len(v))
+	for i := 0; i < len(v); i++ {
+		switch c := v[i]; {
+		case c == '+':
+			b = append(b, ' ')
+		case c == '%' && i+2 < len(v) && ishex(v[i+1]) && ishex(v[i+2]):
+			n, _ := strconv.ParseUint(v[i+1:i+3], 16, 8)
+			b = append(b, byte(n))
+			i += 2
+		default:
+			b = append(b, c)
+		}
+	}
+	return string(b)
+}
+
+func ishex(c byte) bool { return '0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F' }
+
+func qUnescape(v string) string {
+	if u, err := url.QueryUnescape(v); err == nil {
+		return u
+	}
+	return v
+}
+
+// index of the password in /live/u/p/id, /movie/u/p/id, /timeshift/u/p/... and the short /u/p/id form
+func wafPassSeg(p []string) int {
+	switch {
+	case len(p) >= 4 && streamPath[p[0]]:
+		return 2
+	case len(p) == 3 && wafStreamURL(p):
+		return 1
+	}
+	return 0
+}
+
+func wafStreamURL(p []string) bool {
+	return streamPath[p[0]] || len(p) == 3 && !reserved[p[0]] && isNum(strings.TrimSuffix(strings.TrimSuffix(p[2], ".ts"), ".m3u8"))
+}
+
+// panel login: the username and access code are checked (never the password, which may hold any character)
+func loginFields(r *http.Request) []string {
+	if r.Method != http.MethodPost || r.URL.Path != "/api/auth/login" || r.Body == nil {
+		return nil
+	}
+	b, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	r.Body.Close()
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	var f struct {
+		User string `json:"username"`
+		Code any    `json:"access_code"`
+	}
+	if json.Unmarshal(b, &f) != nil {
+		return nil
+	}
+	out := []string{f.User}
+	if c, ok := f.Code.(string); ok {
+		out = append(out, c)
+	}
+	return out
+}
+
+// wafAfter counts what scanners leave behind: missing pages and refused API calls (forged or stolen sessions)
+func wafAfter(w *outWriter, r *http.Request, ip string, p []string) {
+	s := cfg()
+	if !s.WafEnabled || s.WafMode == "log" || wafTrusted(ip, s) {
+		return
+	}
+	code := w.code
+	slot := -1
+	switch {
+	case code == http.StatusNotFound && s.Waf404Limit > 0 && p[0] != "hls" && p[0] != "hlsd" && p[0] != "tsarc" && !wafStreamURL(p):
+		// panel pages only: a missing channel (a restreamer retrying a removed one) is not a scan
+		slot = 0
+	case s.WafDeniedLimit > 0 && (code == http.StatusUnauthorized && p[0] == "api" ||
+		(code == http.StatusUnauthorized || code == http.StatusForbidden) && p[0] == "internal"):
+		// forged or stolen sessions and internal keys; a signed-in admin lacking a permission (403) is never counted
+		slot = 1
+	}
+	if slot < 0 {
+		return
+	}
+	now := time.Now().Unix()
+	secMu.Lock()
+	c := wafCnt[ip]
+	if c == nil || c[2] < now {
+		c = &[3]int64{0, 0, now + 60}
+		wafCnt[ip] = c
+	}
+	c[slot]++
+	over := slot == 0 && c[0] == int64(s.Waf404Limit) || slot == 1 && c[1] == int64(s.WafDeniedLimit)
+	secMu.Unlock()
+	if !over {
+		return
+	}
+	wafBan(ip, s)
+	if slot == 0 {
+		wafEvent(r, ip, "flood404", "missing pages", "too many missing pages within 60 s", "banned")
+	} else {
+		wafEvent(r, ip, "denied", "refused API calls", "too many refused panel API or internal calls within 60 s", "banned")
+	}
+}

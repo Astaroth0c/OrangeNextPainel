@@ -4,9 +4,9 @@
 %% Xtream Codes compatible API (player_api.php, get.php, xmltv.php)
 
 params(Req) ->
-    Qs = cowboy_req:parse_qs(Req),
+    Qs = try cowboy_req:parse_qs(Req) catch _:_ -> [] end,
     {Form, R} = case cowboy_req:has_body(Req) of
-                    true -> try cowboy_req:read_urlencoded_body(Req) catch _:_ -> {[], Req} end;
+                    true -> try cowboy_req:read_urlencoded_body(Req) of {ok, F, R2} -> {F, R2} catch _:_ -> {[], Req} end;
                     false -> {[], Req}
                 end,
     {maps:from_list([{K, V} || {K, V} <- Qs ++ Form, is_binary(V)]), R}.
@@ -21,9 +21,11 @@ line(P, Req) ->
         true -> undefined;
         false ->
             case np_db:row(np_lines:line_sql(), [U]) of
-                #{<<"password">> := Pw} = L when Pw =:= Pass ->
-                    case np_lines:api_ok(L, Req) of true -> L; false -> undefined end;
-                #{} -> np_lines:auth_fail(Ip, U, Pass), undefined;
+                #{<<"password">> := Pw} = L ->
+                    case np_util:same(Pw, Pass) of
+                        true -> case np_lines:api_ok(L, Req) of true -> L; false -> undefined end;
+                        false -> np_lines:auth_fail(Ip, U, Pass), undefined
+                    end;
                 _ -> np_lines:auth_fail(Ip, U, <<>>), undefined
             end
     end.

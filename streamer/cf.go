@@ -87,15 +87,6 @@ var (
 	floodHits = map[string]*floodEntry{}
 )
 
-func excluded(ip, list string) bool {
-	for _, x := range strings.FieldsFunc(list, func(r rune) bool { return r == ',' || r == '\n' || r == ' ' || r == ';' }) {
-		if x == ip {
-			return true
-		}
-	}
-	return false
-}
-
 // IPs a restreamer line played from in the last hour: no anti-flood limit for them (Settings > Restreamers)
 var (
 	rsMu  sync.Mutex
@@ -125,7 +116,7 @@ func restreamerIP(ip string) bool {
 
 func floodOK(ip string) bool {
 	s := cfg()
-	if s.FloodLimit <= 0 || excluded(ip, s.FloodExclude) || s.RsNoFlood && restreamerIP(ip) {
+	if s.FloodLimit <= 0 || ipIn(ip, s.FloodExclude) || s.RsNoFlood && restreamerIP(ip) {
 		return true
 	}
 	now := time.Now()

@@ -313,6 +313,19 @@ type Settings struct {
 	AuthFloodLimit   int  `json:"auth_flood_limit"`
 	AuthFloodSeconds int  `json:"auth_flood_seconds"`
 	BanMinutes       int  `json:"ban_minutes"`
+	// security center: attack blocking on every public request; trusted = our servers + never-block lists (panel-made)
+	WafEnabled     bool   `json:"waf_enabled"`
+	WafMode        string `json:"waf_mode"`
+	WafBanMinutes  int    `json:"waf_ban_minutes"`
+	WafSQLi        bool   `json:"waf_sqli"`
+	WafXSS         bool   `json:"waf_xss"`
+	WafTraversal   bool   `json:"waf_traversal"`
+	WafCmd         bool   `json:"waf_cmd"`
+	WafScanners    bool   `json:"waf_scanners"`
+	WafProbes      bool   `json:"waf_probes"`
+	Waf404Limit    int    `json:"waf_404_limit"`
+	WafDeniedLimit int    `json:"waf_denied_limit"`
+	WafTrusted     string `json:"waf_trusted"`
 	// status videos: which are on, and the version of the admin's own clips
 	Videos   map[string]bool  `json:"status_videos"`
 	VideoVer map[string]int64 `json:"status_video_ver"`
@@ -395,6 +408,9 @@ func applySettings(s Settings) {
 		set.FloodLimit = max(0, s.FloodLimit)
 		set.FloodSeconds = max(1, s.FloodSeconds)
 		set.FloodExclude = s.FloodExclude
+		set.WafEnabled, set.WafMode, set.WafBanMinutes, set.WafTrusted = s.WafEnabled, s.WafMode, max(1, s.WafBanMinutes), s.WafTrusted
+		set.WafSQLi, set.WafXSS, set.WafTraversal, set.WafCmd, set.WafScanners, set.WafProbes = s.WafSQLi, s.WafXSS, s.WafTraversal, s.WafCmd, s.WafScanners, s.WafProbes
+		set.Waf404Limit, set.WafDeniedLimit = max(0, s.Waf404Limit), max(0, s.WafDeniedLimit)
 		set.Timezone = s.Timezone
 		set.Videos = s.Videos
 		if fmt.Sprint(set.VideoVer) != fmt.Sprint(s.VideoVer) {
@@ -491,7 +507,7 @@ func client(proxy string) *http.Client {
 	}
 	// dead links are found in seconds (TCP keepalive, HTTP/2 pings) instead of waiting for a read timeout
 	tr := &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second}).DialContext,
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 15 * time.Second, Control: guardDial}).DialContext,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          1024,
 		MaxIdleConnsPerHost:   64,

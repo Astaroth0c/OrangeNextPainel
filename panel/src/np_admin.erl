@@ -1,6 +1,9 @@
 -module(np_admin).
 -export([logs/3, logs_meta/1, handle/4, stream_reload/1, ctrl_all/2, ctrl_ids/2, ctrl_ids/3, restart_mode/1, live_scope_qs/2]).
 
+%% settings that hold a secret: shown as ******** (kept when saved unchanged)
+-define(SECRET_SETTINGS, [<<"tmdb_api_key">>, <<"reminders_webhook">>]).
+
 -define(RES, [<<"categories">>, <<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>, <<"bouquets">>, <<"packages">>,
               <<"lines">>, <<"resellers">>, <<"proxies">>, <<"epg_sources">>, <<"providers">>, <<"watch_folders">>, <<"watch_logs">>,
               <<"groups">>, <<"access_codes">>, <<"admins">>, <<"recordings">>]).
@@ -479,15 +482,32 @@ handle(<<"GET">>, [<<"content">>, Kind], Req, _U) ->
           end,
     {ok, J} = np_db:json(Sql, []),
     np_util:ok(Req, J);
-handle(<<"GET">>, [<<"settings">>], Req, _U) -> np_util:ok(Req, np_db:settings());
+handle(<<"GET">>, [<<"settings">>], Req, _U) ->
+    S = np_db:settings(),
+    np_util:ok(Req, maps:merge(S, maps:from_list([{K, <<"********">>} || K <- ?SECRET_SETTINGS, maps:get(K, S, <<>>) =/= <<>>])));
 handle(<<"PUT">>, [<<"settings">>], Req, U) ->
     {B0, R} = np_util:body(Req),
-    B = maps:remove(<<"status_video_ver">>, B0),
+    B = maps:filter(fun(K, V) -> not (lists:member(K, ?SECRET_SETTINGS) andalso V =:= <<"********">>) end, maps:remove(<<"status_video_ver">>, B0)),
     case np_setcheck:check(B, np_db:settings(), np_util:ip(R)) of
         {error, K, Why} ->
             Msg = case K of null -> Why; _ -> <<K/binary, ": ", Why/binary>> end,
             np_util:reply(R, 400, np_util:enc(#{<<"error">> => Msg, <<"key">> => K, <<"reason">> => Why}));
         ok -> save_settings(B, R, U)
+    end;
+handle(<<"GET">>, [<<"security">>], Req, _U) -> np_util:ok(Req, np_security:summary());
+handle(<<"GET">>, [<<"security">>, <<"audit">>], Req, _U) -> np_util:ok(Req, np_secaudit:get(false));
+handle(<<"POST">>, [<<"security">>, <<"audit">>], Req, _U) -> np_util:ok(Req, np_secaudit:get(true));
+handle(<<"GET">>, [<<"security">>, <<"events">>], Req, _U) ->
+    case np_crud:list(np_crud:spec(<<"security_events">>), Req, []) of {ok, J} -> np_util:ok(Req, J); E -> np_api:db_error(Req, E) end;
+handle(<<"POST">>, [<<"security">>, <<"ban">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    res(R, np_security:manual(B, U, np_util:ip(R)));
+handle(<<"PUT">>, [<<"security">>, <<"settings">>], Req, U) ->
+    {B0, R} = np_util:body(Req),
+    B = maps:with(np_security:settings_keys(), B0),
+    case np_security:check(B) of
+        {error, K, Why} -> np_util:reply(R, 400, np_util:enc(#{<<"error">> => <<K/binary, ": ", Why/binary>>, <<"key">> => K, <<"reason">> => Why}));
+        ok -> store_settings(B, R, U), np_util:ok(R, maps:with(np_security:settings_keys(), np_db:settings()))
     end;
 handle(<<"GET">>, [<<"logs">>, <<"meta">>], Req, _U) -> np_util:ok(Req, logs_meta(none));
 handle(<<"GET">>, [<<"logs">>, Kind], Req, _U) -> logs(Kind, Req);
@@ -1119,6 +1139,10 @@ ports_changed(I, _) -> np_cluster:open_ports(I).
 
 %% only the settings that changed go to the activity log, keys and passwords hidden
 save_settings(B, R, U) ->
+    store_settings(B, R, U),
+    np_util:ok(R, np_db:settings()).
+
+store_settings(B, R, U) ->
     Old = np_db:settings(),
     OldRedis = np_live:redis(),
     [np_db:q("INSERT INTO settings(key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
@@ -1131,5 +1155,4 @@ save_settings(B, R, U) ->
     Hidden = maps:map(fun(K, V) ->
                           case binary:match(K, [<<"key">>, <<"pass">>, <<"token">>, <<"secret">>]) of nomatch -> V; _ -> <<"(hidden)">> end
                       end, Changed),
-    np_log:act(U, np_util:ip(R), <<"update_settings">>, <<"settings">>, null, Hidden),
-    np_util:ok(R, np_db:settings()).
+    np_log:act(U, np_util:ip(R), <<"update_settings">>, <<"settings">>, null, Hidden).

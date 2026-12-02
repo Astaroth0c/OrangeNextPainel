@@ -59,6 +59,7 @@ func main() {
 	go func() { <-ready; startAlwaysOn() }()
 	go cfLoop()
 	go floodJanitor()
+	go secFlusher()
 	go archiveLoop()
 	go func() { <-ready; recordLoop() }()
 
@@ -72,6 +73,7 @@ func main() {
 	ctrl.HandleFunc("/tracks", localOnly(handleTracks))
 	ctrl.HandleFunc("/rec_delete", localOnly(handleRecDelete))
 	ctrl.HandleFunc("/ssl", localOnly(handleSSL))
+	ctrl.HandleFunc("/sec_probe", localOnly(handleSecProbe))
 	ctrl.HandleFunc("/debug/pprof/", localOnly(pprof.Index))
 	ctrl.HandleFunc("/debug/pprof/profile", localOnly(pprof.Profile))
 	ctrl.HandleFunc("/reload_settings", localOnly(func(w http.ResponseWriter, r *http.Request) { loadSettings(); w.Write([]byte(`{"ok":true}`)) }))
@@ -103,6 +105,17 @@ func main() {
 // key) is set here, never taken from the client
 func panelProxy(pu *url.URL) *httputil.ReverseProxy {
 	rp := httputil.NewSingleHostReverseProxy(pu)
+	// the panel's pages and API: no software banner, no framing by other sites, no address (codes, line passwords) sent to other sites
+	rp.ModifyResponse = func(resp *http.Response) error {
+		h := resp.Header
+		h.Del("Server")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		if h.Get("X-Frame-Options") == "" {
+			h.Set("X-Frame-Options", "SAMEORIGIN")
+		}
+		return nil
+	}
 	orig := rp.Director
 	rp.Director = func(r *http.Request) {
 		ip := clientIP(r)
@@ -186,6 +199,10 @@ func devicePath(p []string) bool {
 // edge routes stream URLs to the engine and everything else to the panel
 func edge(panel http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		ip := clientIP(r)
+		if wafStop(rw, r, ip) {
+			return
+		}
 		if r.Header.Get("Upgrade") != "" {
 			// links of load balancers: closed on a handover so they reconnect to the new engine at once
 			ctx, cancel := context.WithCancel(r.Context())
@@ -207,12 +224,13 @@ func edge(panel http.Handler) http.Handler {
 			return
 		}
 		p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+		defer wafAfter(w, r, ip, p)
 		// SSL turned off for this server, like XC VM: an HTTPS request is sent to the same address over HTTP
 		if r.TLS != nil && !linkConn(r) && p[0] != "internal" && p[0] != "ctrl" && sslOff() {
 			http.Redirect(w, r, httpURL(r), http.StatusFound)
 			return
 		}
-		if floodPath(p) && !floodOK(clientIP(r)) {
+		if floodPath(p) && !floodOK(ip) {
 			http.Error(w, "too many requests", http.StatusTooManyRequests)
 			return
 		}

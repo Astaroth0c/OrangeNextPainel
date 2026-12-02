@@ -228,6 +228,9 @@ func serveProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ip := clientIP(r)
+	if wafStop(w, r, ip) {
+		return
+	}
 	if isBanned(ip) || blocked(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
@@ -252,6 +255,7 @@ func runProxy() {
 	go rateLoop()
 	go cfLoop()
 	go floodJanitor()
+	go secFlusher()
 	edgeHTTP.name = "proxy"
 	initEdge(http.HandlerFunc(serveProxy))
 	serveEdge()

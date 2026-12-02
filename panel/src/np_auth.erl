@@ -1,6 +1,10 @@
 -module(np_auth).
 -export([login/2, logout/1, user/1, change_pw/2, admin_ip_ok/1, maint_msg/0, maint_on/0]).
 
+%% only an existing account is named: a password typed in the username box is never written down
+login_txt(undefined, _) -> <<"wrong panel login (unknown username)">>;
+login_txt(_, U) -> <<"wrong panel password for ", (binary:part(U, 0, min(64, byte_size(U))))/binary>>.
+
 admin_ip_ok(Req) ->
     case np_util:ss(<<"allowed_ips_admin">>) of
         <<>> -> true;
@@ -29,7 +33,9 @@ login(Req, Body) ->
     RlKey = <<"np:rl:login:", Ip/binary>>,
     Lim = np_util:si(<<"login_flood">>, 10),
     case Lim > 0 andalso np_util:int(np_kv:q(["GET", RlKey])) >= Lim of
-        true -> np_util:err(Req, 429, <<"Too many attempts, try again in 15 minutes">>);
+        true ->
+            np_security:note(Ip, <<"login_flood">>, <<"blocked">>, #{detail => <<"too many wrong panel passwords, login refused for 15 minutes">>, path => <<"/api/auth/login">>}),
+            np_util:err(Req, 429, <<"Too many attempts, try again in 15 minutes">>);
         false ->
             U = maps:get(<<"username">>, Body, <<>>),
             P = maps:get(<<"password">>, Body, <<>>),
@@ -52,6 +58,7 @@ login(Req, Body) ->
                     end;
                 false ->
                     np_kv:qp([["INCR", RlKey], ["EXPIRE", RlKey, 900]]),
+                    np_security:note(Ip, <<"login_failed">>, <<"logged">>, #{detail => login_txt(Row, U), path => <<"/api/auth/login">>}),
                     np_util:err(Req, 401, <<"Invalid username or password">>)
             end
     end.
@@ -59,7 +66,9 @@ login(Req, Body) ->
 admin_login(Req, Row, Ip, RlKey, CodeId) ->
     case admin_ip_ok(Req) of
         true -> session(Req, Row, Ip, RlKey, CodeId);
-        false -> np_util:err(Req, 403, <<"Your IP address is not allowed to use the admin panel">>)
+        false ->
+            np_security:note(Ip, <<"admin_ip">>, <<"blocked">>, #{detail => <<"admin login from an IP not in Allowed admin IPs">>, path => <<"/api/auth/login">>}),
+            np_util:err(Req, 403, <<"Your IP address is not allowed to use the admin panel">>)
     end.
 
 reseller_login(Req, Row, Ip, RlKey, CodeId) ->

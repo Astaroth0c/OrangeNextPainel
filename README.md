@@ -134,6 +134,7 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
 
 - [Architecture](docs/architecture.md)
 - [ClearKey engine (DASH / MPD, HLS fMP4)](docs/clearkey.md)
+- [Security Center (attack blocking, security log, checkup)](docs/security-center.md)
 - [Installation and ports](docs/installation.md)
 - [Updates](docs/updates.md)
 - [Load balancers, proxy servers and source proxies](docs/servers-and-proxies.md)

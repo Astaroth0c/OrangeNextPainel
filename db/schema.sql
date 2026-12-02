@@ -918,3 +918,27 @@ UPDATE settings SET value = '10' WHERE key = 'client_prebuffer_s' AND value = '4
 
 -- 1.2.111: DASH live plays 60 s behind the live edge (the gap downloads ahead), like XUI's MPD proxy
 INSERT INTO settings(key, value) VALUES ('dash_live_delay_s', '60') ON CONFLICT (key) DO NOTHING;
+
+-- 1.2.118: security center (attack blocking on every public request of every server + security log)
+CREATE TABLE IF NOT EXISTS security_events (
+  id bigserial PRIMARY KEY,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_at timestamptz NOT NULL DEFAULT now(),
+  ip text NOT NULL,
+  server_id bigint,
+  kind text NOT NULL,
+  rule text NOT NULL DEFAULT '',
+  action text NOT NULL DEFAULT 'logged',
+  method text NOT NULL DEFAULT '',
+  path text NOT NULL DEFAULT '',
+  detail text NOT NULL DEFAULT '',
+  ua text NOT NULL DEFAULT '',
+  country text NOT NULL DEFAULT '',
+  hits integer NOT NULL DEFAULT 1
+);
+CREATE INDEX IF NOT EXISTS security_events_last ON security_events(last_at DESC);
+CREATE INDEX IF NOT EXISTS security_events_ip ON security_events(ip, last_at DESC);
+INSERT INTO settings(key, value) VALUES ('waf_enabled', 'true'), ('waf_mode', '"block"'), ('waf_ban_minutes', '60'), ('waf_sqli', 'true'),
+  ('waf_xss', 'true'), ('waf_traversal', 'true'), ('waf_cmd', 'true'), ('waf_scanners', 'true'), ('waf_probes', 'true'),
+  ('waf_404_limit', '40'), ('waf_denied_limit', '30'), ('waf_whitelist', '""'), ('keep_security_days', '30')
+ON CONFLICT (key) DO NOTHING;

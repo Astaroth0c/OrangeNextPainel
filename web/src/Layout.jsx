@@ -75,22 +75,22 @@ export default function Layout() {
         </div>
       )}
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-40 h-14 bg-base/90 backdrop-blur-md border-b border-white/10 px-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-40 h-14 bg-base/90 backdrop-blur-md border-b border-white/10 px-3 sm:px-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button className="lg:hidden p-1.5 rounded text-slate-300 hover:bg-white/10" onClick={() => setOpen(true)} data-testid="mobile-menu-btn"><Menu className="w-5 h-5" /></button>
             {user.role === "admin" && can(user, "quick_tools") && <QuickToolsMenu />}
             {user.role === "admin" && can(user, "mass_edit") && <MassEditLink />}
             <span className="text-xs text-slate-500 hidden xl:block font-mono">{user?.public_url || info.public_url}</span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             {user.role === "reseller" && (
               <span className="px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-mono" data-testid="topbar-credits">
                 {fmt.credits(user.credits)} credits
               </span>
             )}
             {(user.role !== "admin" || can(user, "tickets")) && <TicketBell admin={user.role === "admin"} />}
-            <div className="text-right leading-tight">
-              <div className="text-xs font-semibold text-slate-200" data-testid="topbar-username">{user.username}</div>
+            <div className="text-right leading-tight min-w-0 hidden sm:block">
+              <div className="text-xs font-semibold text-slate-200 truncate max-w-[140px]" data-testid="topbar-username">{user.username}</div>
               <div className="text-[10px] uppercase tracking-wider text-slate-500" data-testid="topbar-group">{user.group_name || user.role}</div>
             </div>
             <button title="Log out" onClick={() => { logout(); nav("/"); }} className="p-2 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10" data-testid="logout-btn"><LogOut className="w-4 h-4" /></button>

@@ -17,7 +17,9 @@ handle(M, [<<"api">>, Area | Rest], Req) ->
                 {<<"auth">>, _, [<<"password">>]} when M =:= <<"POST">> -> np_auth:change_pw(Req, U);
                 {<<"admin">>, <<"admin">>, _} ->
                     case {np_auth:admin_ip_ok(Req), np_perm:admin_allowed(U, Rest)} of
-                        {false, _} -> np_util:err(Req, 403, <<"Your IP address is not allowed to use the admin panel">>);
+                        {false, _} ->
+                            np_security:note(np_util:ip(Req), <<"admin_ip">>, <<"blocked">>, #{detail => <<"admin session used from an IP not allowed">>, path => cowboy_req:path(Req)}),
+                            np_util:err(Req, 403, <<"Your IP address is not allowed to use the admin panel">>);
                         {_, false} -> np_util:err(Req, 403, <<"Your group does not give access to this page">>);
                         _ -> np_admin:handle(M, Rest, Req, U)
                     end;
@@ -26,7 +28,11 @@ handle(M, [<<"api">>, Area | Rest], Req) ->
                         true -> np_util:err(Req, 503, np_auth:maint_msg());
                         false -> np_reseller:handle(M, Rest, Req, U)
                     end;
-                _ -> np_util:err(Req, 403, <<"Forbidden">>)
+                _ ->
+                    np_security:note(np_util:ip(Req), <<"forbidden_area">>, <<"blocked">>,
+                                     #{detail => <<(maps:get(<<"role">>, U))/binary, " ", (maps:get(<<"username">>, U, <<>>))/binary, " tried the ", Area/binary, " API">>,
+                                       path => cowboy_req:path(Req)}),
+                    np_util:err(Req, 403, <<"Forbidden">>)
             end
     end;
 handle(_, _, Req) -> np_util:err(Req, 404, <<"Not found">>).
@@ -43,9 +49,13 @@ db_error(Req, E) ->
               unique_violation -> <<"This name/username already exists">>;
               foreign_key_violation -> <<"Linked item does not exist or is still in use">>;
               not_null_violation -> <<"A required field is missing">>;
-              invalid_text_representation -> <<"Invalid value: ", (np_util:bin(Msg))/binary>>;
+              invalid_text_representation -> <<"Invalid value">>;
+              string_data_right_truncation -> <<"A value is too long">>;
+              numeric_value_out_of_range -> <<"A number is out of range">>;
+              check_violation -> <<"A value is not allowed">>;
               biz -> Msg;
               raise_exception when Msg =:= <<"insufficient_credits">> -> <<"Not enough credits">>;
-              _ -> np_util:bin(Msg)
+              %% the database's own text (tables, columns, SQL) stays in the server log
+              _ -> logger:warning("db error ~p: ~ts", [Code, np_util:bin(Msg)]), <<"The database refused this request">>
           end,
     np_util:err(Req, 400, Txt).

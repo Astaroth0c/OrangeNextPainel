@@ -5,7 +5,7 @@
 -define(ADMIN_KEYS, [<<"dashboard">>, <<"connections">>, <<"streams">>, <<"movies">>, <<"series">>, <<"categories">>, <<"bouquets">>, <<"epg">>,
                      <<"watch_folders">>, <<"providers">>, <<"lines">>, <<"resellers">>, <<"packages">>, <<"groups">>, <<"admins">>,
                      <<"access_codes">>, <<"servers">>, <<"proxies">>, <<"logs">>, <<"settings">>, <<"recordings">>, <<"import">>, <<"backups">>,
-                     <<"tickets">>, <<"blocks">>, <<"alerts">>, <<"devices">>, <<"updates">>, <<"quick_tools">>, <<"mass_edit">>, <<"telegram">>]).
+                     <<"tickets">>, <<"blocks">>, <<"alerts">>, <<"devices">>, <<"updates">>, <<"quick_tools">>, <<"mass_edit">>, <<"telegram">>, <<"security">>]).
 -define(RESELLER_KEYS, [<<"create_subresellers">>, <<"delete_lines">>, <<"view_connections">>, <<"view_content">>, <<"change_usernames">>,
                         <<"change_passwords">>, <<"line_restrictions">>, <<"edit_bouquets">>, <<"view_history">>]).
 
@@ -40,7 +40,7 @@ need([<<"genre_map">> | _]) -> [<<"watch_folders">>];
 need([<<"watch_logs">> | _]) -> [<<"watch_folders">>];
 need([<<"content">> | _]) -> [<<"bouquets">>, <<"streams">>, <<"recordings">>];
 need([<<"cache">> | _]) -> [<<"settings">>];
-need([<<"bans">> | _]) -> [<<"settings">>];
+need([<<"bans">> | _]) -> [<<"settings">>, <<"security">>];
 need([<<"videos">> | _]) -> [<<"settings">>];
 need([<<"update">> | _]) -> [<<"updates">>];
 need([<<"quick_tools">> | _]) -> [<<"quick_tools">>];

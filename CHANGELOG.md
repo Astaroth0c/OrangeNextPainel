@@ -3,6 +3,41 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.118
+
+### Security Center (new page, System > Security Center)
+- **Attacks are blocked on every server.** Each public request (panel, API, apps, playlists, streams) is checked
+  before anything else: SQL injection, script injection (XSS), reading server files (`../`, `/etc/passwd`), command
+  injection and Log4Shell/Shellshock (in any header, nested forms included), attack tools (sqlmap, Nikto, Nuclei...),
+  probes for secret files (`.env`, `.git`, backups, phpMyAdmin, WordPress...), page scanning (40 missing panel pages
+  in 60 s) and session or internal-key guessing (30 refused calls in 60 s). The attacker's IP is banned on every
+  server (60 min by default); spoofed `X-Forwarded-For` / `X-Real-IP` headers do not get around it.
+- **Never in the way of real viewers**: line passwords are never inspected (any character works) nor written to the
+  log, stream segment URLs are skipped, your servers and the never-block lists are never blocked, and a signed-in
+  admin lacking a permission is never banned. "Log only" mode writes attacks down without blocking anything.
+- **Security log**: every attack with its IP, country, type, result, request and user agent (passwords and tokens
+  masked), a 24 h chart, the most active attackers, and the banned IPs with ban / unban buttons.
+- **Security checkup (report only, nothing is changed)**: protection settings, server key length, HTTPS, guessable
+  admin passwords, sensitive files in the website folders, 16 leak tests on the public address of every server
+  (internal API, admin API without signing in, secret files, server files, error messages), and database / internal
+  ports reachable from another of your servers.
+
+### Hardening
+- Addresses typed by an admin (channel sources, stream probe, provider downloads, EPG guides and their redirects,
+  reminder webhook) can no longer reach this server's private services (PostgreSQL, Valkey, the panel and engine
+  control ports) nor the cloud metadata address. Private and local sources keep working.
+- Panel logins, wrong panel passwords, panel login floods, admin pages refused by IP and areas refused by
+  permission are written to the security log.
+- Secret settings (TMDB key, reminder webhook) are no longer sent back to the browser (shown as `********`, kept when
+  saved unchanged). Database errors no longer show PostgreSQL text. Panel pages carry `X-Content-Type-Options`,
+  `Referrer-Policy` and `X-Frame-Options`, and no longer show the web server name.
+- Line passwords are compared in constant time.
+
+### Fixes
+- `player_api.php` sent as a POST form (some apps do) answered an internal error: it works again.
+- A broken query string (`%zz`) no longer gives an internal error.
+- The top bar no longer overflows on phones.
+
 ## 1.2.117
 
 ### Live Streams (Stop)

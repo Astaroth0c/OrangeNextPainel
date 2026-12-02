@@ -1,5 +1,5 @@
 import { LayoutDashboard, Radio, Film, Clapperboard, FolderTree, Layers, CalendarClock, Users, Store, Package, Activity, ScrollText,
-  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, CircleArrowUp, Zap, ListChecks } from "lucide-react";
+  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, ShieldAlert, CircleArrowUp, Zap, ListChecks } from "lucide-react";
 
 export const can = (user, k) => { const p = user?.permissions || []; return p.includes("*") || p.includes(k); };
 export const pageOk = (user, pg) => (pg.any || [pg.key]).some((k) => can(user, k));
@@ -28,6 +28,7 @@ export const ADMIN_PAGES = [
   { key: "access_codes", path: "/access-codes", label: "Access Codes", icon: KeyRound, group: "Access" },
   { key: "servers", path: "/servers", label: "Servers", icon: Server, group: "System" },
   { key: "proxies", any: ["proxies", "servers"], path: "/proxies", label: "Proxies", icon: ShieldCheck, group: "System" },
+  { key: "security", path: "/security", label: "Security Center", icon: ShieldAlert, group: "System" },
   { key: "blocks", path: "/blocks", label: "Blocks", icon: Ban, group: "System" },
   { key: "logs", path: "/logs", label: "Logs", icon: ScrollText, group: "System" },
   { key: "backups", path: "/backups", label: "Backups", icon: Archive, group: "System" },

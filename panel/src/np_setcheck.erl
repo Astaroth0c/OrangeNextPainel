@@ -82,7 +82,10 @@ value(_, _) -> ok.
 text(_, <<>>) -> ok;
 text(K, V) ->
     case K of
-        _ when K =:= <<"reminders_webhook">>; K =:= <<"test_download_url">> ->
+        <<"reminders_webhook">> ->
+            url(V) orelse bad(K, "must be an address starting with http:// or https://"),
+            case np_util:safe_url(V) of ok -> true; {error, Why} -> bad(K, binary_to_list(Why)) end;
+        <<"test_download_url">> ->
             url(V) orelse bad(K, "must be an address starting with http:// or https://");
         <<"allow_countries">> ->
             lists:all(fun(C) -> byte_size(C) =:= 2 andalso lists:all(fun(X) -> (X >= $A andalso X =< $Z) orelse (X >= $a andalso X =< $z) end, binary_to_list(C)) end, words(V))

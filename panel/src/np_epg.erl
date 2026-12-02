@@ -71,8 +71,7 @@ run(Id, Url, Off, En) ->
     Tmp = "/tmp/np_epg_" ++ integer_to_list(Id),
     np_db:q("UPDATE epg_sources SET last_status = 'importing' WHERE id = $1", [Id]),
     Result = try
-        {ok, saved_to_file} = httpc:request(get, {binary_to_list(Url), [{"user-agent", "NexPanel/1.0"}]},
-                                            [{timeout, 900000}, {autoredirect, true}], [{stream, Tmp}]),
+        ok = fetch(unicode:characters_to_list(Url), Tmp, 5),
         {ok, Raw} = file:read_file(Tmp),
         Xml = case Raw of <<31, 139, _/binary>> -> zlib:gunzip(Raw); _ -> Raw end,
         binary:match(Xml, <<"<tv">>) =/= nomatch orelse throw(not_xmltv),
@@ -97,7 +96,7 @@ run(Id, Url, Off, En) ->
     catch C:E ->
         file:delete(Tmp), file:delete(Tmp ++ ".xml"),
         logger:error("epg ~p failed ~p:~p", [Id, C, E]),
-        {error, iolist_to_binary(["Failed: ", case E of not_xmltv -> "not an XMLTV file"; _ -> io_lib:format("~0p", [E]) end, " (previous guide kept)"])}
+        {error, iolist_to_binary(["Failed: ", case E of not_xmltv -> "not an XMLTV file"; {refused, W} -> W; {http, C2} -> ["HTTP ", integer_to_list(C2)]; _ -> io_lib:format("~0p", [E]) end, " (previous guide kept)"])}
     end,
     case Result of
         {ok, Msg} ->
@@ -105,6 +104,23 @@ run(Id, Url, Off, En) ->
                     "programme_count = (SELECT count(*) FROM epg_programmes WHERE source_id = $1) WHERE id = $1", [Id, Msg, En]),
             catch np_epgmatch:match_source(Id);
         {error, Msg2} -> np_db:q("UPDATE epg_sources SET last_status = $2 WHERE id = $1", [Id, binary:part(Msg2, 0, min(300, byte_size(Msg2)))])
+    end.
+
+%% redirects followed one by one, every address checked (never a private service of this server)
+fetch(Url, Tmp, Hops) ->
+    case np_util:safe_url(Url) of
+        ok -> ok;
+        {error, Why} -> throw({refused, Why})
+    end,
+    case httpc:request(get, {Url, [{"user-agent", "NexPanel/1.0"}]}, [{timeout, 900000}, {autoredirect, false}], [{stream, Tmp}]) of
+        {ok, saved_to_file} -> ok;
+        {ok, {{_, C, _}, H, _}} when C >= 301, C =< 308, Hops > 0 ->
+            case proplists:get_value("location", H) of
+                undefined -> throw({http, C});
+                Loc -> fetch(uri_string:resolve(Loc, Url), Tmp, Hops - 1)
+            end;
+        {ok, {{_, C, _}, _, _}} -> throw({http, C});
+        {error, E} -> throw(E)
     end.
 
 chunks([], _) -> [];
@@ -188,6 +204,7 @@ cleanup() ->
             D = fun(K, Def) -> max(1, np_util:si(K, Def)) end,
             np_db:q("DELETE FROM activity_log WHERE created_at < now() - make_interval(days => $1)", [D(<<"keep_activity_days">>, 90)]),
             np_db:q("DELETE FROM stream_log WHERE created_at < now() - make_interval(days => $1)", [D(<<"keep_stream_logs_days">>, 30)]),
+            np_db:q("DELETE FROM security_events WHERE last_at < now() - make_interval(days => $1)", [D(<<"keep_security_days">>, 30)]),
             np_db:q("DELETE FROM connection_log WHERE ended_at < now() - make_interval(days => $1)", [D(<<"keep_connections_days">>, 30)]),
             np_db:q("DELETE FROM epg_programmes p USING epg_sources s WHERE s.id = p.source_id AND s.days_keep > 0 "
                     "AND p.stop_at < now() - make_interval(days => s.days_keep)", []),

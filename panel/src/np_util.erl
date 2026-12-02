@@ -1,6 +1,6 @@
 -module(np_util).
 -export([env/1, reply/3, reply/4, ok/2, err/3, body/1, raw_body/1, ip/1, ua/1, now/0, rand_str/1, int/1, int/2, bin/1,
-         qs/1, qv/2, qv/3, enc/1, hash_pw/1, check_pw/2, legacy_pw/1, sha512_crypt/3, ctrl/2, public_base/1, public_base/2, xml/1, sb/1, si/2, ss/1, ip_in/2, geo_hdr/2, same_ip/2]).
+         qs/1, qv/2, qv/3, enc/1, hash_pw/1, check_pw/2, legacy_pw/1, sha512_crypt/3, ctrl/2, public_base/1, public_base/2, xml/1, sb/1, si/2, ss/1, ip_in/2, geo_hdr/2, same_ip/2, safe_url/1, same/2]).
 
 sb(K) -> np_db:setting(K) =:= true.
 si(K, D) -> int(np_db:setting(K), D).
@@ -212,3 +212,35 @@ xml(B) ->
     B2 = binary:replace(B1, <<"<">>, <<"&lt;">>, [global]),
     B3 = binary:replace(B2, <<">">>, <<"&gt;">>, [global]),
     binary:replace(B3, <<"\"">>, <<"&quot;">>, [global]).
+
+%% constant-time comparison of two secrets
+same(A, B) when is_binary(A), is_binary(B), byte_size(A) =:= byte_size(B) -> crypto:hash_equals(A, B);
+same(_, _) -> false.
+
+%% addresses an admin typed (EPG, webhook): anywhere except this server's private services and the cloud metadata address
+-define(PRIVATE_PORTS, [5432, 6379, 6390, 3306, 27017, 4369, 25500, 25501, 25599]).
+safe_url(Url) ->
+    case uri_string:parse(unicode:characters_to_list(Url)) of
+        #{scheme := Sc, host := H} = U when Sc =:= "http"; Sc =:= "https" ->
+            Port = maps:get(port, U, case Sc of "https" -> 443; _ -> 80 end),
+            Host = string:trim(H, both, "[]"),
+            Ips = case inet:parse_address(Host) of
+                      {ok, Ip} -> [Ip];
+                      _ -> lists:append([case inet:getaddrs(Host, F) of {ok, L} -> L; _ -> [] end || F <- [inet, inet6]])
+                  end,
+            case [Ip || Ip <- Ips, blocked_dest(Ip, Port)] of
+                [] -> ok;
+                _ -> {error, <<"this address points to a private service of the server or to the cloud metadata service">>}
+            end;
+        _ -> {error, <<"must be an address starting with http:// or https://">>}
+    end.
+
+blocked_dest({169, 254, _, _}, _) -> true;
+blocked_dest({100, 100, 100, 200}, _) -> true;
+blocked_dest({16#fd00, 16#ec2, 0, 0, 0, 0, 0, 16#254}, _) -> true;
+blocked_dest({A, _, _, _, _, _, _, _}, _) when A band 16#ffc0 =:= 16#fe80 -> true;
+blocked_dest({0, 0, 0, 0, 0, 16#ffff, AB, CD}, P) -> blocked_dest({AB bsr 8, AB band 255, CD bsr 8, CD band 255}, P);
+blocked_dest(Ip, P) ->
+    lists:member(P, ?PRIVATE_PORTS) andalso
+        (element(1, Ip) =:= 127 orelse Ip =:= {0, 0, 0, 0} orelse Ip =:= {0, 0, 0, 0, 0, 0, 0, 1} orelse Ip =:= {0, 0, 0, 0, 0, 0, 0, 0}
+         orelse lists:member(Ip, case inet:getifaddrs() of {ok, L} -> [X || {_, O} <- L, {addr, X} <- O]; _ -> [] end)).
