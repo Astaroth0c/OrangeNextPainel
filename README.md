@@ -1,5 +1,7 @@
 # NexPanel
 
+[![Telegram](https://img.shields.io/badge/Telegram-Join%20the%20NexPanel%20group-26A5E4?logo=telegram&logoColor=white)](https://t.me/+Ir1CPMzRmSkwNTVh)
+
 NexPanel is a self-hosted IPTV panel and streaming server: live channels, movies, series, lines, resellers
 and load balancers in one web console. It speaks the **Xtream Codes API** (player_api.php, get.php,
 xmltv.php), so existing IPTV apps work with it, and it can **import an XC_VM / XUI.one panel** (database or
@@ -154,6 +156,11 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
   is used once; the panel then uses its own SSH key.
 - The updater runs as root only through a systemd path unit, only installs a newer official release of the repository
   written in the env file, and verifies the archive checksum.
+
+## Community
+
+Questions, help, news about new releases: join the **[NexPanel Telegram group](https://t.me/+Ir1CPMzRmSkwNTVh)**.
+Bugs and feature requests can also be opened as [GitHub issues](https://github.com/Mightyjay396/nexpanel/issues).
 
 ## License
 
