@@ -3,6 +3,18 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.125
+
+### DASH: no more stale downloads piling up on a busy server
+- A segment whose deadline passes while it waits for a download place is now dropped instead of being downloaded
+  late. On a server with many DASH channels, hundreds of such downloads could pile up per channel and be fetched
+  long after they were needed: up to 3 times the useful traffic, and the init segment of a channel that starts (or
+  starts again) stuck behind them ("segment late (init: context deadline exceeded)", channel stays connecting).
+- A segment waiting before its next try gives its place of the server back. Before, a failing segment kept one of
+  the server's download places during its pauses, up to its deadline: on a busy server most places could be held by
+  segments that were only waiting, and every channel waited behind them.
+- Engine version 1.2.125 (1.2.124 changed the engine but still reported 1.2.121).
+
 ## 1.2.124
 
 ### ClearKey channels: one download per segment

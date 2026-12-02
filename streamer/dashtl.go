@@ -528,15 +528,22 @@ func (d *dashSession) warm(p piece, budget time.Duration) {
 
 func dashDelay() int { return max(cfg().DashDelay, 2) }
 
+// errQueuedLate: a download whose deadline passed while it waited for a place is dropped (the segment is stale)
+var errQueuedLate = fmt.Errorf("queued past its deadline: %w", context.DeadlineExceeded)
+
 // download asks again until `by`: network trouble always, a refused / missing segment once the channel played
 // (the CDN edge often publishes a segment after the manifest lists it; XUI asks 55 s)
 func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time, slow time.Duration, e *segEntry) ([]byte, error) {
+	late := time.NewTimer(time.Until(by))
+	defer late.Stop()
 	// first try in order, a few at a time per channel, so the next segment to play is not stuck behind the
 	// read-ahead; a segment asked again does not hold that place while it waits (or it could block the channel)
 	select {
 	case d.slots <- struct{}{}:
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	case <-late.C:
+		return nil, errQueuedLate
 	}
 	held := true
 	defer func() {
@@ -544,14 +551,17 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 			<-d.slots
 		}
 	}()
-	select {
-	case segSlots <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	defer func() { <-segSlots }()
 	for try := 0; ; try++ {
+		// one place of the server per attempt: a segment waiting before its next try does not hold one
+		select {
+		case segSlots <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-late.C:
+			return nil, errQueuedLate
+		}
 		b, err := d.hedged(ctx, u, rng, max(time.Until(by), 3*time.Second), slow)
+		<-segSlots
 		if held {
 			held = false
 			<-d.slots
