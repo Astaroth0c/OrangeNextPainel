@@ -501,6 +501,8 @@ UPDATE activity_log SET details = details - 'drm_keys' - 'password' WHERE detail
 -- radio stations and created channels (VOD items looped as a live channel), stream info from the engines
 ALTER TABLE streams ADD COLUMN IF NOT EXISTS stream_type text NOT NULL DEFAULT 'live';
 ALTER TABLE streams ADD COLUMN IF NOT EXISTS playlist jsonb NOT NULL DEFAULT '[]';
+-- 1.2.117: Stop never disables; a stopped 24/7 channel stays off until Start (on demand just goes back to idle)
+ALTER TABLE streams ADD COLUMN IF NOT EXISTS stopped boolean NOT NULL DEFAULT false;
 -- VOD subtitles: [{lang, label, path}]
 ALTER TABLE movies ADD COLUMN IF NOT EXISTS subtitles jsonb NOT NULL DEFAULT '[]';
 ALTER TABLE episodes ADD COLUMN IF NOT EXISTS subtitles jsonb NOT NULL DEFAULT '[]';
@@ -588,7 +590,7 @@ BEGIN
   FOR t, c IN VALUES
     ('lines', 'username, password, owner_id, expires_at, max_connections, bouquet_ids, allowed_formats, enabled, lock_ip, lock_ua'),
     ('bouquets', 'live_ids, movie_ids, series_ids'),
-    ('streams', 'name, sources, proxy_id, user_agent, headers, enabled, always_on, server_ids, server_tree, tree_fallback, tv_archive, tv_archive_days, archive_server_id, drm_keys, stream_type, playlist, tracks'),
+    ('streams', 'name, sources, proxy_id, user_agent, headers, enabled, always_on, stopped, server_ids, server_tree, tree_fallback, tv_archive, tv_archive_days, archive_server_id, drm_keys, stream_type, playlist, tracks'),
     ('movies', 'name, source, container, proxy_id, user_agent, headers, enabled, server_id, subtitles'),
     ('series', 'name, enabled'),
     ('episodes', 'series_id, season, episode, source, container, proxy_id, enabled, server_id, subtitles'),

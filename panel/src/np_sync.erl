@@ -148,7 +148,7 @@ rows(K, J) -> iolist_to_binary([<<"{\"t\":\"rows\",\"k\":\"">>, K, <<"\",\"rows\
 %% channels of this load balancer, as it must pull them (relay to its parent server, its own timeshift)
 streams(Node, Which) ->
     {Cond, P} = case Which of all -> {"", [Node]}; _ -> {" AND s.id = ANY($2::bigint[])", [Node, Which]} end,
-    Rows = np_db:rows(["SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.server_ids, s.server_tree::text AS server_tree, "
+    Rows = np_db:rows(["SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.stopped, s.server_ids, s.server_tree::text AS server_tree, "
                        "s.tree_fallback, s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist::text AS playlist, "
                        "s.tracks::text AS tracks, coalesce(p.url, '') AS proxy FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled "
                        "WHERE $1::bigint = ANY(s.server_ids)", Cond], P),

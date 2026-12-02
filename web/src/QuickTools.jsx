@@ -11,9 +11,9 @@ export const QUICK_TOOLS = [
     ["restart_online_streams", "Restart online channels", "Only the channels playing right now restart."],
     ["restart_down_streams", "Restart down channels", "Channels down or reconnecting try their sources again at once. Healthy copies on other servers are not touched."],
     ["restart_missing_codecs", "Restart channels with missing codecs", "Online channels with no video or audio track detected restart."],
-    ["start_offline_streams", "Start every stopped channel", "Every channel stopped with Stop is started again (on-demand channels start with their first viewer)."],
-    ["stop_online_streams", "Stop online channels", "Every channel playing right now is stopped until you start it again.", true],
-    ["stop_down_streams", "Stop down channels", "Every channel that is down is stopped until you start it again.", true],
+    ["start_offline_streams", "Start every stopped channel", "Every stopped or disabled channel is started again (on-demand channels start with their first viewer)."],
+    ["stop_online_streams", "Stop online channels", "Every channel playing right now is stopped: on-demand ones go back to idle (next viewer restarts them), 24/7 ones stay stopped until Start.", true],
+    ["stop_down_streams", "Stop down channels", "Every channel that is down is stopped: on-demand ones go back to idle (next viewer restarts them), 24/7 ones stay stopped until Start.", true],
   ]],
   ["Movies & series", Film, [
     ["delete_duplicate_vod", "Delete duplicate movies & episodes", "Movies (and episodes of a series) with exactly the same source: the oldest copy is kept.", true],

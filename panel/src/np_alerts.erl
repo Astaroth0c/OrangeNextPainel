@@ -113,8 +113,8 @@ label(I, N, R) ->
 
 monitored(Ch) ->
     Rows = case maps:get(<<"scope">>, Ch) of
-               <<"selected">> -> np_db:rows("SELECT id, name FROM streams WHERE id = ANY($1::bigint[])", [maps:get(<<"ids">>, Ch)]);
-               _ -> np_db:rows("SELECT id, name FROM streams WHERE enabled AND always_on", [])
+               <<"selected">> -> np_db:rows("SELECT id, name FROM streams WHERE id = ANY($1::bigint[]) AND NOT stopped", [maps:get(<<"ids">>, Ch)]);
+               _ -> np_db:rows("SELECT id, name FROM streams WHERE enabled AND always_on AND NOT stopped", [])
            end,
     maps:from_list([{I, N} || #{<<"id">> := I, <<"name">> := N} <- Rows]).
 

@@ -51,11 +51,12 @@ restart(Which, Count, What) ->
     np_admin:ctrl_all("/control", #{<<"action">> => <<"restart_where">>, <<"which">> => Which}),
     ok(Count, ["Restart sent to every server: ", n(Count), " ", What]).
 
-disable_and_stop(Ids, What) ->
-    _ = Ids =/= [] andalso q("UPDATE streams SET enabled = false WHERE id = ANY($1::bigint[])", [Ids]) >= 0,
+stop_streams(Ids, What) ->
+    _ = Ids =/= [] andalso q("UPDATE streams SET stopped = always_on WHERE id = ANY($1::bigint[])", [Ids]) >= 0,
     np_cache:bump(),
     np_admin:ctrl_ids(<<"stop">>, Ids),
-    ok(length(Ids), [n(length(Ids)), " ", What, " stopped (start them again with Start, or with \"Start every stopped channel\")"]).
+    ok(length(Ids), [n(length(Ids)), " ", What, " stopped (on-demand channels go back to idle and start with their next viewer; "
+                     "24/7 channels stay stopped until Start or \"Start every stopped channel\")"]).
 
 delete_lines(Where) ->
     Ids = ids("SELECT id FROM lines l WHERE " ++ Where, []),
@@ -71,14 +72,14 @@ tool(<<"restart_online_streams">>) -> restart(<<"online">>, length([x || {_, _, 
 tool(<<"restart_down_streams">>) -> restart(<<"down">>, length([x || {_, _, S} <- pairs(), S =/= <<"online">>]), "channel copies down or reconnecting");
 tool(<<"restart_missing_codecs">>) -> restart(<<"codecs">>, 0, "(each server restarts its online channels with no video or audio track detected)");
 tool(<<"start_offline_streams">>) ->
-    Ids = ids("UPDATE streams SET enabled = true WHERE NOT enabled RETURNING id", []),
+    Ids = ids("UPDATE streams SET enabled = true, stopped = false WHERE NOT enabled OR stopped RETURNING id", []),
     np_cache:bump(),
     np_admin:ctrl_ids(<<"reload">>, Ids),
     ok(length(Ids), [n(length(Ids)), " stopped channel(s) started (on-demand channels start with their first viewer)"]);
-tool(<<"stop_online_streams">>) -> disable_and_stop(lists:usort([I || {I, _, <<"online">>} <- pairs()]), "online channel(s)");
+tool(<<"stop_online_streams">>) -> stop_streams(lists:usort([I || {I, _, <<"online">>} <- pairs()]), "online channel(s)");
 tool(<<"stop_down_streams">>) ->
     Down = [np_util:int(K) || {K, V} <- maps:to_list(np_stats:streams()), is_map(V), maps:get(<<"status">>, V, <<>>) =:= <<"down">>],
-    disable_and_stop(Down, "down channel(s)");
+    stop_streams(Down, "down channel(s)");
 
 tool(<<"delete_duplicate_vod">>) ->
     %% same source = same file or link: the oldest copy stays (bouquets keep it)

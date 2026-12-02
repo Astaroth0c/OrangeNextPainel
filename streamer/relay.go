@@ -33,7 +33,7 @@ func serveRelay(w http.ResponseWriter, r *http.Request, idS, childS, tokS string
 		return
 	}
 	c, err := streamCfg(id)
-	if err != nil || !c.Enabled || !onNode(c) {
+	if err != nil || !c.Enabled || !onNode(c) || c.halted() {
 		http.Error(w, "channel not on this server", http.StatusNotFound)
 		return
 	}

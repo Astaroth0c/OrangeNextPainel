@@ -27,6 +27,7 @@ type Content struct {
 	Container string   `json:"container"`
 	Enabled   bool     `json:"enabled"`
 	AlwaysOn  bool     `json:"always_on"`
+	Stopped   bool     `json:"stopped"`
 	ServerIDs []int64  `json:"server_ids"`
 	// server tree: pull from the parent server (relay) instead of the source; fallback = sources after the relay
 	Relay         string   `json:"relay"`
@@ -38,6 +39,9 @@ type Content struct {
 	Subtitles     []string `json:"subtitles"`
 	Tracks        trackSel `json:"tracks"`
 }
+
+// halted: a 24/7 channel stopped from the panel stays off until Start (a stopped on-demand channel is just idle)
+func (c Content) halted() bool { return c.Stopped && c.AlwaysOn }
 
 // a created channel plays its whole item list as one source
 const playlistSrc = "playlist:"

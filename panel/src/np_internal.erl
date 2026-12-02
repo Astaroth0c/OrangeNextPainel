@@ -70,7 +70,7 @@ route([<<"internal">>, <<"heartbeat">>], Req, Node) ->
     Node =/= 1 andalso np_lbwatch:link_up(Node),
     np_util:ok(R, np_lines:heartbeat(B, Node));
 route([<<"internal">>, <<"stream">>, Id], Req, Node) ->
-    {ok, J} = np_db:json("SELECT to_jsonb(x) FROM (SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.server_ids, "
+    {ok, J} = np_db:json("SELECT to_jsonb(x) FROM (SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.stopped, s.server_ids, "
                          "s.server_tree, s.tree_fallback, s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist, s.tracks, "
                          "coalesce(p.url, '') AS proxy FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1) x",
                          [np_util:int(Id)]),
@@ -79,7 +79,7 @@ route([<<"internal">>, <<"stream">>, Id], Req, Node) ->
         _ -> np_util:ok(Req, np_lines:node_content(json:decode(J), Node))
     end;
 route([<<"internal">>, <<"always_on">>], Req, Node) ->
-    {ok, J} = np_db:json("SELECT coalesce(json_agg(id), '[]') FROM streams WHERE enabled AND (always_on OR (tv_archive AND archive_server_id = $1)) "
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(id), '[]') FROM streams WHERE enabled AND NOT stopped AND (always_on OR (tv_archive AND archive_server_id = $1)) "
                          "AND ($1::bigint = ANY(server_ids) OR (cardinality(server_ids) = 0 AND $1::bigint = 1))", [Node]),
     np_util:ok(Req, J);
 route([<<"internal">>, <<"video">>, Kind], Req, _Node) ->

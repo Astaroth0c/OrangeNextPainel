@@ -46,6 +46,12 @@ func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string)
 		http.Redirect(w, r, redirectTo(r, res)+r.URL.RequestURI(), http.StatusFound)
 		return
 	}
+	if res.Content.halted() {
+		if !serveVideo(w, r, "offline", fmtx) {
+			http.Error(w, "channel stopped", http.StatusServiceUnavailable)
+		}
+		return
+	}
 	h := getHub(id, res.Content)
 	h.lastUse.Store(time.Now().Unix())
 	if isHLS {

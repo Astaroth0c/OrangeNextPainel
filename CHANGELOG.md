@@ -3,6 +3,18 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.117
+
+### Live Streams (Stop)
+- **Stop no longer disables a channel.** On an on-demand channel, Stop ends the running copy and the channel goes
+  back to idle: it stays enabled and starts again with its next viewer. On a 24/7 channel, Stop really stops it: it
+  stays enabled but is not restarted by the 24/7 keeper (nor by load balancers) until Start or Restart; viewers get
+  the "offline" video meanwhile, and the channel shows "Stopped" (not "Disabled") in Live Streams.
+- Start clears the stop (and still enables channels that an older version disabled with Stop); Restart clears it too.
+- Quick Tools "Stop online channels" / "Stop down channels" follow the same rule; "Start every stopped channel"
+  starts stopped and disabled channels again.
+- A 24/7 channel stopped on purpose is no longer reported as down by the channel alerts.
+
 ## 1.2.116
 
 ### Streams (DASH)

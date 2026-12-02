@@ -514,8 +514,10 @@ handle(<<"POST">>, [<<"streams">>, Id, <<"control">>], Req, U) ->
     Act = maps:get(<<"action">>, B, <<"restart">>),
     Sid = np_util:int(Id),
     case Act of
-        <<"stop">> -> np_db:q("UPDATE streams SET enabled = false WHERE id = $1", [Sid]);
-        <<"start">> -> np_db:q("UPDATE streams SET enabled = true WHERE id = $1", [Sid]);
+        %% stop never disables: on demand goes back to idle (next viewer starts it), 24/7 stays stopped until Start
+        <<"stop">> -> np_db:q("UPDATE streams SET stopped = always_on WHERE id = $1", [Sid]);
+        <<"start">> -> np_db:q("UPDATE streams SET enabled = true, stopped = false WHERE id = $1", [Sid]);
+        <<"restart">> -> np_db:q("UPDATE streams SET stopped = false WHERE id = $1", [Sid]);
         _ -> ok
     end,
     Res = ctrl_all("/control", #{<<"action">> => Act, <<"id">> => Sid}),

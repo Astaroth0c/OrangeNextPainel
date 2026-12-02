@@ -191,7 +191,8 @@ export function Streams() {
   const control = async (r, action, reload) => {
     try { await api(`/admin/streams/${r.id}/control`, { method: "POST", body: { action } }); toast(`${r.name}: ${action}`); reload?.(); } catch (e) { toast(e.message, "err"); }
   };
-  const status = (r) => (!r.enabled ? "disabled" : r._st ? r._st.status : "idle");
+  const halted = (r) => r.stopped && r.always_on;
+  const status = (r) => (!r.enabled ? "disabled" : halted(r) ? "stopped" : r._st ? r._st.status : "idle");
   const [probe, setProbe] = useState(null);
   const [bulkMap, setBulkMap] = useState(null);
   return (
@@ -228,9 +229,9 @@ export function Streams() {
         <>
           {r.stream_type !== "created" && <IconBtn icon={Gauge} title="Stream information" data-testid={`stream-probe-${r.id}`} onClick={() => setProbe(r)} />}
           <IconBtn icon={RotateCw} title="Restart" data-testid={`stream-restart-${r.id}`} onClick={() => control(r, "restart")} />
-          {r.enabled
-            ? <IconBtn icon={Square} title="Stop & disable" tone="danger" data-testid={`stream-stop-${r.id}`} onClick={() => control(r, "stop", ctx.reload)} />
-            : <IconBtn icon={Play} title="Enable & start" tone="success" data-testid={`stream-start-${r.id}`} onClick={() => control(r, "start", ctx.reload)} />}
+          {r.enabled && !halted(r)
+            ? <IconBtn icon={Square} title={r.always_on ? "Stop (stays stopped until Start)" : "Stop (back to idle, starts with the next viewer)"} tone="danger" data-testid={`stream-stop-${r.id}`} onClick={() => control(r, "stop", ctx.reload)} />
+            : <IconBtn icon={Play} title={r.enabled ? "Start" : "Enable & start"} tone="success" data-testid={`stream-start-${r.id}`} onClick={() => control(r, "start", ctx.reload)} />}
         </>
       )}
     />

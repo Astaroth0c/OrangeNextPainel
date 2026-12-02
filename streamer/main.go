@@ -450,7 +450,7 @@ func (h *Hub) matches(which string) bool {
 
 func reloadStream(id int64, restart string) {
 	cfg, err := streamCfg(id)
-	if err != nil || !cfg.Enabled || !onNode(cfg) {
+	if err != nil || !cfg.Enabled || !onNode(cfg) || cfg.halted() {
 		stopHub(id, true)
 		return
 	}
@@ -476,7 +476,7 @@ func startAlwaysOn() {
 				if findHub(id) != nil {
 					continue
 				}
-				if cfg, err := streamCfg(id); err == nil && cfg.Enabled && onNode(cfg) {
+				if cfg, err := streamCfg(id); err == nil && cfg.Enabled && onNode(cfg) && !cfg.halted() {
 					getHub(id, cfg)
 				}
 			}
