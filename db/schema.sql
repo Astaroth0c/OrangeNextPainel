@@ -920,6 +920,8 @@ UPDATE settings SET value = '10' WHERE key = 'client_prebuffer_s' AND value = '4
 
 -- 1.2.111: DASH live plays 60 s behind the live edge (the gap downloads ahead), like XUI's MPD proxy
 INSERT INTO settings(key, value) VALUES ('dash_live_delay_s', '60') ON CONFLICT (key) DO NOTHING;
+-- 1.2.124: ClearKey channels download each segment once (the duplicate download is an option: twice the bandwidth)
+INSERT INTO settings(key, value) VALUES ('dash_hedge_clearkey', 'false') ON CONFLICT (key) DO NOTHING;
 
 -- 1.2.118: security center (attack blocking on every public request of every server + security log)
 CREATE TABLE IF NOT EXISTS security_events (

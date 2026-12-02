@@ -91,7 +91,9 @@ Source monitoring & reconnection**, 60 s by default, 6 to 120 s). The engine sen
 real speed, a prebuffer ahead, and downloads everything between that point and the live edge in the background,
 a few segments at a time, in order:
 
-- a slow segment gets a second request in parallel, the first answer wins;
+- a segment is downloaded once; a slow segment gets a second request in parallel (the first answer wins) only
+  when **Settings > Source monitoring & reconnection > Duplicate downloads on ClearKey channels** is on (off by
+  default since 1.2.124: it uses up to twice the bandwidth, and twice the proxy traffic);
 - a segment not published yet (404) or a server error is asked again until it is needed;
 - a manifest or init hiccup shorter than the delay never reaches the viewers;
 - 30 s of the delay are downloaded in advance (about 1 MB per second of 1080p per channel in RAM), the rest is

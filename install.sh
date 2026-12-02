@@ -238,7 +238,7 @@ fi
 # ---- Valkey (sessions, live connections, cache) ----
 KV_NEW=0
 KV_BIN=$ROOT/bin/valkey-server
-kv_ver() { "$1" --version 2>/dev/null | sed -n 's/.* v=\([0-9.]*\).*/\1/p'; }
+kv_ver() { { "$1" --version 2>/dev/null || true; } | sed -n 's/.* v=\([0-9.]*\).*/\1/p'; }
 CUR_KV=$( (systemctl cat nexpanel-valkey 2>/dev/null || true) | sed -n 's/^ExecStart=\([^ ]*\).*/\1/p' | head -1)
 CUR_KV_V=""; [ -n "$CUR_KV" ] && [ -x "$CUR_KV" ] && CUR_KV_V=$(kv_ver "$CUR_KV")
 if [ -n "$CUR_KV_V" ] && [ "$(printf '%s\n%s\n' "$CUR_KV_V" "$(kv_ver "$R/bin/valkey-server")" | sort -V | tail -1)" = "$CUR_KV_V" ]; then
@@ -381,7 +381,7 @@ SYSCTL=""
 for kv in "net.core.somaxconn=65535" "net.core.rmem_max=16777216" "net.core.wmem_max=16777216" \
           "net.ipv4.tcp_rmem=4096 87380 16777216" "net.ipv4.tcp_wmem=4096 65536 16777216" "fs.file-max=2097152"; do
   k=${kv%%=*}; v=${kv#*=}
-  cur=$(sysctl -n "$k" 2>/dev/null | awk '{print $NF}')
+  cur=$( { sysctl -n "$k" 2>/dev/null || true; } | awk '{print $NF}')
   if [ -z "$cur" ] || [ "$cur" -le "${v##* }" ]; then
     SYSCTL+="$k=$v"$'\n'
     sysctl -qw "$k=$v" >/dev/null 2>&1 || true
@@ -392,7 +392,7 @@ printf '%s' "$SYSCTL" > /etc/sysctl.d/90-nexpanel.conf
 # ---- NexPanel files ----
 say "Installing NexPanel $NEW_VERSION"
 rm -rf $ROOT/panel.new && cp -a "$R/panel" $ROOT/panel.new
-VMARGS=$(ls $ROOT/panel.new/releases/*/vm.args 2>/dev/null | head -1)
+VMARGS=$( { ls $ROOT/panel.new/releases/*/vm.args 2>/dev/null || true; } | head -1)
 if [ -n "$VMARGS" ]; then
   sed -i "s/^-setcookie .*/-setcookie $(cat $COOKIE_FILE)/" "$VMARGS"
   grep -q inet_dist_use_interface "$VMARGS" || echo '-kernel inet_dist_use_interface {127,0,0,1}' >> "$VMARGS"

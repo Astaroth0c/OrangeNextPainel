@@ -3,6 +3,20 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.124
+
+### ClearKey channels: one download per segment
+- A ClearKey channel now downloads each segment once. Before, a segment slower than usual was asked a second time on
+  another connection and the first answer won: up to twice the bandwidth, and every cancelled copy closed its
+  connection (through an HTTP proxy, a new tunnel each time).
+- New toggle **Settings > Source monitoring & reconnection > Duplicate downloads on ClearKey channels** (off by default)
+  to bring the duplicate download back, with a note that it uses up to twice the bandwidth. Other channels keep it.
+- A failed or stuck segment is still asked again until it is needed, like before.
+
+### Installer
+- A first install with `set -o pipefail` no longer stops on a server where `sysctl` does not expose a network key
+  (containers, some VPS), where the Valkey binary cannot print its version, or before the release files are found.
+
 ## 1.2.123
 
 ### XC VM compatible APIs

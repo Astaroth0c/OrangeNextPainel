@@ -20,7 +20,8 @@ import (
 // DASH live played the way the big open-source players do it (Shaka, dash.js, ExoPlayer): every Period — the
 // programme and each SSAI ad break — sits on one presentation timeline and each output track is followed
 // across periods; segments download ahead and in parallel, are asked again until their deadline (a second
-// request on a fresh connection when one is slow) and are checked complete; the TS output keeps continuous
+// request on a fresh connection when one is slow; ClearKey channels only with Settings > dash_hedge_clearkey) and
+// are checked complete; the TS output keeps continuous
 // timestamps and counters, also across a reconnect.
 
 // piece: one media segment placed on the presentation timeline (90 kHz), cut at its period end
@@ -591,6 +592,10 @@ func (d *dashSession) again(err error) bool {
 func (d *dashSession) hedged(ctx context.Context, u, rng string, limit, slow time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	// ClearKey channels: one request per segment unless Settings turns the duplicate download on (twice the bandwidth)
+	if !d.keys.empty() && !cfg().hedgeClearKey() {
+		return d.fetchOnce(ctx, client(d.c.Proxy), u, rng)
+	}
 	type res struct {
 		b   []byte
 		err error

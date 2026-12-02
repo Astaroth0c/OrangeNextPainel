@@ -85,6 +85,7 @@ const SECTIONS = {
       N("reconnect_attempts", "Retries per source before the next source", "Like XUI: attempts on one source before switching to the next one"),
       N("reconnect_delay_s", "Delay between retries (seconds)", "Wait between two attempts while the sources are being tried"),
       N("down_retry_s", "Retry a down channel every (seconds)", "Once every source failed, the channel tries again at this pace. 0 = same as the delay between retries. A viewer arriving always triggers a new attempt at once."),
+      T("dash_hedge_clearkey", "Duplicate downloads on ClearKey channels", "When a segment is slow, it is asked a second time on another connection and the first answer wins. Uses up to twice the bandwidth (and twice the proxy traffic). Off: one request per segment, asked again only if it fails."),
       T("fast_reconnect", "Instant reconnect after a drop", "A source that played and dropped is asked again at once (viewers keep their connection). Off: the normal delay applies."),
       T("priority_backup", "Return to source 1", "While a backup source plays, source 1 is checked regularly and used again once it works"),
       N("primary_check_s", "Check source 1 every (seconds)", "How often source 1 is tested while a backup plays (10 minimum)"),

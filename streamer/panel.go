@@ -304,6 +304,8 @@ type Settings struct {
 	DownRetry     int   `json:"down_retry_s"`
 	FastReconnect *bool `json:"fast_reconnect"`
 	PrimaryCheck  int   `json:"primary_check_s"`
+	// ClearKey channels: a slow segment is asked a second time on another connection (off by default: twice the bandwidth)
+	HedgeClearKey *bool `json:"dash_hedge_clearkey"`
 	// local authorization on load balancers
 	CaseSensitive    bool `json:"case_sensitive_line"`
 	NoEmptyUA        bool `json:"disallow_empty_user_agents"`
@@ -440,7 +442,7 @@ func applySettings(s Settings) {
 		set.SubnetMatch, set.No2ndMax, set.IspLock = s.SubnetMatch, max(0, s.No2ndMax), s.IspLock
 		set.AllowCC, set.BlockHosting, set.BlockVPN = s.AllowCC, s.BlockHosting, s.BlockVPN
 		set.DownRetry = max(0, s.DownRetry)
-		set.FastReconnect = s.FastReconnect
+		set.FastReconnect, set.HedgeClearKey = s.FastReconnect, s.HedgeClearKey
 		set.SSLOff, set.LinkPins = s.SSLOff, s.LinkPins
 		set.HeartbeatS, set.OfflineAdmission, set.PartitionHours = s.HeartbeatS, s.OfflineAdmission, max(0, s.PartitionHours)
 		set.PrimaryCheck = 60
@@ -452,6 +454,8 @@ func applySettings(s Settings) {
 }
 
 func (s Settings) fastReconnect() bool { return s.FastReconnect == nil || *s.FastReconnect }
+
+func (s Settings) hedgeClearKey() bool { return s.HedgeClearKey != nil && *s.HedgeClearKey }
 
 func (s Settings) ispLock() bool { return s.IspLock == nil || *s.IspLock }
 
