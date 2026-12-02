@@ -10,6 +10,8 @@ import { FORMATS } from "./Business";
 import { KINDS, RENEW_SETS, ago, buildBody, fieldOf, keyLabel, missing, newChange, renewing, sentence, show } from "./massFields";
 import { AutoRestartField } from "./AutoRestart";
 
+// big pages to tick thousands of items at once (XC VM style)
+const MASS_SIZES = [50, 100, 250, 500, 1000, 3000, 5000];
 const withLive = (kind, f) => (kind === "streams" && !f.stream_type ? { ...f, stream_type: "live" } : f);
 
 function StepHead({ n, title, sub, done }) {
@@ -50,6 +52,7 @@ const MODES = {
   notes: [["set", "Replace with"], ["append", "Add a line"]],
   list: [["add", "Add to"], ["remove", "Remove from"], ["replace", "Only these"]],
   expiry: [["extend", "Add days"], ["renew", "Renew with a package"], ["date", "Set a date"], ["never", "Never expires"]],
+  tmdb: [["fill", "Fill the empty info"], ["replace", "Replace with TMDB"]],
 };
 
 function ExpiryEditor({ c, set, lookups, tid }) {
@@ -69,7 +72,7 @@ function ExpiryEditor({ c, set, lookups, tid }) {
 function ChangeEditor({ kind, c, set, lookups }) {
   const f = fieldOf(kind, c.key);
   const tid = `mass-value-${c.key}`;
-  const modes = f.type === "expiry" || f.type === "list" || (f.rel && MODES[f.type]) ? MODES[f.type] : null;
+  const modes = f.type === "expiry" || f.type === "list" || f.type === "tmdb" || (f.rel && MODES[f.type]) ? MODES[f.type] : null;
   return (
     <div className="space-y-2">
       {modes && <Segmented value={c.mode} options={modes} onChange={(mode) => set({ mode, ...(f.type === "expiry" ? { value: { extend: 30, date: null, never: null, renew: null }[mode] } : {}) })} testid={`${tid}-mode`} />}
@@ -85,6 +88,7 @@ function ChangeEditor({ kind, c, set, lookups }) {
       {f.type === "list" && c.mode === "replace" && <p className="text-[11px] text-amber-300/90">Removed from every other {f.label.toLowerCase().replace(/s$/, "")}{c.value.length ? "" : " (none picked: removed from all)"}.</p>}
       {f.type === "expiry" && <ExpiryEditor c={c} set={set} lookups={lookups} tid={tid} />}
       {f.type === "restart" && <AutoRestartField value={c.value} onChange={(value) => set({ value })} testid={tid} />}
+      {f.type === "series" && <LookupSelect className="w-72" endpoint="/admin/series" placeholder="Pick the series" value={c.value || ""} onChange={(x) => set({ value: x ? Number(x) : undefined })} testid={tid} />}
     </div>
   );
 }
@@ -198,7 +202,7 @@ function StepItems({ kind, it, lookups }) {
         {kind === "episodes" && !it.filter.series_id && <span className="text-amber-300">Pick a series to list its episodes</span>}
       </div>
       <DataTable rows={it.data.rows} columns={cols} sel={it.all ? undefined : it.sel} setSel={it.all ? undefined : pageSel(it.sel, it.data.rows, it.setSel)} loading={it.loading} testid="mass-table" />
-      <Pager total={it.data.total} page={it.page} per={it.per} setPage={it.setPage} setPer={it.setPer} testid="mass-table" />
+      <Pager total={it.data.total} page={it.page} per={it.per} setPage={it.setPage} setPer={it.setPer} testid="mass-table" sizes={MASS_SIZES} />
     </Card>
   );
 }

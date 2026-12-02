@@ -1,5 +1,5 @@
 -module(np_tmdb).
--export([search/3, search/4, details/2, details/3, best/4, season/3, season_full/3, enabled/0, save/4, fill_series/2]).
+-export([search/3, search/4, details/2, details/3, best/4, season/3, season_full/3, enabled/0, save/4, fill_series/2, by_ids/3, tvdb/1, tvdb_only/1]).
 
 %% Lang: TMDB language (e.g. fr-CA) of a title or forced by a watch folder; <<>> = the panel setting
 
@@ -7,6 +7,8 @@
 -define(BASE, "https://api.themoviedb.org/3").
 -define(IMG, <<"https://image.tmdb.org/t/p/w500">>).
 -define(BIG, <<"https://image.tmdb.org/t/p/w1280">>).
+%% a series TMDB does not have, built from TVDB: tmdb_id = 900000000 + its TVDB id (same ids as XC VM)
+-define(TVDB, 900000000).
 
 %% what details/3 writes into movies / series (XC VM / XUI movie_properties)
 -define(MOVIE_COLS, ["poster", "plot", "year", "rating", "genre", "duration_min", "original_name", "backdrop", "trailer", "cast_names", "director",
@@ -53,6 +55,7 @@ search(Type, Q, Year, Lang) ->
        <<"poster">> => img(maps:get(<<"poster_path">>, R, null)), <<"overview">> => g(<<"overview">>, R)} || R <- lists:sublist(Rs, 10)].
 
 details(Type, Id) -> details(Type, Id, <<>>).
+details(<<"tv">>, Id, _) when is_integer(Id), Id >= ?TVDB -> tvdb_show(Id - ?TVDB);
 details(Type, Id, Lang0) ->
     Lang = lang(Lang0),
     Vids = {"include_video_language", <<(binary:part(Lang, 0, min(2, byte_size(Lang))))/binary, ",en,null">>},
@@ -133,6 +136,7 @@ best(Type, Title, Year, Lang) ->
 season(TvId, Season, Lang) -> element(2, season_full(TvId, Season, Lang)).
 
 %% {season info | undefined, episodes}
+season_full(TvId, Season, _) when TvId >= ?TVDB -> tvdb_season(TvId - ?TVDB, Season);
 season_full(TvId, Season, Lang) ->
     try
         M = req("/tv/" ++ integer_to_list(TvId) ++ "/season/" ++ integer_to_list(Season), [], Lang),
@@ -202,3 +206,121 @@ fill_season(Sid, Tv, Se, Refresh, Lang) ->
                 _ -> 0
             end
     end.
+
+%% ---------- ids in a path (XC VM watch folder fix) ----------
+%% Radarr / Sonarr / Plex / Jellyfin names carry the provider id: "[tmdbid-603]", "{tmdb-603}", "tmdb-603", "[tvdbid-81189]",
+%% "{tvdb-81189}"; the last one of the path wins (the file's own id before its folder's). It beats any title search:
+%% the TMDB id first, else the TVDB id through TMDB /find. undefined when the path has no id or TMDB does not know it.
+by_ids(Type, Path, Lang) ->
+    {Tm, Tv} = ids(Path),
+    case Tm =/= undefined andalso by_tmdb(Type, Tm, Lang) of
+        D when is_map(D) -> D;
+        _ ->
+            case Tv =/= undefined andalso by_tvdb(Type, Tv, Lang) of
+                D2 when is_map(D2) -> D2;
+                _ -> undefined
+            end
+    end.
+
+ids(Path) -> {last_id("tmdb", Path), last_id("tvdb", Path)}.
+
+last_id(P, Path) ->
+    H = binary:replace(binary:replace(np_util:bin(Path), <<"\\">>, <<"/">>, [global]), <<"%20">>, <<" ">>, [global]),
+    case re:run(H, ["(?i)", P, "(?:id)?\\s*[-=:_ ]\\s*(\\d{1,9})"], [global, {capture, all_but_first, binary}]) of
+        {match, L} -> case binary_to_integer(hd(lists:last(L))) of 0 -> undefined; I -> I end;
+        nomatch -> undefined
+    end.
+
+kind(<<"tv">>) -> <<"tv">>;
+kind(_) -> <<"movie">>.
+
+by_tmdb(Type, Id, Lang) ->
+    try details(kind(Type), Id, Lang) of
+        D = #{<<"tmdb_id">> := Id} -> D;
+        _ -> undefined
+    catch _:_ -> undefined
+    end.
+
+by_tvdb(Type, Tv, Lang) ->
+    try req("/find/" ++ integer_to_list(Tv), [{"external_source", "tvdb_id"}], Lang) of
+        M ->
+            case maps:get(case kind(Type) of <<"tv">> -> <<"tv_results">>; _ -> <<"movie_results">> end, M, []) of
+                [#{<<"id">> := Id} | _] -> by_tmdb(Type, Id, Lang);
+                _ -> undefined
+            end
+    catch _:_ -> undefined
+    end.
+
+%% ---------- TVDB fallback (XC VM TvdbFallback): TMDB has no show for the "[tvdbid-N]" of a Sonarr folder ----------
+%% the show from TVDB through Sonarr's public metadata server (no key); undefined when the path has no TVDB id
+tvdb(Path) ->
+    case ids(Path) of
+        {_, undefined} -> undefined;
+        {_, Tv} -> try tvdb_show(Tv) catch _:_ -> undefined end
+    end.
+
+tvdb_only(Id) -> is_integer(Id) andalso Id >= ?TVDB.
+
+skyhook(Tv) ->
+    K = {np_skyhook, Tv},
+    case get(K) of
+        {v, M} -> M;
+        undefined ->
+            Url = os:getenv("NP_SKYHOOK_BASE", "https://skyhook.sonarr.tv/v1/tvdb/shows/en/") ++ integer_to_list(Tv),
+            M = case httpc:request(get, {Url, [{"accept", "application/json"}, {"user-agent", "NexPanel"}]},
+                                   [{timeout, 20000}, {connect_timeout, 5000}], [{body_format, binary}]) of
+                    {ok, {{_, 200, _}, _, B}} ->
+                        case catch json:decode(B) of #{<<"title">> := T} = J when is_binary(T), T =/= <<>> -> J; _ -> undefined end;
+                    _ -> undefined
+                end,
+            put(K, {v, M}),
+            M
+    end.
+
+%% TVDB genre names -> TMDB TV genre ids (for the genre -> category map)
+-define(TVDB_GENRES, #{<<"action">> => 10759, <<"adventure">> => 10759, <<"animation">> => 16, <<"anime">> => 16, <<"children">> => 10762,
+                       <<"comedy">> => 35, <<"crime">> => 80, <<"documentary">> => 99, <<"drama">> => 18, <<"family">> => 10751,
+                       <<"fantasy">> => 10765, <<"science fiction">> => 10765, <<"mystery">> => 9648, <<"news">> => 10763,
+                       <<"reality">> => 10764, <<"soap">> => 10766, <<"talk show">> => 10767, <<"war">> => 10768, <<"western">> => 37}).
+
+tvdb_show(Tv) ->
+    M = skyhook(Tv),
+    M =:= undefined andalso throw(<<"TVDB has no show ", (integer_to_binary(Tv))/binary>>),
+    Img = fun(T) -> case [U || #{<<"coverType">> := C, <<"url">> := U} <- maps:get(<<"images">>, M, []), C =:= T, is_binary(U)] of [U | _] -> U; [] -> <<>> end end,
+    Gs = [G || G <- maps:get(<<"genres">>, M, []), is_binary(G)],
+    Run = case maps:get(<<"runtime">>, M, null) of R when is_integer(R), R > 0 -> R; _ -> null end,
+    Poster = Img(<<"Poster">>),
+    Seasons = lists:usort([N || #{<<"seasonNumber">> := N} <- tvdb_eps(M), is_integer(N)]),
+    #{<<"tmdb_id">> => ?TVDB + Tv, <<"name">> => maps:get(<<"title">>, M), <<"original_name">> => maps:get(<<"title">>, M),
+      <<"plot">> => g(<<"overview">>, M), <<"poster">> => Poster, <<"backdrop">> => Img(<<"Fanart">>),
+      <<"rating">> => case maps:get(<<"rating">>, M, null) of #{<<"value">> := V} -> rate(num(V)); _ -> null end,
+      <<"genre">> => iolist_to_binary(lists:join(<<", ">>, Gs)),
+      <<"genre_ids">> => lists:usort([maps:get(string:lowercase(G), ?TVDB_GENRES) || G <- Gs, maps:is_key(string:lowercase(G), ?TVDB_GENRES)]),
+      <<"year">> => year(maps:get(<<"firstAired">>, M, null)), <<"release_date">> => g(<<"firstAired">>, M),
+      <<"duration_min">> => Run, <<"episode_run_time">> => Run, <<"trailer">> => <<>>, <<"cast_names">> => <<>>, <<"director">> => <<>>,
+      <<"country">> => string:uppercase(g(<<"originalCountry">>, M)), <<"age_rating">> => g(<<"contentRating">>, M),
+      <<"seasons">> => [#{<<"season">> => N, <<"episodes">> => length([E || E = #{<<"seasonNumber">> := N2} <- tvdb_eps(M), N2 =:= N]),
+                          <<"name">> => <<"Saison ", (integer_to_binary(N))/binary>>, <<"overview">> => <<>>, <<"poster">> => Poster,
+                          <<"air_date">> => case [D || #{<<"seasonNumber">> := N2, <<"airDate">> := D} <- tvdb_eps(M), N2 =:= N, is_binary(D)] of [D | _] -> D; [] -> <<>> end}
+                        || N <- Seasons]}.
+
+tvdb_eps(M) -> [E || E = #{<<"seasonNumber">> := N} <- maps:get(<<"episodes">>, M, []), is_integer(N), N > 0].
+
+tvdb_season(Tv, Season) ->
+    case skyhook(Tv) of
+        undefined -> {undefined, #{}};
+        M ->
+            Eps = [E || E = #{<<"seasonNumber">> := N, <<"episodeNumber">> := Ep} <- tvdb_eps(M), N =:= Season, is_integer(Ep)],
+            Title = fun(E) -> T = string:trim(g(<<"title">>, E)), case lists:member(string:uppercase(T), [<<"TBA">>, <<"TBD">>]) of true -> <<>>; false -> T end end,
+            {#{<<"season">> => Season, <<"name">> => <<"Saison ", (integer_to_binary(Season))/binary>>, <<"overview">> => <<>>, <<"poster">> => <<>>,
+               <<"air_date">> => case [D || #{<<"airDate">> := D} <- Eps, is_binary(D)] of [D | _] -> D; [] -> <<>> end},
+             maps:from_list([{maps:get(<<"episodeNumber">>, E), #{<<"title">> => Title(E), <<"plot">> => g(<<"overview">>, E),
+                                                                <<"duration_min">> => case maps:get(<<"runtime">>, E, null) of R when is_integer(R), R > 0 -> R; _ -> null end,
+                                                                <<"image">> => g(<<"image">>, E), <<"rating">> => null, <<"release_date">> => g(<<"airDate">>, E)}}
+                             || E <- Eps])}
+    end.
+
+num(V) when is_number(V) -> V;
+num(V) when is_binary(V) -> try binary_to_float(V) catch _:_ -> try binary_to_integer(V) catch _:_ -> 0 end end;
+num(_) -> 0.
+

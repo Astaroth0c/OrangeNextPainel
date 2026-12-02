@@ -15,9 +15,11 @@ fields(<<"streams">>) ->
      {epg_lang, "text"}, {notes, "text"}, {auto_restart, "jsonb"}];
 fields(<<"movies">>) ->
     [{category_id, "bigint"}, {enabled, "boolean"}, {proxy_id, "bigint"}, {user_agent, "text"}, {headers, "text"}, {container, "text"},
-     {server_id, "bigint"}, {year, "int"}, {genre, "text"}];
-fields(<<"series">>) -> [{category_id, "bigint"}, {enabled, "boolean"}, {year, "int"}, {genre, "text"}];
-fields(<<"episodes">>) -> [{enabled, "boolean"}, {container, "text"}, {proxy_id, "bigint"}, {server_id, "bigint"}];
+     {server_id, "bigint"}, {year, "int"}, {genre, "text"}, {direct_source, "boolean"}, {tmdb_language, "text"}];
+fields(<<"series">>) -> [{category_id, "bigint"}, {enabled, "boolean"}, {year, "int"}, {genre, "text"}, {tmdb_language, "text"}];
+%% series_id / season: moves the episodes to another series / season
+fields(<<"episodes">>) -> [{enabled, "boolean"}, {container, "text"}, {proxy_id, "bigint"}, {server_id, "bigint"}, {direct_source, "boolean"},
+                           {series_id, "bigint"}, {season, "int"}];
 fields(<<"lines">>) ->
     [{enabled, "boolean"}, {is_trial, "boolean"}, {max_connections, "int"}, {owner_id, "bigint"}, {package_id, "bigint"},
      {expires_at, "timestamptz"}, {allowed_formats, "text[]"}, {lock_ip, "text"}, {lock_ua, "text"}, {notes, "text"}];
@@ -52,6 +54,7 @@ op(B, K) ->
         #{<<"mode">> := M} = O when M =:= <<"add">>; M =:= <<"remove">>; M =:= <<"replace">> ->
             Ids = ints(maps:get(<<"ids">>, O, [])),
             Sql = case K of <<"servers">> -> "SELECT id FROM servers WHERE id = ANY($1::bigint[]) AND role <> 'proxy'";
+                            <<"categories">> -> "SELECT id FROM categories WHERE id = ANY($1::bigint[])";
                             _ -> "SELECT id FROM bouquets WHERE id = ANY($1::bigint[])" end,
             Ok = [I || #{<<"id">> := I} <- np_db:rows(Sql, [Ids])],
             {M, [I || I <- Ids, lists:member(I, Ok)]};
@@ -92,15 +95,27 @@ plan(Res, B) ->
     [err(<<(atom_to_binary(C))/binary, " is changed twice">>) || {C, _, _, _} <- Ds, lists:keymember(C, 1, Cols)],
     Bq = op(B, <<"bouquets">>),
     Srv = case Res of <<"streams">> -> op(B, <<"servers">>); _ -> none end,
+    %% extra categories (movies / series), like the bouquets: add / remove / only these
+    Cat = case lists:member(Res, [<<"movies">>, <<"series">>]) of true -> op(B, <<"categories">>); false -> none end,
+    %% TMDB info, in the background after the edit: fill = only what is empty, replace = TMDB wins
+    Tmdb = case {lists:member(Res, [<<"movies">>, <<"series">>, <<"episodes">>]), maps:get(<<"tmdb">>, B, null)} of
+               {true, M2} when M2 =:= <<"fill">>; M2 =:= <<"replace">> ->
+                   np_tmdb:enabled() orelse err(<<"Add a TMDB API key in Settings > Integrations first">>),
+                   M2;
+               _ -> none
+           end,
+    [err(<<"Choose the series to move the episodes to">>) || {series_id, _, V} <- Cols, not is_integer(V)],
+    [err(<<"The season must be 0 or more">>) || {season, _, V} <- Cols, not (is_integer(V) andalso V >= 0)],
     Ext = case Res of <<"lines">> -> max(0, np_util:int(maps:get(<<"extend_days">>, B, 0), 0)); _ -> 0 end,
     Rn = renew(Res, B),
     Rn =/= none andalso (Bq =/= none orelse Ext > 0 orelse
                          lists:any(fun(C) -> lists:keymember(C, 1, Cols) orelse lists:keymember(C, 1, Ds) end,
                                    [package_id, max_connections, allowed_formats, expires_at, is_trial]))
         andalso err(<<"Renew with a package already sets the package, connections, formats, bouquets and expiry: remove those changes">>),
-    (Cols =:= [] andalso Ds =:= [] andalso Bq =:= none andalso Srv =:= none andalso Ext =:= 0 andalso Rn =:= none)
+    (Cols =:= [] andalso Ds =:= [] andalso Bq =:= none andalso Srv =:= none andalso Ext =:= 0 andalso Rn =:= none
+     andalso Cat =:= none andalso Tmdb =:= none)
         andalso err(<<"Choose at least one change">>),
-    #{res => Res, cols => Cols, deltas => Ds, bq => Bq, srv => Srv, ext => Ext, renew => Rn,
+    #{res => Res, cols => Cols, deltas => Ds, bq => Bq, srv => Srv, ext => Ext, renew => Rn, cat => Cat, tmdb => Tmdb,
       restart => maps:get(<<"restart_on_edit">>, B, undefined)}.
 
 restart_sched(V) -> case np_autorestart:valid(V) of {ok, S} -> S; {error, M} -> err(M) end.
@@ -130,8 +145,8 @@ target(Res, B) ->
 tbl(Res) -> maps:get(t, np_crud:spec(Res)).
 
 %% columns whose previous values are kept (undo) and shown (preview)
-snap_cols(#{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext := Ext, renew := Rn}) ->
-    lists:usort([C || {C, _, _} <- Cols] ++ [C || {C, _, _, _} <- Ds]
+snap_cols(#{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext := Ext, renew := Rn} = Pl) ->
+    lists:usort([C || {C, _, _} <- Cols] ++ [C || {C, _, _, _} <- Ds] ++ [category_ids || maps:get(cat, Pl, none) =/= none]
                 ++ [bouquet_ids || Res =:= <<"lines">>, Bq =/= none]
                 ++ [admin_locked || Res =:= <<"lines">>, lists:keymember(enabled, 1, Cols)]
                 ++ lists:append([[server_ids, server_tree] || Srv =/= none])
@@ -150,13 +165,14 @@ update_sql(Pl, W, N0) ->
     {["UPDATE ", T, " t SET ", lists:join(", ", Sets ++ Lock), " FROM jsonb_populate_record(NULL::", T, ", $", integer_to_list(N0 + 1),
       "::jsonb) r WHERE ", W, " RETURNING t.id"], Params}.
 
-has_sets(#{cols := Cols, deltas := Ds, srv := Srv, ext := Ext, renew := Rn, res := Res, bq := Bq}) ->
-    Cols =/= [] orelse Ds =/= [] orelse Srv =/= none orelse Ext > 0 orelse Rn =/= none orelse (Res =:= <<"lines">> andalso Bq =/= none).
+has_sets(#{cols := Cols, deltas := Ds, srv := Srv, ext := Ext, renew := Rn, res := Res, bq := Bq} = Pl) ->
+    Cols =/= [] orelse Ds =/= [] orelse Srv =/= none orelse Ext > 0 orelse Rn =/= none orelse (Res =:= <<"lines">> andalso Bq =/= none)
+        orelse maps:get(cat, Pl, none) =/= none.
 
 ph(N) -> "$" ++ integer_to_list(N).
 
 %% $N0+1 = the record of the set values (same typing as a normal save), then one parameter per list / relative change
-sets(#{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext := Ext, renew := Rn}, N0) ->
+sets(#{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext := Ext, renew := Rn} = Pl, N0) ->
     Rec = maps:from_list([{atom_to_binary(C), V} || {C, _, V} <- Cols]),
     S0 = [[atom_to_list(C), " = r.", atom_to_list(C)] || {C, _, _} <- Cols, not (C =:= expires_at andalso Ext > 0)],
     Add = fun(V, {S, P, N}, F) -> {S ++ F(ph(N + 1)), P ++ [V], N + 1} end,
@@ -166,9 +182,13 @@ sets(#{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext := Ext,
              {<<"lines">>, {M, Bs}} -> Add(Bs, A1, fun(Ph) -> [array_set("bouquet_ids", M, Ph)] end);
              _ -> A1
          end,
-    A3 = case Srv of
-             none -> A2;
-             {M2, Ss} -> Add(Ss, A2, fun(Ph) -> [array_set("server_ids", M2, Ph), tree_set(M2, Ph)] end)
+    A3a = case Srv of
+              none -> A2;
+              {M2, Ss} -> Add(Ss, A2, fun(Ph) -> [array_set("server_ids", M2, Ph), tree_set(M2, Ph)] end)
+          end,
+    A3 = case maps:get(cat, Pl, none) of
+             none -> A3a;
+             {M3, Cs} -> Add(Cs, A3a, fun(Ph) -> [array_set("category_ids", M3, Ph)] end)
          end,
     A4 = case Ext > 0 of
              true -> Add(Ext, A3, fun(Ph) -> ["expires_at = greatest(now(), coalesce(r.expires_at, t.expires_at, now())) + make_interval(days => " ++ Ph ++ "::int)"] end);
@@ -238,15 +258,38 @@ run(Pl, W, P, U, Ip) ->
         {Ids, BqN, UndoId}
     end),
     case R of
-        {error, E} -> {error, E};
+        {error, E} -> {error, friendly(E)};
         {Ids, BqN, UndoId} ->
             after_edit(Res, Ids, Cols, maps:get(restart, Pl)),
+            tmdb_after(Res, Ids, maps:get(tmdb, Pl)),
             np_log:act(U, Ip, <<"mass_edit">>, Res, null,
                        #{<<"count">> => length(Ids), <<"fields">> => [atom_to_binary(C) || {C, _, _} <- Cols] ++ [atom_to_binary(C) || {C, _, _, _} <- Ds],
                          <<"bouquets">> => opj(Bq), <<"servers">> => opj(Srv), <<"extend_days">> => Ext,
+                         <<"categories">> => opj(maps:get(cat, Pl)), <<"tmdb">> => maps:get(tmdb, Pl),
                          <<"renew_package_id">> => case Rn of none -> null; #{<<"id">> := Pid} -> Pid end}),
-            {ok, #{<<"updated">> => length(Ids), <<"bouquets_changed">> => BqN, <<"undo_id">> => UndoId}}
+            {ok, #{<<"updated">> => length(Ids), <<"bouquets_changed">> => BqN, <<"undo_id">> => UndoId,
+                   <<"tmdb_queued">> => case maps:get(tmdb, Pl) of none -> 0; _ -> length(Ids) end}}
     end.
+
+%% an episode moved where the same season / episode number already exists
+friendly(E) ->
+    case binary:match(np_util:bin(io_lib:format("~p", [E])), <<"episodes_series_id_season_episode_key">>) of
+        nomatch -> E;
+        _ -> <<"Some of these episodes already exist in that series / season with the same episode number: nothing was changed">>
+    end.
+
+tmdb_after(_, _, none) -> ok;
+tmdb_after(_, [], _) -> ok;
+tmdb_after(Res, Ids, Mode) ->
+    W = ["id = ANY('{", lists:join(",", [integer_to_list(I) || I <- Ids]), "}'::bigint[])"],
+    Refresh = Mode =:= <<"replace">>,
+    _ = case Res of
+            <<"movies">> -> np_tools:tmdb(<<"movie">>, "movies", W, Refresh);
+            <<"series">> -> np_tools:tmdb(<<"tv">>, "series", W, Refresh);
+            %% episodes: their series, its seasons and its episodes
+            <<"episodes">> -> np_tools:tmdb(<<"tv">>, "series", ["id IN (SELECT series_id FROM episodes WHERE ", W, ")"], Refresh)
+        end,
+    ok.
 
 opj(none) -> null;
 opj({M, Ids}) -> #{<<"mode">> => M, <<"ids">> => Ids}.
@@ -310,7 +353,7 @@ preview(Pl, W, P) ->
                             throw({db, {preview, Before, After}})
                         end) of
                        {error, {preview, B, A}} -> pair(json:decode(B), json:decode(A), Res);
-                       {error, E} -> err(np_util:bin(io_lib:format("~p", [E])))
+                       {error, E} -> case friendly(E) of M when is_binary(M) -> err(M); _ -> err(np_util:bin(io_lib:format("~p", [E]))) end
                    end
            end,
     {ok, #{<<"count">> => Count, <<"sample">> => Rows, <<"impact">> => impact(Pl, T, W, P, Count)}}.

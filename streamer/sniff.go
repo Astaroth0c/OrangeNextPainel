@@ -7,7 +7,10 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 )
 
 // Watch folders: the real container of a local video file read from its first bytes (not its name), whether it is
@@ -288,7 +291,11 @@ func handleSniff(w http.ResponseWriter, r *http.Request) {
 		sem <- struct{}{}
 		go func(i int, p string) {
 			defer func() { <-sem; wg.Done() }()
-			res[i] = sniffCached(p)
+			if strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") {
+				res[i] = sniffURL(p)
+			} else {
+				res[i] = sniffCached(p)
+			}
 		}(i, p)
 	}
 	wg.Wait()
@@ -324,3 +331,70 @@ func sniffCached(p string) mediaSniff {
 
 var vodMime = map[string]string{"mp4": "video/mp4", "m4v": "video/x-m4v", "mov": "video/quicktime", "mkv": "video/x-matroska", "webm": "video/webm",
 	"avi": "video/x-msvideo", "ts": "video/mp2t", "mpg": "video/mpeg", "mpeg": "video/mpeg", "flv": "video/x-flv", "wmv": "video/x-ms-wmv", "3gp": "video/3gpp"}
+
+var sniffHTTP = &http.Client{Timeout: 12 * time.Second}
+
+// a link (movie / episode added by hand or from an M3U list): its container from its first 64 KB (Range request)
+func sniffURL(u string) mediaSniff {
+	req, err := http.NewRequest("GET", u, nil)
+	if err != nil {
+		return mediaSniff{State: "unreadable"}
+	}
+	req.Header.Set("Range", "bytes=0-65535")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (NexPanel)")
+	resp, err := sniffHTTP.Do(req)
+	if err != nil {
+		return mediaSniff{State: "unreadable"}
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusPartialContent {
+		return mediaSniff{State: "unreadable"}
+	}
+	head, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	if c := sniffHead(head); c != "" {
+		return mediaSniff{Container: c, State: "ok"}
+	}
+	return mediaSniff{State: "unreadable"}
+}
+
+// container of the first bytes only (no completeness check)
+func sniffHead(head []byte) string {
+	n := len(head)
+	switch {
+	case n >= 4 && bytes.Equal(head[:4], []byte{0x1A, 0x45, 0xDF, 0xA3}):
+		return sniffMKV(head, 1<<62).Container
+	case n >= 12 && string(head[4:8]) == "ftyp":
+		return mp4Brand(string(head[8:12]))
+	case n >= 8 && mp4Top[string(head[4:8])]:
+		return "mov"
+	case n >= 12 && string(head[:4]) == "RIFF" && string(head[8:12]) == "AVI ":
+		return "avi"
+	case n >= 4 && string(head[:3]) == "FLV":
+		return "flv"
+	case n >= 16 && bytes.Equal(head[:16], asfGUID):
+		return "wmv"
+	case n >= 4 && head[0] == 0 && head[1] == 0 && head[2] == 1 && head[3] == 0xBA:
+		return "mpg"
+	case tsAt(head, 0, 188) || tsAt(head, 4, 192):
+		return "ts"
+	}
+	return ""
+}
+
+// "<series folder>/.titles.json" {"S02E05": "Title"}: episode titles TVDB does not have (XC VM TvdbFallback)
+func handleTitles(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Dir string `json:"dir"`
+	}
+	json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req)
+	out := map[string]string{}
+	if req.Dir != "" && filepath.IsAbs(req.Dir) {
+		if f, err := os.Open(filepath.Join(filepath.Clean(req.Dir), ".titles.json")); err == nil {
+			json.NewDecoder(io.LimitReader(f, 1<<20)).Decode(&out)
+			f.Close()
+		}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"titles": out})
+}
+

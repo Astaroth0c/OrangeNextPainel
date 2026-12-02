@@ -109,7 +109,9 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
   ClearKey keys, quality / audio / subtitle mapping, source tester, technical info (codecs, resolution, tracks).
 - Inputs: MPEG-TS, HLS (TS and fMP4, AES-128, ClearKey), DASH (SegmentTemplate / Timeline / SegmentBase, ClearKey CENC & CBCS, see [ClearKey engine](docs/clearkey.md)),
   Icecast / Shoutcast radios, created channels (movies or series played in a loop).
-- Movies and series with TMDb metadata, subtitles (SRT / VTT to WebVTT), watch folders (scan a folder, TMDb genre to category mapping).
+- Movies and series with full TMDb metadata (seasons, episodes, cast, trailer...), subtitles (SRT / VTT to WebVTT), container
+  detected from the file or the link, M3U import, a whole season at once, watch folders (scan a folder, TMDb genre to
+  category mapping, Radarr / Sonarr `[tmdbid-N]` / `[tvdbid-N]` names, TVDB for series TMDb does not have, import once).
 - Categories (Live TV / Movies / Series tabs), bouquets with a fast editor (follow a whole category, bulk add, reorder, duplicate).
 - TV guide: XMLTV sources with queueing, days to keep, time offset, automatic channel matching with review, per-channel guide and language.
 - Timeshift / catch-up and scheduled recordings.
@@ -131,7 +133,7 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
 - Reconnection tuning: attempts, delay, retry interval once every source failed, stall timeout, source 1 check interval.
 - XC VM compatible APIs: trial API, line API and XAccel-compatible stream API, same addresses and answers.
 - Import from XC_VM / XUI.one over SSH or from a backup `.sql` file (categories, streams, movies, series, bouquets,
-  packages, resellers, lines, EPG sources, proxies...). Nothing is started by an import. On a panel that already has data:
+  packages, resellers, lines, EPG sources, proxies, watch folders, TMDB key...). Nothing is started by an import. On a panel that already has data:
   import only the differences, or replace the current content and customers (automatic backup first, typed confirmation).
 
 ## Documentation

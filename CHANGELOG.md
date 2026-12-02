@@ -3,6 +3,48 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.130
+
+### Watch folders: TMDB / TVDB ids in the names, like XC VM
+- A TMDB or TVDB id in the folder or file name (Radarr / Sonarr / Plex / Jellyfin names: `[tmdbid-603]`, `{tmdb-603}`,
+  `tmdb-603`, `[tvdbid-81189]`, `{tvdb-81189}`) is used before any title search; the last id of the path wins (the
+  file's own id before its folder's). A TVDB id is looked up on TMDB.
+- Series TMDB does not have (a Sonarr `[tvdbid-N]` folder TMDB cannot match): built from TVDB (Sonarr's public metadata,
+  no key needed) with the same ids as XC VM (900000000 + TVDB id), so series migrated from XC VM are found again.
+  Episode titles TVDB leaves empty can be given in `<series folder>/.titles.json` (`{"S02E05": "Title"}`).
+  Option per series folder ("TVDB", on by default).
+- "Import once": the folder is scanned once, then switched off.
+
+### Container detected automatically
+- Movie and episode forms: container "Auto" (the default) is read from the file on its server, or from the first bytes
+  of the link (its extension only when it cannot be read). The result shows as you type; changing the source of an
+  existing movie or episode detects it again.
+- A whole season and the M3U import use the real container too (links without an extension are read after the import).
+  Watch folders already read the real container of every file.
+
+### Adding movies and series
+- M3U import (Movies and Series pages): from a URL or pasted, preview of the movies and episodes found (names with
+  S01E02), live channels skipped, items already in the panel left unticked; categories from the list's groups (created
+  when missing) or a chosen one, bouquets, TMDB info added in the background.
+- A whole season at once (Episodes window): from a folder of a server (episode numbers read from the file names, editable)
+  or from a list of links.
+- New category and new bouquet right from the movie and series forms; the bouquets of a movie / series are chosen in its form.
+
+### Mass edit
+- 500 / 1000 / 3000 / 5000 rows per page (lists accept up to 5000 rows).
+- Movies and series: other categories (add / remove / only these, with undo), direct source, TMDB language, and TMDB
+  info (fill what is empty or replace) refreshed in the background.
+- Episodes: move to another series and / or season (refused with a clear message when that episode number is already
+  there), direct source.
+
+### XC VM / XUI import
+- Watch folders (movies and series: server, folder, categories, bouquets, fallbacks, language and options) and their
+  genre to category map come along. A folder already watched here and a genre already mapped here are left as they are.
+- The TMDB API key and language come along with the movies and series when NexPanel has none (backup files too).
+
+### Engine
+- The file check also reads links (first 64 KB); a series folder's `.titles.json` can be read by the panel.
+
 ## 1.2.129
 
 ### Movies, series and episodes: full TMDB info like XC VM / XUI

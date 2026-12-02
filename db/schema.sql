@@ -1002,3 +1002,10 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS np_category_gone ON categories;
 CREATE TRIGGER np_category_gone AFTER DELETE ON categories FOR EACH ROW EXECUTE FUNCTION np_category_gone();
+
+-- 1.2.130: a watch folder can import once (switched off after its scan)
+ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS once boolean NOT NULL DEFAULT false;
+-- 1.2.130: a Sonarr "[tvdbid-N]" series TMDB does not have is built from TVDB (XC VM TvdbFallback)
+ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS tvdb_fallback boolean NOT NULL DEFAULT true;
+-- 1.2.130: watch folders imported from XC VM / XUI
+ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS import_ref text;

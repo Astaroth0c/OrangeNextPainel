@@ -461,6 +461,39 @@ handle(<<"GET">>, [<<"tmdb">>, Act], Req, _U) ->
         np_util:ok(Req, R)
     catch throw:M -> np_util:err(Req, 400, M)
     end;
+%% M3U list of movies / series: preview, then import of the chosen items
+handle(<<"POST">>, [<<"vod_m3u">>, Step], Req, U) when Step =:= <<"preview">>; Step =:= <<"import">> ->
+    {B, R} = np_util:body(Req),
+    try
+        np_util:ok(R, case Step of <<"preview">> -> np_vodadd:m3u_preview(B); _ -> np_vodadd:m3u_import(B, U, np_util:ip(R)) end)
+    catch throw:{vod, M} -> np_util:err(R, 400, M)
+    end;
+%% container of a file / link, read now (movie and episode forms, "Auto")
+handle(<<"POST">>, [<<"vod_container">>], Req, _U) ->
+    {B, R} = np_util:body(Req),
+    try np_util:ok(R, np_vodadd:detect(B))
+    catch throw:{vod, M} -> np_util:err(R, 400, M)
+    end;
+%% video files of a server folder (a whole season at once)
+handle(<<"POST">>, [<<"vod_files">>], Req, _U) ->
+    {B, R} = np_util:body(Req),
+    try np_util:ok(R, np_vodadd:files(B))
+    catch throw:{vod, M} -> np_util:err(R, 400, M)
+    end;
+handle(<<"POST">>, [<<"series">>, Id, <<"episodes">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    try np_util:ok(R, np_vodadd:season_bulk(np_util:int(Id), B, U))
+    catch throw:{vod, M} -> np_util:err(R, 400, M)
+    end;
+%% bouquets of a movie / series, from its form
+handle(<<"GET">>, [Res, Id, <<"bouquets">>], Req, _U) when Res =:= <<"movies">>; Res =:= <<"series">> ->
+    np_util:ok(Req, np_vodadd:bouquets(Res, np_util:int(Id)));
+handle(<<"PUT">>, [Res, Id, <<"bouquets">>], Req, U) when Res =:= <<"movies">>; Res =:= <<"series">> ->
+    {B, R} = np_util:body(Req),
+    case np_perm:has(U, <<"bouquets">>) orelse np_perm:has(U, Res) of
+        false -> np_util:err(R, 403, <<"Your group cannot change bouquets">>);
+        true -> np_util:ok(R, np_vodadd:set_bouquets(Res, np_util:int(Id), maps:get(<<"ids">>, B, [])))
+    end;
 %% series info, seasons and episodes from TMDB (refresh = TMDB values replace the ones already set)
 handle(<<"POST">>, [<<"series">>, Id, <<"tmdb">>], Req, U) ->
     {B, R} = np_util:body(Req),
@@ -734,7 +767,8 @@ crud_delete(Res, Id, Req, U) ->
         E -> np_api:db_error(Req, E)
     end.
 
-create_res(Res, B0, R, U) ->
+create_res(Res, B00, R, U) ->
+    B0 = auto_container(Res, null, B00),
     {B, Extra} = prep(Res, create, B0),
     case np_crud_create(Res, B, Extra) of
         {ok, J} ->
@@ -753,7 +787,7 @@ update_res(Res, Id, B00, R, U) ->
          end,
     _ = Res =:= <<"providers">> andalso put(np_old_provider, np_providers:row(np_util:int(Id))) =/= x,
     _ = Res =:= <<"epg_sources">> andalso put(np_old_epg, np_db:row("SELECT url, offset_min FROM epg_sources WHERE id = $1", [np_util:int(Id)])) =/= x,
-    {B, Extra} = prep(Res, update, B0),
+    {B, Extra} = prep(Res, update, auto_container(Res, Id, B0)),
     case np_crud_update(Res, np_util:int(Id), B, Extra) of
         {ok, <<"null">>} -> np_util:err(R, 404, <<"Not found">>);
         {ok, J} ->
@@ -763,6 +797,18 @@ update_res(Res, Id, B00, R, U) ->
             np_util:ok(R, fresh(Res, np_util:int(Id), J));
         E -> np_api:db_error(R, E)
     end.
+
+%% movie / episode container "auto": read from the file on its server or from the link (np_vodadd)
+auto_container(Res, Id, B = #{<<"container">> := C}) when (Res =:= <<"movies">> orelse Res =:= <<"episodes">>),
+                                                          (C =:= <<"auto">> orelse C =:= <<>> orelse C =:= null) ->
+    Old = case Id =/= null andalso np_db:row(["SELECT source, server_id FROM ", Res, " WHERE id = $1"], [np_util:int(Id)]) of
+              Row when is_map(Row) -> Row;
+              _ -> #{}
+          end,
+    Src = string:trim(np_util:bin(maps:get(<<"source">>, B, maps:get(<<"source">>, Old, <<>>)))),
+    {Cont, _} = np_vodadd:container(Src, maps:get(<<"server_id">>, Old, null)),
+    B#{<<"container">> => Cont};
+auto_container(_, _, B) -> B.
 
 %% the saved row with the same computed fields as the list (key counts, names)
 fresh(Res, Id, J) when is_integer(Id) ->

@@ -6,7 +6,7 @@ import { IconBtn, Input, Select, cx } from "./ui";
 /* XUI-style list tools: "Show N entries", pager, date range, searchable pickers */
 export const PAGE_SIZES = [10, 25, 50, 100, 250];
 
-export function Pager({ total, page, per, setPage, setPer, testid = "table" }) {
+export function Pager({ total, page, per, setPage, setPer, testid = "table", sizes = PAGE_SIZES }) {
   const pages = Math.max(1, Math.ceil(total / per));
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-[11px] text-slate-500 font-mono">
@@ -14,7 +14,7 @@ export function Pager({ total, page, per, setPage, setPer, testid = "table" }) {
         <span data-testid={`${testid}-total`}>{total} total</span>
         <span className="flex items-center gap-1">Show
           <Select value={per} onChange={(e) => { setPer(Number(e.target.value)); setPage(1); }} data-testid={`${testid}-page-size`} className="h-7 w-[68px] text-[11px]"
-            options={PAGE_SIZES.map((n) => ({ value: n, label: String(n) }))} />
+            options={sizes.map((n) => ({ value: n, label: String(n) }))} />
         </span>
       </span>
       <div className="flex items-center gap-1">

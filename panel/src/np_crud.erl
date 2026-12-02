@@ -80,7 +80,7 @@ spec(<<"providers">>) ->
                "(SELECT count(*) FROM series WHERE provider_id = t.id) AS series_count, (SELECT name FROM source_proxies WHERE id = t.proxy_id) AS proxy_name"};
 spec(<<"watch_folders">>) ->
     #{t => "watch_folders", cols => [name, server_id, path, kind, category_id, fb_category_id, bouquet_ids, fb_bouquet_ids, language, use_tmdb, scan_minutes, enabled,
-                                     extensions, check_files, delete_missing, ignore_no_match, fallback_title, duplicate_tmdb, auto_upgrade, auto_subtitles],
+                                     extensions, check_files, delete_missing, ignore_no_match, fallback_title, duplicate_tmdb, auto_upgrade, auto_subtitles, once, tvdb_fallback],
       search => [id, name, path], filters => [server_id, kind, enabled], order => "t.id",
       extra => ", (SELECT name FROM servers WHERE id = t.server_id) AS server_name, (SELECT name FROM categories WHERE id = t.category_id) AS category_name, "
                "(SELECT name FROM categories WHERE id = t.fb_category_id) AS fb_category_name, "
@@ -157,7 +157,7 @@ cat_cond() ->
 
 list(Spec, Req, Scope) ->
     {W, P} = where(Spec, Req, Scope),
-    Per = min(max(np_util:int(np_util:qv(Req, <<"per_page">>), 50), 1), 1000),
+    Per = min(max(np_util:int(np_util:qv(Req, <<"per_page">>), 50), 1), 5000),
     Page = max(np_util:int(np_util:qv(Req, <<"page">>), 1), 1),
     SortCols = [atom_to_binary(C) || C <- maps:get(cols, Spec)] ++ [<<"id">>, <<"created_at">>, <<"credits">>, <<"last_seen">>],
     Order = case np_util:qv(Req, <<"sort">>) of

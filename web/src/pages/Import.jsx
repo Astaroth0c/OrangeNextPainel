@@ -12,6 +12,7 @@ const KINDS = [
   ["series", "Series", ["series"]],
   ["episodes", "Episodes", ["episodes"]],
   ["bouquets", "Bouquets", ["bouquets"]],
+  ["watch", "Watch folders (and genre categories)", ["watch"]],
   ["packages", "Packages", ["packages"]],
   ["groups", "Reseller groups", ["groups"]],
   ["resellers", "Resellers & sub-resellers", ["resellers"]],

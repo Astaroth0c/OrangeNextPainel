@@ -40,7 +40,7 @@ function Folders() {
     <ResourcePage compact lookups={lk} testid="watch-folders-list" title="Folders" sub="Scanned on their server; each file's format is read from the file itself, never from its name"
       endpoint="/admin/watch_folders" createLabel="Add watch folder" formTabs={TABS} modalWide
       defaults={{ kind: "movie", server_id: 1, use_tmdb: true, scan_minutes: 60, enabled: true, bouquet_ids: [], fb_bouquet_ids: [], language: "",
-        extensions: [], check_files: true, delete_missing: false, ignore_no_match: false, fallback_title: true, duplicate_tmdb: false, auto_upgrade: true, auto_subtitles: true }}
+        extensions: [], check_files: true, delete_missing: false, ignore_no_match: false, fallback_title: true, duplicate_tmdb: false, auto_upgrade: true, auto_subtitles: true, once: false, tvdb_fallback: true }}
       toForm={(r) => ({ ...r, genre_ready: r.genres_mapped > 0 || r.category_id || r.fb_category_id ? 1 : null })}
       toBody={({ genre_ready, ...f }) => f}
       filters={[{ key: "kind", label: "All types", options: KINDS }]}
@@ -51,6 +51,7 @@ function Folders() {
         { key: "path", label: "Folder path", required: true, placeholder: "/home/media/movies", hint: "Absolute path on that server, scanned with sub-folders", tab: "details" },
         { key: "scan_minutes", label: "Scan every (minutes)", type: "number", tab: "details" },
         { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Scan automatically", tab: "details" },
+        { key: "once", label: "Import once", type: "toggle", toggleLabel: "Import this folder now, then stop watching it", hint: "Scanned within a minute, then switched off (turn Enabled back on to watch it again)", tab: "details" },
         { key: "genre_ready", label: "Category mapping", required: true, type: "custom", tab: "categories",
           render: (v, set, l) => <GenreMap form={v} set={set} lookups={l} reloadLookups={reloadLk} /> },
         { key: "category_id", label: "Override category", type: "select", optionsFrom: catOpts, placeholder: "No override (use the genres)", hint: "Every file of this folder goes into this category, genres are ignored", tab: "categories" },
@@ -61,6 +62,7 @@ function Folders() {
         { key: "language", label: "TMDB language", type: "select", options: LANGS, placeholder: "Panel setting (Settings › Integrations)", stringValue: true, hint: "Language of the titles, plots and posters of this folder", tab: "tmdb" },
         { key: "ignore_no_match", label: "No TMDB match", type: "toggle", toggleLabel: "Add the file anyway, with its file name", hint: "Off: the file waits in Results until TMDB finds it", tab: "tmdb" },
         { key: "fallback_title", label: "Folder name", type: "toggle", toggleLabel: "Try the folder name when the file name finds nothing", tab: "tmdb" },
+        { key: "tvdb_fallback", label: "TVDB", type: "toggle", toggleLabel: "Series TMDB does not have: use TVDB (Sonarr [tvdbid-N] folders)", show: (f) => f.kind === "series", hint: "A [tmdbid-N] / [tvdbid-N] id in the folder or file name is always used first (Radarr / Sonarr names)", tab: "tmdb" },
         { key: "duplicate_tmdb", label: "Duplicates", type: "toggle", toggleLabel: "Allow the same TMDB movie twice", hint: "Off: a movie (or series) already in the panel is not added again; the existing one is used", tab: "tmdb" },
         { key: "extensions", label: "Allowed extensions", type: "multiselect", options: EXTS, hint: "None selected = every video file", tab: "files" },
         { key: "check_files", label: "Check files", type: "toggle", toggleLabel: "Skip unreadable or incomplete files until they are complete", hint: "The engine reads each new file's headers (real format, complete or still downloading)", tab: "files" },

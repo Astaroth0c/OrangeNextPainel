@@ -8,7 +8,7 @@
 -define(DETECT_SQL, "SELECT JSON_OBJECT('db', table_schema) FROM information_schema.tables WHERE table_name IN ('streams', 'streams_categories', 'lines') "
                     "GROUP BY table_schema HAVING COUNT(*) = 3 ORDER BY FIELD(table_schema, 'xtream_iptvpro', 'xui', 'xc_vm') DESC, table_schema LIMIT 1").
 -define(KINDS, [<<"proxies">>, <<"epg">>, <<"providers">>, <<"categories">>, <<"live">>, <<"movies">>, <<"series">>, <<"episodes">>,
-                <<"created">>, <<"bouquets">>, <<"packages">>, <<"groups">>, <<"resellers">>, <<"lines">>]).
+                <<"created">>, <<"bouquets">>, <<"watch">>, <<"packages">>, <<"groups">>, <<"resellers">>, <<"lines">>]).
 
 kinds() -> ?KINDS.
 
@@ -187,6 +187,55 @@ count(Id, K, Read, New, Skip) ->
     np_db:q("UPDATE import_jobs SET counts = counts || jsonb_build_object($2::text, jsonb_build_object('read', $3::int, 'new', $4::int, 'skipped', $5::int)) WHERE id = $1",
             [Id, K, Read, New, Skip]).
 
+%% XC VM / XUI watch folders (movies / series, same server, categories, bouquets and options) and their genre -> category map;
+%% a folder already watched here (same server and path) is left as it is, a genre already mapped here keeps its category
+step(<<"watch">>, #{conn := C, cmd := Cmd, prefix := P, job := Id}) ->
+    Cols = src_cols(C, Cmd, "watch_folders"),
+    Srv = server_map(C, Cmd),
+    O = fun(K, Col) -> [", '", K, "', ", opt(Cols, Col)] end,
+    Sql = ["SELECT JSON_OBJECT('id', id, 'type', type, 'dir', directory, 'srv', server_id", O("cat", "category_id"), O("bq", "bouquets"), O("on", "active"),
+           O("del", "delete_missing"), O("notmdb", "disable_tmdb"), O("inm", "ignore_no_match"), O("subs", "auto_subtitles"), O("fbq", "fb_bouquets"),
+           O("fbc", "fb_category_id"), O("ext", "allowed_extensions"), O("lang", "language"), O("up", "auto_upgrade"), O("fbt", "fallback_title"),
+           O("dup", "duplicate_tmdb"), ") FROM watch_folders WHERE type IN ('movie', 'series') ORDER BY id"],
+    Refs = fun(V) -> [ref(P, I) || I <- ids(V), I =/= <<"0">>] end,
+    One = fun(V) -> case Refs(V) of [R | _] -> R; [] -> null end end,
+    Tr = fun(R) ->
+             Kind = s(R, <<"type">>),
+             Dir = string:trim(s(R, <<"dir">>), trailing, "/"),
+             case maps:get(s(R, <<"srv">>), Srv, null) of
+                 Sv when Sv =/= null, Dir =/= <<>> ->
+                     #{<<"ref">> => ref(P, g(R, <<"id">>)), <<"kind">> => Kind, <<"srv">> => Sv, <<"path">> => Dir,
+                       <<"name">> => iolist_to_binary([case Kind of <<"movie">> -> "Movies: "; _ -> "Series: " end, filename:basename(Dir)]),
+                       <<"cat">> => One(g(R, <<"cat">>)), <<"bq">> => Refs(g(R, <<"bq">>)), <<"fbc">> => One(g(R, <<"fbc">>)), <<"fbq">> => Refs(g(R, <<"fbq">>)),
+                       <<"lang">> => s(R, <<"lang">>), <<"tmdb">> => int(g(R, <<"notmdb">>), 0) =/= 1, <<"on">> => int(g(R, <<"on">>), 1) =:= 1,
+                       <<"del">> => int(g(R, <<"del">>), 0) =:= 1, <<"inm">> => int(g(R, <<"inm">>), 0) =:= 1, <<"subs">> => int(g(R, <<"subs">>), 1) =:= 1,
+                       <<"up">> => int(g(R, <<"up">>), 1) =:= 1, <<"fbt">> => int(g(R, <<"fbt">>), 1) =:= 1, <<"dup">> => int(g(R, <<"dup">>), 0) =:= 1,
+                       <<"ext">> => lists:usort([string:lowercase(E) || E <- strings(g(R, <<"ext">>)), E =/= <<>>])};
+                 _ -> skip
+             end
+         end,
+    Pg = "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, kind text, srv bigint, path text, name text, cat text, bq text[], "
+         "fbc text, fbq text[], lang text, tmdb boolean, \"on\" boolean, del boolean, inm boolean, subs boolean, up boolean, fbt boolean, dup boolean, ext text[])), "
+         "y AS (SELECT x.*, (SELECT id FROM categories c WHERE c.import_ref = x.cat) AS cid, (SELECT id FROM categories c WHERE c.import_ref = x.fbc) AS fcid, "
+         "  ARRAY(SELECT b.id FROM unnest(x.bq) v JOIN bouquets b ON b.import_ref = v) AS bids, "
+         "  ARRAY(SELECT b.id FROM unnest(x.fbq) v JOIN bouquets b ON b.import_ref = v) AS fbids FROM x), "
+         "u AS (UPDATE watch_folders w SET category_id = y.cid, bouquet_ids = y.bids, fb_category_id = y.fcid, fb_bouquet_ids = y.fbids, language = y.lang, "
+         "  use_tmdb = y.tmdb, delete_missing = y.del, ignore_no_match = y.inm, auto_subtitles = y.subs, auto_upgrade = y.up, fallback_title = y.fbt, "
+         "  duplicate_tmdb = y.dup, extensions = y.ext FROM y WHERE w.import_ref = y.ref RETURNING w.id) "
+         "INSERT INTO watch_folders(name, server_id, path, kind, category_id, bouquet_ids, fb_category_id, fb_bouquet_ids, language, use_tmdb, enabled, "
+         "  delete_missing, ignore_no_match, auto_subtitles, auto_upgrade, fallback_title, duplicate_tmdb, extensions, import_ref) "
+         "SELECT y.name, y.srv, y.path, y.kind, y.cid, y.bids, y.fcid, y.fbids, y.lang, y.tmdb, y.\"on\", y.del, y.inm, y.subs, y.up, y.fbt, y.dup, y.ext, y.ref FROM y "
+         "WHERE NOT EXISTS (SELECT 1 FROM watch_folders w WHERE w.import_ref = y.ref OR (w.server_id = y.srv AND rtrim(w.path, '/') = y.path))",
+    case query(C, Cmd, Sql, fun(Rows, A) -> A ++ Rows end, []) of
+        {ok, Rows} ->
+            Clean = [X || Row <- Rows, X <- [try Tr(Row) catch _:_ -> skip end], X =/= skip],
+            N = case Clean of [] -> 0; _ -> case np_db:q(Pg, [np_util:enc(Clean)]) of {ok, N0} -> N0; {ok, N0, _, _} -> N0; E -> error({db, E}) end end,
+            G = watch_genres(C, Cmd, P),
+            count(Id, <<"watch">>, length(Rows), N, length(Rows) - length(Clean)),
+            logl(Id, ["watch folders: ", integer_to_binary(length(Rows)), " read, ", integer_to_binary(N), " new, ",
+                      integer_to_binary(length(Rows) - length(Clean)), " skipped (server not in NexPanel); genres mapped: ", integer_to_binary(G)]);
+        {error, E} -> throw({source, iolist_to_binary(["watch folders: ", E])})
+    end;
 %% one kind: stream the source rows, transform, upsert by batch
 step(K, Ctx = #{conn := C, cmd := Cmd, prefix := P, job := Id}) ->
     {Sql, Tr, Pg, Table} = spec(K, Ctx),
@@ -307,6 +356,7 @@ spec(<<"live">>, _) ->
      "WHERE NOT EXISTS (SELECT 1 FROM streams s WHERE s.import_ref = y.ref) ON CONFLICT DO NOTHING", "streams"};
 
 spec(<<"movies">>, #{conn := C, cmd := Cmd}) ->
+    tmdb_settings(C, Cmd),
     Cols = src_cols(C, Cmd, "streams"),
     Srv = server_map(C, Cmd),
     {["SELECT JSON_OBJECT('id', id, 'n', stream_display_name, 'cat', category_id, 'src', stream_source, 'c', target_container, 'year', ", opt(Cols, "year"),
@@ -354,6 +404,7 @@ spec(<<"created">>, _) ->
      "WHERE NOT EXISTS (SELECT 1 FROM streams s WHERE s.import_ref = y.ref) ON CONFLICT DO NOTHING", "streams"};
 
 spec(<<"series">>, #{conn := C, cmd := Cmd}) ->
+    tmdb_settings(C, Cmd),
     Cols = src_cols(C, Cmd, "streams_series"),
     {["SELECT JSON_OBJECT('id', id, 'n', title, 'cat', category_id, 'cover', cover, 'plot', plot, 'genre', genre, 'rating', rating, "
       "'rd', release_date, 'year', ", opt(Cols, "year"), ", 'tmdb', ", opt(Cols, "tmdb_id"), ", 'cb', ", opt(Cols, "cover_big"), ", 'cast', ", opt(Cols, "cast"),
@@ -537,6 +588,22 @@ up(Table, Cols, Set, InsCols, InsVals) ->
      "INSERT INTO ", Table, "(", InsCols, ", import_ref) SELECT ", InsVals, ", x.ref FROM x "
      "WHERE NOT EXISTS (SELECT 1 FROM ", Table, " t WHERE t.import_ref = x.ref) ON CONFLICT DO NOTHING"].
 
+%% XC VM watch_categories (type 1 movie / 2 series, TMDB genre -> category and bouquets) into the genres not mapped here yet
+watch_genres(C, Cmd, P) ->
+    case query(C, Cmd, "SELECT JSON_OBJECT('t', type, 'g', genre_id, 'cat', category_id, 'bq', bouquets) FROM watch_categories WHERE category_id > 0",
+               fun(Rows, A) -> A ++ Rows end, []) of
+        {ok, Rows} ->
+            J = [#{<<"kind">> => case int(g(R, <<"t">>), 1) of 2 -> <<"series">>; _ -> <<"movie">> end, <<"genre">> => int(g(R, <<"g">>), 0),
+                   <<"cat">> => ref(P, g(R, <<"cat">>)), <<"bq">> => [ref(P, I) || I <- ids(g(R, <<"bq">>))]} || R <- Rows],
+            case np_db:q("UPDATE genre_map m SET category_id = c.id, bouquet_ids = ARRAY(SELECT b.id FROM unnest(x.bq) v JOIN bouquets b ON b.import_ref = v) "
+                         "FROM jsonb_to_recordset($1::text::jsonb) AS x(kind text, genre int, cat text, bq text[]) JOIN categories c ON c.import_ref = x.cat "
+                         "WHERE m.kind = x.kind AND m.genre_id = x.genre AND m.category_id IS NULL", [np_util:enc(J)]) of
+                {ok, N} -> N;
+                _ -> 0
+            end;
+        _ -> 0
+    end.
+
 %% which kinds this database can give
 available(K, Ts) ->
     Need = case K of
@@ -550,6 +617,7 @@ available(K, Ts) ->
                <<"series">> -> [<<"streams_series">>];
                <<"episodes">> -> [<<"streams_episodes">>];
                <<"bouquets">> -> [<<"bouquets">>];
+               <<"watch">> -> [<<"watch_folders">>];
                <<"packages">> -> [<<"users_packages">>];
                <<"groups">> -> [<<"users_groups">>, <<"users_packages">>];
                <<"resellers">> -> [<<"users">>, <<"users_groups">>];
@@ -567,6 +635,7 @@ count_sql(Ts) ->
          {"series", "streams_series", "SELECT COUNT(*) FROM streams_series"},
          {"episodes", "streams_episodes", "SELECT COUNT(*) FROM streams_episodes"},
          {"bouquets", "bouquets", "SELECT COUNT(*) FROM bouquets"},
+         {"watch", "watch_folders", "SELECT COUNT(*) FROM watch_folders WHERE type IN ('movie', 'series')"},
          {"packages", "users_packages", "SELECT COUNT(*) FROM users_packages"},
          {"groups", "users_groups", "SELECT COUNT(*) FROM users_groups WHERE is_reseller = 1 AND is_admin = 0"},
          {"resellers", "users_groups", "SELECT COUNT(*) FROM users u JOIN users_groups g ON g.group_id = u.member_group_id WHERE g.is_reseller = 1 AND g.is_admin = 0"},
@@ -660,6 +729,25 @@ date(V) ->
     end.
 
 more_refs(V, P) -> case ids(V) of [_ | T] -> [ref(P, I) || I <- T]; [] -> [] end.
+
+%% XC VM / XUI TMDB key and language come along with the movies / series, unless this panel already has a key
+tmdb_settings(C, Cmd) ->
+    case np_db:row("SELECT 1 AS x FROM settings WHERE key = 'tmdb_api_key' AND coalesce(value #>> '{}', '') <> ''", []) =/= undefined of
+        true -> ok;
+        false ->
+            case query(C, Cmd, "SELECT JSON_OBJECT('k', tmdb_api_key, 'l', tmdb_language) FROM settings LIMIT 1", fun(R, A) -> A ++ R end, []) of
+                {ok, [R | _]} ->
+                    case string:trim(s(R, <<"k">>)) of
+                        <<>> -> ok;
+                        K ->
+                            Put = "INSERT INTO settings(key, value) VALUES ($1, $2::text::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+                            np_db:q(Put, [<<"tmdb_api_key">>, np_util:enc(K)]),
+                            case string:trim(s(R, <<"l">>)) of <<>> -> ok; L -> np_db:q(Put, [<<"tmdb_language">>, np_util:enc(L)]) end,
+                            np_cache:ldel(settings)
+                    end;
+                _ -> ok
+            end
+    end.
 
 %% columns of a source table (older XC / XUI versions do not have all of them)
 src_cols(C, Cmd, T) ->

@@ -9,6 +9,7 @@ import { DrmKids, DrmWarning, PlaylistField, ProbeField, ProbeModal, StreamDetai
 import { BulkMap, TracksField } from "./Tracks";
 import { AddToBouquet } from "./BouquetEditor";
 import { AutoRestartField, restartOn, restartText } from "./AutoRestart";
+import { BouquetsPick, CategoryPick, ContainerPick, M3uImport, SeasonAdd, saveBouquets } from "./VodAdd";
 
 // registered provider of the source playing now (source 1 when the channel is off)
 const srcProvider = (r) => (r.source_providers || [])[Math.max(0, (r._st?.source || 1) - 1)] || ((r._st?.source || 1) === 1 ? r.provider_name : "") || "";
@@ -276,20 +277,23 @@ const vodSource = [
 ];
 
 export function Movies() {
-  const [lk] = useLookups();
+  const [lk, reloadLk] = useLookups();
   return (
     <ResourcePage testid="movies-page" urlKeys={["provider_id", "watch_folder_id"]} title="Movies" endpoint="/admin/movies" lookups={lk} createLabel="Add movie" modalWide
       bulkExtra={(sel, done) => <AddToBouquet kind="movie" ids={sel} done={done} bouquets={lk.bouquets} />}
-      defaults={{ enabled: true, container: "mp4" }}
+      defaults={{ enabled: true, container: "auto" }}
+      header={(ctx) => <M3uImport lookups={lk} onDone={ctx.reload} />}
+      onSaved={(saved, edit) => saveBouquets("movies", saved, edit)}
       filters={[catFilter("movie"), serverFilter("No server (URL source)"), enabledFilter]}
       formTabs={VOD_TABS}
       fields={[
         { key: "tmdb", label: "Fill from TMDB", type: "custom", render: (v, set) => <TmdbSearch type="movie" value={v} set={set} />, tab: "details" },
         { key: "name", label: "Title", required: true, tab: "details" },
-        { key: "category_id", label: "Category", type: "select", optionsFrom: catOpts("movie"), tab: "details" },
+        { key: "category_id", label: "Category", type: "custom", render: (v, set, l) => <CategoryPick kind="movie" value={v.category_id} set={(x) => set("category_id", x)} lookups={l} reload={reloadLk} />, tab: "details" },
         extraCats("movie"),
+        { key: "bouquet_ids", label: "Bouquets", type: "custom", render: (v, set, l) => <BouquetsPick res="movies" id={v.id} value={v.bouquet_ids} set={(x) => set("bouquet_ids", x)} lookups={l} reload={reloadLk} />, tab: "details" },
         { key: "source", label: "Source URL or file path", required: true, full: true, placeholder: "https://cdn.example.com/movie.mp4  or  /home/vod/movie.mkv", tab: "details" },
-        { key: "container", label: "Container", type: "select", options: CONTAINERS, placeholder: undefined, stringValue: true, tab: "details" },
+        { key: "container", label: "Container", type: "custom", render: (v, set) => <ContainerPick form={v} set={set} options={CONTAINERS} />, tab: "details" },
         { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Available to lines", tab: "details" },
         directField,
         { key: "poster", label: "Poster URL", full: true, tab: "details" },
@@ -300,7 +304,7 @@ export function Movies() {
         { key: "headers", label: "Extra source headers", type: "textarea", tab: "advanced" },
         { key: "subtitles", label: "Subtitles", type: "custom", render: (v, set) => <SubtitlesField value={v.subtitles || []} onChange={(x) => set("subtitles", x)} />, tab: "advanced", hint: "SRT or WebVTT, sent to apps as WebVTT. Watch folders add Movie.fr.srt / Movie.srt files found next to the video automatically." },
       ]}
-      toBody={({ category_name, provider_name, server_name, watch_folder_name, proxy_name, recording_id, tmdb: _t, ...f }) => ({ ...infoBody(f), subtitles: cleanSubs(f.subtitles) })}
+      toBody={({ category_name, provider_name, server_name, watch_folder_name, proxy_name, recording_id, tmdb: _t, bouquet_ids: _b, ...f }) => ({ ...infoBody(f), subtitles: cleanSubs(f.subtitles) })}
       columns={[
         { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
         { key: "name", label: "Title", sort: true, render: (r) => (
@@ -342,14 +346,14 @@ function Episodes({ series, onClose }) {
     <Modal open={!!series} onClose={onClose} title={`Episodes · ${series?.name || ""}`} wide testid="episodes-modal">
       {series && (
         <ResourcePage compact testid="episodes-list" title={`${series.name}`} endpoint="/admin/episodes" baseQuery={{ series_id: series.id }} perPage={200}
-          lookups={lk} createLabel="Add episode" defaults={{ series_id: series.id, season: 1, episode: 1, enabled: true, container: "mp4" }}
-          header={(ctx) => <EpisodesTmdb series={series} reload={ctx.reload} />}
+          lookups={lk} createLabel="Add episode" defaults={{ series_id: series.id, season: 1, episode: 1, enabled: true, container: "auto" }}
+          header={(ctx) => <><SeasonAdd series={series} lookups={lk} reload={ctx.reload} /><EpisodesTmdb series={series} reload={ctx.reload} /></>}
           fields={[
             { key: "season", label: "Season", type: "number", required: true },
             { key: "episode", label: "Episode", type: "number", required: true },
             { key: "title", label: "Title", full: true },
             { key: "source", label: "Source URL or file path", required: true, full: true },
-            { key: "container", label: "Container", type: "select", options: CONTAINERS, placeholder: undefined, stringValue: true },
+            { key: "container", label: "Container", type: "custom", render: (v, set) => <ContainerPick form={v} set={set} options={CONTAINERS} /> },
             ...vodSource,
             { key: "duration_min", label: "Duration (minutes)", type: "number" },
             { key: "rating", label: "Rating (0-10)", type: "number", step: "0.1" },
@@ -375,26 +379,29 @@ function Episodes({ series, onClose }) {
 }
 
 export function Series() {
-  const [lk] = useLookups();
+  const [lk, reloadLk] = useLookups();
   const [ep, setEp] = useState(null);
   return (
     <>
       <ResourcePage testid="series-page" title="Series" endpoint="/admin/series" lookups={lk} createLabel="Add series" modalWide reloadKey={ep ? 1 : 0}
         bulkExtra={(sel, done) => <AddToBouquet kind="series" ids={sel} done={done} bouquets={lk.bouquets} />}
         defaults={{ enabled: true }}
+        header={(ctx) => <M3uImport lookups={lk} onDone={ctx.reload} />}
+        onSaved={(saved, edit) => saveBouquets("series", saved, edit)}
         filters={[catFilter("series"), enabledFilter]}
         formTabs={VOD_TABS.slice(0, 2)}
         fields={[
           { key: "tmdb", label: "Fill from TMDB", type: "custom", render: (v, set) => <TmdbSearch type="tv" value={v} set={set} />, tab: "details" },
           { key: "name", label: "Title", required: true, tab: "details" },
-          { key: "category_id", label: "Category", type: "select", optionsFrom: catOpts("series"), tab: "details" },
+          { key: "category_id", label: "Category", type: "custom", render: (v, set, l) => <CategoryPick kind="series" value={v.category_id} set={(x) => set("category_id", x)} lookups={l} reload={reloadLk} />, tab: "details" },
           extraCats("series"),
+          { key: "bouquet_ids", label: "Bouquets", type: "custom", render: (v, set, l) => <BouquetsPick res="series" id={v.id} value={v.bouquet_ids} set={(x) => set("bouquet_ids", x)} lookups={l} reload={reloadLk} />, tab: "details" },
           { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Available to lines", tab: "details" },
           { key: "poster", label: "Poster URL", full: true, tab: "details" },
           { key: "plot", label: "Plot", type: "textarea", tab: "details" },
           ...infoFields(true),
         ]}
-        toBody={({ category_name, episode_count, tmdb: _t, duration_min: _d, ...f }) => infoBody(f)}
+        toBody={({ category_name, episode_count, tmdb: _t, duration_min: _d, bouquet_ids: _b, ...f }) => infoBody(f)}
         columns={[
           { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
           { key: "name", label: "Title", sort: true, render: (r) => (

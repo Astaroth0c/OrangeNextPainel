@@ -196,10 +196,9 @@ export default function ResourcePage(props) {
       let body = toBody({ ...edit.form });
       if (beforeSave) body = beforeSave(body, edit);
       delete body.id; delete body.created_at;
-      if (edit.id) await api(`${endpoint}/${edit.id}`, { method: "PUT", body });
-      else await api(endpoint, { method: "POST", body });
+      const saved = edit.id ? await api(`${endpoint}/${edit.id}`, { method: "PUT", body }) : await api(endpoint, { method: "POST", body });
+      await onSaved?.(saved, edit);
       toast(edit.id ? "Saved" : "Created");
-      onSaved?.();
       setEdit(null);
       load();
     } catch (e) { toast(e.message, "err"); }

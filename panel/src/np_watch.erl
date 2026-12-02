@@ -44,7 +44,13 @@ handle_info(_, S) -> {noreply, S}.
 
 status(Id, Msg) -> np_db:q("UPDATE watch_folders SET last_status = $2 WHERE id = $1", [Id, Msg]).
 
+%% "import once" folders switch themselves off after their scan
 scan(Id) ->
+    R = scan1(Id),
+    np_db:q("UPDATE watch_folders SET enabled = false WHERE id = $1 AND once", [Id]),
+    R.
+
+scan1(Id) ->
     F = np_db:row("SELECT * FROM watch_folders WHERE id = $1", [Id]),
     #{<<"server_id">> := Srv, <<"path">> := Root} = F,
     status(Id, <<"scanning">>),
@@ -188,7 +194,7 @@ add(F, Path, Ctx = #{lang := Lang, container := Cont}) ->
                                            K = {np_season, TvId, Season},
                                            case get(K) of undefined -> put(K, np_tmdb:season(TvId, Season, Lang)), get(K); M -> M end
                                    end,
-                            E = maps:get(Ep, Info, #{}),
+                            E = titles(F, Path, TvId, Season, Ep, maps:get(Ep, Info, #{})),
                             case np_db:q("INSERT INTO episodes(series_id, season, episode, title, source, container, plot, duration_min, server_id, watch_folder_id, image, rating, release_date) "
                                          "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT DO NOTHING RETURNING id",
                                          [Sid, Season, Ep, maps:get(<<"title">>, E, <<>>), Path, Cont, maps:get(<<"plot">>, E, <<>>),
@@ -201,6 +207,28 @@ add(F, Path, Ctx = #{lang := Lang, container := Cont}) ->
                     end
             end;
         _ -> {<<"no_match">>, filename:basename(Path), null, <<"No season / episode number in the file name (Show S01E02 or 1x02)">>}
+    end.
+
+%% TVDB-only series: "<series folder [tvdbid-N]>/.titles.json" {"S02E05": "Title"} names the episodes TVDB leaves untitled (XC VM)
+titles(F, Path, TvId, Season, Ep, E) ->
+    case np_tmdb:tvdb_only(TvId) andalso maps:get(<<"title">>, E, <<>>) =:= <<>> andalso
+         re:run(Path, "(?i)^(.*\\[tvdb(?:id)?-\\d+\\])/", [{capture, all_but_first, binary}, unicode]) of
+        {match, [Dir]} ->
+            K = {np_titles, Dir},
+            T = case get(K) of
+                    undefined ->
+                        T0 = case np_cluster:node_call(maps:get(<<"server_id">>, F), "/titles", #{<<"dir">> => Dir}, 15000) of
+                                 {200, B} -> case catch json:decode(B) of #{<<"titles">> := M} when is_map(M) -> M; _ -> #{} end;
+                                 _ -> #{}
+                             end,
+                        put(K, T0), T0;
+                    T1 -> T1
+                end,
+            case maps:get(iolist_to_binary(io_lib:format("S~2..0bE~2..0b", [Season, Ep])), T, <<>>) of
+                Ti when is_binary(Ti), Ti =/= <<>> -> E#{<<"title">> => Ti};
+                _ -> E
+            end;
+        _ -> E
     end.
 
 no_match_msg(Title, null) -> <<"TMDB found nothing for \"", Title/binary, "\"">>;
@@ -227,9 +255,9 @@ replace_or_keep(Tab, F, #{<<"id">> := Id, <<"source">> := Old, <<"server_id">> :
             {<<"duplicate">>, Name, Id, <<"Already in the panel as #", (integer_to_binary(Id))/binary, Why/binary>>}
     end.
 
-%% [tmdbid-603] / {tmdb-603} in the path (Radarr / Sonarr names) first, then the title (and year), then the folder name
+%% a TMDB / TVDB id in the path (Radarr / Sonarr names, like XC VM) first, then the title (and year), then the folder name
 movie_match(F, Path, Title, Year, Lang) ->
-    case by_tag(<<"movie">>, Path, Lang) of
+    case np_tmdb:by_ids(<<"movie">>, Path, Lang) of
         undefined ->
             case np_tmdb:best(<<"movie">>, Title, Year, Lang) of
                 undefined ->
@@ -245,12 +273,6 @@ movie_match(F, Path, Title, Year, Lang) ->
         D -> D
     end.
 
-by_tag(Type, Path, Lang) ->
-    case re:run(Path, "(?i)[\\[{(]tmdb(?:id)?[-=: ]?(\\d+)[\\]})]", [{capture, all_but_first, binary}]) of
-        {match, [Id]} -> try np_tmdb:details(case Type of <<"tv">> -> <<"tv">>; _ -> <<"movie">> end, Id, Lang) catch _:_ -> undefined end;
-        _ -> undefined
-    end.
-
 %% series of this folder (by folder / file name); else, like XC_VM, the series that already has this TMDB show (or this
 %% name, when its TMDB show is not known); else created. One answer per show and scan (TMDB asked once).
 series_id(F, Name, Path, Ctx) ->
@@ -264,9 +286,9 @@ series_id0(F, Name, Path, Ctx = #{tmdb := Tmdb, lang := Lang}) ->
     case np_db:row("SELECT id, tmdb_id, name FROM series WHERE watch_folder_id = $1 AND lower(folder_name) = lower($2) LIMIT 1", [maps:get(<<"id">>, F), Name]) of
         #{<<"id">> := Id, <<"tmdb_id">> := T, <<"name">> := N} -> {Id, T, N};
         undefined ->
-            D = case Tmdb of
+            Dt = case Tmdb of
                     true ->
-                        case by_tag(<<"tv">>, Path, Lang) of
+                        case np_tmdb:by_ids(<<"tv">>, Path, Lang) of
                             undefined ->
                                 case np_tmdb:best(<<"tv">>, Name, null, Lang) of
                                     %% fallback title: the show name written in the file name ("Alertes.S06E13" in a folder "Alerts")
@@ -279,6 +301,10 @@ series_id0(F, Name, Path, Ctx = #{tmdb := Tmdb, lang := Lang}) ->
                             D0 -> D0
                         end;
                     false -> undefined
+                end,
+            D = case Dt =:= undefined andalso Tmdb andalso maps:get(<<"tvdb_fallback">>, F, true) of
+                    true -> np_tmdb:tvdb(Path);
+                    false -> Dt
                 end,
             G = fun(K, Def) -> case D of #{K := V} when V =/= null, V =/= <<>> -> V; _ -> Def end end,
             Same = case {G(<<"tmdb_id">>, null), maps:get(<<"duplicate_tmdb">>, F)} of

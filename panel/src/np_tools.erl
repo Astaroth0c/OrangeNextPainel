@@ -1,5 +1,5 @@
 -module(np_tools).
--export([run/3, keys/0]).
+-export([run/3, keys/0, tmdb/4]).
 
 %% Quick tools (XUI style): one-shot maintenance actions on every server. run/3 -> {ok, #{affected, message}} | {error, Msg}
 
