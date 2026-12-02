@@ -712,7 +712,9 @@ ssl_issue(Domain, Test, UseInPlaylists) ->
         true ->
             %% behind Cloudflare the viewers' real address is in CF-Connecting-IP (trusted from Cloudflare's ranges only)
             Via =:= cloudflare andalso cloudflare_on(),
-            np_db:q("UPDATE servers SET domain = $1, ssl_status = $2 WHERE id = 1", [Domain, case Test of true -> <<"testing">>; false -> <<"issuing">> end]),
+            %% a test never touches an active certificate (its domain and status stay)
+            np_db:q("UPDATE servers SET domain = $1, ssl_status = $2 WHERE id = 1 AND NOT ($3 AND ssl_status = 'active')",
+                    [Domain, case Test of true -> <<"testing">>; false -> <<"issuing">> end, Test]),
             spawn(fun() -> run_cert(Domain, Test, UseInPlaylists) end),
             ok
     end.
@@ -741,14 +743,15 @@ run_cert(Domain, Test, UseInPlaylists) ->
     {Code, Out} = port_out(P, <<>>),
     Last = lists:last([<<>> | [L || L <- binary:split(string:trim(Out), <<"\n">>, [global]), L =/= <<>>]]),
     case {Code, Test} of
-        {0, true} -> np_db:q("UPDATE servers SET ssl_status = 'Validation OK - ready to issue' WHERE id = 1", []);
+        {0, true} -> np_db:q("UPDATE servers SET ssl_status = 'Validation OK - ready to issue' WHERE id = 1 AND ssl_status <> 'active'", []);
         {0, false} ->
             Exp = case re:run(Out, "EXPIRES=(.+)", [{capture, all_but_first, binary}]) of {match, [E]} -> string:trim(E); _ -> <<>> end,
             np_db:q("UPDATE servers SET ssl_status = 'active', ssl_expires = NULLIF($1, '')::timestamptz WHERE id = 1", [Exp]),
             _ = UseInPlaylists andalso is_tuple(np_db:q("INSERT INTO settings(key, value) VALUES ('public_host', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
                                                     [np_util:enc(Domain)])),
             np_cache:ldel(settings), np_cache:bump();
-        _ -> np_db:q("UPDATE servers SET ssl_status = $1 WHERE id = 1", [<<"failed: ", (binary:part(Last, 0, min(300, byte_size(Last))))/binary>>])
+        _ -> np_db:q("UPDATE servers SET ssl_status = $1 WHERE id = 1 AND NOT ($2 AND ssl_status = 'active')",
+                     [<<"failed: ", (binary:part(Last, 0, min(300, byte_size(Last))))/binary>>, Test])
     end.
 
 port_out(P, Acc) ->

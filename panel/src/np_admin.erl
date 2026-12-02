@@ -455,11 +455,20 @@ handle(<<"GET">>, [<<"tmdb">>, Act], Req, _U) ->
     T = np_util:qv(Req, <<"type">>, <<"movie">>),
     try
         R = case Act of
-                <<"search">> -> np_tmdb:search(T, np_util:qv(Req, <<"q">>, <<>>), np_util:qv(Req, <<"year">>, <<>>));
-                _ -> np_tmdb:details(T, np_util:qv(Req, <<"id">>, <<"0">>))
+                <<"search">> -> np_tmdb:search(T, np_util:qv(Req, <<"q">>, <<>>), np_util:qv(Req, <<"year">>, <<>>), np_util:qv(Req, <<"lang">>, <<>>));
+                _ -> np_tmdb:details(T, np_util:qv(Req, <<"id">>, <<"0">>), np_util:qv(Req, <<"lang">>, <<>>))
             end,
         np_util:ok(Req, R)
     catch throw:M -> np_util:err(Req, 400, M)
+    end;
+%% series info, seasons and episodes from TMDB (refresh = TMDB values replace the ones already set)
+handle(<<"POST">>, [<<"series">>, Id, <<"tmdb">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    try
+        Res = np_tmdb:fill_series(np_util:int(Id), maps:get(<<"refresh">>, B, false) =:= true),
+        np_log:act(U, np_util:ip(R), <<"tmdb">>, <<"series">>, np_util:int(Id), Res),
+        np_util:ok(R, Res)
+    catch throw:M -> np_util:err(R, 400, M)
     end;
 handle(<<"GET">>, [<<"lookups">>], Req, U) ->
     {ok, J} = np_db:json(

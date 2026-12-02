@@ -3,6 +3,34 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.129
+
+### Movies, series and episodes: full TMDB info like XC VM / XUI
+- TMDB now fills (and the apps now receive) the original title, backdrop, YouTube trailer, cast, director / creator,
+  release date, country and age rating (of the language's country, else the US one), on top of title, plot, poster,
+  year, rating, genre and duration. The apps' movie info also gets the genre and TMDB id that were sent empty before.
+- TMDB language per movie / series (Info tab), used by the TMDB search, the Tools TMDB refresh and the episodes.
+- Seasons are kept (name, summary, poster, air date) and sent to the apps; episodes get their image, rating and air
+  date. Episodes window: "TMDB info" fills what is empty, "Replace from TMDB" replaces it.
+- Several categories per movie / series ("Other categories"): listed in each of them in the apps, in the category
+  filters and counts, and bouquets that follow a category take them in too. A deleted category leaves them.
+- Direct source per movie / episode: the player is sent to the source address itself (no traffic through the servers,
+  no connection counted), and the apps get it as direct_source, like XC VM.
+- Movie form split into Details / Info / Advanced tabs; a full YouTube link pasted as trailer keeps its video key.
+- Watch folders and the Tools TMDB actions write every field; a series also gets its seasons and episode info.
+
+### XC VM / XUI import
+- Movies, series and episodes keep all their info (original title, backdrop, trailer, cast, director, release date,
+  country, age rating, seasons, episode image / rating / date), their extra categories, their TMDB language, their
+  subtitles, direct source / direct proxy and their added date ("recently added" in the apps stays right).
+- Files on an XC server ("s:4:/path", or a plain path served by that server) are linked to the same server here
+  (matched by IP, then name, the XC main to the main server) and play without waiting for a watch folder.
+- Columns missing in older XC / XUI versions are read as empty instead of failing.
+
+### SSL
+- A test of the main server's certificate no longer turns an active certificate's status into "ready to issue".
+- Engine version 1.2.129.
+
 ## 1.2.128
 
 ### Main server domain behind Cloudflare, load balancer certificates on former XC VM servers

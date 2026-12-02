@@ -16,7 +16,16 @@ const srcProvider = (r) => (r.source_providers || [])[Math.max(0, (r._st?.source
 const serverOpts = (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.role === "main" ? `${s.name} (main)` : s.name }));
 const catLink = (r) => (r.category_id ? <Go to={`/categories?q=${encodeURIComponent(r.category_name || "")}`} testid={`cat-link-${r.id}`} className="text-slate-400">{r.category_name}</Go> : <span className="text-slate-500">—</span>);
 
-/* TMDB lookup that fills the form (title, plot, poster, year, rating, genre, duration) */
+// every TMDB field of a movie / series (XC VM / XUI movie_properties)
+const TMDB_KEYS = ["name", "plot", "poster", "year", "rating", "genre", "duration_min", "episode_run_time", "tmdb_id", "original_name", "backdrop", "trailer",
+  "cast_names", "director", "release_date", "country", "age_rating"];
+export const TMDB_LANGS = [["en-US", "English (US)"], ["en-GB", "English (UK)"], ["fr-FR", "Français (France)"], ["fr-CA", "Français (Canada)"], ["es-ES", "Español"],
+  ["es-MX", "Español (México)"], ["pt-BR", "Português (Brasil)"], ["pt-PT", "Português"], ["de-DE", "Deutsch"], ["it-IT", "Italiano"], ["nl-NL", "Nederlands"],
+  ["pl-PL", "Polski"], ["ru-RU", "Русский"], ["uk-UA", "Українська"], ["tr-TR", "Türkçe"], ["ar-SA", "العربية"]].map(([value, label]) => ({ value, label }));
+// a full YouTube link pasted as trailer keeps only its video key
+const ytKey = (t) => (t || "").trim().match(/(?:v=|youtu\.be\/|embed\/|shorts\/)([\w-]{6,})/)?.[1] || (t || "").trim();
+
+/* TMDB lookup that fills the form: title, plot, poster, backdrop, trailer, cast, director, dates, country, age rating... */
 export function TmdbSearch({ type, value, set }) {
   const toast = useToast();
   const [q, setQ] = useState("");
@@ -24,13 +33,13 @@ export function TmdbSearch({ type, value, set }) {
   const [busy, setBusy] = useState(false);
   const search = async () => {
     setBusy(true);
-    try { setRes(await api("/admin/tmdb/search", { query: { type, q: q || value.name || "", year: q ? "" : value.year || "" } })); } catch (e) { toast(e.message, "err"); }
+    try { setRes(await api("/admin/tmdb/search", { query: { type, q: q || value.name || "", year: q ? "" : value.year || "", lang: value.tmdb_language || "" } })); } catch (e) { toast(e.message, "err"); }
     setBusy(false);
   };
   const pick = async (r) => {
     try {
-      const d = await api("/admin/tmdb/details", { query: { type, id: r.id } });
-      ["name", "plot", "poster", "year", "rating", "genre", "duration_min"].forEach((k) => d[k] != null && d[k] !== "" && set(k, d[k]));
+      const d = await api("/admin/tmdb/details", { query: { type, id: r.id, lang: value.tmdb_language || "" } });
+      TMDB_KEYS.forEach((k) => d[k] != null && d[k] !== "" && set(k, d[k]));
       setRes([]);
       toast(`Filled from TMDB: ${d.name}`);
     } catch (e) { toast(e.message, "err"); }
@@ -240,6 +249,28 @@ export function Streams() {
   );
 }
 
+const VOD_TABS = [["details", "Details", FileText], ["info", "Info", Film], ["advanced", "Advanced", SlidersHorizontal]];
+const extraCats = (kind) => ({ key: "category_ids", label: "Other categories", type: "multiselect", optionsFrom: (l) => catOpts(kind)(l), tab: "details",
+  hint: "Also listed in these categories (apps and bouquets that follow a category)" });
+const infoFields = (series) => [
+  { key: "tmdb_language", label: "TMDB language", type: "select", options: TMDB_LANGS, stringValue: true, placeholder: "Panel setting", tab: "info", hint: "Language of the TMDB info of this title" },
+  { key: "original_name", label: "Original title", tab: "info" },
+  { key: "year", label: "Year", type: "number", tab: "info" },
+  { key: "release_date", label: "Release date", type: "date", tab: "info" },
+  { key: "rating", label: "Rating (0-10)", type: "number", step: "0.1", tab: "info" },
+  series ? { key: "episode_run_time", label: "Episode duration (minutes)", type: "number", tab: "info" } : { key: "duration_min", label: "Duration (minutes)", type: "number", tab: "info" },
+  { key: "genre", label: "Genre", tab: "info" },
+  { key: "age_rating", label: "Age rating", tab: "info", placeholder: "PG-13, 13+..." },
+  { key: "country", label: "Country", tab: "info" },
+  { key: "director", label: series ? "Created by" : "Director", tab: "info" },
+  { key: "cast_names", label: "Cast", full: true, tab: "info" },
+  { key: "trailer", label: "YouTube trailer", tab: "info", placeholder: "video key or YouTube link" },
+  { key: "backdrop", label: "Backdrop URL", full: true, tab: "info" },
+];
+const directField = { key: "direct_source", label: "Direct source", type: "toggle", toggleLabel: "Apps play the source URL directly", tab: "details",
+  hint: "Like XC VM: the viewer goes straight to the source (no traffic through your servers, no connection counted). URL sources only." };
+const infoBody = (f) => ({ ...f, trailer: ytKey(f.trailer), category_ids: (f.category_ids || []).filter((c) => c !== f.category_id) });
+
 const vodSource = [
   { key: "proxy_id", label: "Source proxy", type: "select", optionsFrom: proxyOpts, placeholder: "Direct (no proxy)" },
 ];
@@ -251,24 +282,25 @@ export function Movies() {
       bulkExtra={(sel, done) => <AddToBouquet kind="movie" ids={sel} done={done} bouquets={lk.bouquets} />}
       defaults={{ enabled: true, container: "mp4" }}
       filters={[catFilter("movie"), serverFilter("No server (URL source)"), enabledFilter]}
+      formTabs={VOD_TABS}
       fields={[
-        { key: "tmdb", label: "Fill from TMDB", type: "custom", render: (v, set) => <TmdbSearch type="movie" value={v} set={set} /> },
-        { key: "name", label: "Title", required: true },
-        { key: "category_id", label: "Category", type: "select", optionsFrom: catOpts("movie") },
-        { key: "source", label: "Source URL or file path", required: true, full: true, placeholder: "https://cdn.example.com/movie.mp4  or  /home/vod/movie.mkv" },
-        { key: "container", label: "Container", type: "select", options: CONTAINERS, placeholder: undefined, stringValue: true },
-        ...vodSource,
-        { key: "year", label: "Year", type: "number" },
-        { key: "rating", label: "Rating (0-10)", type: "number", step: "0.1" },
-        { key: "duration_min", label: "Duration (minutes)", type: "number" },
-        { key: "user_agent", label: "User agent" },
-        { key: "poster", label: "Poster URL", full: true },
-        { key: "plot", label: "Plot", type: "textarea" },
-        { key: "headers", label: "Extra source headers", type: "textarea" },
-        { key: "subtitles", label: "Subtitles", type: "custom", render: (v, set) => <SubtitlesField value={v.subtitles || []} onChange={(x) => set("subtitles", x)} />, hint: "SRT or WebVTT, sent to apps as WebVTT. Watch folders add Movie.fr.srt / Movie.srt files found next to the video automatically." },
-        { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Available to lines" },
+        { key: "tmdb", label: "Fill from TMDB", type: "custom", render: (v, set) => <TmdbSearch type="movie" value={v} set={set} />, tab: "details" },
+        { key: "name", label: "Title", required: true, tab: "details" },
+        { key: "category_id", label: "Category", type: "select", optionsFrom: catOpts("movie"), tab: "details" },
+        extraCats("movie"),
+        { key: "source", label: "Source URL or file path", required: true, full: true, placeholder: "https://cdn.example.com/movie.mp4  or  /home/vod/movie.mkv", tab: "details" },
+        { key: "container", label: "Container", type: "select", options: CONTAINERS, placeholder: undefined, stringValue: true, tab: "details" },
+        { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Available to lines", tab: "details" },
+        directField,
+        { key: "poster", label: "Poster URL", full: true, tab: "details" },
+        { key: "plot", label: "Plot", type: "textarea", tab: "details" },
+        ...infoFields(false),
+        ...vodSource.map((f) => ({ ...f, tab: "advanced" })),
+        { key: "user_agent", label: "User agent", tab: "advanced" },
+        { key: "headers", label: "Extra source headers", type: "textarea", tab: "advanced" },
+        { key: "subtitles", label: "Subtitles", type: "custom", render: (v, set) => <SubtitlesField value={v.subtitles || []} onChange={(x) => set("subtitles", x)} />, tab: "advanced", hint: "SRT or WebVTT, sent to apps as WebVTT. Watch folders add Movie.fr.srt / Movie.srt files found next to the video automatically." },
       ]}
-      toBody={({ category_name, provider_name, server_name, watch_folder_name, proxy_name, recording_id, tmdb: _t, ...f }) => ({ ...f, subtitles: cleanSubs(f.subtitles) })}
+      toBody={({ category_name, provider_name, server_name, watch_folder_name, proxy_name, recording_id, tmdb: _t, ...f }) => ({ ...infoBody(f), subtitles: cleanSubs(f.subtitles) })}
       columns={[
         { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
         { key: "name", label: "Title", sort: true, render: (r) => (
@@ -283,6 +315,27 @@ export function Movies() {
   );
 }
 
+/* seasons (name, summary, poster) and episode titles / plots / images / ratings / dates from TMDB */
+function EpisodesTmdb({ series, reload }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState("");
+  const run = async (refresh) => {
+    setBusy(refresh ? "refresh" : "fill");
+    try {
+      const r = await api(`/admin/series/${series.id}/tmdb`, { method: "POST", body: { refresh } });
+      toast(`TMDB: ${r.name} · ${r.seasons} season(s), ${r.episodes} episode(s) updated`);
+      reload();
+    } catch (e) { toast(e.message, "err"); }
+    setBusy("");
+  };
+  return (
+    <>
+      <Button icon={Search} loading={busy === "fill"} onClick={() => run(false)} data-testid="episodes-tmdb-fill-btn" title="Fill the empty info of the seasons and episodes">TMDB info</Button>
+      <Button icon={RotateCw} loading={busy === "refresh"} onClick={() => run(true)} data-testid="episodes-tmdb-refresh-btn" title="Replace the info with the TMDB one">Replace from TMDB</Button>
+    </>
+  );
+}
+
 function Episodes({ series, onClose }) {
   const [lk] = useLookups();
   return (
@@ -290,6 +343,7 @@ function Episodes({ series, onClose }) {
       {series && (
         <ResourcePage compact testid="episodes-list" title={`${series.name}`} endpoint="/admin/episodes" baseQuery={{ series_id: series.id }} perPage={200}
           lookups={lk} createLabel="Add episode" defaults={{ series_id: series.id, season: 1, episode: 1, enabled: true, container: "mp4" }}
+          header={(ctx) => <EpisodesTmdb series={series} reload={ctx.reload} />}
           fields={[
             { key: "season", label: "Season", type: "number", required: true },
             { key: "episode", label: "Episode", type: "number", required: true },
@@ -298,14 +352,19 @@ function Episodes({ series, onClose }) {
             { key: "container", label: "Container", type: "select", options: CONTAINERS, placeholder: undefined, stringValue: true },
             ...vodSource,
             { key: "duration_min", label: "Duration (minutes)", type: "number" },
+            { key: "rating", label: "Rating (0-10)", type: "number", step: "0.1" },
+            { key: "release_date", label: "Air date", type: "date" },
             { key: "enabled", label: "Enabled", type: "toggle" },
+            { ...directField, tab: undefined },
+            { key: "image", label: "Image URL", full: true },
             { key: "plot", label: "Plot", type: "textarea" },
             { key: "subtitles", label: "Subtitles", type: "custom", render: (v, set) => <SubtitlesField value={v.subtitles || []} onChange={(x) => set("subtitles", x)} />, hint: "SRT or WebVTT, sent to apps as WebVTT" },
           ]}
           toBody={({ series_name, proxy_name, server_name, ...f }) => ({ ...f, subtitles: cleanSubs(f.subtitles) })}
           columns={[
             { key: "se", label: "Ep", render: (r) => <span className="font-mono text-blue-300">S{String(r.season).padStart(2, "0")}E{String(r.episode).padStart(2, "0")}</span> },
-            { key: "title", label: "Title" },
+            { key: "title", label: "Title", render: (r) => (
+              <div className="flex items-center gap-2">{r.image ? <img src={r.image} alt="" className="w-12 h-7 object-cover rounded" /> : <div className="w-12 h-7 rounded bg-slate-800" />}<span>{r.title}</span></div>) },
             { key: "container", label: "Type", render: (r) => <span className="font-mono uppercase text-[11px] text-slate-400">{r.container}</span> },
             { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
           ]}
@@ -324,17 +383,18 @@ export function Series() {
         bulkExtra={(sel, done) => <AddToBouquet kind="series" ids={sel} done={done} bouquets={lk.bouquets} />}
         defaults={{ enabled: true }}
         filters={[catFilter("series"), enabledFilter]}
+        formTabs={VOD_TABS.slice(0, 2)}
         fields={[
-          { key: "tmdb", label: "Fill from TMDB", type: "custom", render: (v, set) => <TmdbSearch type="tv" value={v} set={set} /> },
-          { key: "name", label: "Title", required: true },
-          { key: "category_id", label: "Category", type: "select", optionsFrom: catOpts("series") },
-          { key: "genre", label: "Genre" },
-          { key: "year", label: "Year", type: "number" },
-          { key: "rating", label: "Rating (0-10)", type: "number", step: "0.1" },
-          { key: "poster", label: "Poster URL" },
-          { key: "plot", label: "Plot", type: "textarea" },
-          { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Available to lines" },
+          { key: "tmdb", label: "Fill from TMDB", type: "custom", render: (v, set) => <TmdbSearch type="tv" value={v} set={set} />, tab: "details" },
+          { key: "name", label: "Title", required: true, tab: "details" },
+          { key: "category_id", label: "Category", type: "select", optionsFrom: catOpts("series"), tab: "details" },
+          extraCats("series"),
+          { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Available to lines", tab: "details" },
+          { key: "poster", label: "Poster URL", full: true, tab: "details" },
+          { key: "plot", label: "Plot", type: "textarea", tab: "details" },
+          ...infoFields(true),
         ]}
+        toBody={({ category_name, episode_count, tmdb: _t, duration_min: _d, ...f }) => infoBody(f)}
         columns={[
           { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
           { key: "name", label: "Title", sort: true, render: (r) => (

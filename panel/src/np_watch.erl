@@ -165,7 +165,9 @@ add(F = #{<<"kind">> := <<"movie">>}, Path, Ctx = #{tmdb := Tmdb, lang := Lang, 
                          [Name, Cat, Path, Cont, G(<<"poster">>, <<>>), G(<<"plot">>, <<>>),
                           G(<<"year">>, Year), G(<<"rating">>, null), G(<<"duration_min">>, null), G(<<"genre">>, <<>>), G(<<"tmdb_id">>, null),
                           maps:get(<<"server_id">>, F), maps:get(<<"id">>, F)]) of
-                {ok, 1, _, [{Mid}]} -> bouquets(<<"movie_ids">>, Mid, Bqs), {<<"imported">>, Name, Mid, <<>>};
+                {ok, 1, _, [{Mid}]} ->
+                    is_map(D) andalso catch np_tmdb:save("movies", Mid, D, false),
+                    bouquets(<<"movie_ids">>, Mid, Bqs), {<<"imported">>, Name, Mid, <<>>};
                 _ -> {<<"failed">>, Name, null, <<"Could not be added">>}
             end
     end;
@@ -187,10 +189,11 @@ add(F, Path, Ctx = #{lang := Lang, container := Cont}) ->
                                            case get(K) of undefined -> put(K, np_tmdb:season(TvId, Season, Lang)), get(K); M -> M end
                                    end,
                             E = maps:get(Ep, Info, #{}),
-                            case np_db:q("INSERT INTO episodes(series_id, season, episode, title, source, container, plot, duration_min, server_id, watch_folder_id) "
-                                         "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT DO NOTHING RETURNING id",
+                            case np_db:q("INSERT INTO episodes(series_id, season, episode, title, source, container, plot, duration_min, server_id, watch_folder_id, image, rating, release_date) "
+                                         "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT DO NOTHING RETURNING id",
                                          [Sid, Season, Ep, maps:get(<<"title">>, E, <<>>), Path, Cont, maps:get(<<"plot">>, E, <<>>),
-                                          maps:get(<<"duration_min">>, E, null), maps:get(<<"server_id">>, F), maps:get(<<"id">>, F)]) of
+                                          maps:get(<<"duration_min">>, E, null), maps:get(<<"server_id">>, F), maps:get(<<"id">>, F),
+                                          maps:get(<<"image">>, E, <<>>), maps:get(<<"rating">>, E, null), maps:get(<<"release_date">>, E, <<>>)]) of
                                 {ok, 1, _, [{EId}]} -> {<<"imported">>, Label2, EId, <<>>};
                                 _ -> {<<"failed">>, Label2, null, <<"Could not be added">>}
                             end;
@@ -299,6 +302,7 @@ series_id0(F, Name, Path, Ctx = #{tmdb := Tmdb, lang := Lang}) ->
                                                  "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id",
                                                  [SName, Cat, G(<<"poster">>, <<>>), G(<<"plot">>, <<>>), G(<<"year">>, null),
                                                   G(<<"rating">>, null), G(<<"genre">>, <<>>), G(<<"tmdb_id">>, null), maps:get(<<"id">>, F), Name]),
+                    is_map(D) andalso catch np_tmdb:save("series", Id, D, false),
                     bouquets(<<"series_ids">>, Id, Bqs),
                     {Id, G(<<"tmdb_id">>, null), SName}
             end

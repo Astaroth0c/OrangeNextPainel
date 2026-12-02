@@ -194,13 +194,13 @@ content(L, Type, Id, Ip, Ua, Fmt) ->
                   "LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
                   "AND EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.live_ids))";
               <<"movie">> ->
-                  "SELECT s.id, s.name, ARRAY[s.source] AS sources, s.user_agent, s.headers, s.enabled, s.container, s.server_id, "
+                  "SELECT s.id, s.name, ARRAY[s.source] AS sources, s.user_agent, s.headers, s.enabled, s.container, s.server_id, s.direct_source, "
                   "ARRAY(SELECT x->>'path' FROM jsonb_array_elements(s.subtitles) x) AS subtitles, coalesce(p.url, '') AS proxy FROM movies s "
                   "LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
                   "AND EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.movie_ids))";
               _ ->
                   "SELECT e.id, se.name || ' S' || lpad(e.season::text, 2, '0') || 'E' || lpad(e.episode::text, 2, '0') AS name, ARRAY[e.source] AS sources, "
-                  "'' AS user_agent, '' AS headers, e.enabled AND se.enabled AS enabled, e.container, e.server_id, ARRAY(SELECT x->>'path' FROM jsonb_array_elements(e.subtitles) x) AS subtitles, coalesce(p.url, '') AS proxy FROM episodes e JOIN series se ON se.id = e.series_id "
+                  "'' AS user_agent, '' AS headers, e.enabled AND se.enabled AS enabled, e.container, e.server_id, e.direct_source, ARRAY(SELECT x->>'path' FROM jsonb_array_elements(e.subtitles) x) AS subtitles, coalesce(p.url, '') AS proxy FROM episodes e JOIN series se ON se.id = e.series_id "
                   "LEFT JOIN source_proxies p ON p.id = e.proxy_id AND p.enabled WHERE e.id = $1 "
                   "AND EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND e.series_id = ANY(b.series_ids))"
           end,
@@ -214,6 +214,9 @@ content(L, Type, Id, Ip, Ua, Fmt) ->
     end.
 
 %% files from watch folders are delivered by the server that holds them
+%% direct source (XC VM / XUI): the player is sent to the source URL itself, no connection through the servers
+vod_route(_L, #{<<"direct_source">> := true, <<"sources">> := [<<"http", _/binary>> = Src | _]}, _Type, _Id, _Ip, _Ua, Fmt) when Fmt =/= <<"sub">> ->
+    {ok, #{<<"conn_id">> => <<>>, <<"direct">> => Src}};
 vod_route(L, C, Type, Id, Ip, Ua, Fmt) ->
     Node = get(np_node),
     case maps:get(<<"server_id">>, C, null) of

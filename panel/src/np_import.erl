@@ -216,6 +216,7 @@ safe_tr(Tr, Row, P) -> try Tr(Row, P) catch _:_ -> skip end.
 
 %% small kinds keep their rows for a second pass (parents, sub-groups)
 keep(K, Clean, All) when K =:= <<"groups">>; K =:= <<"resellers">> -> All ++ Clean;
+keep(<<"series">>, Clean, All) -> All ++ [maps:with([<<"ref">>, <<"seasons">>], X) || X <- Clean, maps:get(<<"seasons">>, X, []) =/= []];
 keep(_, _, All) -> All.
 
 upsert(Table, Pg, Rows) ->
@@ -235,11 +236,22 @@ after_step(<<"groups">>, Rows, _) when Rows =/= [] ->
 after_step(<<"resellers">>, Rows, _) when Rows =/= [] ->
     np_db:q("UPDATE users u SET parent_id = p.id FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, oref text) "
             "JOIN users p ON p.import_ref = x.oref WHERE u.import_ref = x.ref AND p.id <> u.id", [np_util:enc(Rows)]);
+after_step(<<"series">>, Rows, _) when Rows =/= [] ->
+    np_db:q("INSERT INTO seasons(series_id, season, name, overview, poster, air_date) "
+            "SELECT z.id, x2.season, coalesce(x2.name, ''), coalesce(x2.overview, ''), coalesce(x2.poster, ''), coalesce(x2.air_date, '') "
+            "FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, seasons jsonb) JOIN series z ON z.import_ref = x.ref "
+            "CROSS JOIN LATERAL jsonb_to_recordset(x.seasons) AS x2(season int, name text, overview text, poster text, air_date text) "
+            "ON CONFLICT (series_id, season) DO UPDATE SET name = EXCLUDED.name, overview = EXCLUDED.overview, poster = EXCLUDED.poster, air_date = EXCLUDED.air_date",
+            [np_util:enc(Rows)]);
 after_step(_, _, _) -> ok.
 
 %% ---------- kinds: source SELECT (one JSON object per line), transform, Postgres upsert ----------
 -define(OPT(Key), "(SELECT o.value FROM streams_options o JOIN streams_arguments a ON a.id = o.argument_id WHERE o.stream_id = s.id AND a.argument_key = '" Key "' LIMIT 1)").
 -define(JV(Path), "JSON_VALUE(IF(JSON_VALID(movie_properties), movie_properties, '{}'), '$." Path "')").
+-define(JE(Path), "JSON_EXTRACT(IF(JSON_VALID(movie_properties), movie_properties, '{}'), '$." Path "')").
+%% movie / episode extras: all categories, added date, direct source / proxy, subtitles, server of a file without "s:N:" in its source
+-define(VOD_EXTRA(Cols), ["'cats', category_id, 'added', ", opt(Cols, "added"), ", 'ds', ", opt(Cols, "direct_source"), ", 'dp', ", opt(Cols, "direct_proxy"),
+                          ", 'subs', ", opt(Cols, "movie_subtitles"), ", 'ss', (SELECT server_id FROM streams_servers WHERE stream_id = streams.id ORDER BY server_id LIMIT 1)"]).
 
 spec(<<"proxies">>, _) ->
     {"SELECT JSON_OBJECT('id', id, 'name', name, 'type', type, 'host', host, 'port', port, 'user', username, 'pass', password, 'en', enabled) FROM source_proxies ORDER BY id",
@@ -294,19 +306,32 @@ spec(<<"live">>, _) ->
      "  CASE WHEN y.eid IS NOT NULL AND coalesce(y.epg, '') <> '' THEN 'manual' ELSE '' END, y.logo, y.sort, y.notes, false, y.enabled, false, y.arch, coalesce(y.arst, '{}'), y.ref FROM y "
      "WHERE NOT EXISTS (SELECT 1 FROM streams s WHERE s.import_ref = y.ref) ON CONFLICT DO NOTHING", "streams"};
 
-spec(<<"movies">>, _) ->
-    {["SELECT JSON_OBJECT('id', id, 'n', stream_display_name, 'cat', category_id, 'src', stream_source, 'c', target_container, 'year', year, "
-      "'rating', rating, 'tmdb', tmdb_id, 'img', ", ?JV("movie_image"), ", 'cover', ", ?JV("cover_big"), ", 'plot', ", ?JV("plot"),
-      ", 'desc', ", ?JV("description"), ", 'genre', ", ?JV("genre"), ", 'dur', ", ?JV("duration_secs"), ", 'rd', ", ?JV("release_date"),
+spec(<<"movies">>, #{conn := C, cmd := Cmd}) ->
+    Cols = src_cols(C, Cmd, "streams"),
+    Srv = server_map(C, Cmd),
+    {["SELECT JSON_OBJECT('id', id, 'n', stream_display_name, 'cat', category_id, 'src', stream_source, 'c', target_container, 'year', ", opt(Cols, "year"),
+      ", 'rating', ", opt(Cols, "rating"), ", 'tmdb', ", opt(Cols, "tmdb_id"), ", 'img', ", ?JV("movie_image"), ", 'cover', ", ?JV("cover_big"), ", 'plot', ", ?JV("plot"),
+      ", 'desc', ", ?JV("description"), ", 'genre', ", ?JV("genre"), ", 'dur', ", ?JV("duration_secs"), ", 'rd', ", ?JV("release_date"), ", ", ?VOD_EXTRA(Cols),
+      ", 'on', ", ?JV("o_name"), ", 'bd', ", ?JE("backdrop_path"), ", 'yt', ", ?JV("youtube_trailer"), ", 'dir', ", ?JV("director"), ", 'cast', ", ?JV("cast"),
+      ", 'act', ", ?JV("actors"), ", 'cty', ", ?JV("country"), ", 'age', ", ?JV("age"), ", 'mpaa', ", ?JV("mpaa_rating"), ", 'tl', ", opt(Cols, "tmdb_language"),
       ") FROM streams WHERE type = 2 ORDER BY id"],
-     fun movie_row/2,
+     fun(R, P) -> movie_row(R, P, Srv) end,
      "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, name text, cat text, source text, container text, poster text, "
-     "plot text, year int, rating numeric, dur int, genre text, tmdb int)), "
-     "y AS (SELECT x.*, (SELECT id FROM categories c WHERE c.import_ref = x.cat) AS cid FROM x), "
+     "plot text, year int, rating numeric, dur int, genre text, tmdb int, cats text[], added bigint, direct boolean, subs jsonb, srv bigint, "
+     "oname text, backdrop text, trailer text, director text, cast_names text, country text, age text, lang text, release_date text)), "
+     "y AS (SELECT x.*, (SELECT id FROM categories c WHERE c.import_ref = x.cat) AS cid, "
+     "  ARRAY(SELECT c.id FROM unnest(x.cats) v JOIN categories c ON c.import_ref = v) AS cids FROM x), "
      "u AS (UPDATE movies m SET name = y.name, category_id = y.cid, source = y.source, container = y.container, poster = y.poster, plot = y.plot, "
-     "  year = y.year, rating = y.rating, duration_min = y.dur, genre = y.genre, tmdb_id = y.tmdb FROM y WHERE m.import_ref = y.ref RETURNING m.id) "
-     "INSERT INTO movies(name, category_id, source, container, poster, plot, year, rating, duration_min, genre, tmdb_id, enabled, import_ref) "
-     "SELECT y.name, y.cid, y.source, y.container, y.poster, y.plot, y.year, y.rating, y.dur, y.genre, y.tmdb, true, y.ref FROM y "
+     "  year = y.year, rating = y.rating, duration_min = y.dur, genre = y.genre, tmdb_id = y.tmdb, category_ids = y.cids, "
+     "  created_at = CASE WHEN y.added > 0 THEN to_timestamp(y.added) ELSE m.created_at END, direct_source = y.direct, "
+     "  subtitles = CASE WHEN jsonb_array_length(y.subs) > 0 THEN y.subs ELSE m.subtitles END, server_id = coalesce(y.srv, m.server_id), "
+     "  original_name = y.oname, backdrop = y.backdrop, trailer = y.trailer, director = y.director, cast_names = y.cast_names, country = y.country, "
+     "  age_rating = y.age, tmdb_language = y.lang, release_date = coalesce(y.release_date, '') FROM y WHERE m.import_ref = y.ref RETURNING m.id) "
+     "INSERT INTO movies(name, category_id, source, container, poster, plot, year, rating, duration_min, genre, tmdb_id, enabled, import_ref, category_ids, "
+     "  created_at, direct_source, subtitles, server_id, original_name, backdrop, trailer, director, cast_names, country, age_rating, tmdb_language, release_date) "
+     "SELECT y.name, y.cid, y.source, y.container, y.poster, y.plot, y.year, y.rating, y.dur, y.genre, y.tmdb, true, y.ref, y.cids, "
+     "  CASE WHEN y.added > 0 THEN to_timestamp(y.added) ELSE now() END, y.direct, y.subs, y.srv, y.oname, y.backdrop, y.trailer, y.director, y.cast_names, "
+     "  y.country, y.age, y.lang, coalesce(y.release_date, '') FROM y "
      "WHERE NOT EXISTS (SELECT 1 FROM movies m WHERE m.import_ref = y.ref) ON CONFLICT DO NOTHING", "movies"};
 
 spec(<<"created">>, _) ->
@@ -328,40 +353,62 @@ spec(<<"created">>, _) ->
      "SELECT y.name, 'created', y.cid, '{}', y.pl, y.logo, y.epg, false, jsonb_array_length(y.pl) > 0, y.ref FROM y "
      "WHERE NOT EXISTS (SELECT 1 FROM streams s WHERE s.import_ref = y.ref) ON CONFLICT DO NOTHING", "streams"};
 
-spec(<<"series">>, _) ->
-    {"SELECT JSON_OBJECT('id', id, 'n', title, 'cat', category_id, 'cover', cover, 'plot', plot, 'genre', genre, 'rating', rating, "
-     "'rd', release_date, 'year', year, 'tmdb', tmdb_id) FROM streams_series ORDER BY id",
+spec(<<"series">>, #{conn := C, cmd := Cmd}) ->
+    Cols = src_cols(C, Cmd, "streams_series"),
+    {["SELECT JSON_OBJECT('id', id, 'n', title, 'cat', category_id, 'cover', cover, 'plot', plot, 'genre', genre, 'rating', rating, "
+      "'rd', release_date, 'year', ", opt(Cols, "year"), ", 'tmdb', ", opt(Cols, "tmdb_id"), ", 'cb', ", opt(Cols, "cover_big"), ", 'cast', ", opt(Cols, "cast"),
+      ", 'dir', ", opt(Cols, "director"), ", 'ert', ", opt(Cols, "episode_run_time"), ", 'bd', ", opt(Cols, "backdrop_path"), ", 'yt', ", opt(Cols, "youtube_trailer"),
+      ", 'tl', ", opt(Cols, "tmdb_language"), ", 'seasons', ", opt(Cols, "seasons"), ", 'lm', ", opt(Cols, "last_modified"), ") FROM streams_series ORDER BY id"],
      fun(R, P) ->
-         #{<<"ref">> => ref(P, g(R, <<"id">>)), <<"name">> => s(R, <<"n">>), <<"cat">> => first_ref(g(R, <<"cat">>), P), <<"poster">> => s(R, <<"cover">>),
+         #{<<"ref">> => ref(P, g(R, <<"id">>)), <<"name">> => s(R, <<"n">>), <<"cat">> => first_ref(g(R, <<"cat">>), P), <<"cats">> => more_refs(g(R, <<"cat">>), P),
+           <<"poster">> => case s(R, <<"cover">>) of <<>> -> s(R, <<"cb">>); Cv -> Cv end,
            <<"plot">> => s(R, <<"plot">>), <<"genre">> => s(R, <<"genre">>), <<"rating">> => rating(g(R, <<"rating">>)),
-           <<"year">> => year(g(R, <<"year">>), g(R, <<"rd">>)), <<"tmdb">> => int_or_null(g(R, <<"tmdb">>))}
+           <<"year">> => year(g(R, <<"year">>), g(R, <<"rd">>)), <<"tmdb">> => int_or_null(g(R, <<"tmdb">>)), <<"cast_names">> => s(R, <<"cast">>),
+           <<"director">> => s(R, <<"dir">>), <<"release_date">> => date(g(R, <<"rd">>)), <<"ert">> => int_or_null(g(R, <<"ert">>)),
+           <<"backdrop">> => first_str(g(R, <<"bd">>)), <<"trailer">> => s(R, <<"yt">>), <<"lang">> => s(R, <<"tl">>), <<"added">> => int(g(R, <<"lm">>), 0),
+           <<"seasons">> => seasons(g(R, <<"seasons">>))}
      end,
-     "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, name text, cat text, poster text, plot text, genre text, rating numeric, year int, tmdb int)), "
-     "y AS (SELECT x.*, (SELECT id FROM categories c WHERE c.import_ref = x.cat) AS cid FROM x), "
+     "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, name text, cat text, poster text, plot text, genre text, rating numeric, year int, tmdb int, "
+     "cats text[], cast_names text, director text, release_date text, ert int, backdrop text, trailer text, lang text, added bigint)), "
+     "y AS (SELECT x.*, (SELECT id FROM categories c WHERE c.import_ref = x.cat) AS cid, "
+     "  ARRAY(SELECT c.id FROM unnest(x.cats) v JOIN categories c ON c.import_ref = v) AS cids FROM x), "
      "u AS (UPDATE series z SET name = y.name, category_id = y.cid, poster = y.poster, plot = y.plot, genre = y.genre, rating = y.rating, year = y.year, "
-     "  tmdb_id = y.tmdb FROM y WHERE z.import_ref = y.ref RETURNING z.id) "
-     "INSERT INTO series(name, category_id, poster, plot, genre, rating, year, tmdb_id, enabled, import_ref) "
-     "SELECT y.name, y.cid, y.poster, y.plot, y.genre, y.rating, y.year, y.tmdb, true, y.ref FROM y "
+     "  tmdb_id = y.tmdb, category_ids = y.cids, cast_names = y.cast_names, director = y.director, release_date = y.release_date, episode_run_time = y.ert, "
+     "  backdrop = y.backdrop, trailer = y.trailer, tmdb_language = y.lang, created_at = CASE WHEN y.added > 0 THEN to_timestamp(y.added) ELSE z.created_at END "
+     "  FROM y WHERE z.import_ref = y.ref RETURNING z.id) "
+     "INSERT INTO series(name, category_id, poster, plot, genre, rating, year, tmdb_id, enabled, import_ref, category_ids, cast_names, director, release_date, "
+     "  episode_run_time, backdrop, trailer, tmdb_language, created_at) "
+     "SELECT y.name, y.cid, y.poster, y.plot, y.genre, y.rating, y.year, y.tmdb, true, y.ref, y.cids, y.cast_names, y.director, y.release_date, y.ert, "
+     "  y.backdrop, y.trailer, y.lang, CASE WHEN y.added > 0 THEN to_timestamp(y.added) ELSE now() END FROM y "
      "WHERE NOT EXISTS (SELECT 1 FROM series z WHERE z.import_ref = y.ref) ON CONFLICT DO NOTHING", "series"};
 
-spec(<<"episodes">>, _) ->
-    {["SELECT JSON_OBJECT('id', s.id, 'sid', e.series_id, 'se', e.season_num, 'ep', e.episode_num, 'n', s.stream_display_name, 'src', s.stream_source, "
-      "'c', s.target_container, 'plot', JSON_VALUE(IF(JSON_VALID(s.movie_properties), s.movie_properties, '{}'), '$.plot'), "
-      "'dur', JSON_VALUE(IF(JSON_VALID(s.movie_properties), s.movie_properties, '{}'), '$.duration_secs')) "
-      "FROM streams_episodes e JOIN streams s ON s.id = e.stream_id ORDER BY s.id"],
+spec(<<"episodes">>, #{conn := C, cmd := Cmd}) ->
+    Cols = src_cols(C, Cmd, "streams"),
+    Srv = server_map(C, Cmd),
+    {["SELECT JSON_OBJECT('id', streams.id, 'sid', e.series_id, 'se', e.season_num, 'ep', e.episode_num, 'n', stream_display_name, 'src', stream_source, "
+      "'c', target_container, 'plot', ", ?JV("plot"), ", 'dur', ", ?JV("duration_secs"), ", 'img', ", ?JV("movie_image"), ", 'rd', ", ?JV("release_date"),
+      ", 'rd2', ", ?JV("releasedate"), ", 'rt', ", ?JV("rating"), ", ", ?VOD_EXTRA(Cols), ") "
+      "FROM streams_episodes e JOIN streams ON streams.id = e.stream_id ORDER BY streams.id"],
      fun(R, P) ->
-         {Src, _} = vod_source(g(R, <<"src">>)),
-         #{<<"ref">> => ref(P, g(R, <<"id">>)), <<"sref">> => ref(P, g(R, <<"sid">>)), <<"season">> => int(g(R, <<"se">>), 1),
-           <<"episode">> => int(g(R, <<"ep">>), 0), <<"title">> => s(R, <<"n">>), <<"source">> => Src, <<"container">> => container(g(R, <<"c">>), Src),
-           <<"plot">> => s(R, <<"plot">>), <<"dur">> => minutes(g(R, <<"dur">>))}
+         {Src, Sv} = vod_source(g(R, <<"src">>)),
+         maps:merge(vod_extra(R, P, Src, Sv, Srv),
+                    #{<<"ref">> => ref(P, g(R, <<"id">>)), <<"sref">> => ref(P, g(R, <<"sid">>)), <<"season">> => int(g(R, <<"se">>), 1),
+                      <<"episode">> => int(g(R, <<"ep">>), 0), <<"title">> => s(R, <<"n">>), <<"source">> => Src, <<"container">> => container(g(R, <<"c">>), Src),
+                      <<"plot">> => s(R, <<"plot">>), <<"dur">> => minutes(g(R, <<"dur">>)), <<"image">> => s(R, <<"img">>),
+                      <<"release_date">> => date(case s(R, <<"rd">>) of <<>> -> g(R, <<"rd2">>); Rd -> Rd end),
+                      <<"rating">> => case rating(g(R, <<"rt">>)) of Z when Z == 0 -> null; Rt -> Rt end})
      end,
      "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, sref text, season int, episode int, title text, source text, "
-     "container text, plot text, dur int)), "
+     "container text, plot text, dur int, image text, release_date text, rating numeric, added bigint, direct boolean, subs jsonb, srv bigint)), "
      "y AS (SELECT x.*, z.id AS sid FROM x JOIN series z ON z.import_ref = x.sref), "
-     "u AS (UPDATE episodes e SET title = y.title, source = y.source, container = y.container, plot = y.plot, duration_min = y.dur "
-     "  FROM y WHERE e.import_ref = y.ref RETURNING e.id) "
-     "INSERT INTO episodes(series_id, season, episode, title, source, container, plot, duration_min, enabled, import_ref) "
-     "SELECT y.sid, y.season, y.episode, y.title, y.source, y.container, y.plot, y.dur, true, y.ref FROM y "
+     "u AS (UPDATE episodes e SET title = y.title, source = y.source, container = y.container, plot = y.plot, duration_min = y.dur, image = y.image, "
+     "  release_date = y.release_date, rating = y.rating, direct_source = y.direct, server_id = coalesce(y.srv, e.server_id), "
+     "  subtitles = CASE WHEN jsonb_array_length(y.subs) > 0 THEN y.subs ELSE e.subtitles END, "
+     "  created_at = CASE WHEN y.added > 0 THEN to_timestamp(y.added) ELSE e.created_at END FROM y WHERE e.import_ref = y.ref RETURNING e.id) "
+     "INSERT INTO episodes(series_id, season, episode, title, source, container, plot, duration_min, enabled, import_ref, image, release_date, rating, "
+     "  direct_source, server_id, subtitles, created_at) "
+     "SELECT y.sid, y.season, y.episode, y.title, y.source, y.container, y.plot, y.dur, true, y.ref, y.image, y.release_date, y.rating, y.direct, y.srv, y.subs, "
+     "  CASE WHEN y.added > 0 THEN to_timestamp(y.added) ELSE now() END FROM y "
      "WHERE NOT EXISTS (SELECT 1 FROM episodes e WHERE e.import_ref = y.ref) ON CONFLICT DO NOTHING", "episodes"};
 
 spec(<<"bouquets">>, _) ->
@@ -557,13 +604,87 @@ live_row(R, P) ->
 restart_sched(J) ->
     try np_autorestart:valid(json:decode(J)) of {ok, M} when map_size(M) > 0 -> M; _ -> null catch _:_ -> null end.
 
-movie_row(R, P) ->
-    {Src, _} = vod_source(g(R, <<"src">>)),
-    #{<<"ref">> => ref(P, g(R, <<"id">>)), <<"name">> => s(R, <<"n">>), <<"cat">> => first_ref(g(R, <<"cat">>), P), <<"source">> => Src,
+movie_row(R, P, SrvMap) ->
+    {Src, Sv} = vod_source(g(R, <<"src">>)),
+    maps:merge(vod_extra(R, P, Src, Sv, SrvMap), #{
+      <<"ref">> => ref(P, g(R, <<"id">>)), <<"name">> => s(R, <<"n">>), <<"cat">> => first_ref(g(R, <<"cat">>), P), <<"source">> => Src,
       <<"container">> => container(g(R, <<"c">>), Src), <<"poster">> => case s(R, <<"img">>) of <<>> -> s(R, <<"cover">>); I -> I end,
       <<"plot">> => case s(R, <<"plot">>) of <<>> -> s(R, <<"desc">>); Pl -> Pl end, <<"year">> => year(g(R, <<"year">>), g(R, <<"rd">>)),
       <<"rating">> => rating(g(R, <<"rating">>)), <<"dur">> => minutes(g(R, <<"dur">>)), <<"genre">> => s(R, <<"genre">>),
-      <<"tmdb">> => int_or_null(g(R, <<"tmdb">>))}.
+      <<"tmdb">> => int_or_null(g(R, <<"tmdb">>)), <<"oname">> => s(R, <<"on">>), <<"backdrop">> => first_str(g(R, <<"bd">>)),
+      <<"trailer">> => s(R, <<"yt">>), <<"director">> => s(R, <<"dir">>), <<"cast_names">> => case s(R, <<"cast">>) of <<>> -> s(R, <<"act">>); Ca -> Ca end,
+      <<"country">> => s(R, <<"cty">>), <<"age">> => case s(R, <<"age">>) of <<>> -> s(R, <<"mpaa">>); Ag -> Ag end, <<"lang">> => s(R, <<"tl">>),
+      <<"release_date">> => date(g(R, <<"rd">>))}).
+
+vod_extra(R, P, Src, Sv, SrvMap) ->
+    #{<<"cats">> => more_refs(g(R, <<"cats">>), P), <<"added">> => int(g(R, <<"added">>), 0),
+      <<"direct">> => int(g(R, <<"ds">>), 0) =:= 1 orelse int(g(R, <<"dp">>), 0) =:= 1, <<"subs">> => subs(g(R, <<"subs">>)),
+      %% a file on an XC server ("s:4:/path", or a plain path served by that server) stays linked to the same server here
+      <<"srv">> => case {Sv, Src} of
+                       {null, <<"/", _/binary>>} -> maps:get(s(R, <<"ss">>), SrvMap, null);
+                       {null, _} -> null;
+                       _ -> maps:get(Sv, SrvMap, null)
+                   end}.
+
+%% XC VM / XUI subtitles {"files": ["s:1:/x.srt"], "names": ["English"]} -> [{lang, label, path}]
+subs(V) ->
+    case dec(V) of
+        #{<<"files">> := Fs} = M when is_list(Fs) ->
+            Ns = case maps:get(<<"names">>, M, []) of L when is_list(L) -> L; _ -> [] end,
+            [#{<<"lang">> => sub_lang(N), <<"label">> => N, <<"path">> => re:replace(F, "^s:\\d+:", "", [{return, binary}])}
+             || {I, F} <- lists:zip(lists:seq(1, length(Fs)), Fs), is_binary(F), F =/= <<>>,
+                N <- [case lists:nth(min(I, max(1, length(Ns))), Ns ++ [<<"Subtitles">>]) of Nb when is_binary(Nb), Nb =/= <<>> -> Nb; _ -> <<"Subtitles">> end]];
+        _ -> []
+    end.
+
+sub_lang(N) ->
+    case re:run(N, "^[A-Za-z]{2,3}$") of {match, _} -> string:lowercase(N); nomatch -> <<"und">> end.
+
+%% XC VM / XUI seasons (TMDB format) -> [{season, name, overview, poster, air_date}], one per season
+seasons(V) ->
+    case dec(V) of
+        L when is_list(L) ->
+            %% the first entry of a season wins (from_list keeps the last one)
+            maps:values(maps:from_list(lists:reverse([{N, #{<<"season">> => N, <<"name">> => s(S, <<"name">>), <<"overview">> => s(S, <<"overview">>),
+                                              <<"poster">> => case s(S, <<"cover_big">>) of <<>> -> s(S, <<"cover">>); Cb -> Cb end,
+                                              <<"air_date">> => date(g(S, <<"air_date">>))}}
+                                        || S <- L, is_map(S), N <- [int(g(S, <<"season_number">>), 0)], N > 0])));
+        _ -> []
+    end.
+
+%% "2019-05-01 ..." -> "2019-05-01" (anything else is dropped)
+date(V) ->
+    case s(#{d => V}, d) of
+        <<D:10/binary, _/binary>> = B -> case re:run(B, "^\\d{4}-\\d{2}-\\d{2}") of {match, _} -> D; nomatch -> <<>> end;
+        _ -> <<>>
+    end.
+
+more_refs(V, P) -> case ids(V) of [_ | T] -> [ref(P, I) || I <- T]; [] -> [] end.
+
+%% columns of a source table (older XC / XUI versions do not have all of them)
+src_cols(C, Cmd, T) ->
+    case query(C, Cmd, ["SELECT JSON_OBJECT('c', column_name) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = '", T, "'"],
+               fun(R, A) -> A ++ R end, []) of
+        {ok, Rows} -> [s(R, <<"c">>) || R <- Rows];
+        _ -> []
+    end.
+
+opt(Cols, C) -> case lists:member(list_to_binary(C), Cols) of true -> ["`", C, "`"]; false -> "NULL" end.
+
+%% XC server id -> NexPanel server: same IP, else same name, the main server for the XC main
+server_map(C, Cmd) ->
+    Ns = np_db:rows("SELECT id, ip, lower(name) AS n, role FROM servers", []),
+    case query(C, Cmd, "SELECT JSON_OBJECT('id', id, 'ip', server_ip, 'n', server_name, 'main', is_main) FROM servers", fun(R, A) -> A ++ R end, []) of
+        {ok, Xs} ->
+            maps:from_list([{s(X, <<"id">>), Id} || X <- Xs,
+                            Id <- [case [I || #{<<"id">> := I, <<"ip">> := Ip} <- Ns, Ip =/= <<>>, Ip =:= s(X, <<"ip">>)]
+                                        ++ [I || #{<<"id">> := I, <<"n">> := N} <- Ns, N =:= string:lowercase(s(X, <<"n">>))]
+                                        ++ [I || int(g(X, <<"main">>), 0) =:= 1, #{<<"id">> := I, <<"role">> := <<"main">>} <- Ns] of
+                                       [I | _] -> I;
+                                       [] -> null
+                                   end], Id =/= null]);
+        _ -> #{}
+    end.
 
 %% XC_VM keeps ClearKey in the source address: ?decryption_key=KID:KEY (or drmkey= / clearkey= / license_key=, several separated by commas)
 strip_drm(U) ->

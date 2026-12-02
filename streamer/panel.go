@@ -87,6 +87,7 @@ type AuthResult struct {
 	LineID      int64    `json:"line_id"`
 	Content     Content  `json:"content"`
 	Redirect    string   `json:"redirect"`
+	Direct      string   `json:"direct"` // direct source: the player goes to the source URL itself
 	RedirectTLS string   `json:"redirect_tls"`
 	Close       []string `json:"close"` // older connections of the line replaced by this one (zapping on a full line)
 	Restreamer  bool     `json:"restreamer,omitempty"`

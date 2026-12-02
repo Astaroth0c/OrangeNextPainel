@@ -174,29 +174,27 @@ tmdb(Type, T, Where, Refresh) ->
     case np_tmdb:enabled() of
         false -> {error, <<"Add a TMDB API key in Settings > Integrations first">>};
         true ->
-            Rows = np_db:rows(iolist_to_binary(["SELECT id, name, year, tmdb_id FROM ", T, " WHERE ", Where, " ORDER BY id"]), []),
+            Rows = np_db:rows(iolist_to_binary(["SELECT id, name, year, tmdb_id, tmdb_language FROM ", T, " WHERE ", Where, " ORDER BY id"]), []),
             Lang = np_util:ss(<<"tmdb_language">>),
             spawn(fun() -> tmdb_rows(Type, T, Rows, Refresh, Lang, 0) end),
             ok(length(Rows), [n(length(Rows)), " item(s) are being matched with TMDB in the background (about 4 per second)"])
     end.
 
 tmdb_rows(_, _, [], _, _, Done) -> np_cache:bump(), Done;
-tmdb_rows(Type, T, [R | Rest], Refresh, Lang, Done) ->
-    D = case R of
-            #{<<"tmdb_id">> := Id} when is_integer(Id) -> try np_tmdb:details(Type, Id, Lang) catch _:_ -> undefined end;
-            #{<<"name">> := Name} -> np_tmdb:best(Type, Name, maps:get(<<"year">>, R, null), Lang)
-        end,
-    Ok = case D of
-             #{<<"tmdb_id">> := Tid} ->
-                 Keep = fun(C) -> case Refresh of true -> ["", C, " = coalesce(r.", C, ", t.", C, ")"];
-                                                  false -> [C, " = CASE WHEN coalesce(t.", C, "::text, '') IN ('', '0') THEN r.", C, " ELSE t.", C, " END"] end end,
-                 Cols = ["poster", "plot", "year", "rating", "genre"] ++ case T of "movies" -> ["duration_min"]; _ -> [] end,
-                 Rec = maps:with([list_to_binary(C) || C <- Cols], D),
-                 catch np_db:q(iolist_to_binary(["UPDATE ", T, " t SET tmdb_id = $2, ", lists:join(", ", [Keep(C) || C <- Cols]),
-                                                 " FROM jsonb_populate_record(NULL::", T, ", $3::jsonb) r WHERE t.id = $1"]),
-                               [maps:get(<<"id">>, R), Tid, np_util:enc(Rec)]),
-                 1;
-             _ -> 0
+tmdb_rows(Type, T, [R | Rest], Refresh, Lang0, Done) ->
+    Lang = case maps:get(<<"tmdb_language">>, R, <<>>) of <<>> -> Lang0; RL -> RL end,
+    Ok = case T of
+             %% a series also gets its seasons and the info of its episodes
+             "series" -> case catch np_tmdb:fill_series(maps:get(<<"id">>, R), Refresh) of #{} -> 1; _ -> 0 end;
+             _ ->
+                 D = case R of
+                         #{<<"tmdb_id">> := Id} when is_integer(Id) -> try np_tmdb:details(Type, Id, Lang) catch _:_ -> undefined end;
+                         #{<<"name">> := Name} -> np_tmdb:best(Type, Name, maps:get(<<"year">>, R, null), Lang)
+                     end,
+                 case D of
+                     #{<<"tmdb_id">> := _} -> catch np_tmdb:save(T, maps:get(<<"id">>, R), D, Refresh), 1;
+                     _ -> 0
+                 end
          end,
     timer:sleep(250),
-    tmdb_rows(Type, T, Rest, Refresh, Lang, Done + Ok).
+    tmdb_rows(Type, T, Rest, Refresh, Lang0, Done + Ok).

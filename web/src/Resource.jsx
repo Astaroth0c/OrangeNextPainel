@@ -58,7 +58,7 @@ export function FormFields({ fields, value, set, lookups }) {
             el = f.render(value, set, lookups);
             break;
           default:
-            el = <Input data-testid={tid} type={f.type === "password" ? "password" : "text"} autoComplete={f.type === "password" ? "new-password" : undefined} value={v ?? ""} onChange={(e) => set(f.key, e.target.value)} placeholder={f.placeholder} />;
+            el = <Input data-testid={tid} type={f.type === "password" || f.type === "date" ? f.type : "text"} autoComplete={f.type === "password" ? "new-password" : undefined} value={v ?? ""} onChange={(e) => set(f.key, e.target.value)} placeholder={f.placeholder} />;
         }
         return <Field key={f.key} label={f.label + (f.required ? " *" : "")} hint={f.hint} className={f.full || ["textarea", "lines", "multiselect", "custom"].includes(f.type) ? "sm:col-span-2" : ""}>{el}</Field>;
       })}

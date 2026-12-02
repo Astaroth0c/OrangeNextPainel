@@ -6,8 +6,8 @@ spec(<<"categories">>) ->
     #{t => "categories", cols => [kind, name, sort, epg_source_id], search => [id, name], filters => [kind], order => "t.kind, t.sort, t.name",
       extra => ", (SELECT name FROM epg_sources WHERE id = t.epg_source_id) AS epg_source_name, "
                "(SELECT count(*) FROM streams WHERE category_id = t.id AND epg_auto = 'review' AND epg_channel_id = '') AS epg_review, (CASE t.kind WHEN 'live' THEN (SELECT count(*) FROM streams WHERE category_id = t.id) "
-               "WHEN 'movie' THEN (SELECT count(*) FROM movies WHERE category_id = t.id) "
-               "ELSE (SELECT count(*) FROM series WHERE category_id = t.id) END) AS items"};
+               "WHEN 'movie' THEN (SELECT count(*) FROM movies WHERE category_id = t.id OR t.id = ANY(category_ids)) "
+               "ELSE (SELECT count(*) FROM series WHERE category_id = t.id OR t.id = ANY(category_ids)) END) AS items"};
 spec(<<"streams">>) ->
     #{t => "streams", cols => [name, category_id, sources, proxy_id, user_agent, headers, epg_channel_id, epg_source_id, epg_lang, logo, always_on, enabled, sort, notes, server_ids,
                          server_tree, tree_fallback, tv_archive, tv_archive_days, archive_server_id, drm_keys, stream_type, playlist, tracks, auto_restart],
@@ -23,16 +23,18 @@ spec(<<"streams">>) ->
                "ARRAY(SELECT coalesce((SELECT p.name FROM providers p WHERE lower(substring(x.u FROM '^[A-Za-z]+://([^/?#]+)')) = lower(substring(p.url FROM '^(?:[A-Za-z]+://)?([^/?#]+)')) "
                "ORDER BY (position('/' || nullif(p.username, '') || '/' IN x.u) > 0) IS TRUE DESC, p.id LIMIT 1), '') FROM unnest(t.sources) WITH ORDINALITY x(u, n) ORDER BY x.n) AS source_providers, (t.drm_keys <> '') AS clearkey"};
 spec(<<"movies">>) ->
-    #{t => "movies", cols => [name, category_id, source, container, proxy_id, user_agent, headers, poster, plot, year, rating, duration_min, genre, enabled, subtitles],
-      search => [id, name, source], filters => [category_id, enabled, provider_id, watch_folder_id, server_id], order => "t.id DESC",
+    #{t => "movies", cols => [name, category_id, source, container, proxy_id, user_agent, headers, poster, plot, year, rating, duration_min, genre, enabled, subtitles,
+                        tmdb_id, original_name, backdrop, trailer, cast_names, director, release_date, country, age_rating, tmdb_language, category_ids, direct_source],
+      search => [id, name, source], filters => [enabled, provider_id, watch_folder_id, server_id], order => "t.id DESC", conds => [cat_cond()],
       extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT name FROM servers WHERE id = t.server_id) AS server_name, "
                "(SELECT name FROM providers WHERE id = t.provider_id) AS provider_name"};
 spec(<<"series">>) ->
-    #{t => "series", cols => [name, category_id, poster, plot, year, rating, genre, enabled], search => [id, name, year], filters => [category_id, enabled],
-      order => "t.id DESC",
+    #{t => "series", cols => [name, category_id, poster, plot, year, rating, genre, enabled, tmdb_id, original_name, backdrop, trailer, cast_names, director,
+                        release_date, country, age_rating, episode_run_time, tmdb_language, category_ids],
+      search => [id, name, year], filters => [enabled], order => "t.id DESC", conds => [cat_cond()],
       extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT count(*) FROM episodes WHERE series_id = t.id) AS episode_count"};
 spec(<<"episodes">>) ->
-    #{t => "episodes", cols => [series_id, season, episode, title, source, container, proxy_id, plot, duration_min, enabled, subtitles],
+    #{t => "episodes", cols => [series_id, season, episode, title, source, container, proxy_id, plot, duration_min, enabled, subtitles, image, rating, release_date, direct_source],
       search => [id, title, source], filters => [series_id, season], order => "t.season, t.episode", extra => ""};
 spec(<<"recordings">>) ->
     #{t => "recordings", cols => [stream_id, server_id, title, description, start_at, end_at, category_id, bouquet_ids],
@@ -148,6 +150,10 @@ where_qs(Spec, Qs, Scope) ->
 cols_sql(Cols) -> string:join([atom_to_list(C) || C <- Cols], ", ").
 
 hide(Spec) -> [[" - '", H, "'"] || H <- maps:get(hide, Spec, [<<"password_hash">>])].
+
+%% a movie / series is in its main category and its extra ones (XC VM / XUI: several categories per title)
+cat_cond() ->
+    {<<"category_id">>, fun(<<"none">>) -> {"t.category_id IS NULL", none}; (V) -> {"?::bigint = ANY(t.category_id || t.category_ids)", np_util:int(V)} end}.
 
 list(Spec, Req, Scope) ->
     {W, P} = where(Spec, Req, Scope),

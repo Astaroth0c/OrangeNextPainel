@@ -120,21 +120,26 @@ action(<<"get_vod_streams">>, P, L, Req) ->
     cj(Req, ["vod:", bqk(L), ":", catkey(P)], 300, ["SELECT coalesce(json_agg(json_build_object('num', rn, 'name', ", vname(), ", 'title', name, 'year', coalesce(year::text, ''), 'stream_type', 'movie', 'stream_id', id, "
            "'stream_icon', poster, 'rating', coalesce(rating::text, '0'), 'rating_5based', coalesce(round(rating / 2, 1), 0), "
            "'added', extract(epoch FROM created_at)::bigint::text, 'category_id', coalesce(category_id::text, ''), "
-           "'category_ids', CASE WHEN category_id IS NULL THEN '[]'::json ELSE json_build_array(category_id) END, "
-           "'container_extension', container, 'custom_sid', '', 'direct_source', '') ORDER BY rn), '[]') FROM ("
+           "'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
+           "'container_extension', container, 'custom_sid', '', 'direct_source', CASE WHEN direct_source THEN source ELSE '' END) ORDER BY rn), '[]') FROM ("
            "SELECT m.*, row_number() OVER (ORDER BY ", Order, ") AS rn FROM movies m WHERE m.enabled "
-           "AND m.id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR m.category_id = $2)) x"],
+           "AND m.id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR $2 = ANY(m.category_id || m.category_ids))) x"],
       [bq(L), cat(P)]);
 
 action(<<"get_vod_info">>, P, L, Req) ->
     Vid = np_util:int(maps:get(<<"vod_id">>, P, <<"0">>), 0),
     B = case np_cache:xt(["vodinfo:", bqk(L), ":", integer_to_binary(Vid)], 600, fun() ->
-            case np_db:json("SELECT json_build_object('info', json_build_object('movie_image', poster, 'cover_big', poster, 'name', name, 'o_name', name, 'plot', plot, "
-           "'description', plot, 'releasedate', coalesce(year::text, ''), 'year', coalesce(year::text, ''), 'rating', coalesce(rating::text, '0'), "
+            case np_db:json("SELECT json_build_object('info', json_build_object('movie_image', poster, 'cover_big', poster, 'name', name, "
+           "'o_name', CASE WHEN original_name = '' THEN name ELSE original_name END, 'plot', plot, 'description', plot, "
+           "'releasedate', CASE WHEN release_date <> '' THEN release_date ELSE coalesce(year::text, '') END, 'year', coalesce(year::text, ''), "
+           "'rating', coalesce(rating::text, '0'), 'rating_5based', coalesce(round(rating / 2, 1), 0), "
            "'duration_secs', coalesce(duration_min, 0) * 60, 'duration', to_char(make_interval(mins => coalesce(duration_min, 0)), 'HH24:MI:SS'), "
-           "'genre', '', 'cast', '', 'director', '', 'tmdb_id', '', 'backdrop_path', '[]'::json), "
+           "'episode_run_time', coalesce(duration_min::text, ''), 'genre', genre, 'cast', cast_names, 'actors', cast_names, 'director', director, "
+           "'country', country, 'age', age_rating, 'mpaa_rating', age_rating, 'tmdb_id', coalesce(tmdb_id::text, ''), "
+           "'backdrop_path', CASE WHEN backdrop = '' THEN '[]'::json ELSE json_build_array(backdrop) END, 'youtube_trailer', trailer), "
            "'movie_data', json_build_object('stream_id', id, 'name', name, 'added', extract(epoch FROM created_at)::bigint::text, "
-           "'category_id', coalesce(category_id::text, ''), 'container_extension', container, 'custom_sid', '', 'direct_source', '')) "
+           "'category_id', coalesce(category_id::text, ''), 'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
+           "'container_extension', container, 'custom_sid', '', 'direct_source', CASE WHEN direct_source THEN source ELSE '' END)) "
            "FROM movies WHERE id = $2 AND enabled AND id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[]))",
       [bq(L), Vid]) of {ok, J} -> J; _ -> error end end) of
             X when is_binary(X) -> X;
@@ -144,28 +149,37 @@ action(<<"get_vod_info">>, P, L, Req) ->
 
 action(<<"get_series">>, P, L, Req) ->
     cj(Req, ["series:", bqk(L), ":", catkey(P)], 300, ["SELECT coalesce(json_agg(json_build_object('num', rn, 'name', name, 'title', name, 'year', coalesce(year::text, ''), 'series_id', id, 'cover', poster, 'plot', plot, "
-           "'cast', '', 'director', '', 'genre', genre, 'releaseDate', coalesce(year::text, ''), 'last_modified', extract(epoch FROM created_at)::bigint::text, "
-           "'rating', coalesce(rating::text, '0'), 'rating_5based', coalesce(round(rating / 2, 1), 0), 'backdrop_path', '[]'::json, 'youtube_trailer', '', "
-           "'episode_run_time', '', 'category_id', coalesce(category_id::text, ''), "
-           "'category_ids', CASE WHEN category_id IS NULL THEN '[]'::json ELSE json_build_array(category_id) END) ORDER BY rn), '[]') FROM ("
+           "'cast', cast_names, 'director', director, 'genre', genre, 'releaseDate', CASE WHEN release_date <> '' THEN release_date ELSE coalesce(year::text, '') END, "
+           "'last_modified', extract(epoch FROM created_at)::bigint::text, "
+           "'rating', coalesce(rating::text, '0'), 'rating_5based', coalesce(round(rating / 2, 1), 0), "
+           "'backdrop_path', CASE WHEN backdrop = '' THEN '[]'::json ELSE json_build_array(backdrop) END, 'youtube_trailer', trailer, "
+           "'episode_run_time', coalesce(episode_run_time::text, ''), 'category_id', coalesce(category_id::text, ''), "
+           "'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
+           "'tmdb', coalesce(tmdb_id::text, '')) ORDER BY rn), '[]') FROM ("
            "SELECT s.*, row_number() OVER (ORDER BY ", case by_bouquet() of true -> bq_order("series_ids", "s"); false -> "s.name" end, ") AS rn FROM series s WHERE s.enabled "
-           "AND s.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR s.category_id = $2)) x"],
+           "AND s.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR $2 = ANY(s.category_id || s.category_ids))) x"],
       [bq(L), cat(P)]);
 
 action(<<"get_series_info">>, P, L, Req) ->
     Sid = np_util:int(maps:get(<<"series_id">>, P, <<"0">>), 0),
     B = case np_cache:xt(["serinfo:", bqk(L), ":", integer_to_binary(Sid)], 600, fun() ->
             case np_db:json("SELECT json_build_object("
-           "'seasons', coalesce((SELECT json_agg(json_build_object('season_number', season, 'name', 'Season ' || season, 'episode_count', n, 'cover', s.poster, "
-           "'cover_big', s.poster, 'air_date', '', 'overview', '') ORDER BY season) FROM (SELECT season, count(*) AS n FROM episodes WHERE series_id = s.id AND enabled GROUP BY season) z), '[]'), "
-           "'info', json_build_object('name', s.name, 'cover', s.poster, 'plot', s.plot, 'cast', '', 'director', '', 'genre', s.genre, "
-           "'releaseDate', coalesce(s.year::text, ''), 'rating', coalesce(s.rating::text, '0'), 'rating_5based', coalesce(round(s.rating / 2, 1), 0), "
-           "'backdrop_path', '[]'::json, 'youtube_trailer', '', 'episode_run_time', '', 'category_id', coalesce(s.category_id::text, '')), "
+           "'seasons', coalesce((SELECT json_agg(json_build_object('season_number', z.season, 'name', coalesce(nullif(ss.name, ''), 'Season ' || z.season), 'episode_count', z.n, "
+           "'cover', coalesce(nullif(ss.poster, ''), s.poster), 'cover_big', coalesce(nullif(ss.poster, ''), s.poster), 'air_date', coalesce(ss.air_date, ''), "
+           "'overview', coalesce(ss.overview, '')) ORDER BY z.season) FROM (SELECT season, count(*) AS n FROM episodes WHERE series_id = s.id AND enabled GROUP BY season) z "
+           "LEFT JOIN seasons ss ON ss.series_id = s.id AND ss.season = z.season), '[]'), "
+           "'info', json_build_object('name', s.name, 'cover', s.poster, 'plot', s.plot, 'cast', s.cast_names, 'director', s.director, 'genre', s.genre, "
+           "'releaseDate', CASE WHEN s.release_date <> '' THEN s.release_date ELSE coalesce(s.year::text, '') END, 'rating', coalesce(s.rating::text, '0'), "
+           "'rating_5based', coalesce(round(s.rating / 2, 1), 0), 'backdrop_path', CASE WHEN s.backdrop = '' THEN '[]'::json ELSE json_build_array(s.backdrop) END, "
+           "'youtube_trailer', s.trailer, 'episode_run_time', coalesce(s.episode_run_time::text, ''), 'category_id', coalesce(s.category_id::text, ''), "
+           "'category_ids', to_json(array_remove(s.category_id || s.category_ids, NULL)), 'tmdb', coalesce(s.tmdb_id::text, ''), 'age', s.age_rating, 'country', s.country), "
            "'episodes', coalesce((SELECT json_object_agg(season::text, eps) FROM (SELECT season, json_agg(json_build_object('id', id::text, 'episode_num', episode, "
            "'title', CASE WHEN title = '' THEN s.name || ' S' || lpad(season::text, 2, '0') || 'E' || lpad(episode::text, 2, '0') ELSE title END, "
            "'container_extension', container, 'info', json_build_object('plot', plot, 'duration_secs', coalesce(duration_min, 0) * 60, "
-           "'duration', to_char(make_interval(mins => coalesce(duration_min, 0)), 'HH24:MI:SS'), 'movie_image', s.poster), "
-           "'custom_sid', '', 'added', extract(epoch FROM created_at)::bigint::text, 'season', season, 'direct_source', '') ORDER BY episode) AS eps "
+           "'duration', to_char(make_interval(mins => coalesce(duration_min, 0)), 'HH24:MI:SS'), 'movie_image', coalesce(nullif(image, ''), s.poster), "
+           "'releasedate', release_date, 'rating', coalesce(rating::text, ''), 'season', season), "
+           "'custom_sid', '', 'added', extract(epoch FROM created_at)::bigint::text, 'season', season, "
+           "'direct_source', CASE WHEN direct_source THEN source ELSE '' END) ORDER BY episode) AS eps "
            "FROM episodes WHERE series_id = s.id AND enabled GROUP BY season) e), '{}'::json)) "
            "FROM series s WHERE s.id = $2 AND s.enabled AND s.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[]))",
       [bq(L), Sid]) of {ok, J} -> J; _ -> error end end) of
@@ -224,7 +238,8 @@ vname(T) ->
 
 cats(Req, Kind, Table, Col, L) ->
     cj(Req, ["cats:", Kind, ":", bqk(L)], 300, ["SELECT coalesce(json_agg(json_build_object('category_id', c.id::text, 'category_name', c.name, 'parent_id', 0) ORDER BY c.sort, c.name), '[]') "
-            "FROM categories c WHERE c.kind = $2 AND EXISTS (SELECT 1 FROM ", Table, " x WHERE x.category_id = c.id AND x.enabled "
+            "FROM categories c WHERE c.kind = $2 AND EXISTS (SELECT 1 FROM ", Table, " x WHERE ",
+            case Table of "streams" -> "x.category_id = c.id"; _ -> "c.id = ANY(x.category_id || x.category_ids)" end, " AND x.enabled "
             "AND x.id IN (SELECT unnest(", Col, ") FROM bouquets WHERE id = ANY($1::bigint[])))"], [bq(L), Kind]).
 
 epg(Req, P, L, Mode) ->

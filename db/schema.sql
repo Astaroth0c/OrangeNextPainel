@@ -779,9 +779,13 @@ CREATE OR REPLACE FUNCTION np_bouquet_follow() RETURNS trigger LANGUAGE plpgsql 
 DECLARE k text := CASE TG_TABLE_NAME WHEN 'streams' THEN 'live' WHEN 'movies' THEN 'movie' ELSE 'series' END;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM bouquets WHERE cardinality(live_cats) + cardinality(movie_cats) + cardinality(series_cats) > 0) THEN RETURN NULL; END IF;
+  -- movies / series also follow their extra categories (category_ids, 1.2.128)
   EXECUTE format('UPDATE bouquets b SET %1$I = b.%1$I || x.ids FROM (SELECT b2.id, array_agg(n.id ORDER BY n.id) AS ids FROM bouquets b2 '
-                 'JOIN n ON n.category_id = ANY(b2.%2$I) AND NOT n.id = ANY(b2.%1$I) %3$s GROUP BY b2.id) x WHERE b.id = x.id',
-                 k || '_ids', k || '_cats', CASE TG_OP WHEN 'UPDATE' THEN 'JOIN o ON o.id = n.id AND o.category_id IS DISTINCT FROM n.category_id' ELSE '' END);
+                 'JOIN n ON (n.category_id = ANY(b2.%2$I)%4$s) AND NOT n.id = ANY(b2.%1$I) %3$s GROUP BY b2.id) x WHERE b.id = x.id',
+                 k || '_ids', k || '_cats',
+                 CASE TG_OP WHEN 'UPDATE' THEN 'JOIN o ON o.id = n.id AND (o.category_id IS DISTINCT FROM n.category_id'
+                   || CASE WHEN k = 'live' THEN '' ELSE ' OR o.category_ids IS DISTINCT FROM n.category_ids' END || ')' ELSE '' END,
+                 CASE WHEN k = 'live' THEN '' ELSE ' OR n.category_ids && b2.' || k || '_cats' END);
   RETURN NULL;
 END $$;
 DO $$
@@ -961,3 +965,40 @@ INSERT INTO settings(key, value) VALUES ('waf_tuned_121', 'true') ON CONFLICT (k
 -- 1.2.123: API key of an account (trial API / line API, XC VM compatible)
 ALTER TABLE users ADD COLUMN IF NOT EXISTS api_key text NOT NULL DEFAULT '';
 CREATE UNIQUE INDEX IF NOT EXISTS users_api_key ON users(api_key) WHERE api_key <> '';
+
+-- 1.2.128: full TMDB info like XC VM / XUI (original title, backdrop, trailer, cast, director, release date, country, age rating),
+-- TMDB language per title, extra categories, direct source, seasons (name / summary / poster / air date), episode image / rating / date
+ALTER TABLE movies ADD COLUMN IF NOT EXISTS original_name text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS backdrop text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS trailer text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS cast_names text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS director text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS release_date text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS country text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS age_rating text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS tmdb_language text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS category_ids bigint[] NOT NULL DEFAULT '{}',
+  ADD COLUMN IF NOT EXISTS direct_source boolean NOT NULL DEFAULT false;
+ALTER TABLE series ADD COLUMN IF NOT EXISTS original_name text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS backdrop text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS trailer text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS cast_names text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS director text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS release_date text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS country text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS age_rating text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS episode_run_time int, ADD COLUMN IF NOT EXISTS tmdb_language text NOT NULL DEFAULT '',
+  ADD COLUMN IF NOT EXISTS category_ids bigint[] NOT NULL DEFAULT '{}';
+ALTER TABLE episodes ADD COLUMN IF NOT EXISTS image text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS rating numeric(3,1),
+  ADD COLUMN IF NOT EXISTS release_date text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS direct_source boolean NOT NULL DEFAULT false;
+CREATE INDEX IF NOT EXISTS movies_category_ids ON movies USING gin (category_ids);
+CREATE INDEX IF NOT EXISTS series_category_ids ON series USING gin (category_ids);
+CREATE TABLE IF NOT EXISTS seasons (
+  series_id bigint NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+  season int NOT NULL,
+  name text NOT NULL DEFAULT '',
+  overview text NOT NULL DEFAULT '',
+  poster text NOT NULL DEFAULT '',
+  air_date text NOT NULL DEFAULT '',
+  PRIMARY KEY (series_id, season)
+);
+-- a deleted category leaves the extra categories of the titles
+CREATE OR REPLACE FUNCTION np_category_gone() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE movies SET category_ids = array_remove(category_ids, OLD.id) WHERE OLD.id = ANY(category_ids);
+  UPDATE series SET category_ids = array_remove(category_ids, OLD.id) WHERE OLD.id = ANY(category_ids);
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS np_category_gone ON categories;
+CREATE TRIGGER np_category_gone AFTER DELETE ON categories FOR EACH ROW EXECUTE FUNCTION np_category_gone();

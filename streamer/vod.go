@@ -26,6 +26,10 @@ func serveVOD(w http.ResponseWriter, r *http.Request, kind, user, pass, idext st
 		http.Redirect(w, r, redirectTo(r, res)+r.URL.RequestURI(), http.StatusFound)
 		return
 	}
+	if res.Direct != "" {
+		http.Redirect(w, r, res.Direct, http.StatusFound)
+		return
+	}
 	if len(res.Content.Sources) == 0 || res.Content.Sources[0] == "" {
 		http.NotFound(w, r)
 		return
