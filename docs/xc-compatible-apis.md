@@ -1,0 +1,60 @@
+# XC VM compatible APIs
+
+Three HTTP APIs answer at the same addresses, with the same requests and answers, as on an XC VM panel, so tools written
+for XC VM keep working after the move to NexPanel without any change.
+
+| Address | Purpose |
+|---|---|
+| `/trial_api` (or `/trial_api.php`) | Trial API: create, list, delete trial lines and read the account's trial limits |
+| `/line_api` (or `/line_api.php`) | Line API: create and renew paid lines, find them by username or email, channel status of a category |
+| `/xaapi/stream/...` | XAccel-compatible stream API: channel state, sources, start / stop / restart |
+
+## Trial API and Line API
+
+- Authentication: `api_key` parameter (query string or form body), the API key of an enabled admin or reseller account
+  (column `users.api_key`, empty = no API access):
+  `UPDATE users SET api_key = '<long random value>' WHERE username = '<account>';`
+- Allowed callers: the servers of the cluster, `127.0.0.1`, and the IPs listed in `/etc/nexpanel/xc_api.json`
+  (`{"ips": ["203.0.113.10", "..."]}`, owner `root:nexpanel`, mode `640`). Other IPs get `403 IP_NOT_ALLOWED`.
+- An admin key works on lines without a reseller (created by the API or by an administrator); a reseller key works on
+  its lines and those of its sub-resellers, and pays the package credits.
+
+### Trial API (`action=`)
+
+| Action | Parameters | Answer |
+|---|---|---|
+| `create` | `max_connections` (1), `duration_hours` (24), `email` (saved in the line notes) | `line_id`, `username`, `password`, `exp_date` (`Y-m-d H:i:s`, panel time zone), `max_connections`, `created_by` |
+| `list` | `limit` (100) | `trials` (id, username, password, exp_date, expired, max_connections, created_at, created_by), `count` |
+| `delete` | `line_id` | `deleted` |
+| `info` | | `trial_limit`, `trials_created`, `trials_remaining` (`unlimited` for an admin) |
+
+A trial line gets the bouquets of the trial package (all bouquets if there is none) except the one named `RESTREAMER`,
+formats TS + HLS. The reseller's group "trials allowed" is the limit (`TRIAL_LIMIT_REACHED`).
+
+### Line API (`action=`)
+
+| Action | Parameters | Answer |
+|---|---|---|
+| `create` | `months`, `max_connections` (1), `email` | `username`, `password`, `exp_date` (unix time), `max_connections` |
+| `renew` | `username`, `months`, `max_connections` (the line's) | `exp_date`, `was_trial` (a trial becomes a paid line) |
+| `info` | `username` | `exists`, `exp_date`, `status` (active / expired / disabled / banned), `max_connections`, `is_trial` |
+| `list_by_email` | `email` (exact address in contact / notes) | `accounts` |
+| `stream_status` | `category` (admin key only) | one row per channel and server: `running`, `bitrate` (kb/s), `width`, `height`, `fps`, codecs |
+
+The package is the enabled non-trial package of `months x 30` days and `max_connections` connections (`NO_PACKAGE`
+otherwise); its bouquets and formats are given to the line, its credits are taken from a reseller
+(`INSUFFICIENT_CREDITS`). A renewal adds calendar months to the later of the expiry date and now.
+
+## XAccel-compatible stream API
+
+- `Authorization: Token <token>` and a caller IP from `/etc/nexpanel/xaapi.json`:
+  `{"token": "...", "ips": ["..."], "write_enabled": true, "apply_wait_ms": 2500}` (`write_enabled: false` = dry run).
+- Slots: `/etc/nexpanel/xaapi_slots.json` maps each XAccel slot to a channel: `{"101": {"xc_id": 2001}, ...}`.
+- `GET /xaapi/stream/stats` (all slots), `GET /xaapi/stream/<slot>/stats|config`,
+  `POST /xaapi/stream/<slot>/update` (`{"input_urls": [...], "name": "..."}`), `start`, `stop`, `restart`,
+  `dynamic-url` (JSON list of URLs: replaces the sources and restarts; refused with `409` while the channel plays,
+  unless `?force=1`).
+- Status: `running` (online), `starting` (connecting), `restarting` (source down), `stopped`; `bitrate` in kb/s.
+- A source `http://127.0.0.1/stream/<slot>/channel.ts` (XAccel's local copy of another slot) becomes the signed internal
+  relay of that slot's channel on the same server.
+- Writes are logged in the panel journal (`xaapi <ip> UPDATE slot=...`), passwords and keys masked.

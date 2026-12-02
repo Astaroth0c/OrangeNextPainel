@@ -955,3 +955,7 @@ INSERT INTO settings(key, value) VALUES ('waf_perm_attacks', '1'), ('waf_perm_lo
 UPDATE settings SET value = '5'::jsonb WHERE key = 'waf_perm_logins' AND value = '3'::jsonb
   AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'waf_tuned_121');
 INSERT INTO settings(key, value) VALUES ('waf_tuned_121', 'true') ON CONFLICT (key) DO NOTHING;
+
+-- 1.2.123: API key of an account (trial API / line API, XC VM compatible)
+ALTER TABLE users ADD COLUMN IF NOT EXISTS api_key text NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS users_api_key ON users(api_key) WHERE api_key <> '';

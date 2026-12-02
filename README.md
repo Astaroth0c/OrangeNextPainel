@@ -127,6 +127,7 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
 - Server tools (restart services, reboot, update binaries, reinstall), Quick Tools in the top bar (start / restart
   down channels, close connections, clean-ups... on every server) and Mass Edit for channels, movies, series, episodes and lines.
 - Reconnection tuning: attempts, delay, retry interval once every source failed, stall timeout, source 1 check interval.
+- XC VM compatible APIs: trial API, line API and XAccel-compatible stream API, same addresses and answers.
 - Import from XC_VM / XUI.one over SSH or from a backup `.sql` file (categories, streams, movies, series, bouquets,
   packages, resellers, lines, EPG sources, proxies...). Nothing is started by an import. On a panel that already has data:
   import only the differences, or replace the current content and customers (automatic backup first, typed confirmation).
@@ -139,6 +140,7 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
 - [Installation and ports](docs/installation.md)
 - [Updates](docs/updates.md)
 - [Load balancers, proxy servers and source proxies](docs/servers-and-proxies.md)
+- [XC VM compatible APIs (trial, line, XAccel)](docs/xc-compatible-apis.md)
 - [Development, building and releasing](docs/development.md)
 - [Changelog](CHANGELOG.md)
 

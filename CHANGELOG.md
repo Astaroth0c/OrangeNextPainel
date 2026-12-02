@@ -3,6 +3,22 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.123
+
+### XC VM compatible APIs
+- **Trial API** (`/trial_api`): create, list and delete trial lines, read the account's trial limits, with the same
+  requests and answers as XC VM. Trial lines get the trial package's bouquets (without `RESTREAMER`), TS + HLS.
+- **Line API** (`/line_api`): create and renew paid lines from a package of N months / N connections, find a line by
+  username or by email, channel status of a category. Reseller keys pay the package credits.
+- **XAccel-compatible stream API** (`/xaapi/stream/...`): channel state, source update, start / stop / restart and
+  dynamic URL (refused while the channel plays unless forced), slot to channel map, local copy of another slot through the
+  signed internal relay.
+- API key per account (`users.api_key`), caller IP allowlists in `/etc/nexpanel/`. See
+  [XC VM compatible APIs](docs/xc-compatible-apis.md).
+
+### Fixes
+- Installer: a first install with `set -o pipefail` could stop while detecting an existing Valkey service.
+
 ## 1.2.122
 
 ### Backups

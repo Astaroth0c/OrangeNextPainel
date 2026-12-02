@@ -239,7 +239,7 @@ fi
 KV_NEW=0
 KV_BIN=$ROOT/bin/valkey-server
 kv_ver() { "$1" --version 2>/dev/null | sed -n 's/.* v=\([0-9.]*\).*/\1/p'; }
-CUR_KV=$(systemctl cat nexpanel-valkey 2>/dev/null | sed -n 's/^ExecStart=\([^ ]*\).*/\1/p' | head -1)
+CUR_KV=$( (systemctl cat nexpanel-valkey 2>/dev/null || true) | sed -n 's/^ExecStart=\([^ ]*\).*/\1/p' | head -1)
 CUR_KV_V=""; [ -n "$CUR_KV" ] && [ -x "$CUR_KV" ] && CUR_KV_V=$(kv_ver "$CUR_KV")
 if [ -n "$CUR_KV_V" ] && [ "$(printf '%s\n%s\n' "$CUR_KV_V" "$(kv_ver "$R/bin/valkey-server")" | sort -V | tail -1)" = "$CUR_KV_V" ]; then
   # keep the Valkey in use when it is the same or newer: its data files may not open in an older version
