@@ -3,6 +3,21 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.126
+
+### HLS sources with a separate audio playlist now have sound
+- An HLS source whose master playlist puts the sound in its own playlist (`#EXT-X-MEDIA:TYPE=AUDIO` with a `URI`,
+  video variants without audio, as some broadcasters and CDNs do) played without sound: only the video playlist was
+  read. The engine now follows the audio playlist next to the video one and merges its packets into the video
+  segments by timestamp, under a programme table (PMT) that lists both tracks, language included, like a player or
+  ffmpeg reading the master playlist.
+- The audio of the chosen quality's group is used: the default track first, never the audio description track when
+  another exists. Plain and AES-128 audio segments are supported.
+- The video waits for the audio of the same moment (a few seconds at most), so sound and picture stay in sync; if the
+  audio playlist fails, the video keeps playing and the sound comes back when the audio playlist answers again.
+- Nothing changes for sources whose video already carries sound, or for fMP4 HLS sources.
+- Engine version 1.2.126.
+
 ## 1.2.125
 
 ### DASH: no more stale downloads piling up on a busy server

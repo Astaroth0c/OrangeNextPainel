@@ -38,6 +38,7 @@
 - `hub.go`, `live.go`, `seg.go`, `out.go`: one upstream pull per channel shared by every viewer (ring buffer), TS and
   HLS output, on-demand start / stop.
 - `dash.go`, `dashhls.go`, `mp4.go`, `cenc.go`, `tsmux.go`: native DASH / fMP4 / ClearKey to TS and HLS.
+- `hlsaudio.go`: HLS sources whose sound is a separate audio playlist, merged into the video by timestamp.
 - `vod.go`, `timeshift.go`, `archive.go`, `record.go`, `playlist.go`, `audio.go`: VOD with range requests, catch-up,
   recordings, created channels, radios.
 - `sync.go`, `replica.go`: panel link, local copy and local authorization on load balancers.

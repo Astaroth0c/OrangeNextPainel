@@ -853,10 +853,16 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 	if err != nil {
 		return err
 	}
+	var aud *sepAudio
 	if strings.Contains(string(pl), "#EXT-X-STREAM-INF") {
 		v := pickVariant(string(pl), final, c.Tracks.Video)
 		if v == "" {
 			return errors.New("empty master playlist")
+		}
+		// sound in a separate rendition: followed beside the video and merged into it
+		if au := hlsAudioURI(string(pl), final, v); au != "" {
+			aud = newSepAudio(ctx, get, au)
+			defer aud.stop()
 		}
 		src = v
 		if pl, final, err = getRetry(ctx, get, src); err != nil {
@@ -923,6 +929,10 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 				}
 			}
 			if s.mapURI != "" {
+				if aud != nil {
+					aud.stop() // fMP4 video: its sound is not merged here
+					aud = nil
+				}
 				tracks, ok := inits[s.mapURI]
 				if !ok {
 					ib, _, err := getRetry(ctx, get, s.mapURI)
@@ -966,6 +976,9 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 				data = mux.take()
 			} else {
 				data = alignTS(data)
+				if aud != nil {
+					data = aud.merge(ctx, data)
+				}
 			}
 			if len(data) == 0 {
 				return errors.New("segment is not MPEG-TS or fMP4")
