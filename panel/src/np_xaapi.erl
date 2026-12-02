@@ -97,20 +97,26 @@ slot(Req, C, _, Act, Slot, Id, _) ->
 writes(C) -> maps:get(<<"write_enabled">>, C, false) =:= true.
 
 update(Req, C, Slot, Id, Slots, B, Restart) ->
-    Urls = case maps:get(<<"input_urls">>, B, undefined) of
-               L when is_list(L) -> [local(np_util:bin(U), Id, Slots) || U <- L];
-               _ -> undefined
-           end,
+    %% XAccel carries the ClearKey in the address (?decryption_key=KID:KEY): NexPanel keeps it in drm_keys, like the XC VM import
+    {Urls, Keys} = case maps:get(<<"input_urls">>, B, undefined) of
+                       L when is_list(L) ->
+                           lists:foldr(fun(U, {Us, Ks}) -> {Cl, K} = np_import:strip_drm(np_util:bin(U)), {[local(Cl, Id, Slots) | Us], K ++ Ks} end,
+                                       {[], []}, L);
+                       _ -> {undefined, []}
+                   end,
     Name = case maps:get(<<"name">>, B, undefined) of N when is_binary(N), N =/= <<>> -> N; _ -> undefined end,
     W = writes(C),
     Shown = maps:filter(fun(_, V) -> V =/= undefined end, #{<<"input_urls">> => Urls, <<"name">> => Name}),
-    log(Req, io_lib:format("~s slot=~b id=~b ~s", [case W of true -> "UPDATE"; false -> "DRY update" end, Slot, Id, np_util:enc(Shown)])),
+    log(Req, io_lib:format("~s slot=~b id=~b ~s keys=~b", [case W of true -> "UPDATE"; false -> "DRY update" end, Slot, Id, np_util:enc(Shown), length(Keys)])),
     case {map_size(Shown), W} of
         {0, _} -> out(Req, 200, #{<<"ok">> => false, <<"error">> => <<"nothing to update">>});
         {_, false} -> out(Req, 200, #{<<"ok">> => true, <<"dry_run">> => true, <<"id">> => Slot, <<"xc_id">> => Id});
         {_, true} ->
-            np_db:q("UPDATE streams SET sources = coalesce($2, sources), name = coalesce($3, name) WHERE id = $1",
-                    [Id, case Urls of undefined -> null; _ -> Urls end, case Name of undefined -> null; _ -> Name end]),
+            %% new addresses = new keys (none when the address has none: placeholder, relay, plain source)
+            np_db:q("UPDATE streams SET sources = coalesce($2, sources), name = coalesce($3, name), "
+                    "drm_keys = CASE WHEN $2::text[] IS NULL THEN drm_keys ELSE $4 END WHERE id = $1",
+                    [Id, case Urls of undefined -> null; _ -> Urls end, case Name of undefined -> null; _ -> Name end,
+                     iolist_to_binary(lists:join(<<"\n">>, lists:usort(Keys)))]),
             np_cache:bump(),
             %% like an edit from another screen: the channel restarts only when its sources changed
             np_admin:stream_reload(Id),
@@ -169,11 +175,13 @@ rows(Ids, Slots) ->
                                     "WHERE id = ANY($1::bigint[]) ORDER BY id", [Ids])].
 
 row(#{<<"id">> := Id, <<"name">> := Name, <<"sources">> := Src, <<"srv">> := Srv}, Rev) ->
-    V = np_xcapi:node_stat(Srv, integer_to_binary(Id)),
+    {V, Known} = stat(Srv, integer_to_binary(Id)),
     St = case maps:get(<<"status">>, V, <<>>) of
              <<"online">> -> <<"running">>;
              <<"connecting">> -> <<"starting">>;
              <<"down">> -> <<"restarting">>;
+             %% no fresh heartbeat from that server: unknown, never "stopped" (scripts re-apply = restart games in progress)
+             _ when not Known -> <<"starting">>;
              _ -> <<"stopped">>
          end,
     Live = St =:= <<"running">> orelse St =:= <<"starting">>,
@@ -186,6 +194,14 @@ row(#{<<"id">> := Id, <<"name">> := Name, <<"sources">> := Src, <<"srv">> := Srv
 
 num(N) when is_number(N) -> N;
 num(_) -> 0.
+
+%% {channel stats, whether that server's stats are known}
+stat(1, Sid) -> {np_xcapi:node_stat(1, Sid), true};
+stat(Srv, Sid) ->
+    case np_cluster:node_stats(Srv) of
+        #{<<"streams">> := M} when is_map(M) -> {maps:get(Sid, M, #{}), true};
+        _ -> {#{}, false}
+    end.
 
 %% journal of the writes (sources carry keys / passwords: hidden)
 log(Req, S) ->

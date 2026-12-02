@@ -55,6 +55,11 @@ otherwise); its bouquets and formats are given to the line, its credits are take
   `dynamic-url` (JSON list of URLs: replaces the sources and restarts; refused with `409` while the channel plays,
   unless `?force=1`).
 - Status: `running` (online), `starting` (connecting), `restarting` (source down), `stopped`; `bitrate` in kb/s.
+  While the panel has no fresh statistics from the channel's server (no heartbeat for "Mark a server offline after", or
+  the first seconds after a panel restart), its channels show `starting`, never `stopped`.
+- A ClearKey in the address, as XAccel takes it (`?decryption_key=KID:KEY`, or `drmkey=` / `clearkey=` / `license_key=`,
+  several keys separated by commas), goes to the channel's keys and the address is saved without it. New addresses
+  without a key (placeholder, relay, plain source) leave the channel without key.
 - A source `http://127.0.0.1/stream/<slot>/channel.ts` (XAccel's local copy of another slot) becomes the signed internal
   relay of that slot's channel on the same server.
 - Writes are logged in the panel journal (`xaapi <ip> UPDATE slot=...`), passwords and keys masked.

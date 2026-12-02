@@ -3,6 +3,19 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.127
+
+### XC VM compatible stream API (`/xaapi`): DRM sources and server statistics
+- A script that sends a source with its ClearKey in the address (`?decryption_key=KID:KEY`, as XAccel and XC VM take it)
+  now plays: the key goes to the channel's keys and the address is saved without it. Before, the address was saved as
+  it came and the channel had no key, so a Prime Video or Sportsnet+ source sent by a script stayed encrypted. A new
+  address without key (placeholder, relay, plain source) leaves the channel without key, like XAccel.
+- While the panel has no fresh statistics from a server (no heartbeat for "Mark a server offline after", or the first
+  seconds after a panel restart or update), the channels of that server show `starting` instead of `stopped`. Scripts
+  that re-apply a `stopped` channel no longer restart every channel of that server (live games included) after a
+  panel restart or a short loss of the link.
+- Engine version 1.2.127 (no engine change).
+
 ## 1.2.126
 
 ### HLS sources with a separate audio playlist now have sound

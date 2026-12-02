@@ -2,7 +2,7 @@
 %% Import the database of another panel (XC_VM / XUI.one) over SSH, or from one of its backups opened by np_backup.
 %% Read-only on the source (SELECT only), nothing is started here: channels come in on demand with timeshift off,
 %% EPG sources and providers disabled. Every imported row keeps an import_ref, so running it again updates instead of duplicating.
--export([analyze/1, start/2, job/1, jobs/0, kinds/0, inspect_local/0, local_counts/0]).
+-export([analyze/1, start/2, job/1, jobs/0, kinds/0, inspect_local/0, local_counts/0, strip_drm/1]).
 
 -define(BATCH, 500).
 -define(DETECT_SQL, "SELECT JSON_OBJECT('db', table_schema) FROM information_schema.tables WHERE table_name IN ('streams', 'streams_categories', 'lines') "
