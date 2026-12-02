@@ -123,12 +123,13 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
   (keeps authorizing viewers if the main server is unreachable), per-server SSL (Let's Encrypt, sslip.io or your domain).
 - Proxy servers (XUI style): a VPS in front of the main server or a load balancer, so viewers never see the real server address.
 - Source proxies: SOCKS5 / HTTP proxies used only to fetch channel sources.
-- Ports changeable from the panel without cutting viewers, daily PostgreSQL backups, one-click updates from GitHub.
+- Ports changeable from the panel without cutting viewers, PostgreSQL backups 1 to 24 times a day, one-click updates from GitHub.
 - Server tools (restart services, reboot, update binaries, reinstall), Quick Tools in the top bar (start / restart
   down channels, close connections, clean-ups... on every server) and Mass Edit for channels, movies, series, episodes and lines.
 - Reconnection tuning: attempts, delay, retry interval once every source failed, stall timeout, source 1 check interval.
 - Import from XC_VM / XUI.one over SSH or from a backup `.sql` file (categories, streams, movies, series, bouquets,
-  packages, resellers, lines, EPG sources, proxies...). Nothing is started by an import.
+  packages, resellers, lines, EPG sources, proxies...). Nothing is started by an import. On a panel that already has data:
+  import only the differences, or replace the current content and customers (automatic backup first, typed confirmation).
 
 ## Documentation
 

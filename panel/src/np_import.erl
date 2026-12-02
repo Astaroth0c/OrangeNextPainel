@@ -2,7 +2,7 @@
 %% Import the database of another panel (XC_VM / XUI.one) over SSH, or from one of its backups opened by np_backup.
 %% Read-only on the source (SELECT only), nothing is started here: channels come in on demand with timeshift off,
 %% EPG sources and providers disabled. Every imported row keeps an import_ref, so running it again updates instead of duplicating.
--export([analyze/1, start/2, job/1, jobs/0, kinds/0, inspect_local/0]).
+-export([analyze/1, start/2, job/1, jobs/0, kinds/0, inspect_local/0, local_counts/0]).
 
 -define(BATCH, 500).
 -define(DETECT_SQL, "SELECT JSON_OBJECT('db', table_schema) FROM information_schema.tables WHERE table_name IN ('streams', 'streams_categories', 'lines') "
@@ -54,24 +54,71 @@ analysis(C, Cmd, Ts) ->
     end.
 
 start(B, U) ->
-    case whereis(np_import) of
-        undefined ->
+    Mode = maps:get(<<"mode">>, B, <<"merge">>),
+    case {whereis(np_import), Mode, maps:get(<<"confirm">>, B, <<>>)} of
+        {undefined, <<"replace">>, C} when C =/= <<"REPLACE">> ->
+            {error, <<"Type REPLACE to confirm: the current content and customers of this panel are deleted">>};
+        {undefined, M, _} when M =:= <<"merge">>; M =:= <<"replace">> ->
             Kinds = [K || K <- maps:get(<<"kinds">>, B, ?KINDS), lists:member(K, ?KINDS)],
             Me = self(), Ref = make_ref(),
-            {Pid, M} = spawn_monitor(fun() -> boot(Me, Ref, B, Kinds, U) end),
+            {Pid, Mon} = spawn_monitor(fun() -> boot(Me, Ref, B, Kinds, U) end),
             receive
-                {Ref, R} -> erlang:demonitor(M, [flush]), R;
-                {'DOWN', M, _, _, _} -> {error, <<"The import could not start (source unreachable or not an XC_VM database)">>}
+                {Ref, R} -> erlang:demonitor(Mon, [flush]), R;
+                {'DOWN', Mon, _, _, _} -> {error, <<"The import could not start (source unreachable or not an XC_VM database)">>}
             after 40000 -> exit(Pid, kill), {error, <<"The source did not answer in time">>}
             end;
+        {undefined, _, _} -> {error, <<"Unknown import mode">>};
         _ -> {error, <<"An import is already running">>}
     end.
 
-job(Id) -> np_db:json("SELECT to_jsonb(j) FROM import_jobs j WHERE id = $1", [Id]).
-jobs() -> np_db:json("SELECT coalesce(json_agg(j ORDER BY j.id DESC), '[]') FROM (SELECT id, source, kinds, status, stage, counts, created_at, finished_at FROM import_jobs ORDER BY id DESC LIMIT 20) j", []).
+-define(LOCAL_SQL,
+        "SELECT json_build_object('lines', (SELECT count(*) FROM lines), 'resellers', (SELECT count(*) FROM users WHERE role = 'reseller'), "
+        "'devices', (SELECT count(*) FROM devices), 'live', (SELECT count(*) FROM streams), 'movies', (SELECT count(*) FROM movies), "
+        "'series', (SELECT count(*) FROM series), 'episodes', (SELECT count(*) FROM episodes), 'bouquets', (SELECT count(*) FROM bouquets), "
+        "'packages', (SELECT count(*) FROM packages), 'categories', (SELECT count(*) FROM categories), "
+        "'epg', (SELECT count(*) FROM epg_sources), 'providers', (SELECT count(*) FROM providers))").
+
+%% what this panel already holds (the import page offers "differences only" or "replace" when it is not empty)
+local_counts() ->
+    {ok, J} = np_db:json(?LOCAL_SQL, []),
+    json:decode(J).
+
+%% "replace": a full backup first (nothing is deleted if it fails), customers disconnected, channels stopped, then every
+%% content and customer row goes; admins, servers and settings stay. Recording files stay on disk (the backup brings their
+%% movies back). Engines follow through sync_log.
+replace(Id) ->
+    stage(Id, <<"backup">>),
+    case np_dbbackup:create() of
+        {ok, Name} -> logl(Id, ["backup ", Name, " saved before replacing (Backups page: restore it to go back)"]);
+        {error, E} -> throw({source, iolist_to_binary(["the backup before replacing failed, nothing was deleted: ", E])})
+    end,
+    stage(Id, <<"wipe">>),
+    Before = local_counts(),
+    _ = [catch np_lines:kill_line(L) || L <- lists:usort([np_util:int(maps:get(<<"line_id">>, C, 0)) || C <- np_live:all()]), L > 0],
+    _ = [catch np_admin:ctrl_all("/control", #{<<"action">> => <<"stop">>, <<"id">> => np_util:int(S)}) || S <- maps:keys(np_stats:streams())],
+    case np_db:q("DO $$ BEGIN DELETE FROM lines; DELETE FROM devices; DELETE FROM users WHERE role = 'reseller'; "
+                 "DELETE FROM member_groups g WHERE g.import_ref IS NOT NULL AND NOT g.is_admin AND NOT EXISTS (SELECT 1 FROM users u WHERE u.group_id = g.id); "
+                 "DELETE FROM packages; DELETE FROM bouquets; DELETE FROM episodes; DELETE FROM series; DELETE FROM movies; DELETE FROM streams; "
+                 "DELETE FROM categories; DELETE FROM epg_sources; DELETE FROM providers; DELETE FROM source_proxies; END $$", []) of
+        {error, _} = Err -> throw({db, Err});
+        _ -> ok
+    end,
+    np_cache:bump(),
+    logl(Id, ["deleted before the import: ", lists:join(", ", [[integer_to_binary(N), " ", K] || {K, N} <- lists:sort(maps:to_list(Before)), N > 0])]).
+
+job(Id) -> settle(), np_db:json("SELECT to_jsonb(j) FROM import_jobs j WHERE id = $1", [Id]).
+jobs() -> settle(), np_db:json("SELECT coalesce(json_agg(j ORDER BY j.id DESC), '[]') FROM (SELECT id, source, kinds, mode, status, stage, counts, created_at, finished_at FROM import_jobs ORDER BY id DESC LIMIT 20) j", []).
+
+%% a job left "running" with no import process (panel restarted, or a backup taken during an import was restored)
+settle() ->
+    _ = whereis(np_import) =:= undefined andalso
+        np_db:q("UPDATE import_jobs SET status = 'failed', stage = '', finished_at = now(), "
+                "log = right(log || to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') || '  stopped: the panel restarted or a backup was restored' || chr(10), 30000) "
+                "WHERE status = 'running'", []),
+    ok.
 
 %% ---------- job ----------
-boot(Parent, Ref, #{<<"backup">> := true}, Kinds, U) ->
+boot(Parent, Ref, B0 = #{<<"backup">> := true}, Kinds, U) ->
     case np_backup:source() of
         {error, E} -> Parent ! {Ref, {error, E}};
         {ok, Db, Ident, Name} ->
@@ -79,7 +126,7 @@ boot(Parent, Ref, #{<<"backup">> := true}, Kinds, U) ->
             case tables(local, Cmd) of
                 {error, E} -> Parent ! {Ref, {error, E}};
                 {ok, Ts} -> launch(Parent, Ref, {local, Cmd, Ts}, iolist_to_binary(["backup ", Name, " / ", Db]),
-                                   prefix(#{<<"host">> => Ident, <<"db">> => Db}), Kinds, U)
+                                   prefix(#{<<"host">> => Ident, <<"db">> => Db}), Kinds, U, mode(B0))
             end
     end;
 boot(Parent, Ref, B0, Kinds, U) ->
@@ -89,17 +136,19 @@ boot(Parent, Ref, B0, Kinds, U) ->
             {B, Cmd} = case resolve(C, B0) of {ok, B1, _} -> {B1, cmd(B1)}; Err -> {B0, Err} end,
             case case Cmd of {error, _} -> Cmd; _ -> tables(C, Cmd) end of
                 {error, E} -> ssh:close(C), Parent ! {Ref, {error, E}};
-                {ok, Ts} -> launch(Parent, Ref, {C, Cmd, Ts}, iolist_to_binary([maps:get(<<"host">>, B), " / ", db(B)]), prefix(B), Kinds, U)
+                {ok, Ts} -> launch(Parent, Ref, {C, Cmd, Ts}, iolist_to_binary([maps:get(<<"host">>, B), " / ", db(B)]), prefix(B), Kinds, U, mode(B0))
             end
     end.
 
-launch(Parent, Ref, {C, Cmd, Ts}, Src, Prefix, Kinds, U) ->
+mode(B) -> maps:get(<<"mode">>, B, <<"merge">>).
+
+launch(Parent, Ref, {C, Cmd, Ts}, Src, Prefix, Kinds, U, Mode) ->
     try register(np_import, self()) of
         true ->
-            {ok, _, _, [{Id}]} = np_db:q("INSERT INTO import_jobs(source, kinds, started_by) VALUES ($1, $2, $3) RETURNING id",
-                                         [Src, Kinds, maps:get(<<"id">>, U, null)]),
+            {ok, _, _, [{Id}]} = np_db:q("INSERT INTO import_jobs(source, kinds, started_by, mode) VALUES ($1, $2, $3, $4) RETURNING id",
+                                         [Src, Kinds, maps:get(<<"id">>, U, null), Mode]),
             Parent ! {Ref, {ok, Id}},
-            run(Id, #{conn => C, cmd => Cmd, tables => Ts, prefix => Prefix, job => Id}, Kinds)
+            run(Id, #{conn => C, cmd => Cmd, tables => Ts, prefix => Prefix, job => Id, mode => Mode}, Kinds)
     catch error:badarg -> close(C), Parent ! {Ref, {error, <<"An import is already running">>}}
     end.
 
@@ -108,6 +157,7 @@ close(C) -> ssh:close(C).
 
 run(Id, Ctx, Kinds) ->
     try
+        _ = maps:get(mode, Ctx) =:= <<"replace">> andalso replace(Id) =:= ok,
         lists:foreach(fun(K) ->
             case available(K, maps:get(tables, Ctx)) of
                 true -> stage(Id, K), step(K, Ctx);

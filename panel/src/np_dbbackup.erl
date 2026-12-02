@@ -1,8 +1,8 @@
 -module(np_dbbackup).
 -behaviour(gen_server).
-%% Daily backups of the panel database on the panel server (pg_dump custom format), kept N days; manual backup,
-%% download and restore from the Backups page.
--export([start_link/0, list/0, create/0, delete/1, file/1, restore/1]).
+%% Scheduled backups of the panel database on the panel server (pg_dump custom format), 1 to 24 a day, kept N days; manual
+%% backup, download and restore from the Backups page.
+-export([start_link/0, list/0, create/0, delete/1, file/1, restore/1, hours/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 -define(DIR, "/var/lib/nexpanel/backups").
@@ -35,35 +35,62 @@ init([]) ->
     filelib:ensure_dir(?DIR ++ "/"),
     file:change_mode(?DIR, 8#700),
     erlang:send_after(60000, self(), tick),
-    {ok, #{last => <<>>}}.
+    {ok, #{last => newest_slot()}}.
+
+%% N backups a day spread evenly from the first hour (4 a day from 04:00: 04:00, 10:00, 16:00, 22:00)
+hours() ->
+    X = np_util:si(<<"backup_per_day">>, 1),
+    N = hd([D || D <- [24, 12, 8, 6, 4, 3, 2, 1], D =< max(1, X)]),
+    F = np_util:si(<<"backup_hour">>, 4),
+    lists:sort([(F + I * (24 div N)) rem 24 || I <- lists:seq(0, N - 1)]).
+
+%% the hour of the newest backup: a panel restart within that hour does not make another one
+newest_slot() ->
+    case list() of
+        [#{name := <<"nexpanel-", Y:4/binary, Mo:2/binary, D:2/binary, "-", H:2/binary, _/binary>>} | _] ->
+            {binary_to_integer(Y), binary_to_integer(Mo), binary_to_integer(D), binary_to_integer(H)};
+        _ -> none
+    end.
 
 handle_call(create, _, S) -> {reply, dump(), S};
 handle_call({restore, Name}, _, S) ->
     R = case file(Name) of
-            {ok, P} ->
-                case pg("/usr/bin/pg_restore", ["--clean", "--if-exists", "--no-owner", "--single-transaction", P]) of
-                    {0, _} -> ok;
-                    {_, Out} -> {error, iolist_to_binary(["Restore failed: ", binary:part(Out, 0, min(400, byte_size(Out)))])}
-                end;
+            {ok, P} -> restore_file(P);
             E -> E
         end,
     {reply, R, S}.
 
+%% the extensions belong to the database superuser (made by the installer and already there): the panel user may not drop them
+restore_file(P) ->
+    case run("/usr/bin/pg_restore", ["-l", P], []) of
+        {0, Toc} ->
+            L = P ++ ".list",
+            ok = file:write_file(L, [[X, "\n"] || X <- binary:split(Toc, <<"\n">>, [global]),
+                                                  re:run(X, "^[0-9]+; [0-9]+ [0-9]+ (EXTENSION|COMMENT - EXTENSION) ") =:= nomatch]),
+            R = pg("/usr/bin/pg_restore", ["--clean", "--if-exists", "--no-owner", "--single-transaction", "-L", L, P]),
+            file:delete(L),
+            case R of
+                {0, _} -> ok;
+                {_, Out} -> {error, iolist_to_binary(["Restore failed: ", binary:part(Out, 0, min(400, byte_size(Out)))])}
+            end;
+        {_, Out} -> {error, iolist_to_binary(["Restore failed: unreadable backup ", binary:part(Out, 0, min(200, byte_size(Out)))])}
+    end.
+
 handle_cast(_, S) -> {noreply, S}.
 
-%% once a day at the chosen hour (server time), then old backups are removed
+%% at each chosen hour of the day (server time), then old backups are removed
 handle_info(tick, S = #{last := Last}) ->
     erlang:send_after(60000, self(), tick),
     {{Y, M, D}, {H, _, _}} = calendar:local_time(),
-    Day = iolist_to_binary(io_lib:format("~4..0B~2..0B~2..0B", [Y, M, D])),
-    case H =:= np_util:si(<<"backup_hour">>, 4) andalso Day =/= Last of
+    Slot = {Y, M, D, H},
+    case Slot =/= Last andalso lists:member(H, hours()) of
         true ->
             case dump() of
                 {ok, _} -> ok;
-                {error, E} -> logger:error("daily backup failed: ~s", [E])
+                {error, E} -> logger:error("scheduled backup failed: ~s", [E])
             end,
             prune(),
-            {noreply, S#{last := Day}};
+            {noreply, S#{last := Slot}};
         false -> {noreply, S}
     end;
 handle_info(_, S) -> {noreply, S}.
@@ -87,9 +114,10 @@ prune() ->
 
 pg(Exe, Args) ->
     E = fun np_util:env/1,
-    P = open_port({spawn_executable, Exe},
-                  [{args, ["-h", E("NP_DB_HOST"), "-p", E("NP_DB_PORT"), "-U", E("NP_DB_USER"), "-d", E("NP_DB_NAME") | Args]},
-                   {env, [{"PGPASSWORD", E("NP_DB_PASS")}]}, exit_status, stderr_to_stdout, binary]),
+    run(Exe, ["-h", E("NP_DB_HOST"), "-p", E("NP_DB_PORT"), "-U", E("NP_DB_USER"), "-d", E("NP_DB_NAME") | Args], [stderr_to_stdout]).
+
+run(Exe, Args, Opts) ->
+    P = open_port({spawn_executable, Exe}, [{args, Args}, {env, [{"PGPASSWORD", np_util:env("NP_DB_PASS")}]}, exit_status, binary | Opts]),
     wait(P, []).
 
 wait(P, Acc) ->

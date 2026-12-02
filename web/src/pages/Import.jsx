@@ -74,6 +74,53 @@ function Analysis({ info, kinds, setKinds }) {
   );
 }
 
+const LOCAL = [["lines", "line"], ["resellers", "reseller"], ["devices", "MAG / Enigma2 device"], ["live", "channel"], ["movies", "movie"], ["series", "series", "series"],
+  ["episodes", "episode"], ["bouquets", "bouquet"], ["packages", "package"], ["categories", "category", "categories"], ["epg", "EPG source"], ["providers", "provider"]];
+const localList = (local) => LOCAL.filter(([k]) => local?.[k] > 0)
+  .map(([k, one, many]) => `${local[k].toLocaleString()} ${local[k] === 1 ? one : many || one + "s"}`).join(", ");
+
+function ModeCard({ on, onClick, danger, title, text, testid }) {
+  return (
+    <button type="button" onClick={onClick} data-testid={testid}
+      className={cx("text-left rounded-md border p-3 transition-colors", on ? (danger ? "border-rose-500/60 bg-rose-500/10" : "border-blue-500/50 bg-blue-600/10") : "border-white/10 hover:border-white/20")}>
+      <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
+        <span className={cx("w-3 h-3 rounded-full border", on ? (danger ? "border-rose-400 bg-rose-400" : "border-blue-400 bg-blue-400") : "border-slate-500")} />
+        {danger && <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />}{title}
+      </div>
+      <div className="mt-1 text-[11px] text-slate-400">{text}</div>
+    </button>
+  );
+}
+
+// the panel already holds data: import only the differences, or replace it (backup first, typed confirmation)
+function ModeChoice({ local, mode, setMode, word, setWord }) {
+  const list = localList(local);
+  return (
+    <div className="space-y-2" data-testid="import-mode">
+      <div className="text-[11px] text-slate-400" data-testid="import-local">This panel already holds {list}.</div>
+      <div className="grid sm:grid-cols-2 gap-2">
+        <ModeCard on={mode === "merge"} onClick={() => setMode("merge")} testid="import-mode-merge" title="Import only the differences (recommended)"
+          text="Adds everything new and updates what changed since a previous import. Nothing already on this panel is deleted." />
+        <ModeCard on={mode === "replace"} danger onClick={() => setMode("replace")} testid="import-mode-replace" title="Replace the current database"
+          text="Deletes the current content and customers of this panel, then imports the selection." />
+      </div>
+      {mode === "replace" && (
+        <div className="rounded-md border border-rose-500/50 bg-rose-500/10 p-3 space-y-2" data-testid="import-replace-warning">
+          <div className="flex gap-2 text-xs font-semibold text-rose-200"><AlertTriangle className="w-4 h-4 shrink-0" />Warning: this permanently deletes {list} from this panel.</div>
+          <ul className="list-disc pl-6 text-[11px] text-rose-100/85 space-y-0.5">
+            <li>Connected customers are disconnected and every channel is stopped, then the selection is imported.</li>
+            <li>Your administrator accounts, the groups created on this panel, servers and settings stay.</li>
+            <li>A full backup of the panel is saved just before (Backups page): restore it to go back. If the backup fails, nothing is deleted.</li>
+          </ul>
+          <Field label="Type REPLACE to confirm"><Input value={word} onChange={(e) => setWord(e.target.value)} placeholder="REPLACE" autoComplete="off" data-testid="import-replace-confirm-input" /></Field>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const STAGE = { backup: "Saving a backup of this panel…", wipe: "Deleting the current content and customers…" };
+
 function JobView({ id, onDone }) {
   const [j, setJ] = useState(null);
   const done = useRef(false);
@@ -88,7 +135,8 @@ function JobView({ id, onDone }) {
       <div className="flex flex-wrap items-center gap-3">
         <Status value={j.status === "done" ? "done" : j.status === "failed" ? "failed" : "recording"} label={j.status === "running" ? "Running" : undefined} testid="import-job-status" />
         <span className="text-xs text-slate-400">Import #{j.id} · {j.source}</span>
-        {j.status === "running" && j.stage && <span className="text-xs text-blue-300" data-testid="import-job-stage">Importing {j.stage}…</span>}
+        {j.mode === "replace" && <span className="px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-300" data-testid="import-job-mode">Replace</span>}
+        {j.status === "running" && j.stage && <span className="text-xs text-blue-300" data-testid="import-job-stage">{STAGE[j.stage] || `Importing ${j.stage}…`}</span>}
       </div>
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
         {KINDS.filter(([k]) => j.kinds.includes(k)).map(([k, label]) => {
@@ -173,6 +221,9 @@ export default function Import() {
   const [busy, setBusy] = useState("");
   const [job, setJob] = useState(null);
   const [jobs, setJobs] = useState([]);
+  const [local, setLocal] = useState(null);
+  const [mode, setMode] = useState("merge");
+  const [word, setWord] = useState("");
   const loadJobs = () => api("/admin/import/jobs").then(setJobs).catch(() => {});
   const loadBk = () => api("/admin/import/backup").then((x) => { setBk(x); return x; }).catch(() => null);
   useEffect(() => { loadJobs(); }, [job]);
@@ -180,6 +231,9 @@ export default function Import() {
   usePoll(() => { if (bk?.state === "restoring") loadBk(); }, 2000, [bk?.state]);
   const shown = tab === "server" ? info : bk?.state === "ready" ? bk.info : null;
   useEffect(() => { setKinds(shown?.kinds || []); }, [shown]);
+  useEffect(() => { setMode("merge"); setWord(""); if (shown) api("/admin/import/local").then(setLocal).catch(() => setLocal(null)); }, [shown]);
+  const hasData = !!localList(local);
+  const replace = hasData && mode === "replace";
   const body = () => ({ ...f, port: Number(f.port) || 22 });
   const analyze = async () => {
     setBusy("analyze"); setInfo(null);
@@ -190,8 +244,9 @@ export default function Import() {
   const start = async () => {
     setBusy("start");
     try {
-      const r = await api("/admin/import/start", { method: "POST", body: tab === "backup" ? { backup: true, kinds } : { ...body(), kinds } });
-      setJob(r.id); toast("Import started");
+      const m = replace ? { mode: "replace", confirm: word.trim() } : { mode: "merge" };
+      const r = await api("/admin/import/start", { method: "POST", body: tab === "backup" ? { backup: true, kinds, ...m } : { ...body(), kinds, ...m } });
+      setJob(r.id); setWord(""); toast(replace ? "Backup, then replacement started" : "Import started");
     } catch (e) { toast(e.message, "err"); }
     setBusy("");
   };
@@ -216,7 +271,10 @@ export default function Import() {
             <div>Resellers keep their password and credits. Running the import again updates what was imported before, without duplicates.</div>
           </div>
         )}
-        {shown && <Button variant="primary" icon={Play} loading={busy === "start"} disabled={!kinds.length || !!(job && jobs.find((x) => x.id === job)?.status === "running")} onClick={start} data-testid="import-start-btn">Import the selection</Button>}
+        {shown && hasData && <ModeChoice local={local} mode={mode} setMode={setMode} word={word} setWord={setWord} />}
+        {shown && <Button variant={replace ? "danger" : "primary"} icon={replace ? AlertTriangle : Play} loading={busy === "start"}
+          disabled={!kinds.length || (replace && word.trim() !== "REPLACE") || !!(job && jobs.find((x) => x.id === job)?.status === "running")}
+          onClick={start} data-testid="import-start-btn">{replace ? "Back up, replace and import" : hasData ? "Import the differences" : "Import the selection"}</Button>}
       </Card>
       {job && <JobView id={job} onDone={loadJobs} />}
       {jobs.length > 0 && (
@@ -226,6 +284,7 @@ export default function Import() {
             {jobs.map((x) => (
               <button key={x.id} type="button" onClick={() => setJob(x.id)} data-testid={`import-history-${x.id}`} className="w-full flex flex-wrap items-center gap-3 py-1.5 text-left text-xs hover:bg-white/5 transition-colors">
                 <span className="font-mono text-slate-500">#{x.id}</span><span className="truncate">{x.source}</span>
+                {x.mode === "replace" && <span className="px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-300">Replace</span>}
                 <Status value={x.status === "running" ? "recording" : x.status} label={x.status === "running" ? "Running" : undefined} />
                 <span className="text-slate-500 font-mono text-[11px]">{fmt.dateTime(x.created_at)}</span>
               </button>

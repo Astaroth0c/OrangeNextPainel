@@ -89,7 +89,7 @@ server_row(Id) ->
 
 handle(M, [<<"update">> | Rest], Req, U) -> np_update:handle(M, Rest, Req, U);
 handle(M, [<<"telegram">> | Rest], Req, U) -> np_telegram:handle(M, Rest, Req, U);
-handle(<<"GET">>, [<<"dashboard">>], Req, _U) -> np_util:ok(Req, np_stats:dashboard());
+handle(<<"GET">>, [<<"dashboard">>], Req, U) -> np_util:ok(Req, dash_for(U, np_stats:dashboard()));
 handle(<<"GET">>, [<<"stream_status">>], Req, _U) -> np_util:ok(Req, np_stats:streams());
 handle(<<"GET">>, [<<"connections">>], Req, _U) -> np_util:ok(Req, np_lines:connections(all));
 handle(<<"DELETE">>, [<<"connections">>, Cid], Req, U) ->
@@ -331,16 +331,18 @@ handle(<<"POST">>, [<<"import">>, <<"analyze">>], Req, _U) ->
         {ok, M} -> np_util:ok(R, M);
         {error, E} -> np_util:err(R, 400, E)
     end;
+handle(<<"GET">>, [<<"import">>, <<"local">>], Req, _U) -> np_util:ok(Req, np_import:local_counts());
 handle(<<"POST">>, [<<"import">>, <<"start">>], Req, U) ->
     {B, R} = np_util:body(Req),
     case np_import:start(B, U) of
         {ok, Id} ->
-            np_log:act(U, np_util:ip(R), <<"import_start">>, <<"import">>, Id, maps:with([<<"host">>, <<"port">>, <<"user">>, <<"db">>, <<"backup">>, <<"kinds">>], B)),
+            np_log:act(U, np_util:ip(R), <<"import_start">>, <<"import">>, Id, maps:with([<<"host">>, <<"port">>, <<"user">>, <<"db">>, <<"backup">>, <<"kinds">>, <<"mode">>], B)),
             np_util:ok(R, #{<<"id">> => Id});
         {error, E} -> np_util:err(R, 400, E)
     end;
 handle(<<"GET">>, [<<"backups">>], Req, _U) ->
-    np_util:ok(Req, #{<<"items">> => np_dbbackup:list(), <<"hour">> => np_util:si(<<"backup_hour">>, 4), <<"keep_days">> => np_util:si(<<"backup_keep_days">>, 7)});
+    np_util:ok(Req, #{<<"items">> => np_dbbackup:list(), <<"hour">> => np_util:si(<<"backup_hour">>, 4), <<"keep_days">> => np_util:si(<<"backup_keep_days">>, 7),
+                      <<"per_day">> => length(np_dbbackup:hours()), <<"hours">> => np_dbbackup:hours()});
 handle(<<"POST">>, [<<"backups">>], Req, U) ->
     case np_dbbackup:create() of
         {ok, N} -> np_log:act(U, np_util:ip(Req), <<"backup">>, <<"backups">>, 0, #{name => N}), np_util:ok(Req, #{<<"name">> => N});
@@ -757,6 +759,15 @@ update_res(Res, Id, B00, R, U) ->
 fresh(Res, Id, J) when is_integer(Id) ->
     case np_crud:get(np_crud:spec(Res), Id, []) of {ok, J2} when J2 =/= <<"null">> -> J2; _ -> J end;
 fresh(_, _, J) -> J.
+
+%% origin addresses only for staff who may open the servers, provider names for those who may open providers
+dash_for(U, D = #{<<"server_list">> := Ss, <<"providers">> := Ps}) ->
+    D#{<<"server_list">> := case np_perm:has(U, <<"servers">>) of
+                                true -> Ss;
+                                false -> [maps:without([<<"ip">>, <<"domain">>, <<"http_port">>], S) || S <- Ss]
+                            end,
+       <<"providers">> := case np_perm:has(U, <<"providers">>) of true -> Ps; false -> [] end};
+dash_for(_, D) -> D.
 
 rank_delete(Res, Id, Req, U) ->
     case rank_ok(Res, np_util:int(Id), #{}, U) of

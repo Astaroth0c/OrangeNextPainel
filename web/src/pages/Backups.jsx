@@ -12,20 +12,38 @@ async function download(name) {
   URL.revokeObjectURL(url);
 }
 
+const PER_DAY = [1, 2, 3, 4, 6, 8, 12, 24];
+const hh = (h) => `${String(h).padStart(2, "0")}:00`;
+// the same spread as the server: N a day, evenly from the first hour
+const times = (first, n) => [...Array(n)].map((_, i) => (Number(first || 0) + i * (24 / n)) % 24).sort((a, b) => a - b);
+
 function Schedule({ d, reload }) {
   const toast = useToast();
-  const [f, setF] = useState({ backup_hour: d.hour, backup_keep_days: d.keep_days });
+  const [f, setF] = useState({ backup_hour: d.hour, backup_per_day: d.per_day || 1, backup_keep_days: d.keep_days });
   const save = async () => {
     const num = (x) => (x === "" || x === null || x === undefined ? null : Number(x));
-    const label = { backup_hour: "Daily backup at", backup_keep_days: "Keep (days)" };
-    try { await api("/admin/settings", { method: "PUT", body: { backup_hour: num(f.backup_hour), backup_keep_days: num(f.backup_keep_days) } }); toast("Saved"); reload(); }
+    const label = { backup_hour: "First backup at", backup_per_day: "Backups per day", backup_keep_days: "Keep (days)" };
+    try { await api("/admin/settings", { method: "PUT", body: { backup_hour: num(f.backup_hour), backup_per_day: num(f.backup_per_day), backup_keep_days: num(f.backup_keep_days) } }); toast("Saved"); reload(); }
     catch (e) { toast(e.data?.key ? `${label[e.data.key] || e.data.key}: ${e.data.reason}` : e.message, "err"); }
   };
+  const n = Number(f.backup_per_day) || 1;
+  const keep = Number(f.backup_keep_days) || 0;
   return (
-    <div className="flex flex-wrap items-end gap-3" data-testid="backup-schedule">
-      <Field label="Daily backup at (server hour)"><Input type="number" min={0} max={23} value={f.backup_hour} onChange={(e) => setF({ ...f, backup_hour: e.target.value })} data-testid="backup-hour-input" /></Field>
-      <Field label="Keep (days)"><Input type="number" min={1} value={f.backup_keep_days} onChange={(e) => setF({ ...f, backup_keep_days: e.target.value })} data-testid="backup-keep-input" /></Field>
-      <Button onClick={save} data-testid="backup-schedule-save">Save</Button>
+    <div className="space-y-2" data-testid="backup-schedule">
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Backups per day">
+          <select value={n} onChange={(e) => setF({ ...f, backup_per_day: Number(e.target.value) })} data-testid="backup-per-day-select"
+            className="h-9 rounded-md border border-white/10 bg-slate-900/60 px-2.5 text-sm text-slate-100 focus:outline-none focus:border-blue-500/50">
+            {PER_DAY.map((x) => <option key={x} value={x}>{x === 1 ? "1 (daily)" : `${x} (every ${24 / x} h)`}</option>)}
+          </select>
+        </Field>
+        <Field label={n === 1 ? "Backup at (server hour)" : "First backup at (server hour)"}><Input type="number" min={0} max={23} value={f.backup_hour} onChange={(e) => setF({ ...f, backup_hour: e.target.value })} data-testid="backup-hour-input" /></Field>
+        <Field label="Keep (days)"><Input type="number" min={1} value={f.backup_keep_days} onChange={(e) => setF({ ...f, backup_keep_days: e.target.value })} data-testid="backup-keep-input" /></Field>
+        <Button onClick={save} data-testid="backup-schedule-save">Save</Button>
+      </div>
+      <div className="text-[11px] text-slate-400" data-testid="backup-times">
+        Backups at {times(f.backup_hour, n).map(hh).join(", ")} (server time){keep > 0 ? ` · about ${(n * keep).toLocaleString()} kept` : ""}
+      </div>
     </div>
   );
 }
@@ -53,7 +71,7 @@ export default function Backups() {
   };
   return (
     <div className="space-y-5" data-testid="backups-page">
-      <PageHead title="Backups" sub="The panel database is saved every day on this server and old backups are removed automatically." />
+      <PageHead title="Backups" sub="The panel database is saved on this server at the times you choose (1 to 24 a day) and old backups are removed automatically." />
       <Card className="p-4 space-y-4">
         {d && <Schedule d={d} reload={load} />}
         <Button variant="primary" icon={Archive} loading={busy} onClick={now} data-testid="backup-now-btn">Back up now</Button>

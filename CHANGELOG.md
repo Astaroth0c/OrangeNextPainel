@@ -3,6 +3,31 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.122
+
+### Backups
+- **Backups per day** (Backups page): 1, 2, 3, 4, 6, 8, 12 or 24 a day, spread evenly from the first hour (4 a day from
+  04:00 = 04:00, 10:00, 16:00, 22:00). Before, the only setting was the hour of the single daily backup, so "4" meant
+  "at 04:00". The page shows the exact times and about how many backups are kept. A panel restart does not make an extra one.
+- **Restore fixed**: restoring a backup could fail with "must be owner of extension pg_trgm" (the database extensions
+  belong to the database administrator account). Extensions are now left as they are during a restore.
+
+### Import into a panel that already has data
+- Two choices after the analysis:
+  - **Import only the differences** (default): adds everything new and updates what changed since a previous import;
+    nothing already on the panel is deleted.
+  - **Replace the current database**: a clear warning lists what will be deleted (lines, resellers, MAG / Enigma2 devices,
+    channels, movies, series, bouquets, packages, categories, EPG sources, providers, source proxies). A full backup is
+    saved first (if it fails, nothing is deleted), connected customers are disconnected and channels stopped, then the
+    selection is imported. Administrators, the groups created on the panel, servers and settings stay. Requires typing
+    `REPLACE` (checked by the server too).
+- Import history shows which imports replaced the data. An import left "running" by a panel restart (or by restoring a
+  backup taken during an import) is now shown as stopped.
+
+### Security
+- Staff with only the Dashboard right no longer see the servers' addresses nor the provider accounts on the dashboard
+  (they need the Servers / Providers rights, as on those pages).
+
 ## 1.2.121
 
 ### Bans tuned for real customers (compared with XC VM, fail2ban and CrowdSec)

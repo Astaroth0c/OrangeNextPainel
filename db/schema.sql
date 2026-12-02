@@ -566,6 +566,7 @@ CREATE TABLE IF NOT EXISTS import_jobs (
   created_at timestamptz NOT NULL DEFAULT now(),
   finished_at timestamptz
 );
+ALTER TABLE import_jobs ADD COLUMN IF NOT EXISTS mode text NOT NULL DEFAULT 'merge';
 
 -- v1.1: change log feeding the load balancers' local copy (lines, bouquets, channels, VOD); read by np_sync
 CREATE TABLE IF NOT EXISTS sync_log (
@@ -889,7 +890,7 @@ INSERT INTO settings(key, value) VALUES
   ('show_all_category_mag', 'true'), ('mag_container', '"ts"'), ('always_enabled_subtitles', 'false'),
   ('enable_connection_problem_indication', 'true'), ('show_tv_channel_logo', 'true'), ('show_channel_logo_in_preview', 'true'),
   ('playback_limit', '0'), ('tv_channel_default_aspect', '"fit"'), ('allowed_stb_types', '""'),
-  ('allowed_stb_types_for_local_recording', '""'), ('test_download_url', '""'), ('mag_disable_ssl', 'false'), ('backup_hour', '4'), ('backup_keep_days', '7')
+  ('allowed_stb_types_for_local_recording', '""'), ('test_download_url', '""'), ('mag_disable_ssl', 'false'), ('backup_hour', '4'), ('backup_per_day', '1'), ('backup_keep_days', '7')
 ON CONFLICT (key) DO NOTHING;
 
 -- 1.2.100: SSL per server (off by default; servers that already have a domain keep it on) and XC VM load balancing

@@ -52,7 +52,7 @@ function ServerCard({ s }) {
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <Go to="/servers" testid={`dash-server-link-${s.id}`} className="font-mono text-sm font-semibold truncate block">{s.name}</Go>
-          <div className="text-[10px] font-mono text-slate-500 truncate">{s.role === "main" ? "main" : "load balancer"} · {s.ip}:{s.http_port}{s.domain && s.ssl_status === "active" ? ` · ${s.domain}` : ""}</div>
+          <div className="text-[10px] font-mono text-slate-500 truncate">{s.role === "main" ? "main" : "load balancer"}{s.ip ? ` · ${s.ip}:${s.http_port}` : ""}{s.domain && s.ssl_status === "active" ? ` · ${s.domain}` : ""}</div>
         </div>
         <Status value={l ? "online" : s.status === "installing" ? "installing" : "offline"} testid={`dash-server-status-${s.id}`} />
       </div>
