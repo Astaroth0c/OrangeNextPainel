@@ -65,7 +65,7 @@ login(Req, Body) ->
 
 admin_login(Req, Row, Ip, RlKey, CodeId) ->
     case admin_ip_ok(Req) of
-        true -> session(Req, Row, Ip, RlKey, CodeId);
+        true -> np_security:admin_seen(Ip), session(Req, Row, Ip, RlKey, CodeId);
         false ->
             np_security:note(Ip, <<"admin_ip">>, <<"blocked">>, #{detail => <<"admin login from an IP not in Allowed admin IPs">>, path => <<"/api/auth/login">>}),
             np_util:err(Req, 403, <<"Your IP address is not allowed to use the admin panel">>)

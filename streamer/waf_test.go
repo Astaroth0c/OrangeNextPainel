@@ -248,11 +248,11 @@ func TestWafSettingsApplied(t *testing.T) {
 	setMu.Unlock()
 	defer func() { setMu.Lock(); set = old; setMu.Unlock() }()
 	in := wafTestSettings()
-	in.WafBanMinutes, in.Waf404Limit, in.WafDeniedLimit, in.WafTrusted = 7, 41, 31, "203.0.113.0/24"
+	in.WafBanMinutes, in.Waf404Limit, in.WafDeniedLimit, in.WafTrusted, in.WafSoft = 7, 41, 31, "203.0.113.0/24", "198.51.100.9"
 	applySettings(in)
 	s := cfg()
 	if !s.WafEnabled || s.WafMode != "block" || s.WafBanMinutes != 7 || !s.WafSQLi || !s.WafXSS || !s.WafTraversal || !s.WafCmd ||
-		!s.WafScanners || !s.WafProbes || s.Waf404Limit != 41 || s.WafDeniedLimit != 31 || s.WafTrusted != "203.0.113.0/24" {
+		!s.WafScanners || !s.WafProbes || s.Waf404Limit != 41 || s.WafDeniedLimit != 31 || s.WafTrusted != "203.0.113.0/24" || s.WafSoft != "198.51.100.9" {
 		t.Fatalf("settings not applied: %+v", s)
 	}
 }
@@ -343,5 +343,31 @@ func TestWafDeniedCounting(t *testing.T) {
 	}
 	if !isBanned("198.51.100.42") {
 		t.Fatal("internal key guessing not banned")
+	}
+}
+
+// an IP an admin signed in from: attacks are logged, never blocked; an existing ban does not lock it out
+func TestWafAdminIPSoft(t *testing.T) {
+	setMu.Lock()
+	old := set
+	set = wafTestSettings()
+	set.WafSoft = "198.51.100.60"
+	setMu.Unlock()
+	defer func() { setMu.Lock(); set = old; setMu.Unlock() }()
+	if wafStop(httptest.NewRecorder(), wafReq("GET", "/.env", "Mozilla/5.0", nil, ""), "198.51.100.60") || isBanned("198.51.100.60") {
+		t.Fatal("admin IP blocked or banned")
+	}
+	secMu.Lock()
+	logged := secAgg["198.51.100.60|probe|logged"] != nil
+	secMu.Unlock()
+	if !logged {
+		t.Fatal("attack from an admin IP not logged")
+	}
+	wafBan("198.51.100.60", cfg())
+	if wafStop(httptest.NewRecorder(), wafReq("GET", "/api/info", "Mozilla/5.0", nil, ""), "198.51.100.60") {
+		t.Fatal("a banned admin IP was locked out of the panel")
+	}
+	if !wafStop(httptest.NewRecorder(), wafReq("GET", "/.env", "Mozilla/5.0", nil, ""), "198.51.100.61") {
+		t.Fatal("other IPs not blocked any more")
 	}
 }

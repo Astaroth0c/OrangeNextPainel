@@ -24,6 +24,9 @@ In **Block** mode (default) the request is refused and the IP is banned on every
 Never blocked: your servers, the IPs of *Never block these IPs* (Security Center), *Settings > Security > Never
 block* and *Allowed admin IPs*. Line passwords are never inspected (any character works) and never logged.
 
+For 24 hours after an admin signs in, requests from that IP are still checked and logged but never blocked nor
+banned, so a false alarm cannot lock the owner out of the panel.
+
 ## Security log
 
 Attacks of the same IP and type within 2 minutes share one line with a hit count. Requests are shown with

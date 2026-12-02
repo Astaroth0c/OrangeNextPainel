@@ -196,7 +196,8 @@ func wafStop(w http.ResponseWriter, r *http.Request, ip string) bool {
 	if !s.WafEnabled || wafTrusted(ip, s) {
 		return false
 	}
-	block := s.WafMode != "log"
+	// an IP an admin signed in from is never blocked (a false alarm cannot lock the owner out), only logged
+	block := s.WafMode != "log" && !ipIn(ip, s.WafSoft)
 	if block && isBanned(ip) && !strings.HasPrefix(r.URL.Path, acmePrefix) {
 		wafEvent(r, ip, "banned_ip", "request refused", "", "blocked")
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -381,7 +382,7 @@ func loginFields(r *http.Request) []string {
 // wafAfter counts what scanners leave behind: missing pages and refused API calls (forged or stolen sessions)
 func wafAfter(w *outWriter, r *http.Request, ip string, p []string) {
 	s := cfg()
-	if !s.WafEnabled || s.WafMode == "log" || wafTrusted(ip, s) {
+	if !s.WafEnabled || s.WafMode == "log" || wafTrusted(ip, s) || ipIn(ip, s.WafSoft) {
 		return
 	}
 	code := w.code

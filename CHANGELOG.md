@@ -3,6 +3,13 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.119
+
+### Security Center
+- **The owner cannot be locked out by a false alarm**: for 24 hours after an admin signs in, requests from that IP
+  are still checked and written to the security log, but never blocked nor banned (a ban for wrong line logins no
+  longer locks that IP out of the panel either). Reseller sign-ins do not get this.
+
 ## 1.2.118
 
 ### Security Center (new page, System > Security Center)

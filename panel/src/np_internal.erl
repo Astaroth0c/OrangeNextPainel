@@ -28,7 +28,8 @@ engine_keys() -> ?ENGINE_KEYS.
 engine_settings() ->
     (maps:with(?ENGINE_KEYS, np_db:settings()))#{<<"ssl_off_nodes">> =>
         [I || #{<<"id">> := I, <<"role">> := R, <<"ssl_enabled">> := E} <- np_cluster:servers(), R =/= <<"proxy">>, E =/= true],
-                                                         <<"link_pins">> => np_link:pins(), <<"waf_trusted">> => np_security:trusted()}.
+                                                         <<"link_pins">> => np_link:pins(), <<"waf_trusted">> => np_security:trusted(),
+                                                         <<"waf_soft">> => np_security:admin_ips()}.
 
 %% API for the streaming engines: the local one (node 1) and the load balancers (own key + registered IP)
 handle(Path, Req) ->

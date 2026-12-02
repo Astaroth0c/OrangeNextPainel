@@ -326,6 +326,7 @@ type Settings struct {
 	Waf404Limit    int    `json:"waf_404_limit"`
 	WafDeniedLimit int    `json:"waf_denied_limit"`
 	WafTrusted     string `json:"waf_trusted"`
+	WafSoft        string `json:"waf_soft"` // IPs an admin signed in from: checked and logged, never blocked
 	// status videos: which are on, and the version of the admin's own clips
 	Videos   map[string]bool  `json:"status_videos"`
 	VideoVer map[string]int64 `json:"status_video_ver"`
@@ -409,6 +410,7 @@ func applySettings(s Settings) {
 		set.FloodSeconds = max(1, s.FloodSeconds)
 		set.FloodExclude = s.FloodExclude
 		set.WafEnabled, set.WafMode, set.WafBanMinutes, set.WafTrusted = s.WafEnabled, s.WafMode, max(1, s.WafBanMinutes), s.WafTrusted
+		set.WafSoft = s.WafSoft
 		set.WafSQLi, set.WafXSS, set.WafTraversal, set.WafCmd, set.WafScanners, set.WafProbes = s.WafSQLi, s.WafXSS, s.WafTraversal, s.WafCmd, s.WafScanners, s.WafProbes
 		set.Waf404Limit, set.WafDeniedLimit = max(0, s.Waf404Limit), max(0, s.WafDeniedLimit)
 		set.Timezone = s.Timezone

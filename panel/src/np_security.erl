@@ -1,5 +1,5 @@
 -module(np_security).
--export([report/2, log/4, note/4, trusted/0, is_trusted/1, summary/0, manual/3, settings_keys/0, check/1]).
+-export([report/2, log/4, note/4, trusted/0, is_trusted/1, summary/0, manual/3, settings_keys/0, check/1, admin_seen/1, admin_ips/0]).
 
 %% Security center, panel side: the security log (attacks seen by the engines, panel logins, refused areas, bans)
 %% and the bans, never on our own servers nor on the never-block lists
@@ -15,6 +15,24 @@ trusted() ->
     Ips = [Ip || S <- Srv, K <- [<<"ip">>, <<"private_ip">>], Ip <- [maps:get(K, S, null)], is_binary(Ip), Ip =/= <<>>],
     Lists = [V || K <- [<<"waf_whitelist">>, <<"flood_ips_exclude">>, <<"allowed_ips_admin">>], V <- [np_util:ss(K)], V =/= <<>>],
     iolist_to_binary(lists:join(<<"\n">>, Ips ++ Lists)).
+
+%% IPs an admin signed in from (24 h): checked and logged by the engines but never blocked nor banned,
+%% so a false alarm cannot lock the owner out
+admin_seen(Ip) ->
+    K = <<"np:admip:", Ip/binary>>,
+    New = np_kv:q(["GET", K]) =/= <<"1">>,
+    np_kv:q(["SET", K, <<"1">>, "EX", 86400]),
+    New andalso spawn(fun() -> catch np_admin:ctrl_all("/reload_settings", #{}) end),
+    ok.
+
+admin_ips() -> iolist_to_binary(lists:join(<<"\n">>, [binary:part(K, 9, byte_size(K) - 9) || K <- scan(<<"0">>, [])])).
+
+scan(Cur, Acc) ->
+    case catch np_kv:q(["SCAN", Cur, "MATCH", "np:admip:*", "COUNT", 500]) of
+        [<<"0">>, Ks] -> Acc ++ Ks;
+        [Next, Ks] when length(Acc) < 5000 -> scan(Next, Acc ++ Ks);
+        _ -> Acc
+    end.
 
 is_trusted(Ip) -> Ip =:= <<"127.0.0.1">> orelse Ip =:= <<"::1">> orelse np_util:ip_in(Ip, trusted()).
 
