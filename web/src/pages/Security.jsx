@@ -139,7 +139,7 @@ const GROUPS = [
       options: [{ value: "block", label: "Block the IP everywhere (a few minutes, permanently if it keeps going)" }, { value: "log", label: "Log only (nothing blocked)" }] },
     T("waf_sqli", "SQL injection"), T("waf_xss", "Script injection (XSS)"), T("waf_traversal", "File access (path traversal)"), T("waf_cmd", "Command injection"),
     T("waf_scanners", "Attack tools", "sqlmap, Nikto, Nmap, Nuclei, WPScan…"), T("waf_probes", "Secret file probes", ".env, .git, wp-login, phpMyAdmin, database dumps…"),
-    N("waf_404_limit", "Missing pages before a block", "Per IP within 60 s. 0 = off. Recommended: 40."),
+    N("waf_404_limit", "Missing pages before a block", "Different missing pages per IP within 60 s (images, logos, styles and the same page asked again are not counted). 0 = off. Recommended: 40."),
     N("waf_denied_limit", "Refused API calls before a block", "Wrong or stolen panel sessions, per IP within 60 s. 0 = off. Recommended: 30."),
   ] },
   { id: "ban", title: "Block, then permanent ban", icon: Ban, tone: "text-rose-300", fields: [
@@ -149,8 +149,8 @@ const GROUPS = [
   { id: "lines", title: "Brute force: app logins (lines)", icon: KeyRound, tone: "text-amber-300", fields: [
     N("bruteforce_username_attempts", "Different usernames or passwords before a block", "From one IP (or for one username) within the window below. A customer fixing a typo tries 1 to 3. 0 = off. Recommended: 10."),
     N("bruteforce_frequency", "Brute force window (seconds)", "For lines and MAC addresses. Recommended: 600 (10 minutes)."),
-    N("waf_perm_logins", "New logins while blocked before a permanent ban", "Different usernames, passwords or MAC addresses within 30 s while blocked. A person retyping is slower, an app retrying the same login is not counted. 0 = never permanent. Recommended: 3."),
-    N("auth_flood_limit", "Same wrong login repeated before a short block", "An app with an old password retrying: blocked for a moment, never banned permanently. 0 = off. Recommended: 20."),
+    N("waf_perm_logins", "New logins while blocked before a permanent ban", "Different wrong usernames, passwords or MAC addresses within 30 s while blocked. A customer's valid login never counts (many customers can share one IP), nor an app retrying the same login; a person retyping is slower. 0 = never permanent. Recommended: 5."),
+    N("auth_flood_limit", "Different wrong logins before a short block", "From one IP within 60 s on apps and streams. The same wrong login repeated by an app (old password, removed box) only counts beyond 10 times this number, a real flood. 0 = off. Recommended: 20."),
     N("auth_flood_seconds", "…within (seconds)", "Recommended: 60."),
     N("ban_minutes", "Block for repeated wrong logins (minutes)", "Recommended: 5."),
   ] },

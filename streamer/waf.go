@@ -8,11 +8,13 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -80,9 +82,10 @@ type secEvent struct {
 }
 
 var (
-	secMu  sync.Mutex
-	secAgg = map[string]*secEvent{}
-	wafCnt = map[string]*[3]int64{} // ip -> 404s, refused API calls, window end (secMu)
+	secMu   sync.Mutex
+	secAgg  = map[string]*secEvent{}
+	wafCnt  = map[string]*[3]int64{}       // ip -> 404s, refused API calls, window end (secMu)
+	wafMiss = map[string]map[string]bool{} // ip -> missing pages already counted in the window (secMu)
 )
 
 func (s Settings) wafOn(kind string) bool {
@@ -172,6 +175,7 @@ func secFlusher() {
 		for ip, c := range wafCnt {
 			if c[2] < now {
 				delete(wafCnt, ip)
+				delete(wafMiss, ip)
 			}
 		}
 		secMu.Unlock()
@@ -334,6 +338,9 @@ func wafAttackID(r *http.Request, kind, rule, detail string) string {
 func wafLogin(r *http.Request) string {
 	p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	if i := wafPassSeg(p); i > 0 && p[0] != "hls" && p[0] != "hlsd" && p[0] != "tsarc" && p[0] != "relay" && p[0] != "streaming" {
+		if wafValidLine(p[i-1], p[i]) {
+			return ""
+		}
 		return wafHash(p[i-1] + "\x00" + p[i])
 	}
 	if r.Method == http.MethodPost && r.Body != nil {
@@ -343,14 +350,92 @@ func wafLogin(r *http.Request) string {
 	u, pw, mac := r.Form.Get("username"), r.Form.Get("password"), r.Form.Get("mac")
 	switch {
 	case u != "" || pw != "":
+		if wafValidLine(u, pw) {
+			return ""
+		}
 		return wafHash(u + "\x00" + pw)
 	case mac != "":
+		if loginCheck("mac", strings.ToLower(mac), "") {
+			return ""
+		}
 		return wafHash("mac\x00" + strings.ToLower(mac))
 	}
 	if c, err := r.Cookie("mac"); err == nil && c.Value != "" {
-		return wafHash("mac\x00" + strings.ToLower(qUnescape(c.Value)))
+		m := strings.ToLower(qUnescape(c.Value))
+		if loginCheck("mac", m, "") {
+			return ""
+		}
+		return wafHash("mac\x00" + m)
 	}
 	return ""
+}
+
+// a customer's valid line behind a blocked IP (many customers share one: mobile operators, hotels) is not a guess
+func wafValidLine(u, pw string) bool {
+	if u == "" || pw == "" {
+		return false
+	}
+	s := cfg()
+	repMu.RLock()
+	if rep == nil {
+		repMu.RUnlock()
+		return loginCheck("line", u, pw)
+	}
+	defer repMu.RUnlock()
+	lid := rep.byUser[u]
+	if !s.CaseSensitive {
+		lid = rep.byLower[strings.ToLower(u)]
+	}
+	l := rep.Lines[lid]
+	return l != nil && subtle.ConstantTimeCompare([]byte(l.P), []byte(pw)) == 1
+}
+
+// main server (no local copy) and boxes: the panel says whether the login is real; kept 60 s. Panel unreachable: not counted.
+var (
+	loginCheck = panelLoginOK
+	loginMu    sync.Mutex
+	loginKnown = map[string][2]int64{} // hash -> {1 real / 0 not, expiry}
+)
+
+func panelLoginOK(kind, a, b string) bool {
+	k := wafHash(kind + "\x00" + a + "\x00" + b)
+	now := time.Now().Unix()
+	loginMu.Lock()
+	e, ok := loginKnown[k]
+	loginMu.Unlock()
+	if ok && e[1] > now {
+		return e[0] == 1
+	}
+	var res struct {
+		OK bool `json:"ok"`
+	}
+	if err := panelPost("/internal/login_ok", map[string]string{"kind": kind, "u": a, "p": b}, &res); err != nil {
+		return true
+	}
+	v := int64(0)
+	if res.OK {
+		v = 1
+	}
+	loginMu.Lock()
+	if len(loginKnown) > 20000 {
+		loginKnown = map[string][2]int64{}
+	}
+	loginKnown[k] = [2]int64{v, now + 60}
+	loginMu.Unlock()
+	return res.OK
+}
+
+// images, styles, scripts, fonts and crawler files: apps and browsers ask for missing ones all the time
+func wafStatic(path string) bool {
+	low := strings.ToLower(path)
+	if strings.HasSuffix(low, "/robots.txt") || strings.HasSuffix(low, "/sitemap.xml") || strings.Contains(low, "apple-touch-icon") {
+		return true
+	}
+	switch strings.ToLower(filepath.Ext(low)) {
+	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".ico", ".bmp", ".avif", ".css", ".js", ".map", ".woff", ".woff2", ".ttf", ".otf", ".eot":
+		return true
+	}
+	return false
 }
 
 func wafHash(s string) string {
@@ -565,8 +650,8 @@ func wafAfter(w *outWriter, r *http.Request, ip string, p []string) {
 	code := w.code
 	slot := -1
 	switch {
-	case code == http.StatusNotFound && s.Waf404Limit > 0 && p[0] != "hls" && p[0] != "hlsd" && p[0] != "tsarc" && !wafStreamURL(p):
-		// panel pages only: a missing channel (a restreamer retrying a removed one) is not a scan
+	case code == http.StatusNotFound && s.Waf404Limit > 0 && p[0] != "hls" && p[0] != "hlsd" && p[0] != "tsarc" && !wafStreamURL(p) && !wafStatic(r.URL.Path):
+		// panel pages only: a missing channel (a restreamer retrying a removed one) or a missing logo is not a scan
 		slot = 0
 	case s.WafDeniedLimit > 0 && (code == http.StatusUnauthorized && p[0] == "api" ||
 		(code == http.StatusUnauthorized || code == http.StatusForbidden) && p[0] == "internal"):
@@ -582,6 +667,22 @@ func wafAfter(w *outWriter, r *http.Request, ip string, p []string) {
 	if c == nil || c[2] < now {
 		c = &[3]int64{0, 0, now + 60}
 		wafCnt[ip] = c
+		delete(wafMiss, ip)
+	}
+	if slot == 0 {
+		// only different missing pages count: the same one asked again (an app retrying) is not a scan
+		m := wafMiss[ip]
+		if m == nil {
+			m = map[string]bool{}
+			wafMiss[ip] = m
+		}
+		if m[r.URL.Path] {
+			secMu.Unlock()
+			return
+		}
+		if len(m) < 512 {
+			m[r.URL.Path] = true
+		}
 	}
 	c[slot]++
 	over := slot == 0 && c[0] == int64(s.Waf404Limit) || slot == 1 && c[1] == int64(s.WafDeniedLimit)

@@ -1113,9 +1113,16 @@ func parseMedia(pl, base string) (int64, []hlsSeg, int) {
 	return seq, segs, target
 }
 
-// janitor: stop idle on-demand hubs
+// a viewer left: the on-demand grace counts from now
+func (h *Hub) leave() {
+	h.lastUse.Store(time.Now().Unix())
+	h.viewers.Add(-1)
+}
+
+// janitor: an on-demand channel closes idle_timeout_s after its last viewer (or after an admin's Start nobody watched),
+// checked every second like XC VM's on-demand instant off; 24/7 channels and recordings keep running
 func hubJanitor() {
-	for range time.Tick(5 * time.Second) {
+	for range time.Tick(time.Second) {
 		if draining.Load() {
 			continue
 		}
@@ -1124,7 +1131,7 @@ func hubJanitor() {
 		hubsMu.RLock()
 		var stop []int64
 		for id, h := range hubs {
-			if h.viewers.Load() > 0 || h.cfg.AlwaysOn || h.pinned.Load() || h.recCount() > 0 {
+			if h.viewers.Load() > 0 || h.cfg.AlwaysOn || h.recCount() > 0 {
 				h.lastUse.Store(now)
 				continue
 			}

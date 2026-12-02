@@ -129,9 +129,9 @@ auth(P, Ip, Ua) ->
         bad -> {400, <<"INVALID_CREDENTIALS">>};
         Mac ->
             case np_devices:line_device(<<"enigma2">>, Mac) of
-                undefined -> np_lines:auth_fail(Ip), np_lines:brute(Ip, <<"bruteforce_mac_attempts">>, <<"m:", Ip/binary>>, Mac),
+                undefined -> np_lines:auth_fail(Ip, Mac), np_lines:brute(Ip, <<"bruteforce_mac_attempts">>, <<"m:", Ip/binary>>, Mac),
                              {401, <<"INVALID_CREDENTIALS">>};
-                #{<<"lock_device">> := true, <<"modem_mac">> := M} when M =/= <<>>, M =/= Mmac -> np_lines:auth_fail(Ip), {403, <<"E2_DEVICE_LOCK_FAILED">>};
+                #{<<"lock_device">> := true, <<"modem_mac">> := M} when M =/= <<>>, M =/= Mmac -> np_lines:auth_fail(Ip, <<Mac/binary, 0, Mmac/binary>>), {403, <<"E2_DEVICE_LOCK_FAILED">>};
                 #{<<"enabled">> := false} -> {403, <<"BANNED">>};
                 D = #{<<"id">> := Id} ->
                     Token = string:uppercase(binary:encode_hex(crypto:strong_rand_bytes(16))),

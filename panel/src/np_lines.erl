@@ -1,5 +1,5 @@
 -module(np_lines).
--export([rs/2, node_content/2, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/1, auth_fail/3, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
+-export([rs/2, node_content/2, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
 
 -define(STALE, 45).
 
@@ -9,15 +9,23 @@ deny(Code, Msg) -> {error, Code, Msg}.
 %% blocked IPs (too many failed logins) and the failed-login counter
 banned(Ip) -> np_kv:q(["EXISTS", <<"np:ban:", Ip/binary>>]) =:= <<"1">>.
 
-auth_fail(Ip) ->
+%% wrong logins from one IP (Login = what was tried): different ones count; the same one repeated by an app (an old password,
+%% a removed box) only beyond 10x the limit, a real flood -- like XC VM, a retrying app never blocks an IP shared by customers
+auth_fail(Ip, Login) ->
     Lim = np_util:si(<<"auth_flood_limit">>, 10),
     case Lim > 0 andalso not np_util:ip_in(Ip, np_util:ss(<<"flood_ips_exclude">>)) of
         false -> ok;
         true ->
-            K = <<"np:af:", Ip/binary>>,
-            [N, _] = np_kv:qp([["INCR", K], ["EXPIRE", K, max(10, np_util:si(<<"auth_flood_seconds">>, 60)), "NX"]]),
-            case np_util:int(N) >= Lim of
-                true -> ban(Ip), np_kv:q(["DEL", K]),
+            Win = max(10, np_util:si(<<"auth_flood_seconds">>, 60)),
+            K = <<"np:af:", Ip/binary>>, D = <<"np:afd:", Ip/binary>>,
+            H = binary:encode_hex(crypto:hash(sha, Login), lowercase),
+            [N, _] = np_kv:qp([["INCR", K], ["EXPIRE", K, Win, "NX"]]),
+            Dn = case np_kv:q(["SET", <<"np:afs:", Ip/binary, ":", H/binary>>, "1", "NX", "EX", Win]) of
+                     <<"OK">> -> [X, _] = np_kv:qp([["INCR", D], ["EXPIRE", D, Win, "NX"]]), np_util:int(X);
+                     _ -> 0
+                 end,
+            case Dn >= Lim orelse np_util:int(N) >= 10 * Lim of
+                true -> ban(Ip), np_kv:q(["DEL", K, D]),
                         np_security:note(Ip, <<"auth_flood">>, <<"banned">>, #{detail => <<"too many wrong logins on apps and streams">>}), ok;
                 false -> ok
             end
@@ -25,7 +33,7 @@ auth_fail(Ip) ->
 
 %% a wrong login with the username and password tried (brute force counters too)
 auth_fail(Ip, User, Pass) ->
-    auth_fail(Ip),
+    auth_fail(Ip, <<User/binary, 0, Pass/binary>>),
     brute(Ip, <<"bruteforce_username_attempts">>, <<"u:", Ip/binary>>, User),
     _ = Pass =/= <<>> andalso brute(Ip, <<"bruteforce_username_attempts">>, <<"p:", User/binary>>, Pass),
     ok.
@@ -102,6 +110,17 @@ scan(Cur, Acc) ->
     end.
 
 unban(Ip) -> np_kv:qp([["DEL", <<"np:ban:", Ip/binary>>], ["DEL", <<"np:af:", Ip/binary>>]]), np_sync:broadcast(#{t => unban, ip => Ip}), ok.
+
+%% Security center: is a login tried from a blocked IP real (a customer's line, a registered box)? Real ones never make
+%% the ban permanent (many customers can share one IP)
+login_ok(#{<<"kind">> := <<"mac">>, <<"u">> := Mac}) when is_binary(Mac), Mac =/= <<>> ->
+    np_db:val("SELECT 1 FROM devices WHERE lower(mac) = lower($1) LIMIT 1", [Mac]) =:= 1;
+login_ok(#{<<"u">> := U, <<"p">> := P}) when is_binary(U), is_binary(P), U =/= <<>>, P =/= <<>> ->
+    case np_db:row(line_sql(), [U]) of
+        #{<<"password">> := Pw} when is_binary(Pw), byte_size(Pw) =:= byte_size(P) -> crypto:hash_equals(Pw, P);
+        _ -> false
+    end;
+login_ok(_) -> false.
 
 line_sql() ->
     W = case np_util:sb(<<"case_sensitive_line">>) of true -> "username = $1"; false -> "lower(username) = lower($1)" end,

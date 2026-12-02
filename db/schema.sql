@@ -259,7 +259,7 @@ INSERT INTO settings(key, value) VALUES
   ('flood_seconds', '2'),
   ('auth_flood_limit', '10'),
   ('auth_flood_seconds', '60'),
-  ('ban_minutes', '15'),
+  ('ban_minutes', '5'),
   ('flood_ips_exclude', '""'),
   ('allowed_ips_admin', '""'),
   ('disable_ts', 'false'),
@@ -948,5 +948,9 @@ ON CONFLICT (key) DO NOTHING;
 UPDATE settings s SET value = v.new::jsonb FROM (VALUES ('waf_ban_minutes', '60', '5'), ('ban_minutes', '15', '5'), ('auth_flood_limit', '10', '20'),
   ('bruteforce_username_attempts', '0', '10'), ('bruteforce_mac_attempts', '0', '10'), ('bruteforce_frequency', '300', '600')) v(key, old, new)
 WHERE s.key = v.key AND s.value = v.old::jsonb AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'waf_perm_logins');
-INSERT INTO settings(key, value) VALUES ('waf_perm_attacks', '1'), ('waf_perm_logins', '3'), ('waf_ssh', 'true'), ('ssh_bf_users', '4'),
+INSERT INTO settings(key, value) VALUES ('waf_perm_attacks', '1'), ('waf_perm_logins', '5'), ('waf_ssh', 'true'), ('ssh_bf_users', '4'),
   ('ssh_bf_fails', '10'), ('ssh_bf_fast', '5'), ('ssh_bf_window', '600'), ('ssh_perm_tries', '5') ON CONFLICT (key) DO NOTHING;
+-- 1.2.121: while blocked only wrong logins count, 5 within 30 s (1.2.120 had 3). Once, only over the 1.2.120 default.
+UPDATE settings SET value = '5'::jsonb WHERE key = 'waf_perm_logins' AND value = '3'::jsonb
+  AND NOT EXISTS (SELECT 1 FROM settings WHERE key = 'waf_tuned_121');
+INSERT INTO settings(key, value) VALUES ('waf_tuned_121', 'true') ON CONFLICT (key) DO NOTHING;

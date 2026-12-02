@@ -210,11 +210,31 @@ func TestWafCounters(t *testing.T) {
 	set = wafTestSettings()
 	setMu.Unlock()
 	defer func() { setMu.Lock(); set = old; setMu.Unlock() }()
-	defer func() { repMu.Lock(); delete(bans, "198.51.100.30"); delete(bans, "198.51.100.31"); repMu.Unlock() }()
-	for i := 0; i < 5; i++ {
+	defer func() {
+		repMu.Lock()
+		for _, ip := range []string{"198.51.100.30", "198.51.100.31", "198.51.100.33", "198.51.100.34"} {
+			delete(bans, ip)
+		}
+		repMu.Unlock()
+	}()
+	miss := func(ip, path string) {
 		ow := &outWriter{ResponseWriter: httptest.NewRecorder()}
 		ow.WriteHeader(404)
-		wafAfter(ow, wafReq("GET", "/nothing", "", nil, ""), "198.51.100.30", []string{"nothing"})
+		wafAfter(ow, wafReq("GET", path, "", nil, ""), ip, strings.Split(strings.Trim(path, "/"), "/"))
+	}
+	for i := 0; i < 20; i++ {
+		miss("198.51.100.33", "/nothing")
+		miss("198.51.100.34", "/logos/"+strconv.Itoa(i)+".png")
+		miss("198.51.100.34", "/assets/app"+strconv.Itoa(i)+".js")
+	}
+	if isBanned("198.51.100.33") || isBanned("198.51.100.34") {
+		t.Fatal("the same missing page asked again, or missing logos / scripts, counted as a page scan")
+	}
+	for i := 0; i < 5; i++ {
+		if isBanned("198.51.100.30") {
+			t.Fatalf("404 scanner banned after %d pages", i)
+		}
+		miss("198.51.100.30", "/nothing"+strconv.Itoa(i))
 	}
 	if !isBanned("198.51.100.30") {
 		t.Fatal("404 scanner not banned")
@@ -392,9 +412,13 @@ func wafSetFor(t *testing.T) {
 	setMu.Lock()
 	old := set
 	set = wafTestSettings()
-	set.WafBanMinutes, set.WafPermAttacks, set.WafPermLogins = 5, 1, 3
+	set.WafBanMinutes, set.WafPermAttacks, set.WafPermLogins = 5, 1, 5
 	setMu.Unlock()
 	t.Cleanup(func() { setMu.Lock(); set = old; setMu.Unlock() })
+	wafTestLines(t)
+	oldCheck := loginCheck
+	loginCheck = func(kind, a, b string) bool { return kind == "mac" && a == "00:1a:79:aa:bb:cc" }
+	t.Cleanup(func() { loginCheck = oldCheck })
 }
 
 func banExp(ip string) int64 {
@@ -478,7 +502,7 @@ func TestWafPermAttacksThreshold(t *testing.T) {
 	}
 }
 
-// brute force block: 3 different logins within 30 s while blocked = permanent; the same login retried never counts
+// brute force block: 5 different wrong logins within 30 s while blocked = permanent; the same login retried never counts
 func TestWafBruteThenPermanent(t *testing.T) {
 	wafSetFor(t)
 	ip := "198.51.100.73"
@@ -493,12 +517,14 @@ func TestWafBruteThenPermanent(t *testing.T) {
 	}
 	r := wafReq("POST", "/player_api.php", "okhttp", map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, "username=alice&password=1234")
 	wafStop(httptest.NewRecorder(), r, ip)
-	if banExp(ip) >= permBan {
-		t.Fatal("permanent after 2 different logins")
-	}
 	wafStop(httptest.NewRecorder(), wafReq("GET", "/portal.php?type=stb&action=handshake", "MAG250", map[string]string{"Cookie": "mac=00%3A1A%3A79%3A00%3A00%3A01; stb_lang=en"}, ""), ip)
+	wafStop(httptest.NewRecorder(), wafReq("GET", "/live/carol/x1/3.ts", "VLC", nil, ""), ip)
+	if banExp(ip) >= permBan {
+		t.Fatal("permanent after 4 different logins")
+	}
+	wafStop(httptest.NewRecorder(), wafReq("GET", "/xmltv.php?username=dave&password=x2", "VLC", nil, ""), ip)
 	if banExp(ip) != permBan {
-		t.Fatal("3 different logins within 30 s while blocked did not ban permanently")
+		t.Fatal("5 different logins within 30 s while blocked did not ban permanently")
 	}
 	secMu.Lock()
 	ev := secAgg[ip+"|bruteforce|permanent"]
@@ -514,7 +540,7 @@ func TestWafMacBrute(t *testing.T) {
 	ip := "198.51.100.74"
 	defer wafClear(ip)
 	handleMsg([]byte(`{"t":"ban","ip":"198.51.100.74","ttl":300,"why":"bruteforce"}`))
-	for _, m := range []string{"00:1A:79:00:00:10", "00:1A:79:00:00:11", "00:1A:79:00:00:12"} {
+	for _, m := range []string{"00:1A:79:00:00:10", "00:1A:79:00:00:11", "00:1A:79:00:00:12", "00:1A:79:00:00:13", "00:1A:79:00:00:14"} {
 		wafStop(httptest.NewRecorder(), wafReq("GET", "/stalker_portal/server/load.php?type=stb&action=handshake&mac="+m, "MAG254", nil, ""), ip)
 	}
 	if banExp(ip) != permBan {
@@ -569,5 +595,117 @@ func TestBanSnapshotPermanent(t *testing.T) {
 	repMu.RUnlock()
 	if p != permBan || tmp >= permBan || tmp < time.Now().Unix()+100 || why != "bruteforce" {
 		t.Fatalf("snapshot: %d %d %q", p, tmp, why)
+	}
+}
+
+func wafTestLines(t *testing.T, ls ...*rLine) {
+	repMu.Lock()
+	old := rep
+	r := newReplica()
+	for _, l := range ls {
+		r.Lines[l.ID] = l
+	}
+	r.reindex()
+	rep = r
+	repMu.Unlock()
+	t.Cleanup(func() { repMu.Lock(); rep = old; repMu.Unlock() })
+}
+
+// many customers behind one blocked IP (a mobile operator, a hotel): their valid logins are refused but never make the ban
+// permanent; wrong ones still do
+func TestWafValidLoginsNeverCount(t *testing.T) {
+	wafSetFor(t)
+	var ls []*rLine
+	for i := 1; i <= 8; i++ {
+		ls = append(ls, &rLine{ID: int64(i), U: "Cust" + strconv.Itoa(i), P: "pw" + strconv.Itoa(i), En: true})
+	}
+	wafTestLines(t, ls...)
+	ip := "198.51.100.76"
+	defer wafClear(ip)
+	handleMsg([]byte(`{"t":"ban","ip":"198.51.100.76","ttl":300,"why":"bruteforce"}`))
+	for i := 1; i <= 8; i++ {
+		n := strconv.Itoa(i)
+		for _, u := range []string{"/player_api.php?username=cust" + n + "&password=pw" + n, "/live/Cust" + n + "/pw" + n + "/1.ts"} {
+			w := httptest.NewRecorder()
+			if !wafStop(w, wafReq("GET", u, "TiviMate", nil, ""), ip) || w.Code != 403 {
+				t.Fatalf("blocked IP served %s", u)
+			}
+		}
+	}
+	if banExp(ip) >= permBan {
+		t.Fatal("valid customers behind a blocked IP made the ban permanent")
+	}
+	for i := 1; i <= 5; i++ {
+		wafStop(httptest.NewRecorder(), wafReq("GET", "/player_api.php?username=cust1&password=guess"+strconv.Itoa(i), "", nil, ""), ip)
+		if perm := banExp(ip) == permBan; perm != (i == 5) {
+			t.Fatalf("after %d wrong logins permanent=%v", i, perm)
+		}
+	}
+}
+
+// panel unreachable (load balancer alone): an app repeating its old password is never blocked, a flood or a guess is
+func TestLocalAuthFailDistinct(t *testing.T) {
+	setMu.Lock()
+	old := set
+	set = wafTestSettings()
+	set.AuthFloodLimit, set.AuthFloodSeconds, set.BanMinutes = 5, 60, 5
+	setMu.Unlock()
+	a, b := "198.51.100.93", "198.51.100.94"
+	defer func() {
+		setMu.Lock()
+		set = old
+		setMu.Unlock()
+		repMu.Lock()
+		delete(bans, a)
+		delete(bans, b)
+		repMu.Unlock()
+	}()
+	for i := 0; i < 49; i++ {
+		localAuthFail(a, "old\x00pass")
+	}
+	if isBanned(a) {
+		t.Fatal("an app repeating its old password was blocked")
+	}
+	localAuthFail(a, "old\x00pass")
+	if !isBanned(a) {
+		t.Fatal("a real flood (10x the limit) was not blocked")
+	}
+	for i := 0; i < 4; i++ {
+		localAuthFail(b, "u"+strconv.Itoa(i)+"\x00p")
+	}
+	if isBanned(b) {
+		t.Fatal("blocked before 5 different wrong logins")
+	}
+	localAuthFail(b, "u9\x00p")
+	if !isBanned(b) {
+		t.Fatal("5 different wrong logins not blocked")
+	}
+}
+
+// main server (no local copy): the panel says which logins are real; a registered box behind the blocked IP never counts
+func TestWafMainServerAsksPanel(t *testing.T) {
+	wafSetFor(t)
+	repMu.Lock()
+	rep = nil
+	repMu.Unlock()
+	loginCheck = func(kind, a, b string) bool {
+		return kind == "line" && a == "real" && b == "pw" || kind == "mac" && a == "00:1a:79:aa:bb:cc"
+	}
+	ip := "198.51.100.77"
+	defer wafClear(ip)
+	handleMsg([]byte(`{"t":"ban","ip":"198.51.100.77","ttl":300,"why":"bruteforce"}`))
+	for i := 0; i < 8; i++ {
+		wafStop(httptest.NewRecorder(), wafReq("GET", "/player_api.php?username=real&password=pw&action=get_live_streams&i="+strconv.Itoa(i), "", nil, ""), ip)
+		wafStop(httptest.NewRecorder(), wafReq("GET", "/portal.php?type=stb&action=handshake&r="+strconv.Itoa(i), "MAG250", map[string]string{"Cookie": "mac=00%3A1A%3A79%3AAA%3ABB%3ACC"}, ""), ip)
+	}
+	for i := 1; i <= 4; i++ {
+		wafStop(httptest.NewRecorder(), wafReq("GET", "/player_api.php?username=real&password=bad"+strconv.Itoa(i), "", nil, ""), ip)
+	}
+	if banExp(ip) >= permBan {
+		t.Fatal("real logins or a registered box counted towards a permanent ban")
+	}
+	wafStop(httptest.NewRecorder(), wafReq("GET", "/player_api.php?username=real&password=bad5", "", nil, ""), ip)
+	if banExp(ip) != permBan {
+		t.Fatal("5 wrong logins while blocked on the main server did not ban permanently")
 	}
 }

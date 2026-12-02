@@ -124,7 +124,7 @@ token_of(P) -> maps:get(np_mag_token, P, get(np_mag_token)).
 
 %% unknown MAC: failed-login counter, and Settings > Security > "MAC brute force" (many MACs tried from one IP)
 bad_box(Ip, Mac) ->
-    np_lines:auth_fail(Ip),
+    np_lines:auth_fail(Ip, case is_binary(Mac) of true -> Mac; false -> <<>> end),
     _ = is_binary(Mac) andalso np_lines:brute(Ip, <<"bruteforce_mac_attempts">>, <<"m:", Ip/binary>>, Mac),
     ok.
 

@@ -70,6 +70,9 @@ route([<<"internal">>, <<"authorize">>], Req, Node) ->
         {ok, M} -> np_util:ok(R, M);
         {error, Code, Msg} -> np_util:err(R, Code, Msg)
     end;
+route([<<"internal">>, <<"login_ok">>], Req, _Node) ->
+    {B, R} = np_util:body(Req),
+    np_util:ok(R, #{ok => np_lines:login_ok(B)});
 route([<<"internal">>, <<"heartbeat">>], Req, Node) ->
     {B, R} = np_util:body(Req),
     Node =/= 1 andalso np_lbwatch:link_up(Node),

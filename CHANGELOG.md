@@ -3,6 +3,29 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.121
+
+### Bans tuned for real customers (compared with XC VM, fail2ban and CrowdSec)
+- **An app repeating the same wrong login never blocks the IP** (like XC VM): only different wrong logins count; the same
+  one repeated (old password, removed box) only counts beyond 10 times the limit, a real flood. Same rule on load
+  balancers when the panel is unreachable.
+- **Valid customers never make a ban permanent**: while an IP is blocked, valid line logins and registered boxes are refused
+  but not counted (many customers can share one IP: mobile operators, hotels). It now takes 5 different wrong logins
+  within 30 s (was 3); servers still on the old default 3 move to 5 once.
+- **Missing pages**: missing logos, images, styles and scripts no longer count, and only different missing pages count.
+- First short block is 5 minutes on new installs too.
+
+### On-demand channels
+- An on-demand channel closes by itself once its grace (Settings, seconds without viewers) has passed after its last viewer,
+  TS or HLS, now checked every second (60 s grace: closed at about 61 s).
+- A channel started from the panel (Start / Restart) gets a full grace, then closes by itself if nobody watches (before, it
+  stayed on until Stop). 24/7 channels and recordings keep running.
+
+### Panel
+- Back from another app (phone, tab in the background): no more red "Failed to fetch". Refreshes pause while the page is
+  hidden and run again when it is shown; a read lost to a sleeping connection is retried quietly (changes are never sent
+  twice); a real outage says so clearly.
+
 ## 1.2.120
 
 ### Security Center

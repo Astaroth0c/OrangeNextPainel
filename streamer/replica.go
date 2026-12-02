@@ -102,6 +102,7 @@ var (
 	bans     = map[string]int64{} // ip -> unix expiry, permBan = until unbanned (repMu)
 	banWhy   = map[string]string{}
 	fails    = map[string][2]int64{}
+	failIDs  = map[string]map[string]bool{} // ip -> different wrong logins in the window (repMu)
 )
 
 // next to the archive directory (load balancers: /var/lib/nexlb), else the panel's data directory
@@ -279,23 +280,35 @@ func isBanned(ip string) bool {
 }
 
 // failed login while the panel is unreachable: the same flood rule as the panel, applied here
-func localAuthFail(ip string) {
+// panel unreachable: the panel's rule -- different wrong logins count, the same one repeated by an app only beyond 10x the limit
+func localAuthFail(ip, login string) {
 	s := cfg()
 	if s.AuthFloodLimit <= 0 || ipIn(ip, s.FloodExclude) {
 		return
 	}
 	now := time.Now().Unix()
+	h := wafHash(login)
 	repMu.Lock()
 	f := fails[ip]
 	if f[1] < now {
 		f = [2]int64{0, now + int64(max(10, s.AuthFloodSeconds))}
+		delete(failIDs, ip)
 	}
 	f[0]++
 	fails[ip] = f
-	ban := f[0] >= int64(s.AuthFloodLimit)
+	m := failIDs[ip]
+	if m == nil {
+		m = map[string]bool{}
+		failIDs[ip] = m
+	}
+	if len(m) < 1024 {
+		m[h] = true
+	}
+	ban := len(m) >= s.AuthFloodLimit || f[0] >= 10*int64(s.AuthFloodLimit)
 	if ban {
 		bans[ip] = now + 60*int64(max(1, s.BanMinutes))
 		delete(fails, ip)
+		delete(failIDs, ip)
 	}
 	repMu.Unlock()
 	if ban {
@@ -362,7 +375,7 @@ func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res 
 	repMu.RUnlock()
 	if soft != nil {
 		if soft.code == 401 && !wsUp.Load() {
-			localAuthFail(ip)
+			localAuthFail(ip, user+"\x00"+pass)
 		}
 		return nil, soft, false
 	}

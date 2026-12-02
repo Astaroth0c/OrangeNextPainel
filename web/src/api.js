@@ -5,13 +5,36 @@ export const auth = {
   set(t) { t ? localStorage.setItem(TOKEN, t) : localStorage.removeItem(TOKEN); },
 };
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// back from another app: wait until the page is shown again (the phone wakes its connection meanwhile)
+const shown = () => document.visibilityState !== "hidden" ? Promise.resolve() : new Promise((r) => {
+  const f = () => { if (document.visibilityState !== "hidden") { document.removeEventListener("visibilitychange", f); r(); } };
+  document.addEventListener("visibilitychange", f);
+});
+
+// a dropped connection (app switched, phone asleep, network waking up): reads are retried quietly, changes are never sent twice
+async function send(url, opts) {
+  for (let i = 0; ; i++) {
+    try { return await fetch(url, opts); } catch {
+      if (opts.method !== "GET" || i >= 3) {
+        const e = new Error(navigator.onLine === false ? "You are offline: check your connection" : "The panel could not be reached: check your connection and try again");
+        e.network = true;
+        throw e;
+      }
+      await shown();
+      await sleep([700, 2000, 4000][i]);
+    }
+  }
+}
+
 export async function api(path, { method = "GET", body, query } = {}) {
   let url = "/api" + path;
   if (query) {
     const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== "" && v !== undefined && v !== null));
     if ([...q].length) url += "?" + q;
   }
-  const res = await fetch(url, {
+  const res = await send(url, {
     method,
     headers: { "Content-Type": "application/json", ...(auth.token ? { Authorization: "Bearer " + auth.token } : {}) },
     body: body !== undefined ? JSON.stringify(body) : undefined,

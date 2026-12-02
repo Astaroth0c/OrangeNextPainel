@@ -214,6 +214,7 @@ func handleMsg(data []byte) {
 		repMu.Lock()
 		delete(bans, m.IP)
 		delete(fails, m.IP)
+		delete(failIDs, m.IP)
 		delete(banWhy, m.IP)
 		repMu.Unlock()
 		wafForget(m.IP)

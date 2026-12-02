@@ -206,11 +206,14 @@ export function usePoll(fn, ms, deps = []) {
   const ref = useRef(fn);
   ref.current = fn;
   useEffect(() => {
-    let alive = true;
-    const tick = () => alive && ref.current();
-    tick();
+    let alive = true, back;
+    // paused while the page is hidden (another app, phone asleep), refreshed as soon as it is shown again
+    const tick = () => alive && document.visibilityState !== "hidden" && ref.current();
+    ref.current();
     const t = setInterval(tick, ms);
-    return () => { alive = false; clearInterval(t); };
+    const vis = () => { if (document.visibilityState === "visible") { clearTimeout(back); back = setTimeout(tick, 800); } };
+    document.addEventListener("visibilitychange", vis);
+    return () => { alive = false; clearInterval(t); clearTimeout(back); document.removeEventListener("visibilitychange", vis); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);
 }

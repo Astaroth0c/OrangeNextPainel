@@ -41,7 +41,7 @@ func serveRelay(w http.ResponseWriter, r *http.Request, idS, childS, tokS string
 	h.lastUse.Store(time.Now().Unix())
 	h.viewers.Add(1)
 	h.relays.Add(1)
-	defer func() { h.viewers.Add(-1); h.relays.Add(-1) }()
+	defer func() { h.leave(); h.relays.Add(-1) }()
 	w.Header().Set("Content-Type", "video/mp2t")
 	w.Header().Set("Cache-Control", "no-store")
 	if !waitFirst(r, h, nil) {

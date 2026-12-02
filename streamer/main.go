@@ -386,7 +386,10 @@ func controlOne(action string, id int64) {
 	switch action {
 	case "start":
 		if cfg, err := streamCfg(id); err == nil && cfg.Enabled && onNode(cfg) {
-			getHub(id, cfg).pinned.Store(true)
+			// started by an admin: a full grace from now, then it closes like any on-demand channel nobody watches
+			h := getHub(id, cfg)
+			h.pinned.Store(true)
+			h.lastUse.Store(time.Now().Unix())
 		}
 	case "stop":
 		stopHub(id, true)

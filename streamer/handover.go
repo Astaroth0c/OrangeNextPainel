@@ -771,7 +771,7 @@ func handlePeerRelay(w http.ResponseWriter, r *http.Request) {
 	}
 	h.viewers.Add(1)
 	h.peerRelays.Add(1)
-	defer func() { h.viewers.Add(-1); h.peerRelays.Add(-1) }()
+	defer func() { h.leave(); h.peerRelays.Add(-1) }()
 	w.Header().Set("Content-Type", "video/mp2t")
 	if !waitFirst(r, h, nil) {
 		http.Error(w, "stream unavailable", http.StatusServiceUnavailable)
@@ -1084,7 +1084,7 @@ func adoptTS(m adoptMsg, nc net.Conn) {
 	default:
 	}
 	h.viewers.Add(1)
-	defer h.viewers.Add(-1)
+	defer h.leave()
 	if m.Relay {
 		h.relays.Add(1)
 		defer h.relays.Add(-1)
