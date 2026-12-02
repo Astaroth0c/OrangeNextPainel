@@ -703,13 +703,36 @@ ssl_issue(Domain, Test, UseInPlaylists) ->
                    {ok, As} -> lists:member(binary_to_list(Ip), [inet:ntoa(A) || A <- As]);
                    _ -> false
                end,
+    %% a proxied domain (Cloudflare orange cloud...) does not resolve to this server but still reaches it on port 80
+    Via = case Ok andalso not Resolves of true -> probe(Domain); false -> direct end,
     if
         not Ok -> {error, <<"Invalid domain name">>};
-        not Resolves -> {error, <<"This domain does not point to ", Ip/binary, " yet. Create an A record and wait a few minutes.">>};
+        Via =:= none -> {error, <<"This domain does not reach this server yet. Create an A record to ", Ip/binary,
+                                  " (or a proxied record, e.g. Cloudflare, that forwards port 80 to it) and wait a few minutes.">>};
         true ->
+            %% behind Cloudflare the viewers' real address is in CF-Connecting-IP (trusted from Cloudflare's ranges only)
+            Via =:= cloudflare andalso cloudflare_on(),
             np_db:q("UPDATE servers SET domain = $1, ssl_status = $2 WHERE id = 1", [Domain, case Test of true -> <<"testing">>; false -> <<"issuing">> end]),
             spawn(fun() -> run_cert(Domain, Test, UseInPlaylists) end),
             ok
+    end.
+
+cloudflare_on() ->
+    np_db:q("INSERT INTO settings(key, value) VALUES ('cloudflare', 'true') ON CONFLICT (key) DO UPDATE SET value = 'true'", []),
+    np_cache:ldel(settings),
+    np_cache:bump().
+
+%% does the domain reach this panel? It must answer the one-time code on port 80 -> cloudflare | proxy | none
+probe(Domain) ->
+    Code = binary:encode_hex(crypto:strong_rand_bytes(12)),
+    persistent_term:put(np_ssl_probe, {Code, erlang:monotonic_time(second) + 60}),
+    R = httpc:request(get, {"http://" ++ binary_to_list(Domain) ++ "/api/ssl_probe/" ++ binary_to_list(Code), [{"user-agent", "NexPanel-SSL-check"}]},
+                      [{timeout, 15000}, {connect_timeout, 8000}, {autoredirect, true}], [{body_format, binary}]),
+    persistent_term:erase(np_ssl_probe),
+    case R of
+        {ok, {{_, 200, _}, Hs, Body}} when Body =:= <<"np-", Code/binary>> ->
+            case lists:keymember("cf-ray", 1, Hs) of true -> cloudflare; false -> proxy end;
+        _ -> none
     end.
 
 run_cert(Domain, Test, UseInPlaylists) ->

@@ -3,6 +3,22 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.128
+
+### Main server domain behind Cloudflare, load balancer certificates on former XC VM servers
+- The main server's domain can now be a proxied record (Cloudflare orange cloud): instead of requiring the domain to
+  resolve to the main server's IP, the panel asks the domain for a one-time code over port 80 and accepts it when this
+  panel answers (directly or through the proxy). A domain that does not reach the server is still refused, with a
+  clearer message. Let's Encrypt validates through the proxy the same way.
+- When the domain answers through Cloudflare, the "Cloudflare" setting is turned on by itself, so the viewers' real
+  address is read from `CF-Connecting-IP` (trusted only from Cloudflare's own address ranges) instead of seeing
+  Cloudflare's addresses for everyone (line IP limits, bans, countries).
+- Load balancer certificates (sslip.io or own domain) failed with "does not point to this server (validation file
+  not found, HTTP 404)" on servers that ran XC VM before: the engine wrote Let's Encrypt's validation file into XC VM's
+  old certbot folder although the engine itself serves port 80 now. That folder is only used while XC VM's web
+  server still owns port 80; otherwise the engine answers the validation itself.
+- Engine version 1.2.128.
+
 ## 1.2.127
 
 ### XC VM compatible stream API (`/xaapi`): DRM sources and server statistics

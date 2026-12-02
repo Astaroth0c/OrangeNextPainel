@@ -5,6 +5,16 @@ handle(<<"POST">>, [<<"api">>, <<"auth">>, <<"login">>], Req) ->
     {B, R} = np_util:body(Req),
     np_auth:login(R, B);
 handle(<<"POST">>, [<<"api">>, <<"auth">>, <<"logout">>], Req) -> np_auth:logout(Req);
+%% SSL of the main domain: only the one-time code this panel just generated is answered (the domain reaches this server, directly or through a proxy)
+handle(<<"GET">>, [<<"api">>, <<"ssl_probe">>, Code], Req) ->
+    case persistent_term:get(np_ssl_probe, undefined) of
+        {C, Exp} when C =:= Code ->
+            case erlang:monotonic_time(second) < Exp of
+                true -> cowboy_req:reply(200, #{<<"content-type">> => <<"text/plain">>, <<"cache-control">> => <<"no-store">>}, <<"np-", Code/binary>>, Req);
+                false -> np_util:err(Req, 404, <<"Not found">>)
+            end;
+        _ -> np_util:err(Req, 404, <<"Not found">>)
+    end;
 handle(<<"GET">>, [<<"api">>, <<"info">>], Req) ->
     np_util:ok(Req, #{<<"service_name">> => np_db:setting(<<"service_name">>), <<"public_url">> => np_util:public_base(Req), <<"version">> => version()});
 handle(M, [<<"api">>, Area | Rest], Req) ->

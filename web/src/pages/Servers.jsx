@@ -144,7 +144,7 @@ function SslCard({ main, reload }) {
     <div className="space-y-3" data-testid="ssl-card">
       <h3 className="font-mono text-sm font-semibold flex items-center gap-2"><ShieldCheck className={cx("w-4 h-4", main.ssl_enabled ? "text-emerald-300" : "text-slate-500")} />Domain & SSL</h3>
       <SslSwitch s={main} reload={reload} testid="ssl-enabled-toggle" />
-      <p className="text-[11px] text-slate-500">Point an A record of your domain to <span className="font-mono text-slate-300">{main.ip || "this server"}</span>, then get a free Let's Encrypt certificate. It renews automatically. No domain? Use the free address <span className="font-mono text-slate-300">{sslip(main.ip)}</span>.</p>
+      <p className="text-[11px] text-slate-500">Point an A record of your domain to <span className="font-mono text-slate-300">{main.ip || "this server"}</span> (a Cloudflare proxied record works too: the real viewer IPs are then read from Cloudflare), then get a free Let's Encrypt certificate. It renews automatically. No domain? Use the free address <span className="font-mono text-slate-300">{sslip(main.ip)}</span>.</p>
       <div className="grid sm:grid-cols-[1fr_auto_auto] gap-2 items-end">
         <Field label="Domain"><div className="flex gap-2"><Input data-testid="ssl-domain-input" placeholder="tv.example.com" value={domain} onChange={(e) => setDomain(e.target.value.trim())} />
           {main.ip && <Button data-testid="ssl-use-sslip-btn" onClick={() => setDomain(sslip(main.ip))}>Free address</Button>}</div></Field>

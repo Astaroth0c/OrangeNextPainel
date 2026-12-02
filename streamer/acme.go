@@ -36,7 +36,7 @@ type sslState struct {
 	Expires string `json:"expires,omitempty"`
 }
 
-const xcWebroot = "/home/xc_vm/certbot-webroot"
+var xcWebroot = "/home/xc_vm/certbot-webroot"
 
 var (
 	sslMu    sync.Mutex
@@ -288,22 +288,31 @@ func writeAtomic(p string, b []byte, mode os.FileMode) error {
 	return os.Rename(p+".new", p)
 }
 
-// serveChallenge publishes the answer: file in an existing port-80 web root, or a temporary listener on :80
-func serveChallenge(path, token, body string) (func(), error) {
-	root := os.Getenv("NP_ACME_WEBROOT")
-	if root == "" {
+// challengeRoot: folder served on port 80 by the certificate tool (main) or by XC VM's web server while it still owns port 80;
+// "" = this engine answers itself (XC VM's folder is left over on a former XC VM load balancer)
+func challengeRoot(port int) string {
+	if root := os.Getenv("NP_ACME_WEBROOT"); root != "" {
+		return root
+	}
+	if port != 80 {
 		if fi, err := os.Stat(xcWebroot + "/.well-known/acme-challenge"); err == nil && fi.IsDir() {
-			root = xcWebroot
+			return xcWebroot
 		}
 	}
-	if root != "" {
+	return ""
+}
+
+// serveChallenge publishes the answer: file in an existing port-80 web root, or a temporary listener on :80
+func serveChallenge(path, token, body string) (func(), error) {
+	_, port, _ := edgeHTTP.state()
+	if root := challengeRoot(port); root != "" {
 		f := filepath.Join(root, ".well-known", "acme-challenge", token)
 		if err := os.WriteFile(f, []byte(body), 0o644); err != nil {
 			return nil, fmt.Errorf("cannot write the validation file: %v", err)
 		}
 		return func() { os.Remove(f) }, nil
 	}
-	if _, port, _ := edgeHTTP.state(); port == 80 {
+	if port == 80 {
 		acmeTokens.Store(path, body)
 		return func() { acmeTokens.Delete(path) }, nil
 	}

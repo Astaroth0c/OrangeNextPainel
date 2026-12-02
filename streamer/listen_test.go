@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -111,5 +112,26 @@ func TestACMEFromWebroot(t *testing.T) {
 	serveACME(w, httptest.NewRequest("GET", "http://x"+acmePrefix+"mem", nil))
 	if w.Body.String() != "m" {
 		t.Fatalf("in-memory token: %q", w.Body.String())
+	}
+}
+
+// a former XC VM load balancer keeps XC's certbot folder: once this engine owns port 80 it answers itself
+func TestACMERootXCLeftover(t *testing.T) {
+	old := xcWebroot
+	defer func() { xcWebroot = old }()
+	xcWebroot = t.TempDir()
+	if err := os.MkdirAll(xcWebroot+"/.well-known/acme-challenge", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("NP_ACME_WEBROOT", "")
+	if r := challengeRoot(80); r != "" {
+		t.Fatalf("engine on port 80 must answer itself, got %q", r)
+	}
+	if r := challengeRoot(0); r != xcWebroot {
+		t.Fatalf("XC VM still on port 80: want its folder, got %q", r)
+	}
+	t.Setenv("NP_ACME_WEBROOT", "/var/lib/x")
+	if r := challengeRoot(80); r != "/var/lib/x" {
+		t.Fatalf("main server: want NP_ACME_WEBROOT, got %q", r)
 	}
 }
