@@ -7,7 +7,7 @@ import TelegramBot from "./pages/telegram/TelegramBot";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import Connections from "./pages/Connections";
-import { Streams, Movies, Series, Categories } from "./pages/Content";
+import { Streams, Movies, Series, EpisodesAll, Categories } from "./pages/Content";
 import Bouquets from "./pages/Bouquets";
 import Epg from "./pages/Epg";
 import { Lines, Resellers, Packages } from "./pages/Business";
@@ -79,7 +79,7 @@ export default function App() {
 }
 
 const PAGES = {
-  dashboard: <Dashboard />, connections: <Connections admin />, streams: <Streams />, movies: <Movies />, series: <Series />, categories: <Categories />,
+  dashboard: <Dashboard />, connections: <Connections admin />, streams: <Streams />, movies: <Movies />, series: <Series />, episodes: <EpisodesAll />, categories: <Categories />,
   bouquets: <Bouquets />, epg: <Epg />, lines: <Lines />, resellers: <Resellers />, packages: <Packages />, proxies: <ProxiesHub />, logs: <Logs />,
   servers: <Servers />, watch_folders: <WatchFolders />, providers: <Providers />, settings: <SettingsPage />, groups: <Groups />, admins: <Admins />,
   access_codes: <AccessCodes />, recordings: <Recordings />, import: <Import />, backups: <Backups />, updates: <Updates />,

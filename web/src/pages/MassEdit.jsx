@@ -9,6 +9,7 @@ import { Button, Card, Confirm, Input, PageHead, Select, Tabs, Textarea, Toggle,
 import { FORMATS } from "./Business";
 import { KINDS, RENEW_SETS, ago, buildBody, fieldOf, keyLabel, missing, newChange, renewing, sentence, show } from "./massFields";
 import { AutoRestartField } from "./AutoRestart";
+import { useUrlTab } from "../urlAction";
 
 // big pages to tick thousands of items at once (XC VM style)
 const MASS_SIZES = [50, 100, 250, 500, 1000, 3000, 5000];
@@ -366,7 +367,7 @@ export default function MassEdit() {
   const { user } = useAuth();
   const [lookups] = useLookups();
   const kinds = useMemo(() => Object.keys(KINDS).filter((k) => can(user, KINDS[k].page)), [user]);
-  const [kind, setKind] = useState(kinds[0]);
+  const [kind, setKind] = useUrlTab("kind", kinds, kinds[0]);
   return (
     <div className="space-y-4 rise" data-testid="mass-edit-page">
       <PageHead title="Mass Edit" sub="Change many items at once: 1. choose them, 2. choose the changes, 3. check and apply." />

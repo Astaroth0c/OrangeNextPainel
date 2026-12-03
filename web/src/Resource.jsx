@@ -228,13 +228,15 @@ export default function ResourcePage(props) {
 
   const ctx = { reload: load, edit: (r) => setEdit({ id: r.id, form: toForm({ ...r }) }), toast };
 
-  // deep link: ?open=<id> opens the item, ?q= and filter keys preset the list
+  // deep link: ?open=<id> opens the item, ?new=1 the add form (menu "Add ..."), ?q= and filter keys preset the list
   useEffect(() => {
     const id = sp.get("open");
-    if (!id) return;
+    const add = sp.get("new");
+    if (!id && !add) return;
     wantTab.current = sp.get("form_tab");
-    if (canEdit && fields) api(`${endpoint}/${id}`).then((r) => r && ctx.edit(r)).catch(() => {});
-    const n = new URLSearchParams(sp); n.delete("open"); n.delete("form_tab"); setSp(n, { replace: true });
+    if (id && canEdit && fields) api(`${endpoint}/${id}`).then((r) => r && ctx.edit(r)).catch(() => {});
+    if (!id && canCreate && fields) setEdit({ id: null, form: { ...defaults } });
+    const n = new URLSearchParams(sp); n.delete("open"); n.delete("form_tab"); n.delete("new"); setSp(n, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sp, endpoint]);
 

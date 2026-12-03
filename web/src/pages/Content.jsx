@@ -3,6 +3,8 @@ import { useSearchParams } from "react-router-dom";
 import { Clapperboard, Film, Radio, ArrowUpDown, FileText, Layers, RotateCw, Play, Server, SlidersHorizontal, Square, ListVideo, Search, Gauge, Tv } from "lucide-react";
 import { api, fmt } from "../api";
 import ResourcePage, { useLookups } from "../Resource";
+import { LookupSelect } from "../Filters";
+import { useUrlAction } from "../urlAction";
 import { ServerTree, TimeshiftField } from "./StreamServers";
 import { Button, Card, Go, IconBtn, Input, Modal, PageHead, Status, Tabs, Textarea, Toggle, usePoll, useToast } from "../ui";
 import { DrmKids, DrmWarning, PlaylistField, ProbeField, ProbeModal, StreamDetails, SubtitlesField, cleanSubs, infoLine } from "./Media";
@@ -284,14 +286,19 @@ const vodSource = [
   { key: "proxy_id", label: "Source proxy", type: "select", optionsFrom: proxyOpts, placeholder: "Direct (no proxy)" },
 ];
 
+// menu "Import a folder" / "Import an M3U list" (?import=folder|m3u)
+const importHeader = (kind, lk, imp) => (ctx) => <><M3uImport lookups={lk} onDone={ctx.reload} trigger={imp?.v === "m3u" ? imp : null} />
+  <FolderImport kind={kind} lookups={lk} onDone={ctx.reload} trigger={imp?.v === "folder" ? imp : null} /></>;
+
 export function Movies() {
   const [lk, reloadLk] = useLookups();
   const [rk, setRk] = useState(0);
+  const imp = useUrlAction("import");
   return (
     <ResourcePage testid="movies-page" urlKeys={["provider_id", "watch_folder_id"]} title="Movies" endpoint="/admin/movies" lookups={lk} createLabel="Add movie" modalWide reloadKey={rk}
       bulkExtra={(sel, done) => <AddToBouquet kind="movie" ids={sel} done={done} bouquets={lk.bouquets} />}
       defaults={{ enabled: true, container: "auto" }}
-      header={(ctx) => <><M3uImport lookups={lk} onDone={ctx.reload} /><FolderImport kind="movie" lookups={lk} onDone={ctx.reload} /></>}
+      header={importHeader("movie", lk, imp)}
       onSaved={(saved, edit) => saveBouquets("movies", saved, edit)}
       filters={[catFilter("movie"), serverFilter("No server (URL source)"), enabledFilter]}
       formTabs={VOD_TABS}
@@ -366,43 +373,101 @@ function EpisodesTmdb({ series, reload }) {
   );
 }
 
+// the series of an episode form (Add episode from the menu: picked in the form)
+const seriesCache = {};
+function WithSeries({ id, children }) {
+  const [s, setS] = useState(seriesCache[id] || null);
+  useEffect(() => {
+    if (!id) { setS(null); return; }
+    if (seriesCache[id]) { setS(seriesCache[id]); return; }
+    api(`/admin/series/${id}`).then((r) => { seriesCache[id] = r; setS(r); }).catch(() => setS(null));
+  }, [id]);
+  if (!id) return <p className="text-[11px] text-slate-500" data-testid="episode-series-first">Choose the series first.</p>;
+  return s ? children(s) : <p className="text-[11px] text-slate-500">Loading the series…</p>;
+}
+
+// Add / edit episode like XC VM: Details / Information / Advanced / Servers; series = the series, or null to pick it in the form
+const episodeFields = (series) => {
+  const withS = (v, fn) => (series ? fn(series) : <WithSeries id={v.series_id}>{fn}</WithSeries>);
+  return [
+    ...(series ? [] : [
+      { key: "series_id", label: "Series", type: "custom", required: true, full: true, tab: "details", show: (v) => !v.id, hint: "Like XC VM: the series this episode belongs to",
+        render: (v, set) => <LookupSelect endpoint="/admin/series" placeholder="Type the series name…" value={v.series_id ? String(v.series_id) : ""} onChange={(x) => set("series_id", x ? Number(x) : null)} testid="episode-series-pick" /> },
+      { key: "series_name", label: "Series", type: "custom", full: true, tab: "details", show: (v) => !!v.id, render: (v) => <span className="text-sm text-slate-200" data-testid="episode-series-name">{v.series_name}</span> },
+    ]),
+    { key: "season", label: "Season", type: "number", required: true, tab: "details" },
+    { key: "episode", label: "Episode", type: "number", required: true, tab: "details" },
+    { key: "tmdb_ep", label: "Fill from TMDB", type: "custom", full: true, tab: "details", render: (v, set) => withS(v, (sr) => <EpisodeTmdb v={v} set={set} series={sr} />) },
+    { key: "title", label: "Title", full: true, tab: "details" },
+    { key: "source", label: "Source: link or file on a server", required: true, full: true, type: "custom", tab: "details", render: (v, set, l) => withS(v, (sr) => <SourceField v={v} set={set} lookups={l} kind="episode" series={sr} />) },
+    { key: "enabled", label: "Enabled", type: "toggle", tab: "details" },
+    { key: "image", label: "Image URL", full: true, tab: "info" },
+    { key: "plot", label: "Plot", type: "textarea", full: true, tab: "info" },
+    { key: "release_date", label: "Air date", type: "date", tab: "info" },
+    { key: "duration_min", label: "Duration (minutes)", type: "number", tab: "info" },
+    { key: "rating", label: "Rating (0-10)", type: "number", step: "0.1", tab: "info" },
+    directField,
+    { key: "container", label: "Container", type: "custom", tab: "advanced", render: (v, set) => <ContainerPick form={v} set={set} options={CONTAINERS} /> },
+    ...vodSource.map((f) => ({ ...f, tab: "advanced" })),
+    subsField("advanced"),
+    serversField,
+  ];
+};
+const episodeBody = ({ series_name, server_names, proxy_name, server_name, tmdb_ep: _t, ...f }) => ({ ...f, subtitles: cleanSubs(f.subtitles) });
+const EP_DEFAULTS = { season: 1, episode: 1, enabled: true, container: "auto", server_ids: [] };
+const epCol = { key: "se", label: "Ep", render: (r) => <span className="font-mono text-blue-300">S{String(r.season).padStart(2, "0")}E{String(r.episode).padStart(2, "0")}</span> };
+const epTitleCol = { key: "title", label: "Title", render: (r) => (
+  <div className="flex items-center gap-2">{r.image ? <img src={r.image} alt="" className="w-12 h-7 object-cover rounded" /> : <div className="w-12 h-7 rounded bg-slate-800" />}<span>{r.title}</span></div>) };
+const epTail = [
+  { key: "container", label: "Type", render: (r) => <span className="font-mono uppercase text-[11px] text-slate-400">{r.container}</span> },
+  { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
+];
+
 function Episodes({ series, onClose }) {
   const [lk] = useLookups();
   return (
     <Modal open={!!series} onClose={onClose} title={`Episodes · ${series?.name || ""}`} wide testid="episodes-modal">
       {series && (
         <ResourcePage compact testid="episodes-list" title={`${series.name}`} endpoint="/admin/episodes" baseQuery={{ series_id: series.id }} perPage={200}
-          lookups={lk} createLabel="Add episode" defaults={{ series_id: series.id, season: 1, episode: 1, enabled: true, container: "auto", server_ids: [] }} formTabs={VOD_TABS}
+          lookups={lk} createLabel="Add episode" defaults={{ ...EP_DEFAULTS, series_id: series.id }} formTabs={VOD_TABS}
           header={(ctx) => <><SeasonAdd series={series} lookups={lk} reload={ctx.reload} /><EpisodesTmdb series={series} reload={ctx.reload} /></>}
-          fields={[
-            { key: "season", label: "Season", type: "number", required: true, tab: "details" },
-            { key: "episode", label: "Episode", type: "number", required: true, tab: "details" },
-            { key: "tmdb_ep", label: "Fill from TMDB", type: "custom", full: true, tab: "details", render: (v, set) => <EpisodeTmdb v={v} set={set} series={series} /> },
-            { key: "title", label: "Title", full: true, tab: "details" },
-            { key: "source", label: "Source: link or file on a server", required: true, full: true, type: "custom", tab: "details", render: (v, set, l) => <SourceField v={v} set={set} lookups={l} kind="episode" series={series} /> },
-            { key: "enabled", label: "Enabled", type: "toggle", tab: "details" },
-            { key: "image", label: "Image URL", full: true, tab: "info" },
-            { key: "plot", label: "Plot", type: "textarea", full: true, tab: "info" },
-            { key: "release_date", label: "Air date", type: "date", tab: "info" },
-            { key: "duration_min", label: "Duration (minutes)", type: "number", tab: "info" },
-            { key: "rating", label: "Rating (0-10)", type: "number", step: "0.1", tab: "info" },
-            directField,
-            { key: "container", label: "Container", type: "custom", tab: "advanced", render: (v, set) => <ContainerPick form={v} set={set} options={CONTAINERS} /> },
-            ...vodSource.map((f) => ({ ...f, tab: "advanced" })),
-            subsField("advanced"),
-            serversField,
-          ]}
-          toBody={({ series_name, proxy_name, server_name, tmdb_ep: _t, ...f }) => ({ ...f, subtitles: cleanSubs(f.subtitles) })}
-          columns={[
-            { key: "se", label: "Ep", render: (r) => <span className="font-mono text-blue-300">S{String(r.season).padStart(2, "0")}E{String(r.episode).padStart(2, "0")}</span> },
-            { key: "title", label: "Title", render: (r) => (
-              <div className="flex items-center gap-2">{r.image ? <img src={r.image} alt="" className="w-12 h-7 object-cover rounded" /> : <div className="w-12 h-7 rounded bg-slate-800" />}<span>{r.title}</span></div>) },
-            { key: "container", label: "Type", render: (r) => <span className="font-mono uppercase text-[11px] text-slate-400">{r.container}</span> },
-            { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
-          ]}
+          fields={episodeFields(series)} toBody={episodeBody} columns={[epCol, epTitleCol, ...epTail]}
         />
       )}
     </Modal>
+  );
+}
+
+/* Episodes page (XC VM "Manage Episodes"): pick a series to add a whole season or fill it from TMDB */
+function SeriesTools({ lookups, reload }) {
+  const [id, setId] = useState("");
+  return (
+    <div className="flex flex-wrap items-center gap-2" data-testid="episodes-series-tools">
+      <LookupSelect className="w-56" endpoint="/admin/series" placeholder="Series for a whole season…" value={id} onChange={setId} testid="episodes-season-series" />
+      {id && <WithSeries id={Number(id)}>{(s) => <><SeasonAdd series={s} lookups={lookups} reload={reload} /><EpisodesTmdb series={s} reload={reload} /></>}</WithSeries>}
+    </div>
+  );
+}
+
+export function EpisodesAll() {
+  const [lk] = useLookups();
+  const [sp] = useSearchParams();
+  return (
+    <ResourcePage testid="episodes-page" title="Episodes" sub="Every episode of every series. Add episode: choose the series, then its source, information and servers, like XC VM."
+      endpoint="/admin/episodes" lookups={lk} createLabel="Add episode" modalWide urlKeys={["series_id"]} defaultSort={{ key: "id", dir: "desc" }}
+      defaults={{ ...EP_DEFAULTS, series_id: Number(sp.get("series_id")) || null }} formTabs={VOD_TABS}
+      header={(ctx) => <SeriesTools lookups={lk} reload={ctx.reload} />}
+      filters={[{ key: "series_id", type: "lookup", endpoint: "/admin/series", label: "All series" },
+        { key: "server", label: "All servers", options: (l) => [{ value: "none", label: "No server (URL source)" }, ...(l.servers || []).map((x) => ({ value: x.id, label: x.name }))] }, enabledFilter]}
+      fields={episodeFields(null)} toBody={episodeBody}
+      columns={[
+        { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
+        { key: "series_name", label: "Series", render: (r) => <span className="font-medium" data-testid={`episode-series-${r.id}`}>{r.series_name}</span> },
+        epCol, epTitleCol,
+        { key: "server_names", label: "Servers", render: (r) => <span className="text-[11px] font-mono text-slate-400" data-testid={`episode-servers-${r.id}`}>{(r.server_names || []).join(", ") || "—"}</span> },
+        ...epTail,
+      ]}
+    />
   );
 }
 
@@ -410,12 +475,13 @@ export function Series() {
   const [lk, reloadLk] = useLookups();
   const [ep, setEp] = useState(null);
   const [rk, setRk] = useState(0);
+  const imp = useUrlAction("import");
   return (
     <>
       <ResourcePage testid="series-page" title="Series" endpoint="/admin/series" lookups={lk} createLabel="Add series" modalWide reloadKey={`${ep ? 1 : 0}-${rk}`}
         bulkExtra={(sel, done) => <AddToBouquet kind="series" ids={sel} done={done} bouquets={lk.bouquets} />}
         defaults={{ enabled: true }}
-        header={(ctx) => <><M3uImport lookups={lk} onDone={ctx.reload} /><FolderImport kind="series" lookups={lk} onDone={ctx.reload} /></>}
+        header={importHeader("series", lk, imp)}
         onSaved={async (saved, edit) => {
           await saveBouquets("series", saved, edit);
           // created from a provider: its episodes come along
@@ -477,6 +543,8 @@ function CategoryList({ kind, label }) {
   const [lk] = useLookups();
   const [order, setOrder] = useState(false);
   const [rk, setRk] = useState(0);
+  const ord = useUrlAction("order");
+  useEffect(() => { if (ord) setOrder(true); }, [ord]);
   return (<>
     <ResourcePage compact testid={`categories-${kind}`} lookups={lk} title={`${label} categories`} endpoint="/admin/categories" baseQuery={{ kind }}
       createLabel="Add category" defaults={{ kind, sort: 0 }} bulk={["delete"]} reloadKey={rk}

@@ -100,7 +100,7 @@ function CatMode({ label, kind, value, set, lookups, testid }) {
   );
 }
 
-export function M3uImport({ lookups, onDone }) {
+export function M3uImport({ lookups, onDone, trigger }) {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [src, setSrc] = useState("url");
@@ -115,6 +115,7 @@ export function M3uImport({ lookups, onDone }) {
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(null);
   const reset = () => { setPv(null); setSel([]); setDone(null); setPage(1); };
+  useEffect(() => { if (trigger) { setOpen(true); reset(); } }, [trigger]);
   const preview = async () => {
     setBusy(true);
     try {

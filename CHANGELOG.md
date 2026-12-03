@@ -3,6 +3,23 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.133
+
+### Menus like XC VM
+- Each page of the menu opens its options, like the XC VM menus: Add / Manage / Import / Mass edit. Movies: Add movie,
+  Import a folder, Import an M3U list, Manage movies, Mass edit movies. Series: Add series, Manage series, Add episode,
+  Manage episodes, Import a folder, Import an M3U list, Mass edit series, Mass edit episodes. Also Live streams,
+  Categories (with Category order), Bouquets, TV guide, Recordings, Watch folders, Providers, Lines, Resellers,
+  Packages, MAG & Enigma2 (Add MAG, Add Enigma2), Groups, Administrators, Access codes, Servers (Add load balancer),
+  Proxies, Blocks, Logs and Settings (each section).
+- The menu of the current page stays open and shows where you are; the page name still opens the page.
+
+### Episodes page (XC VM "Manage Episodes")
+- Every episode of every series, with its series, servers, type and state; filters by series, server and state.
+- Add episode from the menu: choose the series, then Details / Information / Advanced / Servers like Add movie (server
+  file browser, provider, TMDB episode, server tree, subtitles, direct source).
+- Pick a series at the top of the page to add a whole season or fill it from TMDB.
+
 ## 1.2.132
 
 ### Category order, like XC VM

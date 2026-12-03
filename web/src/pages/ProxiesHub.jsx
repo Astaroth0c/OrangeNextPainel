@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Plus, Server, Network, Globe, ShieldCheck, KeyRound } from "lucide-react";
 import { useAuth } from "../App";
 import { can } from "../perms";
 import { Button, Modal, PageHead, Tabs } from "../ui";
 import Servers from "./Servers";
+import { useUrlAction, useUrlTab } from "../urlAction";
 import { SourceProxies } from "./Business";
 
 const TYPES = [
@@ -33,8 +34,11 @@ export default function ProxiesHub() {
   const { user } = useAuth();
   const [sp] = useSearchParams();
   const tabs = [can(user, "servers") && ["servers", "Server protection (VPS)", ShieldCheck], can(user, "proxies") && ["sources", "Channel sources (SOCKS5 / HTTP)", KeyRound]].filter(Boolean);
-  const [tab, setTab] = useState(() => (sp.get("open") || sp.get("tab") === "sources") && can(user, "proxies") ? "sources" : tabs[0][0]);
+  const [tab, setTab] = useUrlTab("tab", tabs.map(([k]) => k), tabs[0][0]);
+  useEffect(() => { if (sp.get("open") && can(user, "proxies")) setTab("sources"); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [pick, setPick] = useState(false);
+  const add = useUrlAction("new");
+  useEffect(() => { if (add) setPick(true); }, [add]);
   const [vpsTick, setVpsTick] = useState(0);
   const [srcNew, setSrcNew] = useState(null);
   const choose = (k) => {

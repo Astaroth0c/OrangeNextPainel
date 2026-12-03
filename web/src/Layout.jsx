@@ -1,6 +1,6 @@
-import { useState } from "react";
-import { NavLink, Outlet, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Users, ScrollText, Menu, LogOut, X, Wifi, UserCircle, Network, Tv, Tv2, LifeBuoy } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { LayoutDashboard, Users, ScrollText, Menu, LogOut, X, Wifi, UserCircle, Network, Tv, Tv2, LifeBuoy, ChevronRight } from "lucide-react";
 import { ADMIN_PAGES, can, pageOk } from "./perms";
 import { useAuth } from "./App";
 import { cx } from "./ui";
@@ -12,10 +12,10 @@ import { MassEditLink, QuickToolsMenu } from "./QuickTools";
 // menus only show what the user's group allows
 function adminMenu(user) {
   const out = [];
-  ADMIN_PAGES.filter((p) => !p.top && pageOk(user, p)).forEach((p) => {
+  ADMIN_PAGES.filter((p) => !p.top && !p.hidden && pageOk(user, p)).forEach((p) => {
     let g = out.find((x) => x[0] === p.group);
     if (!g) out.push((g = [p.group, []]));
-    g[1].push([p.path, p.label, p.icon]);
+    g[1].push([p.path, p.label, p.icon, (p.sub || []).filter((s) => !s[2] || can(user, s[2]))]);
   });
   out.push(["Account", [["/account", "My Account", UserCircle]]]);
   return out;
@@ -25,6 +25,59 @@ const resellerMenu = (user) => [["Reseller", [["/", "Dashboard", LayoutDashboard
   ...(can(user, "view_content") ? [["/content", "Content", Tv]] : []),
   ...(can(user, "view_connections") ? [["/connections", "Connections", Wifi]] : []), ["/devices", "MAG & Enigma2", Tv2], ["/tickets", "Tickets", LifeBuoy], ["/logs", "Activity", ScrollText]]]];
 
+const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const navId = (s) => s.toLowerCase().replace(/[^a-z]+/g, "-");
+const NAV_ROW = "flex items-center gap-2.5 px-3 h-8 rounded-md text-xs font-medium transition-colors";
+const NAV_ON = "bg-blue-600/15 text-blue-300 shadow-[inset_2px_0_0_#3b82f6]";
+const NAV_OFF = "text-slate-400 hover:text-slate-100 hover:bg-white/5";
+const ACTIONS = ["new", "import", "order"];
+
+// the sub item showing the current page: same path and all its query values (most specific wins); "Add ..." links are never current
+function currentSub(sub, loc) {
+  const cur = new URLSearchParams(loc.search);
+  let best = -1;
+  let score = -1;
+  sub.forEach(([, u], i) => {
+    const [p, q = ""] = u.split("?");
+    const ps = [...new URLSearchParams(q)];
+    if (p !== loc.pathname || ps.some(([k]) => ACTIONS.includes(k)) || !ps.every(([k, v]) => cur.get(k) === v)) return;
+    if (ps.length > score) { best = i; score = ps.length; }
+  });
+  return best;
+}
+
+// XC VM style menu: the page, and under it Add / Manage / Import / Mass edit
+function NavMenu({ to, label, Icon, sub, onNav }) {
+  const loc = useLocation();
+  const here = loc.pathname === to || sub.some(([, u]) => u.split("?")[0] === loc.pathname);
+  const [open, setOpen] = useState(here);
+  // like XC VM: the menu of the current page is open, the others close when you change page
+  useEffect(() => { setOpen(here); }, [loc.pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  const cur = here ? currentSub(sub, loc) : -1;
+  const id = slug(label);
+  return (
+    <div>
+      <div className="flex items-center">
+        <NavLink to={to} onClick={onNav} data-testid={`nav-${navId(label)}`} className={cx(NAV_ROW, "flex-1 min-w-0", here ? NAV_ON : NAV_OFF)}>
+          <Icon className="w-4 h-4" />{label}
+        </NavLink>
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "Hide" : "Show the options"} data-testid={`nav-toggle-${id}`}
+          className="h-8 w-7 shrink-0 inline-flex items-center justify-center rounded-md text-slate-500 hover:text-slate-200 hover:bg-white/5">
+          <ChevronRight className={cx("w-3.5 h-3.5 transition-transform", open && "rotate-90")} />
+        </button>
+      </div>
+      {open && (
+        <div className="ml-[21px] pl-2.5 my-0.5 border-l border-white/10 space-y-px" data-testid={`nav-sub-${id}`}>
+          {sub.map(([l, u], i) => (
+            <Link key={u} to={u} onClick={onNav} data-testid={`nav-sub-${id}-${slug(l)}`}
+              className={cx("flex items-center h-7 px-2 rounded text-[11px] transition-colors", i === cur ? "text-blue-300 bg-blue-600/10" : "text-slate-500 hover:text-slate-100 hover:bg-white/5")}>{l}</Link>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Nav({ onNav }) {
   const { user } = useAuth();
   const groups = user.role === "admin" ? adminMenu(user) : resellerMenu(user);
@@ -33,13 +86,12 @@ function Nav({ onNav }) {
       {groups.map(([g, items]) => (
         <div key={g}>
           <div className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-600">{g}</div>
-          {items.map(([to, label, Icon]) => (
-            <NavLink key={to} to={to} end={to === "/"} onClick={onNav} data-testid={`nav-${label.toLowerCase().replace(/[^a-z]+/g, "-")}`}
-              className={({ isActive }) => cx("flex items-center gap-2.5 px-3 h-8 rounded-md text-xs font-medium transition-colors",
-                isActive ? "bg-blue-600/15 text-blue-300 shadow-[inset_2px_0_0_#3b82f6]" : "text-slate-400 hover:text-slate-100 hover:bg-white/5")}>
+          {items.map(([to, label, Icon, sub]) => (sub?.length ? <NavMenu key={to} to={to} label={label} Icon={Icon} sub={sub} onNav={onNav} /> : (
+            <NavLink key={to} to={to} end={to === "/"} onClick={onNav} data-testid={`nav-${navId(label)}`}
+              className={({ isActive }) => cx(NAV_ROW, isActive ? NAV_ON : NAV_OFF)}>
               <Icon className="w-4 h-4" />{label}
             </NavLink>
-          ))}
+          )))}
         </div>
       ))}
     </nav>

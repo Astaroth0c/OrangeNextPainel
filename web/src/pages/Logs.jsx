@@ -4,6 +4,7 @@ import { api, fmt } from "../api";
 import { DataTable, useLookups } from "../Resource";
 import { FilterControl, Pager } from "../Filters";
 import { Button, Card, Go, Input, PageHead, cx } from "../ui";
+import { useUrlTab } from "../urlAction";
 
 const TARGET = { lines: "lines", streams: "streams", movies: "movies", series: "series", categories: "categories", bouquets: "bouquets", packages: "packages",
   resellers: "resellers", reseller: "resellers", proxies: "proxies", epg_sources: "epg", stream: "streams", servers: "servers", servers_: "servers" };
@@ -99,7 +100,7 @@ const serverF = { key: "server_id", label: "All servers", options: (l) => (l.ser
 const LEVELS = ["error", "warn", "info"].map((x) => ({ value: x, label: x }));
 
 export default function Logs() {
-  const [tab, setTab] = useState("activity");
+  const [tab, setTab] = useUrlTab("tab", Object.keys(TABS), "activity");
   const [lk] = useLookups();
   const [meta, setMeta] = useState({});
   useEffect(() => { api("/admin/logs/meta").then(setMeta).catch(() => {}); }, []);

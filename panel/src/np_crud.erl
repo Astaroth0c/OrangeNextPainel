@@ -36,7 +36,7 @@ spec(<<"series">>) ->
       extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT count(*) FROM episodes WHERE series_id = t.id) AS episode_count"};
 spec(<<"episodes">>) ->
     #{t => "episodes", cols => [series_id, season, episode, title, source, container, proxy_id, plot, duration_min, enabled, subtitles, image, rating, release_date, direct_source, server_id, server_ids],
-      search => [id, title, source], filters => [series_id, season], order => "t.season, t.episode",
+      search => [id, title, source], filters => [series_id, season, enabled], order => "t.season, t.episode",
       conds => [{<<"server">>, fun(<<"none">>) -> {"t.server_id IS NULL AND t.server_ids = '{}'", none};
                                   (V) -> {"?::bigint = ANY(t.server_ids || t.server_id)", np_util:int(V)} end}],
       extra => ", (SELECT name FROM series WHERE id = t.series_id) AS series_name, "

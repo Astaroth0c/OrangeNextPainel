@@ -6,6 +6,7 @@ import { DataTable, useLookups } from "../Resource";
 import { FilterControl, Pager, useBranchOwners } from "../Filters";
 import { useAuth } from "../App";
 import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Select, Status, Tabs, Textarea, cx, useToast } from "../ui";
+import { useUrlAction, useUrlTab } from "../urlAction";
 
 const useList = (path, query) => {
   const toast = useToast();
@@ -119,7 +120,7 @@ const BLOCK_HINT = { ip: "One IP or CIDR per line, e.g. 203.0.113.7 or 198.51.10
 
 export function Blocks() {
   const toast = useToast();
-  const [kind, setKind] = useState("ip");
+  const [kind, setKind] = useUrlTab("kind", BLOCK_KINDS.map(([k]) => k), "ip");
   const [rows, load, loading] = useList("/admin/blocks");
   const [v, setV] = useState({ values: "", note: "" });
   const [del, setDel] = useState(null);
@@ -191,7 +192,8 @@ export function ResaleAlerts() {
 export function Devices({ admin }) {
   const base = admin ? "/admin/devices" : "/reseller/devices";
   const toast = useToast();
-  const [kind, setKind] = useState("mag");
+  const [kind, setKind] = useUrlTab("kind", ["mag", "enigma2"], "mag");
+  const add = useUrlAction("new");
   const [q, setQ] = useState("");
   const [fv, setFv] = useState({});
   const [page, setPage] = useState(1);
@@ -214,6 +216,7 @@ export function Devices({ admin }) {
     { key: "status", label: "Any status", options: [["active", "Active"], ["disabled", "Disabled"], ["expired", "Expired"], ["trial", "Trial"], ["expiring", "Expiring soon"]].map(([value, label]) => ({ value, label })) },
   ];
   const [edit, setEdit] = useState(null);
+  useEffect(() => { if (add) setEdit({ kind }); }, [add]); // eslint-disable-line react-hooks/exhaustive-deps
   const [del, setDel] = useState(null);
   const remove = async () => {
     try { await api(`${base}/${del.id}`, { method: "DELETE" }); toast("Box removed"); load(); } catch (e) { toast(e.message, "err"); }

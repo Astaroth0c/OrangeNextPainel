@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Server, Plus, RefreshCw, Lock, ScrollText, Download, Pencil, Trash2, Wrench, Globe, ShieldCheck, Shield, Power, RotateCw, Package, Unplug, Hammer } from "lucide-react";
 import { api, fmt } from "../api";
 import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Select, Status, Toggle, Textarea, cx, usePoll, useToast } from "../ui";
+import { useUrlAction } from "../urlAction";
 
 const pct = (u, t) => (t ? Math.round((100 * u) / t) : 0);
 const online = (s) => !!s.live;
@@ -431,6 +432,8 @@ export default function Servers({ view, addTick }) {
   const toast = useToast();
   const [rows, setRows] = useState([]);
   const [add, setAdd] = useState(null);
+  const addLink = useUrlAction("new");
+  useEffect(() => { if (addLink && !px) setAdd({}); }, [addLink]); // eslint-disable-line react-hooks/exhaustive-deps
   const [edit, setEdit] = useState(null);
   const [log, setLog] = useState(null);
   const [del, setDel] = useState(null);

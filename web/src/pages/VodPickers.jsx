@@ -262,8 +262,9 @@ export function VodServers({ v, set, lookups }) {
 
 /* ---- import a whole folder (XC VM "Import" in Add movie / Add series) ---------------------------------------- */
 
-export function FolderImport({ kind, lookups, onDone }) {
+export function FolderImport({ kind, lookups, onDone, trigger }) {
   const [open, setOpen] = useState(false);
+  useEffect(() => { if (trigger) setOpen(true); }, [trigger]);
   return (<>
     <Button icon={FolderInput} onClick={() => setOpen(true)} data-testid="folder-import-btn">Import a folder</Button>
     <FolderImportModal open={open} onClose={() => setOpen(false)} kind={kind} lookups={lookups} onDone={onDone} />
