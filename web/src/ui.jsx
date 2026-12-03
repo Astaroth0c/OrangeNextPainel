@@ -89,6 +89,8 @@ export const Field = ({ label, hint, children, className, as: T = "label" }) => 
 
 const STATUS = {
   online: ["bg-emerald-500/10 text-emerald-400 border-emerald-500/30", "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)] animate-pulse"],
+  online_warn: ["bg-yellow-400/10 text-yellow-300 border-yellow-400/40", "bg-yellow-300 shadow-[0_0_8px_rgba(253,224,71,0.6)] animate-pulse"],
+  online_bad: ["bg-orange-500/10 text-orange-400 border-orange-500/40", "bg-orange-400 shadow-[0_0_8px_rgba(251,146,60,0.6)] animate-pulse"],
   active: ["bg-emerald-500/10 text-emerald-400 border-emerald-500/30", "bg-emerald-400"],
   enabled: ["bg-emerald-500/10 text-emerald-400 border-emerald-500/30", "bg-emerald-400"],
   down: ["bg-rose-500/10 text-rose-400 border-rose-500/30", "bg-rose-400"],

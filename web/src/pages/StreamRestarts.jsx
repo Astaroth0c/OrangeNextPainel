@@ -1,14 +1,35 @@
 import { useEffect, useState } from "react";
 import { api, fmt } from "../api";
-import { Modal, Select, cx } from "../ui";
+import { Modal, Select, Status, cx } from "../ui";
 
 export const RESTART_WINDOWS = [["1h", "last hour"], ["24h", "last 24 h"], ["7d", "last 7 days"]];
 const KIND = { restart: ["Restart", "bg-rose-500/15 text-rose-300"], fail: ["Failed", "bg-amber-500/15 text-amber-300"], switch: ["Switch", "bg-blue-500/15 text-blue-300"] };
 
-// Live streams > Restarts column: count over the chosen window, red at the warning level of Settings > Streaming
-export function RestartCount({ r, onOpen }) {
+// restarts (or failed attempts) of the window: 0 fine, 1 from half the problem level, 2 at the problem level (Settings > Streaming)
+export const restartLevel = (r) => {
   const w = r.restart_warn || 10;
-  const tone = r.restarts >= w || r.failures >= w ? "text-rose-300" : r.restarts >= w / 2 || r.failures >= w / 2 ? "text-amber-300" : r.restarts ? "text-slate-300" : "text-slate-600";
+  const n = Math.max(r.restarts || 0, r.failures || 0);
+  return n >= w ? 2 : n >= w / 2 ? 1 : 0;
+};
+const TONE = ["", "text-yellow-300", "text-orange-400"];
+const ONLINE = ["online", "online_warn", "online_bad"];
+
+// Live streams > Status: Online in green, yellow or orange with the restarts of the window, so problem channels show at a glance
+export function StreamStatus({ r, value, onOpen }) {
+  const online = value === "online";
+  const lv = online ? restartLevel(r) : 0;
+  const badge = <Status value={online ? ONLINE[lv] : value} label={online ? "online" : undefined} testid={`stream-status-${r.id}`} />;
+  if (!online || !(r.restarts || r.failures)) return badge;
+  return (
+    <button type="button" onClick={() => onOpen(r)} data-level={lv} data-testid={`stream-status-btn-${r.id}`} className="hover:opacity-80 transition-opacity"
+      title={`${r.restarts || 0} restarts, ${r.failures || 0} failed connection attempts. Click for the details`}>{badge}</button>
+  );
+}
+
+// Live streams > Restarts column: count over the chosen window, same colours as Online
+export function RestartCount({ r, onOpen }) {
+  const lv = restartLevel(r);
+  const tone = lv ? TONE[lv] : r.restarts ? "text-slate-300" : "text-slate-600";
   return (
     <button type="button" onClick={() => onOpen(r)} className={cx("font-mono text-xs hover:underline", tone)} data-testid={`stream-restarts-${r.id}`}
       title={`${r.restarts} restarts, ${r.failures} failed connection attempts. Click for the details`}>
@@ -19,8 +40,10 @@ export function RestartCount({ r, onOpen }) {
 
 export function RestartWindow({ value, onChange }) {
   return (
-    <Select value={value} onChange={(e) => onChange(e.target.value)} className="w-44" data-testid="restart-window-select" title="Restarts counted over"
-      placeholder="Restarts: panel default" options={RESTART_WINDOWS.map(([k, l]) => ({ value: k, label: `Restarts: ${l}` }))} />
+    <div className="w-48">
+      <Select value={value} onChange={(e) => onChange(e.target.value)} data-testid="restart-window-select" title="Restarts counted over"
+        placeholder="Restarts: panel default" options={RESTART_WINDOWS.map(([k, l]) => ({ value: k, label: `Restarts: ${l}` }))} />
+    </div>
   );
 }
 

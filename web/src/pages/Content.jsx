@@ -11,7 +11,7 @@ import { DrmKids, DrmWarning, PlaylistField, ProbeField, ProbeModal, StreamDetai
 import { BulkMap, TracksField } from "./Tracks";
 import { AddToBouquet } from "./BouquetEditor";
 import { CategoryOrder } from "./CategoryOrder";
-import { RestartCount, RestartDetails, RestartWindow } from "./StreamRestarts";
+import { RestartCount, RestartDetails, RestartWindow, StreamStatus } from "./StreamRestarts";
 import { AutoRestartField, restartOn, restartText } from "./AutoRestart";
 import { BouquetsPick, ContainerPick, M3uImport, SeasonAdd, saveBouquets } from "./VodAdd";
 import { CategoriesPick, EpisodeTmdb, FolderImport, ProviderPick, SeriesFolder, SourceField, SubBrowse, VodServers } from "./VodPickers";
@@ -234,7 +234,7 @@ export function Streams() {
         { key: "name", label: "Name", sort: true, render: (r) => (
           <div className="flex items-center gap-2">{r.logo ? <img src={r.logo} alt="" className="w-6 h-6 object-contain rounded bg-black/30" /> : <div className="w-6 h-6 rounded bg-slate-800" />}<div className="min-w-0"><span className="font-medium">{r.name}</span>{r.stream_type && r.stream_type !== "live" ? <span data-testid={`stream-type-${r.id}`} className={r.stream_type === "radio" ? "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-amber-500/15 text-amber-300" : "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-blue-500/15 text-blue-300"}>{r.stream_type}</span> : null}{infoLine(r._st?.info) || r._st?.tracks ? <div className="text-[10px] font-mono text-slate-500 truncate max-w-[300px]" data-testid={`stream-info-${r.id}`} title={[infoLine(r._st?.info), r._st?.tracks].filter(Boolean).join("\n")}>{infoLine(r._st?.info) || r._st.tracks}</div> : null}</div></div>) },
         { key: "category_name", label: "Category", sort: true, render: catLink },
-        { key: "status", label: "Status", sort: true, render: (r) => <Status value={status(r)} testid={`stream-status-${r.id}`} /> },
+        { key: "status", label: "Status", sort: true, render: (r) => <StreamStatus r={r} value={status(r)} onOpen={setRs} /> },
         { key: "servers", label: "Servers", sort: true, render: (r) => <Go to="/servers" testid={`stream-servers-${r.id}`} className="text-[11px] font-mono text-slate-400">{(r.server_ids || []).map((i) => ((lk.servers || []).find((s) => s.id === i)?.name || `#${i}`) + ((r.server_tree || {})[String(i)] ? ` ← ${(lk.servers || []).find((s) => s.id === r.server_tree[String(i)])?.name || "#" + r.server_tree[String(i)]}` : "")).join(", ") || "—"}</Go> },
         { key: "mode", label: "Mode", sort: true, render: (r) => <span data-testid={`stream-mode-${r.id}`} className={r.always_on ? "text-[11px] font-mono text-emerald-300" : "text-[11px] font-mono text-amber-300"}>{r.always_on ? "24/7" : "On demand"}{r.tv_archive ? <span className="ml-1.5 text-purple-300" data-testid={`stream-timeshift-${r.id}`}>· TS {r.tv_archive_days}d</span> : null}{restartOn(r.auto_restart) ? <span className="ml-1.5 text-sky-300" title={`Scheduled restart: ${restartText(r.auto_restart)}`} data-testid={`stream-autorestart-${r.id}`}>· <RotateCw size={10} className="inline -mt-0.5" /> {r.auto_restart.at}</span> : null}</span> },
         { key: "viewers", label: "Viewers", sort: true, render: (r) => <span className="font-mono text-blue-300" data-testid={`stream-viewers-${r.id}`}>{r._st?.viewers ?? 0}</span> },

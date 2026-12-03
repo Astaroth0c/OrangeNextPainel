@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.135
+
+### Live streams: Online in colour
+- The **Online** status turns yellow, then orange, with the channel's restarts (or failed connection attempts) over the
+  restart window: green below half the problem level, yellow from half, orange at the level (Settings > Streaming,
+  10 by default). Problem channels show at a glance, like the XC VM indicator. Click it for the restart details.
+- The Restarts count uses the same colours. Streaming engine unchanged (no engine switch on update).
+
 ## 1.2.134
 
 ### Restart count of the live channels
