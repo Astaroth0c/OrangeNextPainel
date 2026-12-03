@@ -17,7 +17,7 @@ Every part of a module is in it:
 
 ## Try it
 
-1. **Install**: the panel checks the module first and shows its report (its program and the panel events it receives are
+1. **Install** (full administrator, with your password): the panel checks the module first and shows its report (its program and the panel events it receives are
    listed). Tick the box and install: a copy of the database is made, then the migrations run.
 2. **Team notes** (menu): add a note. The page calls `NexPanel.api("/notes")`, the panel forwards it to the program with the
    admin in `x-np-user`, the program writes in `mod_notes.notes` through the SDK and adds a line to the activity log.

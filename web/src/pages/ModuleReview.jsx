@@ -129,6 +129,17 @@ export function JobStatus({ st }) {
   );
 }
 
+// installing, updating, turning on, Go back: the admin's password again
+export function Unlock({ pw, setPw }) {
+  return (
+    <div data-testid="module-unlock">
+      <Field label="Your password" hint="Asked again before a module runs on the server">
+        <Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" data-testid="module-password" />
+      </Field>
+    </div>
+  );
+}
+
 const nameOk = (t, m) => !!t.trim() && [m.id, m.name.trim().toLowerCase()].includes(t.trim().toLowerCase());
 
 // step 2: the report, the admin accepts (and types the name when there are serious risks), then the install runs
@@ -138,7 +149,8 @@ export function ReviewModal({ rv, onClose, onDone }) {
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [job, setJob] = useState(null);
-  useEffect(() => { setOk(false); setTyped(""); setJob(null); setBusy(false); }, [rv]);
+  const [pw, setPw] = useState("");
+  useEffect(() => { setOk(false); setTyped(""); setJob(null); setBusy(false); setPw(""); }, [rv]);
   const st = useJob(job, (s) => {
     setBusy(false);
     if (s.error) toast(s.error, "err");
@@ -149,9 +161,9 @@ export function ReviewModal({ rv, onClose, onDone }) {
   const cancel = () => { if (!job) api("/admin/modules/discard", { method: "POST", body: { token: rv.token } }).catch(() => {}); onClose(); };
   const go = async () => {
     setBusy(true);
-    try { const r = await api("/admin/modules/install", { method: "POST", body: { token: rv.token, accept: ok, confirm: typed } }); setJob(r.job); } catch (e) { setBusy(false); toast(e.message, "err"); }
+    try { const r = await api("/admin/modules/install", { method: "POST", body: { token: rv.token, accept: ok, confirm: typed, password: pw } }); setJob(r.job); } catch (e) { setBusy(false); toast(e.message, "err"); }
   };
-  const ready = ok && (!rv.needs_name || nameOk(typed, m)) && !job;
+  const ready = ok && (!rv.needs_name || nameOk(typed, m)) && !!pw && !job;
   const crit = rv.needs_name;
   return (
     <Modal open onClose={job && !st?.done ? () => {} : cancel} wide title={`${rv.installed ? "Update" : "Install"} ${m.name}: safety check`} testid="module-review-modal"
@@ -168,6 +180,7 @@ export function ReviewModal({ rv, onClose, onDone }) {
           <Input value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={m.name} data-testid="module-confirm-name" />
         </Field>
       )}
+      <Unlock pw={pw} setPw={setPw} />
     </Modal>
   );
 }

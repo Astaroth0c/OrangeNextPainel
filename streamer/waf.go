@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"io"
@@ -20,6 +21,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type wafRule struct {
@@ -108,16 +110,7 @@ func wafTrusted(ip string, s Settings) bool {
 
 // stream URLs carry the line's username / password and HLS tokens: never written to the security log
 func wafPath(r *http.Request) string {
-	p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-	switch {
-	case len(p) >= 3 && (p[0] == "live" || p[0] == "movie" || p[0] == "series" || p[0] == "timeshift" || p[0] == "subtitle"):
-		p[2] = "***"
-	case len(p) >= 2 && (p[0] == "hls" || p[0] == "hlsd" || p[0] == "tsarc"):
-		p[1] = "***"
-	case len(p) == 3 && !reserved[p[0]]:
-		p[1] = "***"
-	}
-	out := "/" + strings.Join(p, "/")
+	out := maskPath(r.URL.Path)
 	if r.URL.RawQuery != "" {
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		if err != nil {
@@ -619,6 +612,34 @@ func wafStreamURL(p []string) bool {
 	return streamPath[p[0]] || len(p) == 3 && !reserved[p[0]] && isNum(strings.TrimSuffix(strings.TrimSuffix(p[2], ".ts"), ".m3u8"))
 }
 
+// the line's password hidden in stream paths; /probe/<base64 path> (XUI.one servers probing a source) is decoded first
+func maskPath(path string) string {
+	p := strings.Split(strings.Trim(path, "/"), "/")
+	switch {
+	case len(p) >= 2 && p[0] == "probe":
+		if d := unb64(p[1]); strings.HasPrefix(d, "/") && !strings.HasPrefix(d, "/probe/") {
+			return secClip("/probe/["+maskPath(d)+"]", 300)
+		}
+		return "/probe/***"
+	case len(p) >= 3 && (p[0] == "live" || p[0] == "movie" || p[0] == "series" || p[0] == "timeshift" || p[0] == "subtitle"):
+		p[2] = "***"
+	case len(p) >= 2 && (p[0] == "hls" || p[0] == "hlsd" || p[0] == "tsarc"):
+		p[1] = "***"
+	case len(p) == 3 && !reserved[p[0]]:
+		p[1] = "***"
+	}
+	return "/" + strings.Join(p, "/")
+}
+
+func unb64(v string) string {
+	for _, e := range []*base64.Encoding{base64.StdEncoding, base64.URLEncoding, base64.RawStdEncoding, base64.RawURLEncoding} {
+		if b, err := e.DecodeString(v); err == nil && utf8.Valid(b) {
+			return string(b)
+		}
+	}
+	return ""
+}
+
 // panel login: the username and access code are checked (never the password, which may hold any character)
 func loginFields(r *http.Request) []string {
 	if r.Method != http.MethodPost || r.URL.Path != "/api/auth/login" || r.Body == nil {
@@ -650,8 +671,9 @@ func wafAfter(w *outWriter, r *http.Request, ip string, p []string) {
 	code := w.code
 	slot := -1
 	switch {
-	case code == http.StatusNotFound && s.Waf404Limit > 0 && p[0] != "hls" && p[0] != "hlsd" && p[0] != "tsarc" && !wafStreamURL(p) && !wafStatic(r.URL.Path):
-		// panel pages only: a missing channel (a restreamer retrying a removed one) or a missing logo is not a scan
+	case code == http.StatusNotFound && s.Waf404Limit > 0 && p[0] != "hls" && p[0] != "hlsd" && p[0] != "tsarc" && p[0] != "probe" && !wafStreamURL(p) && !wafStatic(r.URL.Path):
+		// panel pages only: a missing channel (a restreamer retrying a removed one), a missing logo or the /probe/ calls of a
+		// restreamer's XUI.one server are not a scan
 		slot = 0
 	case s.WafDeniedLimit > 0 && (code == http.StatusUnauthorized && p[0] == "api" ||
 		(code == http.StatusUnauthorized || code == http.StatusForbidden) && p[0] == "internal"):

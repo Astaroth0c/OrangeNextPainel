@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -147,6 +148,12 @@ func TestWafPathMasksSecrets(t *testing.T) {
 		"/player_api.php?username=jean&password=s3cret":   "/player_api.php?password=%2A%2A%2A&username=jean",
 		"/movie/jean/s3cret/9.mkv":                        "/movie/jean/***/9.mkv",
 		"/timeshift/jean/s3cret/60/2024-05-01:20-00/1.ts": "/timeshift/jean/***/60/2024-05-01:20-00/1.ts",
+		// XUI.one probe: base64 of the stream path, decoded then masked (std and URL-safe alphabets)
+		"/probe/L2xpdmUvamVhbi9zM2NyZXQvMTIudHM=": "/probe/[/live/jean/***/12.ts]",
+		"/probe/L2xpdmUvamVhbi9zM2NyZXQvMTIudHM":  "/probe/[/live/jean/***/12.ts]",
+		"/probe/L2plYW4vczNjcmV0LzEyLnRz":         "/probe/[/jean/***/12.ts]",
+		"/probe/not-base64!!":                     "/probe/***",
+		"/probe/L3Byb2JlL0wyeHBkbVV2":             "/probe/***",
 	} {
 		if got := wafPath(wafReq("GET", in, "", nil, "")); got != want {
 			t.Errorf("wafPath(%s) = %s, want %s", in, got, want)
@@ -212,7 +219,7 @@ func TestWafCounters(t *testing.T) {
 	defer func() { setMu.Lock(); set = old; setMu.Unlock() }()
 	defer func() {
 		repMu.Lock()
-		for _, ip := range []string{"198.51.100.30", "198.51.100.31", "198.51.100.33", "198.51.100.34"} {
+		for _, ip := range []string{"198.51.100.30", "198.51.100.31", "198.51.100.33", "198.51.100.34", "198.51.100.35"} {
 			delete(bans, ip)
 		}
 		repMu.Unlock()
@@ -246,6 +253,13 @@ func TestWafCounters(t *testing.T) {
 	}
 	if isBanned("198.51.100.32") {
 		t.Fatal("missing channels counted as a page scan")
+	}
+	// a restreamer's XUI.one server probing its sources: /probe/<base64 stream path>, each one different, never a scan
+	for i := 0; i < 20; i++ {
+		miss("198.51.100.35", "/probe/"+base64.StdEncoding.EncodeToString([]byte("/live/u/p/"+strconv.Itoa(5000+i)+".ts")))
+	}
+	if isBanned("198.51.100.35") {
+		t.Fatal("XUI.one /probe/ calls counted as a page scan")
 	}
 	for i := 0; i < 4; i++ {
 		ow := &outWriter{ResponseWriter: httptest.NewRecorder()}

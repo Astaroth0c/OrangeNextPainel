@@ -4,7 +4,9 @@ import { GitBranch, Upload, RefreshCw, Settings2, ScrollText, Trash2, Puzzle, Ar
 import { api, auth, fmt } from "../api";
 import { Button, Card, Field, IconBtn, Input, Modal, PageHead, Status, Toggle, cx, useToast } from "../ui";
 import { useUrlAction } from "../urlAction";
-import { Creator, JobStatus, ReportModal, ReviewModal, ScanBadge, useJob } from "./ModuleReview";
+import { Creator, JobStatus, ReportModal, ReviewModal, ScanBadge, Unlock, useJob } from "./ModuleReview";
+import { useAuth } from "../App";
+import { can } from "../perms";
 
 async function uploadZip(file) {
   const r = await fetch("/api/admin/modules/upload", { method: "POST", headers: { Authorization: "Bearer " + auth.token, "Content-Type": "application/zip" }, body: file });
@@ -128,7 +130,7 @@ function LogsModal({ m, onClose }) {
   );
 }
 
-function ModuleRow({ m, act }) {
+function ModuleRow({ m, act, full }) {
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-white/5" data-testid={`module-row-${m.id}`}>
       <Puzzle className="w-5 h-5 text-blue-300 shrink-0" />
@@ -141,18 +143,44 @@ function ModuleRow({ m, act }) {
       </div>
       <span className="text-[11px] font-mono text-slate-400 max-w-[260px] truncate" title={m.status} data-testid={`module-status-${m.id}`}>{m.status || (m.enabled ? "—" : "disabled")}</span>
       <Status value={m.enabled ? "enabled" : "disabled"} />
+      {full && <>
       <Toggle checked={m.enabled} onChange={(v) => act.enable(m, v)} testid={`module-enable-${m.id}`} />
       {m.source === "github" && <IconBtn icon={ArrowUpCircle} title="Update from GitHub (checked again first)" onClick={() => act.update(m)} data-testid={`module-update-${m.id}`} />}
       {m.rollback && <IconBtn icon={History} title={`Go back to before ${m.rollback.from ? `the update to v${m.rollback.to}` : "its install"} (${fmt.dateTime(m.rollback.at)})`} onClick={() => act.rollback(m)} data-testid={`module-rollback-${m.id}`} />}
       <IconBtn icon={Settings2} title="Settings" onClick={() => act.settings(m)} data-testid={`module-settings-${m.id}`} />
       <IconBtn icon={ScrollText} title="Program log" onClick={() => act.logs(m)} data-testid={`module-logs-${m.id}`} />
       <IconBtn icon={Trash2} tone="danger" title="Uninstall" onClick={() => act.remove(m)} data-testid={`module-uninstall-${m.id}`} />
+      </>}
     </div>
+  );
+}
+
+// turning a module on starts its program: the admin's password again
+function EnableModal({ m, onClose, onDone }) {
+  const toast = useToast();
+  const [pw, setPw] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setPw(""); setBusy(false); }, [m]);
+  if (!m) return null;
+  const go = async () => {
+    setBusy(true);
+    try { await api(`/admin/modules/${m.id}/enable`, { method: "POST", body: { enabled: true, password: pw } }); toast(`${m.name} enabled`); onDone(); onClose(); }
+    catch (e) { toast(e.message, "err"); } finally { setBusy(false); }
+  };
+  return (
+    <Modal open onClose={onClose} title={`Turn on ${m.name}`} testid="module-enable-modal"
+      footer={<><Button onClick={onClose} data-testid="module-enable-cancel">Cancel</Button><Button variant="primary" loading={busy} disabled={!pw} onClick={go} data-testid="module-enable-confirm">Turn on</Button></>}>
+      <p className="text-xs text-slate-400 mb-3">Its program starts on the main server, with full access to the database.</p>
+      <Unlock pw={pw} setPw={setPw} />
+    </Modal>
   );
 }
 
 export default function Modules() {
   const toast = useToast();
+  const { user } = useAuth();
+  const full = can(user, "*");
+  const [en, setEn] = useState(null);
   const [rows, setRows] = useState(null);
   const [inst, setInst] = useState(false);
   const [set, setSet] = useState(null);
@@ -163,12 +191,12 @@ export default function Modules() {
   const [rep, setRep] = useState(null);
   const [back, setBack] = useState(null);
   const add = useUrlAction("new");
-  useEffect(() => { if (add) setInst(true); }, [add]);
+  useEffect(() => { if (add && full) setInst(true); }, [add, full]);
   const load = useCallback(() => api("/admin/modules").then((d) => setRows(d.rows)).catch((e) => toast(e.message, "err")), [toast]);
   useEffect(() => { load(); }, [load]);
   const run = (p, msg) => p.then(() => { if (msg) toast(msg); load(); window.dispatchEvent(new Event("np-modules")); }).catch((e) => toast(e.message, "err"));
   const act = {
-    enable: (m, v) => run(api(`/admin/modules/${m.id}/enable`, { method: "POST", body: { enabled: v } }), `${m.name} ${v ? "enabled" : "disabled"}`),
+    enable: (m, v) => (v ? setEn(m) : run(api(`/admin/modules/${m.id}/enable`, { method: "POST", body: { enabled: false } }), `${m.name} disabled`)),
     update: (m) => api(`/admin/modules/${m.id}/update`, { method: "POST" }).then(setRv).catch((e) => toast(e.message, "err")),
     settings: setSet, logs: setLg, remove: (m) => { setKeep(false); setDel(m); }, report: setRep, rollback: setBack,
   };
@@ -177,15 +205,19 @@ export default function Modules() {
     <div data-testid="modules-page">
       <PageHead title="Modules" sub="Like XC VM: add features to the panel. A module can create its own tables, add pages to the menu and run its own program."
 >
+        {full && <>
         <Button icon={RefreshCw} onClick={() => run(api("/admin/modules/check", { method: "POST" }), "Updates checked")} data-testid="modules-check-btn">Check for updates</Button>
         <Button variant="primary" icon={Upload} onClick={() => setInst(true)} data-testid="modules-install-btn">Install a module</Button>
+        </>}
       </PageHead>
       <Card className="p-0 mt-3 sm:mt-0">
         {!rows ? <p className="p-6 text-xs text-slate-500">Loading…</p> : rows.length === 0
           ? <p className="p-6 text-xs text-slate-500" data-testid="modules-empty">No module yet. Install one from a .zip or a GitHub repository.</p>
-          : rows.map((m) => <ModuleRow key={m.id} m={m} act={act} />)}
+          : rows.map((m) => <ModuleRow key={m.id} m={m} act={act} full={full} />)}
       </Card>
-      <ExampleCard rows={rows} onReview={setRv} />
+      {full ? <ExampleCard rows={rows} onReview={setRv} />
+        : <p className="mt-3 text-[11px] text-slate-500" data-testid="modules-full-admin-only">Only a full administrator can install, update, turn on or remove modules.</p>}
+      <EnableModal m={en} onClose={() => setEn(null)} onDone={refresh} />
       <InstallModal open={inst} onClose={() => setInst(false)} onReview={setRv} />
       <ReviewModal rv={rv} onClose={() => setRv(null)} onDone={refresh} />
       <ReportModal m={rep} onClose={() => setRep(null)} />
@@ -207,19 +239,21 @@ function RollbackModal({ m, onClose, onDone }) {
   const toast = useToast();
   const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { setJob(null); setBusy(false); }, [m]);
+  const [pw, setPw] = useState("");
+  useEffect(() => { setJob(null); setBusy(false); setPw(""); }, [m]);
   const st = useJob(job, (s) => { setBusy(false); if (s.error) toast(s.error, "err"); else { toast(`${m.name}: back to before ${m.rollback.from ? `v${m.rollback.to}` : "its install"}`); onDone(); onClose(); } });
   if (!m?.rollback) return null;
   const r = m.rollback;
-  const go = async () => { setBusy(true); try { setJob((await api(`/admin/modules/${m.id}/rollback`, { method: "POST" })).job); } catch (e) { setBusy(false); toast(e.message, "err"); } };
+  const go = async () => { setBusy(true); try { setJob((await api(`/admin/modules/${m.id}/rollback`, { method: "POST", body: { password: pw } })).job); } catch (e) { setBusy(false); toast(e.message, "err"); } };
   return (
     <Modal open onClose={job && !st?.done ? () => {} : onClose} title={`Go back · ${m.name}`} testid="module-rollback-modal"
       footer={<><JobStatus st={st} /><span className="flex-1" /><Button onClick={onClose} disabled={!!job && !st?.done} data-testid="module-rollback-cancel">Cancel</Button>
-        <Button variant="danger" loading={busy} disabled={!!job} onClick={go} data-testid="module-rollback-confirm">Go back</Button></>}>
+        <Button variant="danger" loading={busy} disabled={!!job || !pw} onClick={go} data-testid="module-rollback-confirm">Go back</Button></>}>
       <p className="text-xs text-slate-300">{r.from ? `Back to v${r.from}, as it was before the update to v${r.to}` : "Back to before this module was installed"}.</p>
       <div className="p-3 rounded-md border border-rose-500/40 bg-rose-500/10 text-[12px] text-rose-200" data-testid="module-rollback-warning">
         The whole database goes back to the copy made on {fmt.dateTime(r.at)}: everything changed since then (lines, credits, channels, settings, other modules) is lost. {r.from ? "The previous files of the module come back." : "The module and its tables are removed."}</div>
       <div className="font-mono text-[11px] text-slate-500" data-testid="module-rollback-backup">{r.backup}</div>
+      <Unlock pw={pw} setPw={setPw} />
     </Modal>
   );
 }

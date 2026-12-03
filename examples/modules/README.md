@@ -7,6 +7,12 @@ else the default branch; the panel checks for a newer version every day and offe
 > A module has full access to the database and runs its own program on the main server.
 > The admin accepts this at install and is responsible for what the module does.
 
+## Who can install
+
+Only a full administrator (group with every right) installs, updates, turns on, sets up or removes a module; the Modules
+permission alone only opens the module pages, and resellers never see modules. Installing, updating, turning a module on
+and Go back ask for the admin's password again (a session left open is not enough); wrong passwords are logged.
+
 ## Safety check
 
 Before each install and each update, the panel checks the module and shows a report; nothing is installed before the admin

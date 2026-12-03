@@ -3,6 +3,22 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.140
+
+### Modules: administrators only
+- Installing, updating, turning on, settings, program log, Go back and uninstall: full administrators only (group with every
+  right). The Modules right alone only opens the module pages; resellers and other admins get nothing (403).
+- Installing, updating, turning a module on and Go back ask for the admin's password again (a session left open is not
+  enough); wrong passwords are logged and slowed down. Nothing to run on the server: all from the panel.
+
+### Security center: restreamers using XUI.one no longer banned
+- A restreamer's XUI.one server probes its sources with `/probe/<base64 of the stream address>`; each call is a different
+  missing page, so the "page scanning" rule banned the restreamer's IP every few minutes and cut its channels. These calls no
+  longer count as a scan.
+- The security log decoded nothing and showed the line's password inside that base64: it is now decoded and masked
+  (`/probe/[/live/user/***/5258.ts]`), and the entries already logged are hidden on update.
+- Streaming engine 1.2.140 (switched without cutting viewers on update).
+
 ## 1.2.139
 
 ### Modules: only through the panel

@@ -5,9 +5,9 @@
 %% Each install / update: the module is checked first (np_modscan), the admin reads the report and confirms, a copy of the
 %% database is made, then it is installed; "Go back" restores that copy and the previous files.
 -export([start_link/0, init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
--export([list/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/4, discard/1, job/1, rollback/2, check_updates/0,
+-export([list/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/5, discard/1, job/1, rollback/3, check_updates/0,
          example/0, example_zip/0, review_example/2,
-         enable/3, uninstall/3, save_settings/3, logs/1, proxy/3, frame_ticket/1, static/2, sdk/3, event/2]).
+         enable/4, uninstall/3, save_settings/3, logs/1, proxy/3, frame_ticket/1, static/2, sdk/3, event/2]).
 
 -define(PORT0, 26100).
 -define(MAX_ZIP, 30000000).
@@ -107,7 +107,28 @@ check_updates() ->
                       end
                   end, np_db:rows("SELECT id, repo FROM modules WHERE source = 'github' AND repo <> ''", [])).
 
-enable(Id, On, {U, Ip}) ->
+%% installing, updating, turning a module on and Go back ask the admin's password again (a session left open is not enough)
+pw_ok(U, Pw) ->
+    H = np_db:val("SELECT password_hash FROM users WHERE id = $1 AND role = 'admin' AND enabled", [maps:get(<<"id">>, U, 0)]),
+    is_binary(Pw) andalso Pw =/= <<>> andalso is_binary(H) andalso np_util:check_pw(Pw, H).
+
+unlock(U, Ip, Pw) ->
+    case pw_ok(U, Pw) of
+        true -> ok;
+        false ->
+            np_log:act(U, Ip, <<"module_wrong_password">>, <<"modules">>, null, #{}),
+            timer:sleep(1000),
+            {error, <<"Wrong password">>}
+    end.
+
+enable(Id, false, _Pw, UI) -> enable1(Id, false, UI);
+enable(Id, true, Pw, {U, Ip} = UI) ->
+    case unlock(U, Ip, Pw) of
+        ok -> enable1(Id, true, UI);
+        E -> E
+    end.
+
+enable1(Id, On, {U, Ip}) ->
     case np_db:q("UPDATE modules SET enabled = $2, updated_at = now() WHERE id = $1", [Id, On]) of
         {ok, 1} ->
             gen_server:call(?MODULE, {restart, Id}, 30000),
@@ -231,8 +252,8 @@ clip(B, N) ->
     T = string:trim(B),
     case string:length(T) > N of true -> unicode:characters_to_binary(string:slice(T, 0, N)); false -> T end.
 
-%% step 2: install what was checked (box ticked; serious risks: the module name typed)
-confirm(Tok, Accept, Typed, UI) ->
+%% step 2: install what was checked (box ticked; serious risks: the module name typed; the admin's password)
+confirm(Tok, Accept, Typed, Pw, {U, Ip} = UI) ->
     case gen_server:call(?MODULE, {staged, Tok}) of
         undefined -> {error, <<"This check has expired: check the module again">>};
         #{id := Id, review := #{<<"needs_name">> := NeedName, <<"module">> := #{<<"name">> := Name}}} = St ->
@@ -240,9 +261,13 @@ confirm(Tok, Accept, Typed, UI) ->
                 {false, _} -> {error, <<"Tick the box: you are responsible for what this module does">>};
                 {true, true} -> {error, <<"Serious risks found: type the module name to install it anyway">>};
                 {true, false} ->
-                    case gen_server:call(?MODULE, {job_start, Tok, Id}) of
-                        busy -> {error, <<"This module is already being installed or restored">>};
-                        ok -> spawn(fun() -> run_install(Tok, St, UI) end), {ok, #{<<"job">> => Tok}}
+                    case unlock(U, Ip, Pw) of
+                        ok ->
+                            case gen_server:call(?MODULE, {job_start, Tok, Id}) of
+                                busy -> {error, <<"This module is already being installed or restored">>};
+                                ok -> spawn(fun() -> run_install(Tok, St, UI) end), {ok, #{<<"job">> => Tok}}
+                            end;
+                        E -> E
                     end
             end
     end.
@@ -331,10 +356,11 @@ rollback_info(Id) ->
     catch _:_ -> undefined
     end.
 
-rollback(Id, UI) ->
-    case rollback_info(Id) of
-        undefined -> {error, <<"No database copy to go back to for this module">>};
-        Info ->
+rollback(Id, Pw, {U, Ip} = UI) ->
+    case {rollback_info(Id), unlock(U, Ip, Pw)} of
+        {undefined, _} -> {error, <<"No database copy to go back to for this module">>};
+        {_, {error, _} = E} -> E;
+        {Info, ok} ->
             Tok = token(),
             case gen_server:call(?MODULE, {job_start, Tok, Id}) of
                 busy -> {error, <<"This module is already being installed or restored">>};

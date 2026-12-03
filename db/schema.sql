@@ -946,6 +946,8 @@ CREATE TABLE IF NOT EXISTS security_events (
 );
 CREATE INDEX IF NOT EXISTS security_events_last ON security_events(last_at DESC);
 CREATE INDEX IF NOT EXISTS security_events_ip ON security_events(ip, last_at DESC);
+-- XUI.one /probe/<base64 stream path> calls logged before 1.2.140 held the line's password in clear base64: hidden
+UPDATE security_events SET path = '/probe/***' WHERE path LIKE '/probe/%' AND path NOT LIKE '/probe/[%' AND path <> '/probe/***';
 INSERT INTO settings(key, value) VALUES ('waf_enabled', 'true'), ('waf_mode', '"block"'), ('waf_ban_minutes', '5'), ('waf_sqli', 'true'),
   ('waf_xss', 'true'), ('waf_traversal', 'true'), ('waf_cmd', 'true'), ('waf_scanners', 'true'), ('waf_probes', 'true'),
   ('waf_404_limit', '40'), ('waf_denied_limit', '30'), ('waf_whitelist', '""'), ('keep_security_days', '30')

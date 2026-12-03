@@ -540,7 +540,8 @@ handle(<<"POST">>, [<<"modules">>, <<"github">>], Req, U) ->
     mod_reply(R, np_modules:review_github(maps:get(<<"url">>, B, <<>>), U, np_util:ip(R)));
 handle(<<"POST">>, [<<"modules">>, <<"install">>], Req, U) ->
     {B, R} = np_util:body(Req),
-    mod_reply(R, np_modules:confirm(maps:get(<<"token">>, B, <<>>), maps:get(<<"accept">>, B, false) =:= true, maps:get(<<"confirm">>, B, <<>>), {U, np_util:ip(R)}));
+    mod_reply(R, np_modules:confirm(maps:get(<<"token">>, B, <<>>), maps:get(<<"accept">>, B, false) =:= true, maps:get(<<"confirm">>, B, <<>>),
+                                    maps:get(<<"password">>, B, <<>>), {U, np_util:ip(R)}));
 handle(<<"POST">>, [<<"modules">>, <<"discard">>], Req, _U) ->
     {B, R} = np_util:body(Req),
     mod_reply(R, np_modules:discard(maps:get(<<"token">>, B, <<>>)));
@@ -551,10 +552,12 @@ handle(<<"GET">>, [<<"modules">>, <<"jobs">>, Tok], Req, _U) ->
     end;
 handle(<<"POST">>, [<<"modules">>, <<"check">>], Req, _U) -> np_modules:check_updates(), np_util:ok(Req, #{<<"rows">> => np_modules:list()});
 handle(<<"POST">>, [<<"modules">>, Id, <<"update">>], Req, U) -> mod_reply(Req, np_modules:review_update(Id, U, np_util:ip(Req)));
-handle(<<"POST">>, [<<"modules">>, Id, <<"rollback">>], Req, U) -> mod_reply(Req, np_modules:rollback(Id, {U, np_util:ip(Req)}));
+handle(<<"POST">>, [<<"modules">>, Id, <<"rollback">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    mod_reply(R, np_modules:rollback(Id, maps:get(<<"password">>, B, <<>>), {U, np_util:ip(R)}));
 handle(<<"POST">>, [<<"modules">>, Id, <<"enable">>], Req, U) ->
     {B, R} = np_util:body(Req),
-    mod_reply(R, np_modules:enable(Id, maps:get(<<"enabled">>, B, true) =:= true, {U, np_util:ip(R)}));
+    mod_reply(R, np_modules:enable(Id, maps:get(<<"enabled">>, B, true) =:= true, maps:get(<<"password">>, B, <<>>), {U, np_util:ip(R)}));
 handle(<<"PUT">>, [<<"modules">>, Id, <<"settings">>], Req, U) ->
     {B, R} = np_util:body(Req),
     mod_reply(R, np_modules:save_settings(Id, maps:get(<<"settings">>, B, #{}), {U, np_util:ip(R)}));

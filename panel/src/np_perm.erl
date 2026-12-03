@@ -53,5 +53,12 @@ need([<<"videos">> | _]) -> [<<"settings">>];
 need([<<"update">> | _]) -> [<<"updates">>];
 need([<<"quick_tools">> | _]) -> [<<"quick_tools">>];
 need([<<"mass">> | _]) -> [<<"mass_edit">>];
+%% modules: their pages for the Modules permission; installing, updating, turning on, settings, logs, Go back and uninstall
+%% only for full administrators ("*"), since a module gets the whole database and runs a program on the server
+need([<<"modules">>]) -> [<<"modules">>];
+need([<<"modules">>, <<"menu">>]) -> [<<"modules">>];
+need([<<"modules">>, _, <<"frame">>]) -> [<<"modules">>];
+need([<<"modules">>, _, <<"api">> | _]) -> [<<"modules">>];
+need([<<"modules">> | _]) -> [<<"*">>];
 need([R | _]) -> [R];
 need(_) -> [].
