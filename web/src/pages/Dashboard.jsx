@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { ModuleWidgets } from "../moduleUi";
 import { Activity, ArrowDownLeft, ArrowUpRight, Cpu, MemoryStick, Radio, Users, Store, Gauge, AlertTriangle, TrendingUp, Server, Building2, CalendarClock, KeyRound } from "lucide-react";
 import { api, fmt } from "../api";
 import { Card, Go, PageHead, Status, cx, usePoll } from "../ui";
@@ -279,6 +280,7 @@ export default function Dashboard() {
           </div>
         )}
       </Card>
+      <ModuleWidgets />
     </div>
   );
 }

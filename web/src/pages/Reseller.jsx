@@ -8,7 +8,7 @@ import { BouquetOrder, Button, Card, CopyBtn, Field, IconBtn, Input, Modal, Page
 import { can } from "../perms";
 import { RefundBtn } from "./Support";
 import { Kpi } from "./Dashboard";
-import { LINE_STATUS, ipField, ispFields, lineCols, m3uUrl } from "./Business";
+import { LINE_STATUS, NoteBtn, ipField, ispFields, lineCols, m3uUrl } from "./Business";
 import { LogTable, activityCols, connCols, creditCols } from "./Logs";
 import { useBranchOwners } from "../Filters";
 import { PasswordCard } from "./Settings";
@@ -170,6 +170,7 @@ export function ResellerLines() {
         columns={lineCols(user.has_children ? "reseller" : false, () => null)}
         rowActions={(r) => (
           <>
+            <NoteBtn line={r} base="/reseller" onDone={() => setRk((x) => x + 1)} />
             <IconBtn icon={Link2} title="Copy M3U link" data-testid={`copy-m3u-${r.id}`} onClick={() => copy(m3uUrl(user.public_url || info.public_url, r), "M3U link")} />
             <IconBtn icon={CalendarPlus} title="Renew" tone="success" data-testid={`renew-line-${r.id}`} onClick={() => setExt(r)} />
             {del && !r.is_trial && <RefundBtn line={r} base="/reseller" onDone={() => setRk((x) => x + 1)} />}

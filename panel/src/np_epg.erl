@@ -106,6 +106,18 @@ run(Id, Url, Off, En) ->
         {error, Msg2} -> np_db:q("UPDATE epg_sources SET last_status = $2 WHERE id = $1", [Id, binary:part(Msg2, 0, min(300, byte_size(Msg2)))])
     end.
 
+%% a guide made by a module: module://ID/path (its program on this server, nothing else local)
+fetch("module://" ++ Rest, Tmp, _) ->
+    {Mod, Path} = case string:split(Rest, "/") of [M, P] -> {M, "/" ++ P}; [M] -> {M, "/"} end,
+    case np_modules:viewer_source(unicode:characters_to_binary(Mod), unicode:characters_to_binary(Path)) of
+        {ok, U, Key} ->
+            case httpc:request(get, {binary_to_list(U), [{"x-np-module-secret", binary_to_list(Key)}, {"x-np-for", "epg"}]}, [{timeout, 900000}, {autoredirect, false}], [{stream, Tmp}]) of
+                {ok, saved_to_file} -> ok;
+                {ok, {{_, C, _}, _, _}} -> throw({http, C});
+                {error, E} -> throw(E)
+            end;
+        error -> throw({refused, <<"the module is not running">>})
+    end;
 %% redirects followed one by one, every address checked (never a private service of this server)
 fetch(Url, Tmp, Hops) ->
     case np_util:safe_url(Url) of

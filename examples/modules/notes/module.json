@@ -1,15 +1,25 @@
 {
   "id": "notes",
   "name": "Notes (example)",
-  "version": "1.2.0",
-  "description": "Example module for developers: its own tables, a page in the menu, settings, its own program, a scheduled task and panel events. Read its README.md",
+  "version": "1.3.0",
+  "description": "Example module for developers: its own tables, pages (menu, dashboard widget, button and tab on the lines, page for resellers), settings, its own program, a scheduled task, events, actions in the panel and a connection check. Read its README.md",
   "author": { "nickname": "NexPanel", "url": "https://github.com/Mightyjay396/nexpanel/tree/main/examples/modules" },
+  "requires": { "api": 2 },
   "service": { "command": ["python3", "server/main.py"] },
   "menu": [{ "label": "Team notes", "path": "/" }],
   "settings": [
     { "key": "title", "label": "Page title", "type": "text", "default": "Team notes" },
-    { "key": "show_lines", "label": "Show the number of lines", "type": "toggle", "default": true }
+    { "key": "show_lines", "label": "Show the number of lines", "type": "toggle", "default": true },
+    { "key": "block_word", "label": "Refuse the connections of a line whose note contains", "type": "text", "default": "#block" }
   ],
   "cron": [{ "every": 60, "path": "/cron" }],
-  "events": true
+  "events": ["activity", "stream", "line", "viewer"],
+  "permissions": ["lines"],
+  "hooks": { "connect": "/connect" },
+  "ui": {
+    "widgets": [{ "label": "Latest notes", "path": "/widget", "height": 190 }],
+    "buttons": [{ "on": "lines", "label": "Note about this line", "path": "/line-button", "bulk": true }],
+    "tabs": [{ "on": "lines", "label": "Notes", "path": "/line", "height": 380 }]
+  },
+  "reseller_menu": [{ "label": "Notes on my lines", "path": "/reseller" }]
 }

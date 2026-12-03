@@ -10,8 +10,9 @@ else the default branch; the panel checks for a newer version every day and offe
 ## Who can install
 
 Only a full administrator (group with every right) installs, updates, turns on, sets up or removes a module; the Modules
-permission alone only opens the module pages, and resellers never see modules. Installing, updating, turning a module on
-and Go back ask for the admin's password again (a session left open is not enough); wrong passwords are logged.
+permission alone only opens the module pages. Resellers see only the pages a module gives them (`"reseller_menu"`).
+Installing, updating, turning a module on and Go back ask for the admin's password again (a session left open is not
+enough); wrong passwords are logged.
 
 ## Safety check
 
@@ -58,9 +59,28 @@ server/              the module's program (any language available on the server)
   "menu": [{ "label": "Team notes", "path": "/" }],          // pages in the menu (Modules group): web/index.html#/path
   "settings": [{ "key": "title", "label": "Page title", "type": "text", "default": "Team notes" }],  // text, number, toggle, password
   "cron": [{ "every": 300, "path": "/cron" }],                // POST to the program every N seconds (10 min.)
-  "events": true                                              // POST /events: admin actions and channel restarts / failures
+  "events": ["activity", "stream", "line"],                   // POST /events (see Events); true = activity + stream
+  "requires": { "api": 2 },                                   // refused by an older panel (see Kept across updates)
+  "permissions": ["lines"],                                   // act in the panel like an admin on these pages
+  "hooks": { "connect": "/connect" },                         // accept or refuse each new connection
+  "ui": {                                                     // more places in the admin pages
+    "widgets": [{ "label": "Latest notes", "path": "/widget", "height": 200, "wide": false }],
+    "buttons": [{ "on": "lines", "label": "Note", "path": "/line-button", "bulk": true }],
+    "tabs":    [{ "on": "lines", "label": "Notes", "path": "/line", "height": 380 }]
+  },
+  "reseller_menu": [{ "label": "Notes on my lines", "path": "/reseller" }]   // pages for resellers
 }
 ```
+
+Every addition is shown in the safety check before install (acting in the panel with every right is a serious risk, the
+others are points to check), and marked **new** when an update adds it.
+
+## Kept across updates
+
+Everything on this page is the **module API 2**: panel updates keep it working as it is. A module never needs to change a
+file of the panel or of the streaming engine (they are replaced by each update); if something is missing, ask for it to be
+added here. `"requires": {"api": 2}` makes an older panel refuse the module with a clear message;
+`GET /api/module_sdk/ID/info` gives the panel's API number and version.
 
 ## The program
 
@@ -85,9 +105,17 @@ The program runs as its own process, next to the panel (never inside it): a cras
 - Not Erlang: it would have to run inside the panel itself.
 - No program at all (only pages + tables + the SDK below): costs nothing.
 
-Requests of the module pages to `/api/admin/modules/ID/api/...` reach the program as `/...` with `x-np-user`
-(the logged-in admin). `POST /cron` and `POST /events` come from the panel (no `x-np-user`). Its output is in
-**Modules > Program log**.
+Requests of the module pages to `/api/admin/modules/ID/api/X` reach the program as `/X` with `x-np-user`
+(the logged-in admin: `{"id", "username", "role"}`). `POST /cron`, `POST /events` and the hooks come from the panel (no
+`x-np-user`). Every request from the panel has `x-np-module-secret` and `x-np-for`, which says why it comes:
+
+| `x-np-for` | |
+|---|---|
+| `user` | a module page, for the user in `x-np-user` (role `admin`, or `reseller` on `/reseller/...` only) |
+| `cron`, `events`, `connect` | the panel itself |
+| `source`, `epg` | the engine / the guide import read a channel or a guide given by the module: answer only what any viewer may see |
+
+(a channel made for each viewer has `x-np-viewer`, see below). Its output is in **Modules > Program log**.
 
 ### Only through the panel
 
@@ -102,6 +130,64 @@ Without a database driver, the program can use the panel (header `x-np-module-se
 - `POST /api/module_sdk/ID/cache_bump` after changing panel tables (apps see the change at once)
 - `POST /api/module_sdk/ID/log` `{"type": "...", "details": {...}}` -> activity log
 - `GET /api/module_sdk/ID/settings`
+- `GET /api/module_sdk/ID/info` -> `{"api": 2, "panel_version", "events", "subscribed", "permissions"}`
+- `ANY /api/module_sdk/ID/panel/...` -> the admin API (see Acting in the panel)
+
+## Acting in the panel
+
+`"permissions"` lists the admin pages whose actions the program may do (the keys of the admin groups: `lines`, `streams`,
+`movies`, `series`, `bouquets`, `resellers`, `packages`, `servers`, `settings`, ... or `"*"` for all). The program then calls
+the admin API through the SDK, with the same paths, bodies and answers as the panel's own pages:
+`PUT /api/module_sdk/ID/panel/lines/12 {"app_message": "..."}` = `PUT /api/admin/lines/12`. Any other page is refused (403),
+and a module never manages modules. Each action is in **Logs > Activity** as `module:ID`.
+
+## Events
+
+`"events"` lists what the program receives on `POST /events` (`{"type", "data", "at"}`):
+
+| type | data |
+|---|---|
+| `activity` | an admin / reseller action (the activity log) |
+| `stream` | a channel restarted or failed |
+| `viewer` | `action` `start` / `stop` (+ `reason`, `seconds`): `line_id`, `username`, `owner_id`, `kind` (live, movie, episode...), `content_id`, `content_name`, `ip`, `user_agent`, `country`, `server_id`, `conn_id` |
+| `line` | `action` `created`, `renewed`, `enabled`, `disabled`, `updated` (+ `changed`: the fields), `deleted`, `expired`: `line_id`, `username`, `owner_id`, `package_id`, `expires_at`, `max_connections`... (never the password) |
+| `content` | `action` `added`: `kind` (channel, movie, series, episode), `id`, `name` / `title`, `category_id`... |
+| `server` | `action` `offline` / `online`: `server_id`, `name` (load balancers) |
+| `security` | `action` `ban` / `unban`: `ip`, `reason`, `seconds` |
+
+Line and content events come from any change (pages, API, imports, other modules), within 2 s.
+
+## Accepting or refusing a connection
+
+With `"hooks": {"connect": "/connect"}`, the panel asks `POST /connect` before each new connection (live, film, episode,
+catch-up), once the line is checked (password, expiry, connections, bouquets): `{"line_id", "username", "owner_id",
+"max_connections", "is_trial", "is_restreamer", "kind", "content_id", "content_name", "ip", "user_agent", "country",
+"server_id"}`. Answer `{"allow": false, "message": "..."}` to refuse it. No answer within 400 ms, an error or any other
+answer lets the viewer in: a slow or stopped module never blocks the service. Answer fast (keep what you need in memory).
+
+## More places in the panel
+
+`"ui"` adds the module's pages (web/index.html#/path) to the admin pages, for the admins with the Modules permission:
+
+- `widgets`: cards at the bottom of the Dashboard (`height` in pixels, `wide`: full width);
+- `buttons`: a button on each row of a list (`on`: `lines`, `streams`, `movies`, `series`, `episodes`, `resellers`,
+  `packages`, `bouquets`...; `bulk`: also for the ticked rows). A click sends `POST /path {"on", "ids": [...]}` to the
+  program, which answers `{"message": "..."}` (shown), `{"open": "/page?x=1"}` (opens that module page in a window) and / or
+  `{"reload": true}` (the list reloads);
+- `tabs`: a tab in the edit window of an item of that list, showing `#/path?id=ID&on=lines` (`NexPanel.params()`).
+
+`"reseller_menu"` gives pages to the resellers (their menu, Modules group). In these pages `NexPanel.api("/x")` reaches the
+program as `/reseller/x` **only**, with `x-np-user` role `reseller`: a reseller never reaches the other paths of the program.
+Show him only what is his: his lines are `owner_id IN (SELECT id FROM np_tree(RESELLER_ID))`.
+
+## In the apps
+
+- **Message**: `lines.app_message` (or `PUT .../panel/lines/ID {"app_message": "..."}`) is the message the apps show for
+  that line (Xtream `user_info.message`); empty = **Settings > Message in apps**.
+- **A normal channel given by the module** (the same picture for everyone): source `module-source://ID/path`. The main
+  server reads `GET /path` from the program (`x-np-for: source`) like any source; the other servers take it from the main
+  one. Only admins with the Modules permission can set a module as a source.
+- **A guide given by the module**: EPG source `module://ID/path.xml` (XMLTV, `x-np-for: epg`).
 
 ## A channel made by the module, for each viewer
 
@@ -126,8 +212,22 @@ viewer holds one of the line's connections while watching. The program reads the
 ## The pages
 
 `web/index.html` loads `<script src="/modules/sdk.js" data-module="ID"></script>`, which gives the panel look and
-`NexPanel.api(path, {method, body})` (the module's program) and `NexPanel.panel(path)` (the admin API).
+`NexPanel.api(path, {method, body})` (the module's program), `NexPanel.panel(path)` (the panel API of the logged-in user:
+admin or reseller), `NexPanel.params()` (the `?id=...` of a tab), `NexPanel.area` (`admin` / `reseller`).
 
-See `notes/` for a complete example (own tables, page, settings, program, scheduled task, events). It also
+## Safety rules for a module
+
+The panel keeps a module closed to the outside; the module must not open what the panel closes:
+
+- check `x-np-module-secret` on every request, and `x-np-for` / the role in `x-np-user` before giving anything;
+- give a reseller only his own data, and never trust an id sent by the page without checking it is his;
+- write every value in the pages as text (escape it, or `textContent`), never as HTML: a value typed by a reseller or a
+  viewer must not run in an admin's page;
+- never put a password, key or token in `web/` (anyone who may open the module's pages can read these files): keep them in
+  `"settings"` of type `password` (never sent back to the browser) or in the database;
+- never listen on another address than 127.0.0.1 (the panel stops the module), never log passwords.
+
+See `notes/` for a complete example (own tables, pages, widget, button and tab on the lines, reseller page, settings,
+program, scheduled task, events, actions in the panel, connection check). It also
 ships with the panel: **System > Modules > Example module for developers** installs it (after the usual check) or downloads
 its `.zip`.

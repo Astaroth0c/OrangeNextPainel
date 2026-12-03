@@ -227,7 +227,9 @@ handle(<<"POST">>, [<<"subresellers">>], Req, U) ->
     case can(U, <<"create_subresellers">>) of
         false -> no(R);
         true ->
-            case np_db:tx(fun(C) -> create_sub(C, U, grp(U), B) end) of
+            %% the group is read before the transaction (a query from inside it may land on its own connection)
+            G = grp(U),
+            case np_db:tx(fun(C) -> create_sub(C, U, G, B) end) of
                 {ok, Id} ->
                     np_log:act(U, np_util:ip(R), <<"create">>, <<"subresellers">>, Id, #{<<"username">> => maps:get(<<"username">>, B, <<>>)}),
                     np_util:ok(R, #{<<"id">> => Id});
@@ -287,6 +289,10 @@ handle(<<"GET">>, [<<"content">>, Kind], Req, U) ->
             np_util:ok(Req, J);
         _ -> np_util:err(Req, 404, <<"Not found">>)
     end;
+%% pages a module gives to resellers (module.json "reseller_menu"), only those
+handle(<<"GET">>, [<<"modules">>, <<"menu">>], Req, _U) -> res(Req, np_modules:reseller_menu());
+handle(<<"GET">>, [<<"modules">>, Id, <<"frame">>], Req, _U) -> res(Req, np_modules:reseller_frame(Id));
+handle(_, [<<"modules">>, Id, <<"api">> | _], Req, U) -> np_modules:reseller_proxy(Id, Req, U);
 handle(_, _, Req, _) -> np_util:err(Req, 404, <<"Not found">>).
 
 below(U, I) -> is_integer(I) andalso I =/= uid(U) andalso np_db:val("SELECT count(*) FROM np_tree($1) WHERE id = $2", [uid(U), I]) =:= 1.

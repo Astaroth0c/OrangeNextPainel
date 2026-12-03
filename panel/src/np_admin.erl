@@ -4,6 +4,7 @@
 %% settings that hold a secret: shown as ******** (kept when saved unchanged)
 -define(SECRET_SETTINGS, [<<"tmdb_api_key">>, <<"reminders_webhook">>]).
 -define(RANK, <<"You cannot give or manage more rights than your own">>).
+-define(MODREF, <<"Only an admin with the Modules permission can take a channel or a guide from a module">>).
 
 -define(RES, [<<"categories">>, <<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>, <<"bouquets">>, <<"packages">>,
               <<"lines">>, <<"resellers">>, <<"proxies">>, <<"epg_sources">>, <<"providers">>, <<"watch_folders">>, <<"watch_logs">>,
@@ -520,6 +521,7 @@ handle(<<"POST">>, [<<"series">>, Id, <<"tmdb">>], Req, U) ->
 %% ---- Modules (like XC VM, with their own tables): install from a .zip or GitHub, settings, logs, program pages
 handle(<<"GET">>, [<<"modules">>], Req, _U) -> np_util:ok(Req, #{<<"rows">> => np_modules:list()});
 handle(<<"GET">>, [<<"modules">>, <<"menu">>], Req, _U) -> np_util:ok(Req, np_modules:menu());
+handle(<<"GET">>, [<<"modules">>, <<"ui">>], Req, _U) -> np_util:ok(Req, np_modules:ui());
 %% the example module shipped with the panel (for developers): its details, its .zip, or checked then installed like any .zip
 handle(<<"GET">>, [<<"modules">>, <<"example">>], Req, _U) -> np_util:ok(Req, np_modules:example());
 handle(<<"GET">>, [<<"modules">>, <<"example">>, <<"zip">>], Req, _U) ->
@@ -793,8 +795,8 @@ crud(<<"GET">>, Res, [Id], Req, U) ->
     end;
 crud(<<"POST">>, Res, [], Req, U) ->
     {B00, R} = np_util:body(Req),
-    case rank_ok(Res, undefined, B00, U) andalso validate(Res, B00, undefined) of
-        false -> np_util:err(R, 403, ?RANK);
+    case module_ref_ok(Res, undefined, B00, U) andalso rank_ok(Res, undefined, B00, U) andalso validate(Res, B00, undefined) of
+        false -> np_util:err(R, 403, case module_ref_ok(Res, undefined, B00, U) of true -> ?RANK; false -> ?MODREF end);
         {error, Msg} -> np_util:err(R, 400, Msg);
         {ok, B0} -> create_res(Res, B0, R, U)
     end;
@@ -803,8 +805,12 @@ crud(<<"PUT">>, Res, [Id], Req, U) ->
     case rank_ok(Res, np_util:int(Id), B00, U) of
         false -> np_util:err(R, 403, ?RANK);
         true ->
-            case self_guard(Res, np_util:int(Id), B00, U) andalso validate(Res, B00, np_util:int(Id)) of
-                false -> np_util:err(R, 400, <<"You cannot disable your own account or change your own group">>);
+            case module_ref_ok(Res, np_util:int(Id), B00, U) andalso self_guard(Res, np_util:int(Id), B00, U) andalso validate(Res, B00, np_util:int(Id)) of
+                false ->
+                    case module_ref_ok(Res, np_util:int(Id), B00, U) of
+                        true -> np_util:err(R, 400, <<"You cannot disable your own account or change your own group">>);
+                        false -> np_util:err(R, 403, ?MODREF)
+                    end;
                 {error, Msg} -> np_util:err(R, 400, Msg);
                 {ok, B0} -> update_res(Res, Id, B0, R, U)
             end
@@ -962,6 +968,19 @@ self_guard(_, _, _, _) -> true.
 group_is_admin(G) -> np_db:val("SELECT is_admin FROM member_groups WHERE id = $1", [np_util:int(G, 0)]).
 
 %% stream servers: tree without loops, parents among the channel's servers; timeshift needs a duration and a recording server
+%% a channel or a guide taken from a module (module://, module-source://, its local address): set only by an admin who may
+%% open the modules (else he could read what the module gives); a saved one stays as it is when someone else edits the item
+module_ref_ok(Res, Id, B, U) when Res =:= <<"streams">>; Res =:= <<"epg_sources">> ->
+    {New, Old} = case Res of
+                     <<"streams">> ->
+                         {case maps:get(<<"sources">>, B, []) of L when is_list(L) -> L; _ -> [] end,
+                          case Id of undefined -> []; _ -> case np_db:val("SELECT sources FROM streams WHERE id = $1", [Id]) of S when is_list(S) -> S; _ -> [] end end};
+                     _ ->
+                         {[maps:get(<<"url">>, B, <<>>)], case Id of undefined -> []; _ -> [np_db:val("SELECT url FROM epg_sources WHERE id = $1", [Id])] end}
+                 end,
+    np_perm:has(U, <<"modules">>) orelse not lists:any(fun(S) -> np_lines:module_ref(S) andalso not lists:member(S, Old) end, New);
+module_ref_ok(_, _, _, _) -> true.
+
 validate(<<"streams">>, B, Id) ->
     Cur = case Id of
               undefined -> #{};

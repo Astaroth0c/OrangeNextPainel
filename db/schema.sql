@@ -1095,3 +1095,73 @@ UPDATE bouquets b SET live_ids = ARRAY(SELECT u.x FROM unnest(b.live_ids) WITH O
 WHERE NOT (live_ids <@ ARRAY(SELECT id FROM streams) AND movie_ids <@ ARRAY(SELECT id FROM movies) AND series_ids <@ ARRAY(SELECT id FROM series));
 -- 1.2.141: a module keeps its local port from one start / update to the next (channels made by a module may point to it)
 ALTER TABLE modules ADD COLUMN IF NOT EXISTS port int;
+-- 1.2.142: module API 2. A message per line shown in the apps (XC "message"; empty = Settings > Message in apps)
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS app_message text NOT NULL DEFAULT '';
+-- events "line" and "content" for the modules that asked for them ("events": [...] in module.json): written only then,
+-- sent by the panel every 2 s and removed
+CREATE TABLE IF NOT EXISTS module_events (
+  id bigserial PRIMARY KEY,
+  type text NOT NULL,
+  data jsonb NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE OR REPLACE FUNCTION np_mod_wants(k text) RETURNS boolean LANGUAGE sql STABLE AS $$
+  SELECT EXISTS (SELECT 1 FROM modules WHERE enabled AND jsonb_typeof(manifest->'events') = 'array' AND manifest->'events' ? k)
+$$;
+CREATE OR REPLACE FUNCTION np_mod_line_ev() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT np_mod_wants('line') THEN RETURN NULL; END IF;
+  IF TG_OP = 'INSERT' THEN
+    INSERT INTO module_events(type, data)
+    SELECT 'line', jsonb_build_object('action', 'created', 'line_id', n.id, 'username', n.username, 'owner_id', n.owner_id, 'package_id', n.package_id,
+                                      'expires_at', n.expires_at, 'max_connections', n.max_connections, 'is_trial', n.is_trial, 'enabled', n.enabled)
+    FROM n ORDER BY n.id;
+  ELSIF TG_OP = 'DELETE' THEN
+    INSERT INTO module_events(type, data)
+    SELECT 'line', jsonb_build_object('action', 'deleted', 'line_id', o.id, 'username', o.username, 'owner_id', o.owner_id) FROM o ORDER BY o.id;
+  ELSE
+    INSERT INTO module_events(type, data)
+    SELECT 'line', jsonb_build_object(
+      'action', CASE WHEN n.expires_at IS DISTINCT FROM o.expires_at AND (n.expires_at IS NULL OR n.expires_at > coalesce(o.expires_at, '-infinity')) THEN 'renewed'
+                     WHEN n.enabled IS DISTINCT FROM o.enabled THEN CASE WHEN n.enabled THEN 'enabled' ELSE 'disabled' END
+                     ELSE 'updated' END,
+      'line_id', n.id, 'username', n.username, 'owner_id', n.owner_id, 'package_id', n.package_id, 'expires_at', n.expires_at,
+      'max_connections', n.max_connections, 'is_trial', n.is_trial, 'enabled', n.enabled,
+      'changed', to_jsonb(array_remove(ARRAY[
+        CASE WHEN n.username IS DISTINCT FROM o.username THEN 'username' END, CASE WHEN n.password IS DISTINCT FROM o.password THEN 'password' END,
+        CASE WHEN n.expires_at IS DISTINCT FROM o.expires_at THEN 'expires_at' END, CASE WHEN n.enabled IS DISTINCT FROM o.enabled THEN 'enabled' END,
+        CASE WHEN n.max_connections IS DISTINCT FROM o.max_connections THEN 'max_connections' END,
+        CASE WHEN n.package_id IS DISTINCT FROM o.package_id THEN 'package_id' END, CASE WHEN n.owner_id IS DISTINCT FROM o.owner_id THEN 'owner_id' END,
+        CASE WHEN n.bouquet_ids IS DISTINCT FROM o.bouquet_ids THEN 'bouquet_ids' END, CASE WHEN n.is_trial IS DISTINCT FROM o.is_trial THEN 'is_trial' END,
+        CASE WHEN n.app_message IS DISTINCT FROM o.app_message THEN 'app_message' END], NULL)))
+    FROM n JOIN o ON o.id = n.id
+    WHERE (n.username, n.password, n.expires_at, n.enabled, n.max_connections, n.package_id, n.owner_id, n.bouquet_ids, n.is_trial, n.app_message)
+          IS DISTINCT FROM (o.username, o.password, o.expires_at, o.enabled, o.max_connections, o.package_id, o.owner_id, o.bouquet_ids, o.is_trial, o.app_message)
+    ORDER BY n.id;
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS np_mod_line_i ON lines;
+CREATE TRIGGER np_mod_line_i AFTER INSERT ON lines REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION np_mod_line_ev();
+DROP TRIGGER IF EXISTS np_mod_line_d ON lines;
+CREATE TRIGGER np_mod_line_d AFTER DELETE ON lines REFERENCING OLD TABLE AS o FOR EACH STATEMENT EXECUTE FUNCTION np_mod_line_ev();
+DROP TRIGGER IF EXISTS np_mod_line_u ON lines;
+CREATE TRIGGER np_mod_line_u AFTER UPDATE ON lines REFERENCING OLD TABLE AS o NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION np_mod_line_ev();
+CREATE OR REPLACE FUNCTION np_mod_content_ev() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT np_mod_wants('content') THEN RETURN NULL; END IF;
+  INSERT INTO module_events(type, data)
+  SELECT 'content', jsonb_strip_nulls(jsonb_build_object('action', 'added', 'kind', TG_ARGV[0], 'id', (j->>'id')::bigint, 'name', j->>'name', 'title', j->>'title',
+                                                         'category_id', j->'category_id', 'series_id', j->'series_id', 'season', j->'season', 'episode', j->'episode',
+                                                         'year', j->'year'))
+  FROM (SELECT to_jsonb(n) AS j FROM n) x ORDER BY (j->>'id')::bigint;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS np_mod_content_i ON streams;
+CREATE TRIGGER np_mod_content_i AFTER INSERT ON streams REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION np_mod_content_ev('channel');
+DROP TRIGGER IF EXISTS np_mod_content_i ON movies;
+CREATE TRIGGER np_mod_content_i AFTER INSERT ON movies REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION np_mod_content_ev('movie');
+DROP TRIGGER IF EXISTS np_mod_content_i ON series;
+CREATE TRIGGER np_mod_content_i AFTER INSERT ON series REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION np_mod_content_ev('series');
+DROP TRIGGER IF EXISTS np_mod_content_i ON episodes;
+CREATE TRIGGER np_mod_content_i AFTER INSERT ON episodes REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION np_mod_content_ev('episode');

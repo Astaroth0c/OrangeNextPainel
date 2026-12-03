@@ -108,7 +108,9 @@ update(Req, C, Slot, Id, Slots, B, Restart) ->
     W = writes(C),
     Shown = maps:filter(fun(_, V) -> V =/= undefined end, #{<<"input_urls">> => Urls, <<"name">> => Name}),
     log(Req, io_lib:format("~s slot=~b id=~b ~s keys=~b", [case W of true -> "UPDATE"; false -> "DRY update" end, Slot, Id, np_util:enc(Shown), length(Keys)])),
+    ModRef = is_list(Urls) andalso lists:any(fun np_lines:module_ref/1, Urls),
     case {map_size(Shown), W} of
+        _ when ModRef -> out(Req, 200, #{<<"ok">> => false, <<"error">> => <<"a module cannot be set as source through this API">>});
         {0, _} -> out(Req, 200, #{<<"ok">> => false, <<"error">> => <<"nothing to update">>});
         {_, false} -> out(Req, 200, #{<<"ok">> => true, <<"dry_run">> => true, <<"id">> => Slot, <<"xc_id">> => Id});
         {_, true} ->

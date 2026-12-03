@@ -7,6 +7,7 @@ import { useUrlAction } from "../urlAction";
 import { Creator, JobStatus, ReportModal, ReviewModal, ScanBadge, Unlock, useJob } from "./ModuleReview";
 import { useAuth } from "../App";
 import { can } from "../perms";
+import { ModuleView } from "../moduleUi";
 
 async function uploadZip(file) {
   const r = await fetch("/api/admin/modules/upload", { method: "POST", headers: { Authorization: "Bearer " + auth.token, "Content-Type": "application/zip" }, body: file });
@@ -107,6 +108,7 @@ function SettingsModal({ m, onClose, onSaved }) {
         <Field key={d.key} label={d.label || d.key} hint={d.hint}>
           {d.type === "toggle" ? <Toggle checked={!!v[d.key]} onChange={(x) => setV({ ...v, [d.key]: x })} testid={`module-setting-${d.key}`} />
             : <Input type={d.type === "password" ? "password" : d.type === "number" ? "number" : "text"} value={v[d.key] ?? ""} data-testid={`module-setting-${d.key}`}
+                placeholder={d.type === "password" && m.secrets_set?.includes(d.key) ? "Saved (hidden) · leave empty to keep it" : undefined}
                 onChange={(e) => setV({ ...v, [d.key]: d.type === "number" ? (e.target.value === "" ? null : Number(e.target.value)) : e.target.value })} />}
         </Field>
       ))}
@@ -259,13 +261,8 @@ function RollbackModal({ m, onClose, onDone }) {
 }
 
 // /m/ID/page: the module's page inside the panel; its files need the ticket the panel gives a logged-in admin
-export function ModuleFrame() {
+export function ModuleFrame({ area = "admin" }) {
   const { id, "*": rest } = useParams();
-  const [t, setT] = useState(null);
-  useEffect(() => { setT(null); api(`/admin/modules/${id}/frame`).then((d) => setT(d.ticket)).catch(() => setT("")); }, [id]);
-  if (!t) return <p className="p-6 text-xs text-slate-500" data-testid="module-frame-loading">{t === "" ? "This module cannot be opened." : "Loading…"}</p>;
-  return (
-    <iframe title={id} src={`/modules/${id}/index.html?np_ticket=${encodeURIComponent(t)}#/${rest || ""}`} data-testid="module-frame"
-      className="w-full h-[calc(100vh-7rem)] rounded-lg border border-white/10 bg-[#0b0f17]" />
-  );
+  return <ModuleView key={`${id}/${rest}`} id={id} path={`/${rest || ""}`} area={area} testid="module-frame"
+    className="w-full h-[calc(100vh-7rem)] rounded-lg border border-white/10 bg-[#0b0f17]" />;
 }

@@ -4,6 +4,7 @@ import { Search, ChevronRight, ArrowUpDown, Plus, Pencil, Trash2, RefreshCw, X }
 import { FilterControl, Pager } from "./Filters";
 
 import { api } from "./api";
+import { ModuleView, useModuleActions } from "./moduleUi";
 import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Select, Tabs, Textarea, Toggle, cx, useToast } from "./ui";
 
 const toLocal = (v) => (v ? new Date(new Date(v).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "");
@@ -227,6 +228,10 @@ export default function ResourcePage(props) {
   useEffect(() => { if (openNew) setEdit({ id: null, form: { ...defaults, ...openNew.form } }); }, [openNew]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const ctx = { reload: load, edit: (r) => setEdit({ id: r.id, form: toForm({ ...r }) }), toast };
+  const mods = useModuleActions(endpoint, load);
+  const modTabs = edit?.id ? mods.tabs : [];
+  const modTab = modTabs.find((t) => t.key === ftab);
+  const allTabs = modTabs.length ? [...(tabsShown.length ? tabsShown : [["__form", "Details"]]), ...modTabs.map((t) => [t.key, t.label])] : tabsShown;
 
   // deep link: ?open=<id> opens the item, ?new=1 the add form (menu "Add ..."), ?q= and filter keys preset the list
   useEffect(() => {
@@ -260,6 +265,7 @@ export default function ResourcePage(props) {
             <div className="flex flex-wrap items-center gap-2 ml-auto" data-testid="bulk-bar">
               <span className="text-[11px] text-slate-400 font-mono">{sel.length} selected</span>
               {bulkExtra?.(sel, () => { setSel([]); load(); })}
+              {mods.bulkButtons(sel)}
               {bulk.map((b) => (
                 <Button key={b} data-testid={`bulk-${b}-btn`} variant={b === "delete" ? "danger" : b === "enable" ? "success" : "secondary"}
                   onClick={() => (b === "delete" ? setConfirm({ bulk: b }) : runBulk(b))}>{BULK_LABEL[b] || b}</Button>
@@ -273,6 +279,7 @@ export default function ResourcePage(props) {
           rowActions={(r) => (
             <div className="inline-flex items-center gap-0.5">
               {rowActions?.(r, ctx)}
+              {mods.rowButtons(r)}
               {canEdit && fields && <IconBtn icon={Pencil} title="Edit" data-testid={`edit-btn-${r.id}`} onClick={() => ctx.edit(r)} />}
               {(typeof canDelete === "function" ? canDelete(r) : canDelete) && <IconBtn icon={Trash2} title="Delete" tone="danger" data-testid={`delete-btn-${r.id}`} onClick={() => setConfirm({ row: r })} />}
             </div>
@@ -281,10 +288,12 @@ export default function ResourcePage(props) {
       </Card>
 
       <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? `Edit #${edit.id}${formTabs && edit.form.name ? ` · ${edit.form.name}` : ""}` : createLabel} wide={modalWide} full={modalFull} testid="resource-form-modal"
-        top={tabsShown.length > 0 && <Tabs testid="form-tab" value={curTab} onChange={setFtab} tabs={tabsShown} />}
+        top={allTabs.length > 0 && <Tabs testid="form-tab" value={modTab ? ftab : curTab || "__form"} onChange={setFtab} tabs={allTabs} />}
         footer={<>{footerExtra && edit && <div className="mr-auto flex items-center">{footerExtra(edit, set)}</div>}<Button onClick={() => setEdit(null)} data-testid="form-cancel-btn">Cancel</Button><Button variant="primary" loading={busy} onClick={save} data-testid="form-save-btn">Save</Button></>}>
-        {edit && <FormFields fields={formTabs ? fields.filter((f) => f.tab === curTab) : fields} value={edit.form} set={set} lookups={lookups} />}
+        {edit && (modTab ? <ModuleView id={modTab.id} path={modTab.path} query={{ id: edit.id, on: mods.on }} height={modTab.height} testid="module-tab-frame" />
+          : <FormFields fields={formTabs ? fields.filter((f) => f.tab === curTab) : fields} value={edit.form} set={set} lookups={lookups} />)}
       </Modal>
+      {mods.modal}
 
       <Confirm open={!!confirm} busy={busy} title="Please confirm" onCancel={() => setConfirm(null)}
         message={confirm?.row ? `Delete "${confirm.row.name || confirm.row.username || "#" + confirm.row.id}"? This cannot be undone.` : `Delete ${sel.length} selected item(s)? This cannot be undone.`}

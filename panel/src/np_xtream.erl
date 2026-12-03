@@ -109,7 +109,7 @@ action(<<>>, _P, L, Req) ->
     #{scheme := Scheme, host := Host, port := PortI} = uri_string:parse(np_util:public_base(Req)),
     Port = integer_to_binary(PortI),
     Https = integer_to_binary(np_util:si(<<"https_port">>, 25463)),
-    j(Req, "SELECT json_build_object('user_info', json_build_object('username', username, 'password', password, 'message', $2::text, 'auth', 1, "
+    j(Req, "SELECT json_build_object('user_info', json_build_object('username', username, 'password', password, 'message', CASE WHEN app_message <> '' THEN app_message ELSE $2::text END, 'auth', 1, "
            "'status', CASE WHEN NOT enabled THEN 'Disabled' WHEN expires_at < now() THEN 'Expired' ELSE 'Active' END, "
            "'exp_date', CASE WHEN expires_at IS NULL THEN NULL ELSE extract(epoch FROM expires_at)::bigint::text END, "
            "'is_trial', CASE WHEN is_trial THEN '1' ELSE '0' END, 'active_cons', $3::text, 'created_at', extract(epoch FROM created_at)::bigint::text, "

@@ -69,6 +69,7 @@ export default function App() {
                 <Route path="logs" element={<ResellerLogs />} />
                 <Route path="devices" element={<Devices />} />
                 <Route path="tickets" element={<Tickets />} />
+                <Route path="m/:id/*" element={<ModuleFrame area="reseller" />} />
                 <Route path="*" element={<ResellerHome />} />
               </Route>
             </Routes>

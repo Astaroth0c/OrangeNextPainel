@@ -83,8 +83,8 @@ function NavMenu({ to, label, Icon, sub, onNav }) {
 function useModuleMenu(user) {
   const [items, setItems] = useState([]);
   useEffect(() => {
-    if (user.role !== "admin" || !can(user, "modules")) return undefined;
-    const load = () => api("/admin/modules/menu").then((l) => setItems(Array.isArray(l) ? l : [])).catch(() => setItems([]));
+    if (user.role === "admin" && !can(user, "modules")) return undefined;
+    const load = () => api(user.role === "admin" ? "/admin/modules/menu" : "/reseller/modules/menu").then((l) => setItems(Array.isArray(l) ? l : [])).catch(() => setItems([]));
     load();
     window.addEventListener("np-modules", load);
     return () => window.removeEventListener("np-modules", load);

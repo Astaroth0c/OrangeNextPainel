@@ -70,7 +70,25 @@ manifest_risks(Mf, OldMf) ->
     Prog ++
         [R(<<"info">>, <<"public">>, <<"Asks for a public address: not given, a module is reached only through the panel">>, <<"public">>)
          || maps:get(<<"public">>, Mf, false) =:= true] ++
-        [R(<<"info">>, <<"events">>, <<"Receives the admin actions and the channel events">>, <<"events">>) || maps:get(<<"events">>, Mf, false) =:= true].
+        [R(<<"info">>, <<"events">>, <<"Receives the admin actions and the channel events">>, <<"events">>) || maps:get(<<"events">>, Mf, false) =:= true] ++
+        [R(<<"info">>, <<"events">>, <<"Receives events: ", (join([E || E <- Ev, is_binary(E)]))/binary>>, <<"events">>) || Ev <- [maps:get(<<"events">>, Mf, false)], is_list(Ev), Ev =/= []] ++
+        perm_risks(maps:get(<<"permissions">>, Mf, []), R) ++
+        [R(<<"warning">>, <<"connect_hook">>, <<"Can refuse viewers' connections (it is asked before each new connection)">>, <<"hooks">>)
+         || is_map(maps:get(<<"hooks">>, Mf, #{})), maps:is_key(<<"connect">>, maps:get(<<"hooks">>, Mf, #{}))] ++
+        [R(<<"warning">>, <<"reseller_pages">>, <<"Resellers see its pages: ", (join([maps:get(<<"label">>, E, <<"?">>) || E <- RM, is_map(E)]))/binary>>, <<"reseller_menu">>)
+         || RM <- [maps:get(<<"reseller_menu">>, Mf, [])], is_list(RM), RM =/= []] ++
+        [R(<<"info">>, <<"panel_ui">>, <<"Adds to the panel: ", (join([K || K <- [<<"widgets">>, <<"buttons">>, <<"tabs">>], is_list(maps:get(K, Ui, null))]))/binary>>, <<"ui">>)
+         || Ui <- [maps:get(<<"ui">>, Mf, #{})], is_map(Ui), map_size(Ui) > 0].
+
+%% "permissions": what the program may do in the panel like an admin
+perm_risks(L, R) when is_list(L), L =/= [] ->
+    case lists:member(<<"*">>, L) of
+        true -> [R(<<"critical">>, <<"panel_all">>, <<"Acts in the panel with every right of a full administrator (except managing modules)">>, <<"permissions">>)];
+        false -> [R(<<"warning">>, <<"panel_actions">>, <<"Acts in the panel like an admin on: ", (join([P || P <- L, is_binary(P)]))/binary>>, <<"permissions">>)]
+    end;
+perm_risks(_, _) -> [].
+
+join(L) -> iolist_to_binary(lists:join(<<", ">>, [X || X <- L, is_binary(X)])).
 
 cmd(Mf) ->
     case maps:get(<<"service">>, Mf, #{}) of

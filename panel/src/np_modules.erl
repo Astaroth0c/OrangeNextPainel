@@ -7,9 +7,14 @@
 -export([start_link/0, init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 -export([list/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/5, discard/1, job/1, rollback/3, check_updates/0,
          example/0, example_zip/0, review_example/2, viewer_source/2,
-         enable/4, uninstall/3, save_settings/3, logs/1, proxy/3, frame_ticket/1, static/2, sdk/3, event/2]).
+         enable/4, uninstall/3, save_settings/3, logs/1, proxy/3, frame_ticket/1, static/2, sdk/3, event/2,
+         wants/1, connect_ok/1, ui/0, reseller_menu/0, reseller_frame/1, reseller_proxy/3]).
 
 -define(PORT0, 26100).
+%% module API: what module.json, the SDK, the hooks and the events offer (examples/modules/README.md). Kept working in every
+%% later version; a change that would break modules gets a new number, the old one still served
+-define(API, 2).
+-define(EVENTS, [<<"activity">>, <<"stream">>, <<"viewer">>, <<"line">>, <<"content">>, <<"server">>, <<"security">>]).
 -define(MAX_ZIP, 30000000).
 -define(MAX_FILES, 200000000).
 
@@ -29,7 +34,9 @@ init([]) ->
 list() ->
     Run = gen_server:call(?MODULE, running),
     [M#{<<"running">> => maps:is_key(Id, Run), <<"update_available">> => newer(maps:get(<<"latest">>, M), maps:get(<<"version">>, M)),
-        <<"manifest">> => jd(maps:get(<<"manifest">>, M)), <<"settings">> => jd(maps:get(<<"settings">>, M)), <<"scan">> => jd(maps:get(<<"scan">>, M)),
+        <<"manifest">> => jd(maps:get(<<"manifest">>, M)), <<"scan">> => jd(maps:get(<<"scan">>, M)),
+        <<"settings">> => hide_secrets(jd(maps:get(<<"manifest">>, M)), jd(maps:get(<<"settings">>, M))),
+        <<"secrets_set">> => [K || K <- secret_keys(jd(maps:get(<<"manifest">>, M))), maps:get(K, jd(maps:get(<<"settings">>, M)), <<>>) =/= <<>>],
         <<"rollback">> => case rollback_info(Id) of undefined -> null; I -> I end}
      || M = #{<<"id">> := Id} <- np_db:rows("SELECT id, name, version, description, author, author_url, source, repo, latest, enabled, manifest, settings, "
                                            "scan, status, installed_at::text, updated_at::text FROM modules ORDER BY name", [])].
@@ -156,7 +163,9 @@ save_settings(Id, Vals, {U, Ip}) when is_map(Vals) ->
         #{<<"manifest">> := Mf0, <<"settings">> := Old0} ->
             Mf = jd(Mf0), Old = jd(Old0),
             Keys = [K || #{<<"key">> := K} <- setting_defs(Mf)],
-            New = maps:merge(Old, maps:with(Keys, Vals)),
+            %% a password setting left empty keeps its saved value (the panel never sends it back to the browser)
+            Given = maps:filter(fun(K, V) -> not (lists:member(K, secret_keys(Mf)) andalso V =:= <<>>) end, maps:with(Keys, Vals)),
+            New = maps:merge(Old, Given),
             np_db:q("UPDATE modules SET settings = $2::jsonb, updated_at = now() WHERE id = $1", [Id, np_util:enc(New)]),
             gen_server:call(?MODULE, {restart, Id}, 30000),
             np_log:act(U, Ip, <<"module_settings">>, <<"modules">>, null, #{<<"id">> => Id, <<"keys">> => maps:keys(maps:with(Keys, Vals))}),
@@ -197,6 +206,11 @@ stage(Bin, Src, U, Ip) ->
         ok = filelib:ensure_dir(filename:join(Tmp, "x")),
         Root = case unpack(Bin, Tmp) of {ok, R} -> R; {error, E1} -> throw(E1) end,
         {Id, Name, Ver, Mf} = manifest(Root),
+        case maps:get(<<"requires">>, Mf, #{}) of
+            #{<<"api">> := Need} when is_integer(Need), Need > ?API ->
+                throw(<<"This module needs a newer NexPanel (module API ", (integer_to_binary(Need))/binary, ", this panel has ", (integer_to_binary(?API))/binary, ")">>);
+            _ -> ok
+        end,
         Old = np_db:row("SELECT version, manifest FROM modules WHERE id = $1", [Id]),
         {Diff, Opts} = case Old of
                            undefined -> {null, #{}};
@@ -567,7 +581,7 @@ vparts(V) -> [case string:to_integer(P) of {I, _} when is_integer(I) -> I; _ -> 
 %% /api/admin/modules/ID/api/... (logged-in admin with the Modules permission) -> the module's program
 proxy(Id, Req, U) ->
     User = np_util:enc(maps:with([<<"id">>, <<"username">>, <<"role">>], U)),
-    forward(Id, Req, <<"/api/admin/modules/", Id/binary, "/api">>, [{"x-np-user", binary_to_list(User)}]).
+    forward(Id, Req, <<"/api/admin/modules/", Id/binary, "/api">>, <<>>, [{"x-np-user", binary_to_list(User)}]).
 
 %% modules are reached only through the panel: their pages need a ticket given to a logged-in admin (Modules permission)
 %% when the panel opens the page; it is kept 4 h in a cookie limited to /modules/ID/ for the page's own files
@@ -591,19 +605,23 @@ ticket_ok(Id, T) ->
         _ -> false
     end.
 
-forward(Id, Req0, Prefix, Extra) ->
-    case gen_server:call(?MODULE, {port_of, Id}) of
-        undefined -> np_util:err(Req0, 503, <<"This module is not running">>);
-        {Port, Secret} ->
-            Path = cowboy_req:path(Req0),
-            Rest = case binary:part(Path, byte_size(Prefix), byte_size(Path) - byte_size(Prefix)) of <<>> -> <<"/">>; X -> X end,
-            Url = lists:flatten(["http://127.0.0.1:", integer_to_list(Port), binary_to_list(Rest), case cowboy_req:qs(Req0) of <<>> -> ""; Q -> ["?", binary_to_list(Q)] end]),
+%% Under: where the request lands in the program ("" for admins, "/reseller" for resellers: a reseller never reaches the
+%% admin paths of a module). No "..", "." or encoded / . \ in the path: the program's own router cannot be led elsewhere
+forward(Id, Req0, Prefix, Under, Extra) ->
+    Path = cowboy_req:path(Req0),
+    Rest = case binary:part(Path, byte_size(Prefix), byte_size(Path) - byte_size(Prefix)) of <<>> -> <<"/">>; X -> X end,
+    case {safe_path(Rest), gen_server:call(?MODULE, {port_of, Id})} of
+        {false, _} -> np_util:err(Req0, 400, <<"Bad path">>);
+        {_, undefined} -> np_util:err(Req0, 503, <<"This module is not running">>);
+        {true, {Port, Secret}} ->
+            Url = lists:flatten(["http://127.0.0.1:", integer_to_list(Port), binary_to_list(Under), binary_to_list(Rest),
+                                 case cowboy_req:qs(Req0) of <<>> -> ""; Q -> ["?", binary_to_list(Q)] end]),
             {Body, Req} = case cowboy_req:has_body(Req0) of true -> np_util:raw_body(Req0); false -> {<<>>, Req0} end,
             case Body of
                 too_big -> np_util:err(Req, 413, <<"Too big">>);
                 _ ->
                     M = list_to_atom(string:lowercase(binary_to_list(cowboy_req:method(Req)))),
-                    Hdr = [{"x-np-module-secret", binary_to_list(Secret)}, {"x-real-ip", binary_to_list(np_util:ip(Req))} | Extra],
+                    Hdr = [{"x-np-module-secret", binary_to_list(Secret)}, {"x-np-for", "user"}, {"x-real-ip", binary_to_list(np_util:ip(Req))} | Extra],
                     Ct = binary_to_list(cowboy_req:header(<<"content-type">>, Req, <<"application/octet-stream">>)),
                     R = case lists:member(M, [post, put, patch, delete]) of
                             true -> {Url, Hdr, Ct, Body};
@@ -612,11 +630,18 @@ forward(Id, Req0, Prefix, Extra) ->
                     case httpc:request(M, R, [{timeout, 60000}, {connect_timeout, 5000}, {autoredirect, false}], [{body_format, binary}]) of
                         {ok, {{_, Code, _}, RH, RB}} ->
                             Keep = maps:from_list([{list_to_binary(K), list_to_binary(V)} || {K, V} <- RH, lists:member(K, ["content-type", "location", "cache-control", "content-disposition"])]),
-                            cowboy_req:reply(Code, Keep, RB, Req);
+                            %% an answer is data for the module's page, never a page of the panel's site (no script runs from it)
+                            cowboy_req:reply(Code, Keep#{<<"x-content-type-options">> => <<"nosniff">>,
+                                                         <<"content-security-policy">> => <<"sandbox; default-src 'none'">>}, RB, Req);
                         {error, _} -> np_util:err(Req, 502, <<"The module did not answer">>)
                     end
             end
     end.
+
+safe_path(P) ->
+    Segs = binary:split(P, <<"/">>, [global]),
+    not lists:any(fun(S) -> S =:= <<"..">> orelse S =:= <<".">> end, Segs) andalso
+        re:run(P, "%(2e|2f|5c|00)|\\\\|\\x00", [caseless]) =:= nomatch.
 
 %% /modules/ID/... the module's pages (web/), /modules/sdk.js the helper they load
 static(<<"sdk.js">>, Req) -> cowboy_req:reply(200, #{<<"content-type">> => <<"application/javascript">>, <<"cache-control">> => <<"no-cache">>}, sdk_js(), Req);
@@ -665,7 +690,11 @@ sdk(Id, Rest, Req0) ->
     case Local andalso gen_server:call(?MODULE, {port_of, Id}) of
         {_, S} when byte_size(Secret) =:= byte_size(S) ->
             case crypto:hash_equals(Secret, S) of
-                true -> {B, Req} = np_util:body(Req0), sdk_call(Id, Rest, B, Req);
+                true ->
+                    case Rest of
+                        [<<"panel">> | P] -> panel_call(Id, P, Req0);
+                        _ -> {B, Req} = np_util:body(Req0), sdk_call(Id, Rest, B, Req)
+                    end;
                 false -> np_util:err(Req0, 403, <<"Forbidden">>)
             end;
         _ -> np_util:err(Req0, 403, <<"Forbidden">>)
@@ -695,10 +724,209 @@ sdk_call(Id, [<<"log">>], B, Req) ->
     np_util:ok(Req, #{<<"ok">> => true});
 sdk_call(Id, [<<"settings">>], _B, Req) ->
     np_util:ok(Req, jd(maps:get(<<"settings">>, np_db:row("SELECT settings FROM modules WHERE id = $1", [Id]), <<"{}">>)));
+sdk_call(Id, [<<"info">>], _B, Req) ->
+    {ok, V} = application:get_key(nexpanel, vsn),
+    Mf = case np_db:row("SELECT manifest FROM modules WHERE id = $1", [Id]) of #{<<"manifest">> := M} -> jd(M); _ -> #{} end,
+    np_util:ok(Req, #{<<"api">> => ?API, <<"panel_version">> => list_to_binary(V), <<"module">> => Id, <<"events">> => ?EVENTS,
+                      <<"subscribed">> => events_of(Mf), <<"permissions">> => perms_of(Mf)});
 sdk_call(_, _, _, Req) -> np_util:err(Req, 404, <<"Not found">>).
 
-%% panel events to the modules that asked for them ("events": true): admin actions, channel restarts / failures
-event(Type, Data) -> gen_server:cast(?MODULE, {event, Type, Data}).
+%% the program acts in the panel like an admin limited to the pages listed in "permissions" ("*" = all, never the Modules
+%% page): /api/module_sdk/ID/panel/lines... = /api/admin/lines... Each action is in the activity log as module:ID
+panel_call(Id, P, Req) ->
+    Perms = case np_db:row("SELECT manifest FROM modules WHERE id = $1 AND enabled", [Id]) of
+                #{<<"manifest">> := M} -> perms_of(jd(M));
+                _ -> []
+            end,
+    U = #{<<"id">> => null, <<"username">> => <<"module:", Id/binary>>, <<"role">> => <<"admin">>, <<"permissions">> => Perms, <<"module">> => Id},
+    case P of
+        [<<"modules">> | _] -> np_util:err(Req, 403, <<"A module cannot manage modules">>);
+        _ ->
+            case Perms =/= [] andalso np_perm:admin_allowed(U, P) of
+                true -> np_admin:handle(cowboy_req:method(Req), P, Req, U);
+                false -> np_util:err(Req, 403, <<"This module has no permission for this page (\"permissions\" in module.json)">>)
+            end
+    end.
+
+%% panel events to the modules that asked for them ("events": true = activity + stream, or a list of kinds)
+event(Type, Data) ->
+    case wants(Type) of
+        true -> gen_server:cast(?MODULE, {event, Type, Data});
+        false -> ok
+    end.
+
+%% ---------------------------------------------------------------- module API 2: what a module.json may ask for
+
+%% "events": true (admin actions + channel events) or a list of kinds (?EVENTS)
+events_of(Mf) ->
+    case maps:get(<<"events">>, Mf, false) of
+        true -> [<<"activity">>, <<"stream">>];
+        L when is_list(L) -> [E || E <- ?EVENTS, lists:member(E, L)];
+        _ -> []
+    end.
+
+%% "permissions": admin pages whose actions the program may do (panel_call)
+perms_of(Mf) ->
+    case maps:get(<<"permissions">>, Mf, []) of
+        L when is_list(L) -> [K || K <- np_perm:valid_keys(true, [X || X <- L, is_binary(X)]), K =/= <<"modules">>];
+        _ -> []
+    end.
+
+hook(Mf, K) ->
+    case maps:get(<<"hooks">>, Mf, #{}) of
+        #{K := P} when is_binary(P), P =/= <<>> -> rel(P);
+        _ -> undefined
+    end.
+
+rel(<<"/", _/binary>> = P) -> P;
+rel(P) when is_binary(P) -> <<"/", P/binary>>;
+rel(_) -> <<"/">>.
+
+items(Mf, K) -> case maps:get(K, Mf, []) of L when is_list(L) -> [X || X <- L, is_map(X)]; _ -> [] end.
+ui_items(Mf, K) -> case maps:get(<<"ui">>, Mf, #{}) of #{K := L} when is_list(L) -> [ui_item(X) || X <- L, is_map(X)]; _ -> [] end.
+
+ui_item(X) ->
+    Txt = fun(K, D) -> case maps:get(K, X, D) of V when is_binary(V), V =/= <<>> -> np_util:bin(string:slice(V, 0, 60)); _ -> D end end,
+    #{<<"label">> => Txt(<<"label">>, <<"Module">>), <<"path">> => rel(maps:get(<<"path">>, X, <<"/">>)), <<"on">> => Txt(<<"on">>, <<>>),
+      <<"bulk">> => maps:get(<<"bulk">>, X, false) =:= true, <<"wide">> => maps:get(<<"wide">>, X, false) =:= true,
+      <<"height">> => min(900, max(80, np_util:int(maps:get(<<"height">>, X, 220), 220)))}.
+
+%% what the enabled, running modules add to the admin pages: dashboard widgets, buttons on the rows of a list (also for the
+%% ticked rows), tabs in an edit window
+ui() ->
+    Run = gen_server:call(?MODULE, running),
+    [#{<<"id">> => Id, <<"module">> => N, <<"widgets">> => ui_items(Mf, <<"widgets">>), <<"buttons">> => ui_items(Mf, <<"buttons">>),
+       <<"tabs">> => ui_items(Mf, <<"tabs">>)}
+     || #{<<"id">> := Id, <<"name">> := N, <<"manifest">> := Mf0} <- np_db:rows("SELECT id, name, manifest FROM modules WHERE enabled ORDER BY name", []),
+        maps:is_key(Id, Run), Mf <- [jd(Mf0)], maps:is_key(<<"ui">>, Mf)].
+
+%% pages a module gives to resellers ("reseller_menu"), only when the module provides them
+reseller_menu() ->
+    [#{<<"id">> => Id, <<"module">> => N, <<"label">> => maps:get(<<"label">>, E, N), <<"path">> => rel(maps:get(<<"path">>, E, <<"/">>))}
+     || #{<<"id">> := Id, <<"name">> := N, <<"manifest">> := Mf0} <- np_db:rows("SELECT id, name, manifest FROM modules WHERE enabled ORDER BY name", []),
+        E <- items(jd(Mf0), <<"reseller_menu">>)].
+
+for_resellers(Id) ->
+    case np_db:row("SELECT manifest FROM modules WHERE id = $1 AND enabled", [Id]) of
+        #{<<"manifest">> := M} -> items(jd(M), <<"reseller_menu">>) =/= [];
+        _ -> false
+    end.
+
+reseller_frame(Id) ->
+    case for_resellers(Id) of
+        true -> {ok, #{<<"ticket">> => frame_ticket(Id)}};
+        false -> {error, 404, <<"Not found">>}
+    end.
+
+%% /api/reseller/modules/ID/api/X -> the program's /reseller/X only, with x-np-user role "reseller": the program shows a
+%% reseller only what belongs to him (his lines: owner_id IN (SELECT id FROM np_tree(ID)))
+reseller_proxy(Id, Req, U) ->
+    case for_resellers(Id) of
+        true ->
+            User = np_util:enc(maps:with([<<"id">>, <<"username">>, <<"role">>], U)),
+            forward(Id, Req, <<"/api/reseller/modules/", Id/binary, "/api">>, <<"/reseller">>, [{"x-np-user", binary_to_list(User)}]);
+        false -> np_util:err(Req, 404, <<"Not found">>)
+    end.
+
+%% what the busy paths (each connection, each event) read without asking this process
+pub(S = #{run := Run}) ->
+    V = #{wants => lists:usort(lists:append([maps:get(events, M, []) || M <- maps:values(Run)])),
+          connect => lists:sort([{Id, P, Sc, H} || {Id, #{tcp := P, secret := Sc} = M} <- maps:to_list(Run), H <- [maps:get(connect, M, undefined)], H =/= undefined])},
+    case persistent_term:get({?MODULE, live}, undefined) of
+        V -> ok;
+        _ -> persistent_term:put({?MODULE, live}, V)
+    end,
+    S.
+
+live() -> persistent_term:get({?MODULE, live}, #{}).
+
+wants(Type) -> lists:member(Type, maps:get(wants, live(), [])).
+
+dispatch(Type, Data, #{run := Run}) ->
+    Body = np_util:enc(#{<<"type">> => Type, <<"data">> => Data, <<"at">> => erlang:system_time(second)}),
+    maps:foreach(fun(_, #{tcp := P, secret := Sc} = M) ->
+                         case lists:member(Type, maps:get(events, M, [])) of
+                             true -> post(P, Sc, "/events", Body);
+                             false -> ok
+                         end
+                 end, Run).
+
+%% every 2 s: line changes and new content written by the database (module_events), expired lines, servers down / back
+pump(S) ->
+    W = maps:get(wants, live(), []),
+    Rows = np_db:rows("DELETE FROM module_events WHERE id IN (SELECT id FROM module_events ORDER BY id LIMIT 500) RETURNING id, type, data", []),
+    [dispatch(T, jd(D), S) || #{<<"type">> := T, <<"data">> := D} <- lists:sort(fun(A, B) -> maps:get(<<"id">>, A) =< maps:get(<<"id">>, B) end, Rows)],
+    S1 = case lists:member(<<"line">>, W) of true -> expired(S); false -> maps:remove(exp_at, S) end,
+    case lists:member(<<"server">>, W) of true -> servers(S1); false -> maps:remove(srv, S1) end.
+
+expired(S) ->
+    Now = erlang:system_time(second),
+    Last = case maps:get(exp_at, S, undefined) of
+               undefined ->
+                   case catch binary_to_integer(np_kv:q(["GET", <<"np:mod:exp_at">>])) of
+                       X when is_integer(X) -> max(X, Now - 86400);
+                       _ -> Now
+                   end;
+               X -> X
+           end,
+    case Now - Last >= 30 of
+        false -> S#{exp_at => Last};
+        true ->
+            [dispatch(<<"line">>, #{<<"action">> => <<"expired">>, <<"line_id">> => I, <<"username">> => Un, <<"owner_id">> => O, <<"expires_at">> => E}, S)
+             || #{<<"id">> := I, <<"username">> := Un, <<"owner_id">> := O, <<"expires_at">> := E}
+                    <- np_db:rows("SELECT id, username, owner_id, to_jsonb(expires_at) #>> '{}' AS expires_at FROM lines "
+                                  "WHERE expires_at > to_timestamp($1) AND expires_at <= to_timestamp($2) ORDER BY expires_at", [Last, Now])],
+            catch np_kv:q(["SET", <<"np:mod:exp_at">>, integer_to_binary(Now)]),
+            S#{exp_at => Now}
+    end.
+
+servers(S) ->
+    Now = erlang:monotonic_time(second),
+    case Now - maps:get(srv_at, S, Now - 100) >= 10 of
+        false -> S;
+        true ->
+            Cur = maps:from_list([{I, {N, up(I)}} || #{<<"id">> := I, <<"name">> := N} <- np_db:rows("SELECT id, name FROM servers WHERE id <> 1 AND enabled", [])]),
+            case maps:get(srv, S, undefined) of
+                undefined -> ok;
+                Prev ->
+                    [dispatch(<<"server">>, #{<<"action">> => case Up of true -> <<"online">>; false -> <<"offline">> end, <<"server_id">> => I, <<"name">> => N}, S)
+                     || {I, {N, Up}} <- lists:sort(maps:to_list(Cur)), case Prev of #{I := {_, Was}} -> Was =/= Up; _ -> false end]
+            end,
+            S#{srv => Cur, srv_at => Now}
+    end.
+
+up(I) -> try np_cluster:node_stats(I) =/= undefined catch _:_ -> false end.
+
+%% "hooks": {"connect": "/path"}: asked before each new connection (live, film, episode, catch-up). The program answers
+%% {"allow": false, "message": "..."} to refuse; no answer within 400 ms, an error or any other answer lets the viewer in
+connect_ok(Info) ->
+    case maps:get(connect, live(), []) of
+        [] -> ok;
+        Hs -> ask(Hs, np_util:enc(Info))
+    end.
+
+ask([], _) -> ok;
+ask([{Id, P, Sc, Path} | T], Body) ->
+    R = httpc:request(post, {"http://127.0.0.1:" ++ integer_to_list(P) ++ binary_to_list(Path), [{"x-np-module-secret", binary_to_list(Sc)}, {"x-np-for", "connect"}],
+                             "application/json", Body},
+                      [{timeout, 400}, {connect_timeout, 200}, {autoredirect, false}], [{body_format, binary}]),
+    case R of
+        {ok, {{_, 200, _}, _, RB}} ->
+            case catch json:decode(RB) of
+                #{<<"allow">> := false} = A ->
+                    {deny, case maps:get(<<"message">>, A, <<>>) of
+                               M when is_binary(M), M =/= <<>> -> np_util:bin(string:slice(M, 0, 200));
+                               _ -> <<"Refused by the module ", Id/binary>>
+                           end};
+                _ -> ask(T, Body)
+            end;
+        _ -> ask(T, Body)
+    end.
+
+%% channels whose source is the module (module-source://ID/path) take its new port / secret after a start
+reload_sources(Id) ->
+    timer:sleep(1500),
+    [catch np_admin:stream_reload(S) || #{<<"id">> := S} <- np_db:rows("SELECT id FROM streams WHERE starts_with(sources[1], $1)", [<<"module-source://", Id/binary, "/">>])].
 
 %% ---------------------------------------------------------------- program supervision
 
@@ -748,15 +976,13 @@ handle_cast({job, Tok, Upd}, S = #{jobs := Jobs}) ->
                                                   info := maps:merge(I, maps:remove(<<"done">>, Upd))}}}};
         error -> {noreply, S}
     end;
-handle_cast({event, Type, Data}, S = #{run := Run}) ->
-    Body = np_util:enc(#{<<"type">> => Type, <<"data">> => Data, <<"at">> => erlang:system_time(second)}),
-    maps:foreach(fun(_, #{events := true, tcp := P, secret := Sc}) -> post(P, Sc, "/events", Body); (_, _) -> ok end, Run),
-    {noreply, S};
+handle_cast({event, Type, Data}, S) -> dispatch(Type, Data, S), {noreply, S};
 handle_cast(_, S) -> {noreply, S}.
 
 handle_info(boot, S) ->
     erlang:send_after(3600000, self(), daily),
     erlang:send_after(10000, self(), listen_check),
+    erlang:send_after(2000, self(), pump),
     Ids = try [I || #{<<"id">> := I} <- np_db:rows("SELECT id FROM modules WHERE enabled", [])] catch _:_ -> [] end,
     {noreply, lists:foldl(fun start_mod/2, S, Ids)};
 handle_info(daily, S) ->
@@ -775,7 +1001,7 @@ handle_info({Port, {exit_status, Code}}, S = #{run := Run}) when is_port(Port) -
             Back = maps:get(backoff, maps:get(Id, Run)),
             set_status(Id, <<"crashed (exit ", (integer_to_binary(Code))/binary, "), restarting in ", (integer_to_binary(Back))/binary, " s">>),
             erlang:send_after(Back * 1000, self(), {retry, Id, min(Back * 2, 60)}),
-            {noreply, log(Id, <<"[panel] the program stopped (exit ", (integer_to_binary(Code))/binary, ")">>, S#{run := maps:remove(Id, Run)})}
+            {noreply, pub(log(Id, <<"[panel] the program stopped (exit ", (integer_to_binary(Code))/binary, ")">>, S#{run := maps:remove(Id, Run)}))}
     end;
 %% modules are reached only through the panel: a program (or a process it started) listening on anything but the server
 %% itself (127.0.0.1, ::1) is stopped and the module turned off
@@ -788,6 +1014,9 @@ handle_info({retry, Id, Back}, S = #{run := Run}) ->
         true -> {noreply, S};
         false -> {noreply, start_mod(Id, S, Back)}
     end;
+handle_info(pump, S) ->
+    erlang:send_after(2000, self(), pump),
+    {noreply, try pump(S) catch C:E:St -> logger:warning("module events ~p:~p ~p", [C, E, St]), S end};
 handle_info({cron, Id, Gen, Every, Path}, S = #{run := Run}) ->
     case maps:find(Id, Run) of
         {ok, #{gen := Gen, tcp := P, secret := Sc}} ->
@@ -802,9 +1031,9 @@ terminate(_, #{run := Run}) -> maps:foreach(fun(_, M) -> kill(M) end, Run).
 
 start_mod(Id, S) -> start_mod(Id, S, 5).
 start_mod(Id, S, Back) ->
-    try start_mod1(Id, S, Back)
-    catch C:E:St -> logger:error("module ~s start ~p:~p ~p", [Id, C, E, St]), catch set_status(Id, <<"error: cannot start (see the panel log)">>), S
-    end.
+    pub(try start_mod1(Id, S, Back)
+        catch C:E:St -> logger:error("module ~s start ~p:~p ~p", [Id, C, E, St]), catch set_status(Id, <<"error: cannot start (see the panel log)">>), S
+        end).
 start_mod1(Id, S = #{run := Run}, Back) ->
     case np_db:row("SELECT enabled, manifest, settings FROM modules WHERE id = $1", [Id]) of
         #{<<"enabled">> := true, <<"manifest">> := Mf0, <<"settings">> := Set0} ->
@@ -823,7 +1052,7 @@ start_mod1(Id, S = #{run := Run}, Back) ->
                             Tcp = keep_port(Id, [P || #{tcp := P} <- maps:values(Run)]),
                             Secret = base64:encode(crypto:strong_rand_bytes(24), #{mode => urlsafe, padding => false}),
                             Env = [{"NP_MODULE_ID", binary_to_list(Id)}, {"NP_MODULE_PORT", integer_to_list(Tcp)}, {"NP_MODULE_DIR", Dir},
-                                   {"NP_MODULE_SECRET", binary_to_list(Secret)}, {"NP_MODULE_SETTINGS", binary_to_list(np_util:enc(Set))},
+                                   {"NP_MODULE_SECRET", binary_to_list(Secret)}, {"NP_MODULE_SETTINGS", binary_to_list(np_util:enc(Set))}, {"NP_MODULE_API", integer_to_list(?API)},
                                    {"NP_PANEL_URL", "http://127.0.0.1:" ++ np_util:env("NP_HTTP_PORT")}, {"DATABASE_URL", db_url()}
                                    | [{K, os:getenv(K, "")} || K <- ["NP_DB_HOST", "NP_DB_PORT", "NP_DB_NAME", "NP_DB_USER", "NP_DB_PASS"]]],
                             try open_port({spawn_executable, Exe}, [{args, [binary_to_list(A) || A <- Args]}, {cd, Dir}, {env, Env}, exit_status, stderr_to_stdout, {line, 2000}, binary]) of
@@ -834,8 +1063,9 @@ start_mod1(Id, S = #{run := Run}, Back) ->
                                      || C <- case maps:get(<<"cron">>, Mf, []) of L when is_list(L) -> [X || X <- L, is_map(X)]; _ -> [] end],
                                     set_status(Id, <<"running">>),
                                     S2 = log(Id, <<"[panel] started on port ", (integer_to_binary(Tcp))/binary>>, S),
+                                    spawn(fun() -> reload_sources(Id) end),
                                     S2#{run := Run#{Id => #{port => Port, tcp => Tcp, secret => Secret, gen => Gen, backoff => Back,
-                                                            events => maps:get(<<"events">>, Mf, false) =:= true}}}
+                                                            events => events_of(Mf), connect => hook(Mf, <<"connect">>)}}}
                             catch _:E -> set_status(Id, np_util:bin(io_lib:format("error: cannot start (~p)", [E]))), S
                             end
                     end
@@ -845,7 +1075,7 @@ start_mod1(Id, S = #{run := Run}, Back) ->
 
 stop_mod(Id, S = #{run := Run}, Status) ->
     case maps:take(Id, Run) of
-        {M, Run2} -> kill(M), catch set_status(Id, Status), S#{run := Run2};
+        {M, Run2} -> kill(M), catch set_status(Id, Status), pub(S#{run := Run2});
         error -> S
     end.
 
@@ -901,7 +1131,8 @@ set_status(Id, St) -> np_db:q("UPDATE modules SET status = $2 WHERE id = $1", [I
 
 post(Port, Secret, Path, Body) ->
     spawn(fun() ->
-              httpc:request(post, {"http://127.0.0.1:" ++ integer_to_list(Port) ++ Path, [{"x-np-module-secret", binary_to_list(Secret)}], "application/json", Body},
+              For = case Path of "/events" -> "events"; _ -> "cron" end,
+              httpc:request(post, {"http://127.0.0.1:" ++ integer_to_list(Port) ++ Path, [{"x-np-module-secret", binary_to_list(Secret)}, {"x-np-for", For}], "application/json", Body},
                             [{timeout, 10000}, {connect_timeout, 3000}], [])
           end).
 
@@ -940,6 +1171,11 @@ cmd(Mf) ->
 
 setting_defs(Mf) -> case maps:get(<<"settings">>, Mf, []) of L when is_list(L) -> [D || D = #{<<"key">> := K} <- L, is_binary(K)]; _ -> [] end.
 
+secret_keys(Mf) -> [K || #{<<"key">> := K, <<"type">> := <<"password">>} <- setting_defs(Mf)].
+
+hide_secrets(Mf, Set) when is_map(Set) -> maps:map(fun(K, V) -> case lists:member(K, secret_keys(Mf)) of true -> <<>>; false -> V end end, Set);
+hide_secrets(_, Set) -> Set.
+
 str(V) when is_binary(V) -> V;
 str(V) when is_integer(V) -> integer_to_binary(V);
 str(V) when is_float(V) -> float_to_binary(V, [short]);
@@ -953,14 +1189,17 @@ rm(Dir) -> os:cmd("rm -rf '" ++ binary_to_list(iolist_to_binary(Dir)) ++ "'"), o
 sdk_js() -> <<"(function(){\n"
   "  var s = document.currentScript, id = (s && s.dataset.module) || location.pathname.split('/')[2];\n"
   "  function token(){ return localStorage.getItem('np_token') || ''; }\n"
+  "  var k = 'np_area_' + id, area = new URLSearchParams(location.search).get('np_area') || sessionStorage.getItem(k) || 'admin';\n"
+  "  if (area !== 'reseller') area = 'admin'; sessionStorage.setItem(k, area);\n"
+  "  function params(){ var h = location.hash, i = h.indexOf('?'); return Object.fromEntries(new URLSearchParams(i < 0 ? '' : h.slice(i + 1))); }\n"
   "  async function call(url, o){ o = o || {}; var h = { Authorization: 'Bearer ' + token() };\n"
   "    if (o.body !== undefined) h['Content-Type'] = 'application/json';\n"
   "    var r = await fetch(url, { method: o.method || 'GET', headers: h, body: o.body !== undefined ? JSON.stringify(o.body) : undefined });\n"
   "    var t = await r.text(), d; try { d = JSON.parse(t); } catch (e) { d = t; }\n"
   "    if (!r.ok) throw new Error((d && d.error) || ('HTTP ' + r.status)); return d; }\n"
-  "  window.NexPanel = { id: id, token: token,\n"
-  "    api: function(p, o){ return call('/api/admin/modules/' + id + '/api' + p, o); },\n"
-  "    panel: function(p, o){ return call('/api/admin' + p, o); } };\n"
+  "  window.NexPanel = { id: id, token: token, area: area, params: params,\n"
+  "    api: function(p, o){ return call('/api/' + area + '/modules/' + id + '/api' + p, o); },\n"
+  "    panel: function(p, o){ return call('/api/' + area + p, o); } };\n"
   "  var st = document.createElement('style'); st.textContent = ':root{color-scheme:dark}body{margin:0;padding:24px;background:#0b0f17;color:#e2e8f0;"
   "font:13px/1.5 system-ui,sans-serif}a{color:#93c5fd}input,select,textarea{background:#0f1520;color:#e2e8f0;border:1px solid #ffffff1f;border-radius:6px;padding:6px 8px}"
   "button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer}table{border-collapse:collapse;width:100%}"

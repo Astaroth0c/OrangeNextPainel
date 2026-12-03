@@ -1,5 +1,5 @@
 -module(np_lines).
--export([rs/2, node_content/2, module_sql/0, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
+-export([rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
 
 -define(STALE, 45).
 
@@ -73,13 +73,15 @@ ban(Ip, Why, Ttl) ->
         true -> ok;
         false when Ttl =:= permanent ->
             np_kv:q(["SET", K, Why]),
-            np_sync:broadcast(#{t => ban, ip => Ip, ttl => -1, why => Why});
+            np_sync:broadcast(#{t => ban, ip => Ip, ttl => -1, why => Why}),
+            np_modules:event(<<"security">>, #{<<"action">> => <<"ban">>, <<"ip">> => Ip, <<"reason">> => Why, <<"seconds">> => null});
         false ->
             %% a temporary ban never shortens a permanent one
             case np_util:int(np_kv:q(["TTL", K])) of
                 -1 -> ok;
                 _ -> np_kv:q(["SET", K, Why, "EX", Ttl]),
-                     np_sync:broadcast(#{t => ban, ip => Ip, ttl => Ttl, why => Why})
+                     np_sync:broadcast(#{t => ban, ip => Ip, ttl => Ttl, why => Why}),
+                     np_modules:event(<<"security">>, #{<<"action">> => <<"ban">>, <<"ip">> => Ip, <<"reason">> => Why, <<"seconds">> => Ttl})
             end
     end.
 
@@ -109,7 +111,9 @@ scan(Cur, Acc) ->
         _ -> Acc
     end.
 
-unban(Ip) -> np_kv:qp([["DEL", <<"np:ban:", Ip/binary>>], ["DEL", <<"np:af:", Ip/binary>>]]), np_sync:broadcast(#{t => unban, ip => Ip}), ok.
+unban(Ip) ->
+    np_kv:qp([["DEL", <<"np:ban:", Ip/binary>>], ["DEL", <<"np:af:", Ip/binary>>]]), np_sync:broadcast(#{t => unban, ip => Ip}),
+    np_modules:event(<<"security">>, #{<<"action">> => <<"unban">>, <<"ip">> => Ip}), ok.
 
 %% Security center: is a login tried from a blocked IP real (a customer's line, a registered box)? Real ones never make
 %% the ban permanent (many customers can share one IP)
@@ -301,9 +305,27 @@ hidden(Node) ->
 %% A channel made by a module for each viewer: nothing to pull, it never runs on its own
 node_content(C, Node) ->
     case module_channel(maps:get(<<"sources">>, C, [])) of
-        none -> node_content1(C, Node);
+        none -> module_source(node_content1(C, Node), Node);
         _ -> (node_content1(C, Node))#{<<"sources">> => [], <<"always_on">> => false, <<"archive_days">> => 0}
     end.
+
+%% a normal channel (the same picture for everyone) whose source is a module's program: module-source://ID/path. Pulled on
+%% the main server like any source; the other servers take it from there (Servers tree)
+module_source(#{<<"sources">> := [<<"module-source://", Rest/binary>> | _]} = C, Node) ->
+    {Mod, Path} = case binary:split(Rest, <<"/">>) of [M, P] -> {M, <<"/", P/binary>>}; [M] -> {M, <<"/">>} end,
+    case Node =:= 1 andalso np_modules:viewer_source(Mod, Path) of
+        {ok, Url, Key} ->
+            H = case maps:get(<<"headers">>, C, <<>>) of B when is_binary(B), B =/= <<>> -> <<B/binary, "\n">>; _ -> <<>> end,
+            C#{<<"sources">> => [Url], <<"headers">> => <<H/binary, "x-np-module-secret: ", Key/binary, "\nx-np-for: source">>};
+        _ -> C#{<<"sources">> => []}
+    end;
+module_source(C, _) -> C.
+
+%% a source that is a module (a channel made for each viewer, a module's own source): only admins who may open the modules set it
+module_ref(<<"module://", _/binary>>) -> true;
+module_ref(<<"module-source://", _/binary>>) -> true;
+module_ref(S) when is_binary(S) -> module_channel([S]) =/= none;
+module_ref(_) -> false.
 
 %% SQL: the streams made by a module for each viewer (see module_channel/1)
 module_sql() ->
@@ -524,18 +546,53 @@ connect_here(L, C, Type, Id, Ip, Ua, Fmt) ->
                                 false ->
                                     case expiring(L, Type, Fmt) of
                                         true -> deny(403, <<"line expiring soon">>);
-                                        false -> record_isp(L), connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, LidB, Cid)
+                                        false ->
+                                            case module_ok(L, maps:get(<<"name">>, C, null), Type, Id, Ip, Ua) of
+                                                ok -> record_isp(L), connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, LidB, Cid);
+                                                {deny, Msg} -> deny(403, Msg)
+                                            end
                                     end
                             end
                     end
             end
     end.
 
+%% modules that check each new connection ("hooks": {"connect": ...} in module.json)
+module_ok(L, Name, Type, Id, Ip, Ua) ->
+    np_modules:connect_ok(#{<<"line_id">> => maps:get(<<"id">>, L), <<"username">> => maps:get(<<"username">>, L, null),
+                            <<"owner_id">> => maps:get(<<"owner_id">>, L, null), <<"max_connections">> => maps:get(<<"max_connections">>, L, null),
+                            <<"is_trial">> => maps:get(<<"is_trial">>, L, false) =:= true, <<"is_restreamer">> => maps:get(<<"is_restreamer">>, L, false) =:= true,
+                            <<"kind">> => Type, <<"content_id">> => Id, <<"content_name">> => Name, <<"ip">> => Ip, <<"user_agent">> => Ua,
+                            <<"country">> => cc(), <<"server_id">> => get(np_node)}).
+
+%% module events "viewer": someone starts watching (start) and leaves (stop, with why)
+viewer(<<"1">>, Cid, L, F) ->
+    np_modules:event(<<"viewer">>, (view_data(F))#{<<"action">> => <<"start">>, <<"conn_id">> => Cid, <<"username">> => maps:get(<<"username">>, L, null)});
+viewer(_, _, _, _) -> ok.
+
+view_data(M) ->
+    I = fun(K) -> case np_util:int(maps:get(K, M, null), 0) of 0 -> null; X -> X end end,
+    #{<<"line_id">> => I(<<"line_id">>), <<"owner_id">> => I(<<"owner_id">>), <<"kind">> => maps:get(<<"type">>, M, null), <<"content_id">> => I(<<"content_id">>),
+      <<"content_name">> => maps:get(<<"content_name">>, M, null), <<"ip">> => maps:get(<<"ip">>, M, null), <<"user_agent">> => maps:get(<<"ua">>, M, null),
+      <<"server_id">> => I(<<"node">>), <<"country">> => maps:get(<<"cc">>, M, null), <<"started">> => I(<<"started">>)}.
+
+viewers_left([], _) -> ok;
+viewers_left(Rows, Reason) ->
+    Ids = lists:usort([np_util:int(maps:get(<<"line_id">>, M, 0)) || M <- Rows]),
+    Names = maps:from_list([{I, N} || #{<<"id">> := I, <<"username">> := N} <- np_db:rows("SELECT id, username FROM lines WHERE id = ANY($1)", [Ids])]),
+    Now = np_util:now(),
+    [np_modules:event(<<"viewer">>, (view_data(M))#{<<"action">> => <<"stop">>, <<"reason">> => Reason, <<"conn_id">> => maps:get(<<"conn_id">>, M, null),
+                                                    <<"username">> => maps:get(np_util:int(maps:get(<<"line_id">>, M, 0)), Names, null),
+                                                    <<"seconds">> => Now - np_util:int(maps:get(<<"started">>, M, Now))}) || M <- Rows],
+    ok.
+
 connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, _LidB, Cid) ->
-    case admit(L, Cid, fields(L, Type, Id, maps:get(<<"name">>, C), Ip, Ua, Fmt)) of
+    F = fields(L, Type, Id, maps:get(<<"name">>, C), Ip, Ua, Fmt),
+    case admit(L, Cid, F) of
         {<<"0">>, _} -> deny(429, <<"max connections reached">>);
         {R, Close} ->
             stats(R, L, Ip, Ua, Type, Id, Cid),
+            viewer(R, Cid, L, F),
             {ok, #{<<"conn_id">> => Cid, <<"line_id">> => Lid, <<"close">> => Close, <<"restreamer">> => maps:get(<<"is_restreamer">>, L, false) =:= true,
                    <<"content">> => maps:with([<<"id">>, <<"name">>, <<"sources">>, <<"user_agent">>, <<"headers">>, <<"proxy">>, <<"container">>, <<"server_ids">>, <<"enabled">>,
                                             <<"always_on">>, <<"stopped">>, <<"relay">>, <<"relay_pin">>, <<"relay_fallback">>, <<"archive_days">>, <<"drm_keys">>, <<"type">>, <<"subtitles">>, <<"tracks">>,
@@ -585,14 +642,17 @@ opened(M, Node) ->
         L ->
             Bad = np_kv:q(["EXISTS", <<"np:kill:", Cid/binary>>]) =:= <<"1">> orelse np_rsdetect:blocked(L, Ip, G(<<"ua">>)) orelse
                   place_ok(L, G(<<"net">>)) =/= ok orelse
-                  (no2nd(L) andalso other_ip(integer_to_binary(maps:get(<<"id">>, L)), Cid, Ip)),
-            case Bad orelse admit(L, Cid, fields(L, Type, Id, G(<<"name">>), Ip, G(<<"ua">>), G(<<"fmt">>))) of
+                  (no2nd(L) andalso other_ip(integer_to_binary(maps:get(<<"id">>, L)), Cid, Ip)) orelse
+                  module_ok(L, G(<<"name">>), Type, Id, Ip, G(<<"ua">>)) =/= ok,
+            F = fields(L, Type, Id, G(<<"name">>), Ip, G(<<"ua">>), G(<<"fmt">>)),
+            case Bad orelse admit(L, Cid, F) of
                 true -> np_sync:push(Node, #{t => kill, ids => [Cid]});
                 {<<"0">>, _} -> np_sync:push(Node, #{t => kill, ids => [Cid]});
                 {R, Close} ->
                     _ = Close =/= [] andalso np_sync:push(Node, #{t => kill, ids => Close}),
                     record_isp(L),
-                    stats(R, L, Ip, G(<<"ua">>), Type, Id, Cid)
+                    stats(R, L, Ip, G(<<"ua">>), Type, Id, Cid),
+                    viewer(R, Cid, L, F)
             end
     end,
     ok.
@@ -657,16 +717,19 @@ heartbeat(B, Node) ->
 %% connection history (before the live keys are removed)
 log_closed([], _) -> ok;
 log_closed(Cids, Reason) ->
-    case np_util:sb(<<"save_closed_connections">>) of
+    Save = np_util:sb(<<"save_closed_connections">>),
+    Ev = np_modules:wants(<<"viewer">>),
+    case Save orelse Ev of
         false -> ok;
         true ->
             Rows = np_live:details(Cids),
+            _ = Ev andalso viewers_left(Rows, Reason),
             [np_db:q("INSERT INTO connection_log(line_id, node_id, kind, content_id, content_name, ip, ua, fmt, started_at, reason, cc, isp) "
                      "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, to_timestamp($9), $10, $11, $12)",
                      [np_util:int(maps:get(<<"line_id">>, M, 0)), np_util:int(maps:get(<<"node">>, M, 1)), maps:get(<<"type">>, M, <<>>),
                       np_util:int(maps:get(<<"content_id">>, M, 0)), maps:get(<<"content_name">>, M, <<>>), maps:get(<<"ip">>, M, <<>>),
                       maps:get(<<"ua">>, M, <<>>), maps:get(<<"fmt">>, M, <<>>), np_util:int(maps:get(<<"started">>, M, np_util:now())), Reason,
-                      maps:get(<<"cc">>, M, <<>>), maps:get(<<"isp">>, M, <<>>)]) || M <- Rows],
+                      maps:get(<<"cc">>, M, <<>>), maps:get(<<"isp">>, M, <<>>)]) || Save, M <- Rows],
             ok
     end.
 

@@ -1,9 +1,9 @@
 import { useState } from "react";
-import { Coins, Link2, CalendarPlus, KeyRound, Lock } from "lucide-react";
+import { Coins, Link2, CalendarPlus, KeyRound, Lock, StickyNote } from "lucide-react";
 import { api, fmt, lineStatus } from "../api";
 import { useAuth } from "../App";
 import ResourcePage, { useLookups } from "../Resource";
-import { BouquetOrder, Button, CopyBtn, Field, Go, IconBtn, Input, Modal, Select, Status, useCopy, useToast } from "../ui";
+import { BouquetOrder, Button, CopyBtn, Field, Go, IconBtn, Input, Modal, Select, Status, Textarea, useCopy, useToast } from "../ui";
 import { RefundBtn } from "./Support";
 import { ExtendModal } from "../ExtendLine";
 
@@ -78,6 +78,7 @@ export function Lines() {
       columns={lineCols(true)}
       rowActions={(r, ctx) => (
         <>
+          <NoteBtn line={r} base="/admin" admin onDone={ctx.reload} />
           <IconBtn icon={Link2} title="Copy M3U link" data-testid={`copy-m3u-${r.id}`} onClick={() => copy(m3uUrl(info.public_url, r), "M3U link")} />
           <IconBtn icon={CalendarPlus} title="Renew with a package" tone="success" data-testid={`extend-line-${r.id}`} onClick={() => setExt({ line: r, reload: ctx.reload })} />
           {r.owner_id && !r.is_trial && <RefundBtn line={r} base="/admin" onDone={ctx.reload} />}
@@ -86,6 +87,50 @@ export function Lines() {
     />
     <ExtendModal line={ext?.line} base="/admin" packages={lk.packages} toast={toast} onClose={() => setExt(null)} onDone={() => { ext.reload(); setExt(null); }} />
     </>
+  );
+}
+
+// like XC VM: the line's note from the list (in colour when there is one), read and changed without opening the line.
+// Admins also get the private admin note; resellers only the note of their line
+export function NoteBtn({ line, base, admin, onDone }) {
+  const [open, setOpen] = useState(false);
+  const has = !!(line.notes?.trim() || (admin && line.admin_notes?.trim()));
+  return (
+    <>
+      <IconBtn icon={StickyNote} title={has ? "Note" : "No note yet"} data-testid={`line-note-btn-${line.id}`} data-has-note={has ? "1" : "0"} onClick={() => setOpen(true)}
+        className={has ? "!text-amber-300 bg-amber-500/10 hover:bg-amber-500/20" : "opacity-40 hover:opacity-100"} />
+      {open && <NoteModal line={line} base={base} admin={admin} onClose={() => setOpen(false)} onDone={onDone} />}
+    </>
+  );
+}
+
+function NoteModal({ line, base, admin, onClose, onDone }) {
+  const toast = useToast();
+  const [v, setV] = useState({ notes: line.notes || "", admin_notes: line.admin_notes || "" });
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api(`${base}/lines/${line.id}`, { method: "PUT", body: admin ? v : { notes: v.notes } });
+      toast("Note saved");
+      onDone?.();
+      onClose();
+    } catch (e) { toast(e.message, "err"); setBusy(false); }
+  };
+  return (
+    <Modal open onClose={onClose} title={`Note · ${line.username}`} testid="line-note-modal"
+      footer={<><Button onClick={onClose} data-testid="line-note-cancel">Cancel</Button><Button variant="primary" loading={busy} onClick={save} data-testid="line-note-save">Save</Button></>}>
+      <div className="space-y-4">
+        <Field label="Note" hint={admin ? "The line's reseller sees and edits it" : undefined}>
+          <Textarea rows={5} autoFocus value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} placeholder="Customer name, phone, anything to remember…" data-testid="line-note-input" />
+        </Field>
+        {admin && (
+          <Field label="Admin note" hint="Private: resellers never see it">
+            <Textarea rows={4} value={v.admin_notes} onChange={(e) => setV({ ...v, admin_notes: e.target.value })} data-testid="line-admin-note-input" />
+          </Field>
+        )}
+      </div>
+    </Modal>
   );
 }
 

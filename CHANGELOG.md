@@ -3,6 +3,42 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.142
+
+### Lines: Note button (like XC VM)
+- Lines (admin) and My Lines (resellers): a Note button on each row, in colour when the line has a note. It opens the note
+  to read and change it without opening the line. Admins also see and edit the private admin note; resellers only the note
+  of their own lines.
+
+### Modules: more powers, kept across updates (module API 2)
+- Act in the panel like an admin: `"permissions"` (pages of the admin groups, or `"*"`) lets the module's program use the
+  admin API through the SDK (`/api/module_sdk/ID/panel/...`); any other page is refused, modules are never managed by a
+  module, each action is in the activity log as `module:ID`.
+- More events: `"events"` is now a list: `activity`, `stream`, `viewer` (start / stop), `line` (created, renewed, enabled,
+  disabled, updated, deleted, expired), `content` (added), `server` (offline / online), `security` (ban / unban). Never a
+  password. `"events": true` works as before.
+- Accept or refuse a connection: `"hooks": {"connect": "/path"}` is asked before each new connection; no answer within
+  400 ms, an error or a stopped module lets the viewer in.
+- More places in the panel: Dashboard widgets, buttons on the rows of a list (also for the ticked rows), tabs in an edit
+  window (`"ui"`); pages for resellers (`"reseller_menu"`).
+- In the apps: a message per line (`lines.app_message`, Xtream `user_info.message`), a normal channel given by a module
+  (`module-source://ID/path`), a guide given by a module (EPG `module://ID/path.xml`).
+- `"requires": {"api": 2}` and `GET /api/module_sdk/ID/info`; everything is documented in examples/modules/README.md and
+  kept working by later versions. The example module (Notes 1.3.0) shows every part.
+
+### Modules: closed doors
+- A reseller's request reaches a module's program only under `/reseller/...` (never its admin paths), and only for the
+  modules that give pages to resellers; paths with `..`, `.` or encoded `/ . \` are refused.
+- Every request from the panel says why it comes (`x-np-for`: user, cron, events, connect, source, epg).
+- A module's answer is never run as a page of the panel (sandboxed, no type guessing).
+- Only an admin with the Modules permission can take a channel or a guide from a module (an admin without it cannot read a
+  module through a channel); the XC admin API cannot set a module as a source.
+- Password settings of a module are never sent back to the browser (left empty = kept).
+- The safety check lists the new powers before install (acting with every right is a serious risk).
+
+### Fixes
+- Resellers: creating a sub-reseller could fail now and then ("The database refused this request").
+
 ## 1.2.141
 
 ### Modules: a channel for each viewer

@@ -1,23 +1,60 @@
 <!doctype html>
-<!-- Page of the "Notes" example module, shown inside the panel (menu "Team notes", module.json "menu").
-     sdk.js gives the panel look and NexPanel.api(path, {method, body}) -> the module's program (server/main.py),
-     NexPanel.panel(path) -> the admin API of the panel. -->
+<!-- Pages of the "Notes" example module, shown inside the panel. One file, one page per #/path of module.json:
+     "/" (menu "Team notes"), "/widget" (Dashboard), "/line?id=12" (tab "Notes" of a line), "/reseller" (resellers' menu).
+     sdk.js gives the panel look, NexPanel.api(path, {method, body}) -> the module's program (server/main.py),
+     NexPanel.panel(path) -> the panel API of the logged-in user, NexPanel.params() -> the ?id=... of the page, NexPanel.area. -->
 <html><head><meta charset="utf-8"><script src="/modules/sdk.js" data-module="notes"></script></head>
-<body>
-  <h2 id="title" data-testid="notes-title">Notes</h2>
-  <form id="f" style="display:flex;gap:8px;margin-bottom:16px"><input id="t" data-testid="notes-input" placeholder="Write a note" style="flex:1"><button data-testid="notes-add">Add</button></form>
-  <table><thead><tr><th>Note</th><th>By</th><th>When</th></tr></thead><tbody id="list" data-testid="notes-list"></tbody></table>
-  <p id="info" style="color:#94a3b8" data-testid="notes-info"></p>
+<body><div id="app"></div>
 <script>
-const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-async function load() {
-  const i = await NexPanel.api("/info");
-  document.getElementById("title").textContent = i.title;
-  document.getElementById("info").textContent = `${i.lines === null ? "" : `${i.lines} lines in the panel · `}scheduled task ran ${i.counters.cron} times · ${i.counters.events} panel events received · you are ${i.user.username}`;
-  const rows = await NexPanel.api("/notes");
-  document.getElementById("list").innerHTML = rows.map((r) => `<tr><td>${esc(r.text)}</td><td>${esc(r.author)}</td><td>${new Date(r.created_at).toLocaleString()}</td></tr>`).join("");
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const when = (t) => new Date(t).toLocaleString();
+const app = document.getElementById("app");
+
+async function main() {
+  app.innerHTML = `<h2 id="title" data-testid="notes-title">Notes</h2>
+    <form id="f" style="display:flex;gap:8px;margin-bottom:16px"><input id="t" data-testid="notes-input" placeholder="Write a note" style="flex:1"><button data-testid="notes-add">Add</button></form>
+    <table><thead><tr><th>Note</th><th>By</th><th>When</th></tr></thead><tbody id="list" data-testid="notes-list"></tbody></table>
+    <p id="info" style="color:#94a3b8" data-testid="notes-info"></p>`;
+  const load = async () => {
+    const i = await NexPanel.api("/info");
+    document.getElementById("title").textContent = i.title;
+    document.getElementById("info").textContent = `${i.lines === null ? "" : `${i.lines} lines in the panel · `}scheduled task ran ${i.counters.cron || 0} times · ${i.counters.events || 0} panel events received · you are ${i.user.username}`;
+    const rows = await NexPanel.api("/notes");
+    document.getElementById("list").innerHTML = rows.map((r) => `<tr><td>${esc(r.text)}</td><td>${esc(r.author)}</td><td>${when(r.created_at)}</td></tr>`).join("");
+  };
+  document.getElementById("f").onsubmit = async (e) => { e.preventDefault(); await NexPanel.api("/notes", { method: "POST", body: { text: document.getElementById("t").value } }); document.getElementById("t").value = ""; load(); };
+  load();
 }
-document.getElementById("f").onsubmit = async (e) => { e.preventDefault(); await NexPanel.api("/notes", { method: "POST", body: { text: document.getElementById("t").value } }); document.getElementById("t").value = ""; load(); };
-load();
+
+async function widget() {
+  document.body.style.padding = "12px 16px";
+  const w = await NexPanel.api("/widget");
+  const ev = Object.entries(w.counters).filter(([k]) => k.startsWith("event ")).map(([k, n]) => `${esc(k.slice(6))}: ${n}`).join(" · ");
+  app.innerHTML = `<div data-testid="notes-widget">${w.notes.length ? w.notes.map((n) => `<div style="padding:4px 0;border-bottom:1px solid #ffffff14"><b>${esc(n.username || "?")}</b> ${esc(n.text)} <span style="color:#64748b">${when(n.created_at)}</span></div>`).join("") : `<p style="color:#64748b">No note about a line yet</p>`}
+    <p style="color:#64748b;font-size:11px" data-testid="notes-widget-events">${ev || "no event received yet"}</p></div>`;
+}
+
+async function line() {
+  const id = NexPanel.params().id;
+  const load = async () => {
+    const d = await NexPanel.api(`/line-notes?id=${encodeURIComponent(id)}`);
+    app.innerHTML = `<h3 data-testid="line-notes-title">Notes about ${esc(d.line ? d.line.username : "#" + id)}</h3>
+      <form id="f" style="display:flex;gap:8px;margin-bottom:12px"><input id="t" data-testid="line-note-input" placeholder="Write a note (with #block: its connections are refused)" style="flex:1"><button data-testid="line-note-add">Add</button></form>
+      <table><tbody data-testid="line-notes-list">${d.notes.map((n) => `<tr><td>${esc(n.text)}</td><td>${esc(n.author)}</td><td>${when(n.created_at)}</td></tr>`).join("")}</tbody></table>
+      <form id="m" style="display:flex;gap:8px;margin-top:16px"><input id="mt" data-testid="app-message-input" placeholder="Message shown in this line's apps" value="${esc(d.line ? d.line.app_message : "")}" style="flex:1"><button data-testid="app-message-save">Save message</button></form>`;
+    document.getElementById("f").onsubmit = async (e) => { e.preventDefault(); await NexPanel.api("/line-notes", { method: "POST", body: { id, text: document.getElementById("t").value } }); load(); };
+    document.getElementById("m").onsubmit = async (e) => { e.preventDefault(); await NexPanel.api("/app-message", { method: "POST", body: { id, text: document.getElementById("mt").value } }); load(); };
+  };
+  load();
+}
+
+async function reseller() {
+  const d = await NexPanel.api("/notes");  // a reseller's page: reaches the program's /reseller/notes
+  app.innerHTML = `<h2 data-testid="reseller-notes-title">Notes on my lines</h2>
+    <table><thead><tr><th>Line</th><th>Note</th><th>When</th></tr></thead><tbody data-testid="reseller-notes-list">${d.notes.map((n) => `<tr><td>${esc(n.username)}</td><td>${esc(n.text)}</td><td>${when(n.created_at)}</td></tr>`).join("") || `<tr><td colspan="3" style="color:#64748b">No note</td></tr>`}</tbody></table>`;
+}
+
+const page = location.hash.slice(1).split("?")[0] || "/";
+({ "/widget": widget, "/line": line, "/reseller": reseller }[page] || main)();
 </script>
 </body></html>

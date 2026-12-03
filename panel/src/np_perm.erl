@@ -57,6 +57,7 @@ need([<<"mass">> | _]) -> [<<"mass_edit">>];
 %% only for full administrators ("*"), since a module gets the whole database and runs a program on the server
 need([<<"modules">>]) -> [<<"modules">>];
 need([<<"modules">>, <<"menu">>]) -> [<<"modules">>];
+need([<<"modules">>, <<"ui">>]) -> [<<"modules">>];
 need([<<"modules">>, _, <<"frame">>]) -> [<<"modules">>];
 need([<<"modules">>, _, <<"api">> | _]) -> [<<"modules">>];
 need([<<"modules">> | _]) -> [<<"*">>];
