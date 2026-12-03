@@ -17,7 +17,13 @@ init(Req0, St) ->
 -define(APPS, [<<"/player_api.php">>, <<"/panel_api.php">>, <<"/get.php">>, <<"/xmltv.php">>, <<"/enigma2.php">>, <<"/enigma2">>, <<"/xplugin.php">>,
                <<"/xplugin">>, <<"/portal.php">>, <<"/c/portal.php">>, <<"/server/load.php">>, <<"/stalker_portal/server/load.php">>,
                <<"/stalker_portal/c/portal.php">>]).
-app_off(Path) -> lists:member(Path, ?APPS) andalso np_util:sb(<<"maintenance_apps">>) andalso np_auth:maint_on().
+app_off(Path) -> (lists:member(Path, ?APPS) orelse xc_path(Path) =/= none) andalso np_util:sb(<<"maintenance_apps">>) andalso np_auth:maint_on().
+
+%% XC VM / XUI addresses with the account in the path
+xc_path(<<"/playlist/", _/binary>>) -> playlist;
+xc_path(<<"/player_api/", _/binary>>) -> player_api;
+xc_path(<<"/epg/", _/binary>>) -> epg;
+xc_path(_) -> none.
 
 route(<<"/api/", _/binary>> = P, Req) -> np_api:handle(cowboy_req:method(Req), split(P), Req);
 route(<<"/internal/", _/binary>> = P, Req) -> np_internal:handle(split(P), Req);
@@ -25,6 +31,9 @@ route(<<"/player_api.php">>, Req) -> np_xtream:player_api(Req);
 route(<<"/panel_api.php">>, Req) -> np_xtream:player_api(Req);
 route(<<"/get.php">>, Req) -> np_xtream:m3u(Req);
 route(<<"/xmltv.php">>, Req) -> np_xtream:xmltv(Req);
+route(<<"/playlist/", _/binary>> = P, Req) -> np_xtream:path(xc_path(P), Req);
+route(<<"/player_api/", _/binary>> = P, Req) -> np_xtream:path(xc_path(P), Req);
+route(<<"/epg/", _/binary>> = P, Req) -> np_xtream:path(xc_path(P), Req);
 route(<<"/enigma2.php">>, Req) -> np_enigma2:menu(Req);
 route(<<"/enigma2">>, Req) -> np_enigma2:menu(Req);
 route(<<"/xplugin.php">>, Req) -> np_enigma2:xplugin(Req);

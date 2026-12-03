@@ -63,3 +63,20 @@ otherwise); its bouquets and formats are given to the line, its credits are take
 - A source `http://127.0.0.1/stream/<slot>/channel.ts` (XAccel's local copy of another slot) becomes the signed internal
   relay of that slot's channel on the same server.
 - Writes are logged in the panel journal (`xaapi <ip> UPDATE slot=...`), passwords and keys masked.
+
+## Playlists and TV guide
+
+The app addresses of XC VM / XUI answer the same way, on the main server and through the load balancers.
+
+| Address | Answer |
+|---|---|
+| `/get.php?username=U&password=P&type=m3u_plus&output=ts` | M3U+ playlist (`type=m3u`: plain M3U, `output=m3u8`: HLS links) |
+| `/playlist/U/P` or `/playlist/U/P/m3u_plus` | M3U+ playlist (`/playlist/U/P/m3u`: plain M3U) |
+| `/player_api.php?username=U&password=P[&action=...]` or `/player_api/U/P[/action]` | Xtream player API |
+| `/xmltv.php?username=U&password=P` or `/epg/U/P` | XMLTV guide (`epg.xml`) |
+| `/xmltv.php?...&gzip=1` or `/epg/U/P/gz` | gzipped XMLTV guide (`epg.xml.gz`) |
+
+M3U+ lines carry `tvg-id`, `tvg-name`, `tvg-logo`, `group-title` and, on channels with catch-up, `timeshift="days"`;
+the header carries the line's guide address (`url-tvg` and `x-tvg-url`). Categories come in the order set in
+Categories > Reorder. The guide language of a channel is a preference: when the guide has no programme in that
+language, the programme in the language it has is sent.

@@ -8,9 +8,10 @@ import { Button, Card, Go, IconBtn, Input, Modal, PageHead, Status, Tabs, Textar
 import { DrmKids, DrmWarning, PlaylistField, ProbeField, ProbeModal, StreamDetails, SubtitlesField, cleanSubs, infoLine } from "./Media";
 import { BulkMap, TracksField } from "./Tracks";
 import { AddToBouquet } from "./BouquetEditor";
+import { CategoryOrder } from "./CategoryOrder";
 import { AutoRestartField, restartOn, restartText } from "./AutoRestart";
 import { BouquetsPick, ContainerPick, M3uImport, SeasonAdd, saveBouquets } from "./VodAdd";
-import { CategoriesPick, EpisodeTmdb, FolderImport, ProviderPick, SourceField, SubBrowse, VodServers } from "./VodPickers";
+import { CategoriesPick, EpisodeTmdb, FolderImport, ProviderPick, SeriesFolder, SourceField, SubBrowse, VodServers } from "./VodPickers";
 
 // registered provider of the source playing now (source 1 when the channel is off)
 const srcProvider = (r) => (r.source_providers || [])[Math.max(0, (r._st?.source || 1) - 1)] || ((r._st?.source || 1) === 1 ? r.provider_name : "") || "";
@@ -285,8 +286,9 @@ const vodSource = [
 
 export function Movies() {
   const [lk, reloadLk] = useLookups();
+  const [rk, setRk] = useState(0);
   return (
-    <ResourcePage testid="movies-page" urlKeys={["provider_id", "watch_folder_id"]} title="Movies" endpoint="/admin/movies" lookups={lk} createLabel="Add movie" modalWide
+    <ResourcePage testid="movies-page" urlKeys={["provider_id", "watch_folder_id"]} title="Movies" endpoint="/admin/movies" lookups={lk} createLabel="Add movie" modalWide reloadKey={rk}
       bulkExtra={(sel, done) => <AddToBouquet kind="movie" ids={sel} done={done} bouquets={lk.bouquets} />}
       defaults={{ enabled: true, container: "auto" }}
       header={(ctx) => <><M3uImport lookups={lk} onDone={ctx.reload} /><FolderImport kind="movie" lookups={lk} onDone={ctx.reload} /></>}
@@ -298,7 +300,8 @@ export function Movies() {
         { key: "name", label: "Title", required: true, tab: "details" },
         { key: "year", label: "Year", type: "number", tab: "details" },
         langField,
-        { key: "source", label: "Source: link or file on a server", required: true, full: true, type: "custom", render: (v, set, l) => <SourceField v={v} set={set} lookups={l} kind="movie" />, tab: "details" },
+        { key: "source", label: "Source: link or file on a server", required: true, full: true, type: "custom", render: (v, set, l) => <SourceField v={v} set={set} lookups={l} kind="movie" onFolderDone={() => setRk((x) => x + 1)} />, tab: "details",
+          hint: "Server: pick one file, or \"Add all the movies of this folder\" (with or without its sub folders)." },
         catsField("movie", reloadLk),
         { key: "bouquet_ids", label: "Bouquets", type: "custom", full: true, render: (v, set, l) => <BouquetsPick res="movies" id={v.id} value={v.bouquet_ids} set={(x) => set("bouquet_ids", x)} lookups={l} reload={reloadLk} />, tab: "details" },
         { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Available to lines", tab: "details" },
@@ -406,9 +409,10 @@ function Episodes({ series, onClose }) {
 export function Series() {
   const [lk, reloadLk] = useLookups();
   const [ep, setEp] = useState(null);
+  const [rk, setRk] = useState(0);
   return (
     <>
-      <ResourcePage testid="series-page" title="Series" endpoint="/admin/series" lookups={lk} createLabel="Add series" modalWide reloadKey={ep ? 1 : 0}
+      <ResourcePage testid="series-page" title="Series" endpoint="/admin/series" lookups={lk} createLabel="Add series" modalWide reloadKey={`${ep ? 1 : 0}-${rk}`}
         bulkExtra={(sel, done) => <AddToBouquet kind="series" ids={sel} done={done} bouquets={lk.bouquets} />}
         defaults={{ enabled: true }}
         header={(ctx) => <><M3uImport lookups={lk} onDone={ctx.reload} /><FolderImport kind="series" lookups={lk} onDone={ctx.reload} /></>}
@@ -422,6 +426,9 @@ export function Series() {
         fields={[
           { key: "tmdb", label: "Fill from TMDB", type: "custom", full: true, render: (v, set) => <TmdbSearch type="tv" value={v} set={set} />, tab: "details" },
           { key: "provider", label: "Or from a provider", type: "custom", full: true, show: (v) => !v.id, render: (v, set, l) => <SeriesProvider v={v} set={set} lookups={l} />, tab: "details" },
+          { key: "server_folder", label: "Or from a server folder", type: "custom", full: true, show: (v) => !v.id, tab: "details",
+            render: (v, set, l) => <SeriesFolder v={v} lookups={l} onDone={() => setRk((x) => x + 1)} />,
+            hint: "The folder of this series, or a general folder: each sub folder becomes a series if you include the sub folders." },
           { key: "name", label: "Title", required: true, tab: "details" },
           { key: "year", label: "Year", type: "number", tab: "details" },
           langField,
@@ -468,22 +475,27 @@ export function Categories() {
 
 function CategoryList({ kind, label }) {
   const [lk] = useLookups();
-  return (
+  const [order, setOrder] = useState(false);
+  const [rk, setRk] = useState(0);
+  return (<>
     <ResourcePage compact testid={`categories-${kind}`} lookups={lk} title={`${label} categories`} endpoint="/admin/categories" baseQuery={{ kind }}
-      createLabel="Add category" defaults={{ kind, sort: 0 }} bulk={["delete"]}
+      createLabel="Add category" defaults={{ kind, sort: 0 }} bulk={["delete"]} reloadKey={rk}
+      header={() => <Button icon={ArrowUpDown} onClick={() => setOrder(true)} data-testid="category-reorder-btn">Reorder</Button>}
       fields={[
         { key: "name", label: "Name", required: true },
         { key: "kind", label: "Type", type: "select", options: KINDS, placeholder: undefined, stringValue: true },
         { key: "sort", label: "Sort order", type: "number" },
+        { key: "is_adult", label: "Adult content", type: "toggle", toggleLabel: "Parental control", hint: "Like XC VM: MAG boxes lock it behind the parental PIN and apps receive is_adult = 1. Names with Adult, XXX, Porn or 18+ are ticked when the category is created." },
         { key: "epg_source_id", label: "Automatic TV guide", type: "select", show: (v) => v.kind === "live", optionsFrom: (l) => (l.epg_sources || []).map((e) => ({ value: e.id, label: e.name })), placeholder: "None", hint: "Channels of this category are linked to this guide automatically. Unsure ones are listed in TV Guide > To review." },
       ]}
       columns={[
-        { key: "name", label: "Name", sort: true, render: (r) => <span className="font-medium">{r.name}</span> },
+        { key: "name", label: "Name", sort: true, render: (r) => <span className="font-medium">{r.name}{r.is_adult && <span data-testid={`category-adult-${r.id}`} title="Adult content: parental control" className="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300">18+</span>}</span> },
         { key: "kind", label: "Type", render: (r) => <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">{r.kind}</span> },
         { key: "items", label: "Items", render: (r) => <Go to={`/${r.kind === "live" ? "streams" : r.kind === "movie" ? "movies" : "series"}?category_id=${r.id}`} testid={`category-items-${r.id}`} className="font-mono text-blue-300">{r.items}</Go> },
         { key: "epg", label: "Guide", render: (r) => r.kind !== "live" ? null : r.epg_source_name ? <Go to={r.epg_review > 0 ? "/epg?tab=review" : "/epg?tab=auto"} testid={`category-epg-${r.id}`} className="text-[11px] text-slate-400">{r.epg_source_name}{r.epg_review > 0 && <span className="ml-1.5 text-amber-300">{r.epg_review} to review</span>}</Go> : <span className="text-[11px] text-slate-600">—</span> },
         { key: "sort", label: "Sort", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.sort}</span> },
       ]}
     />
-  );
+    <CategoryOrder kind={kind} label={label} open={order} onClose={() => setOrder(false)} onSaved={() => setRk((k) => k + 1)} />
+  </>);
 }

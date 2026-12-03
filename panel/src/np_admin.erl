@@ -483,6 +483,7 @@ handle(<<"POST">>, [<<"vod_container">>], Req, _U) ->
 handle(<<"POST">>, [<<"vod_browse">>], Req, _U) -> vod(Req, fun np_vodadd:browse/1);
 handle(<<"POST">>, [<<"vod_exists">>], Req, _U) -> vod(Req, fun np_vodadd:exists/1);
 handle(<<"POST">>, [<<"vod_folder_import">>], Req, U) -> vod(Req, fun(B) -> np_vodadd:folder_import(B, U) end);
+handle(<<"POST">>, [<<"vod_folder_preview">>], Req, _U) -> vod(Req, fun np_vodadd:folder_preview/1);
 handle(<<"POST">>, [<<"vod_provider">>, <<"search">>], Req, _U) -> vod(Req, fun np_providers:search/1);
 handle(<<"POST">>, [<<"vod_provider">>, <<"pick">>], Req, _U) -> vod(Req, fun np_providers:pick/1);
 handle(<<"POST">>, [<<"series">>, Id, <<"provider_episodes">>], Req, _U) -> vod(Req, fun(_) -> np_providers:series_episodes(np_util:int(Id)) end);
@@ -625,6 +626,20 @@ handle(<<"GET">>, [<<"epg">>, <<"langs">>], Req, _U) ->
     np_util:ok(Req, np_epgmatch:langs(np_util:int(np_util:qv(Req, <<"source">>, <<"0">>), 0), np_util:qv(Req, <<"channel">>, <<>>)));
 handle(<<"GET">>, [<<"epg">>, <<"channels">>], Req, _U) ->
     np_util:ok(Req, np_epgmatch:search(np_util:int(np_util:qv(Req, <<"source">>, <<"0">>), 0), np_util:qv(Req, <<"q">>, <<>>)));
+handle(<<"POST">>, [<<"categories">>, <<"order">>], Req, U) ->
+    %% Categories > Reorder (drag and drop, like XC VM): the list order becomes the sort order of that type
+    {B, R} = np_util:body(Req),
+    Kind = maps:get(<<"kind">>, B, <<>>),
+    Ids = [I || I <- [np_util:int(X, 0) || X <- maps:get(<<"ids">>, B, [])], I > 0],
+    case lists:member(Kind, [<<"live">>, <<"movie">>, <<"series">>]) andalso Ids =/= [] of
+        false -> np_util:err(R, 400, <<"Nothing to reorder">>);
+        true ->
+            {ok, N} = np_db:q(<<"UPDATE categories c SET sort = o.n FROM unnest($1::bigint[]) WITH ORDINALITY o(id, n) "
+                                "WHERE c.id = o.id AND c.kind = $2 AND c.sort IS DISTINCT FROM o.n::int">>, [Ids, Kind]),
+            np_cache:bump(),
+            np_log:act(U, np_util:ip(R), <<"category_order">>, <<"categories">>, null, #{<<"kind">> => Kind, <<"ids">> => Ids}),
+            np_util:ok(R, #{<<"affected">> => N})
+    end;
 handle(<<"POST">>, [<<"bouquets">>, <<"items">>], Req, U) ->
     %% add/remove content to several bouquets at once (bulk action of the content lists)
     {B, R} = np_util:body(Req),
@@ -1055,7 +1070,8 @@ prep(<<"lines">>, create, B) ->
     {B2#{<<"admin_locked">> => maps:get(<<"enabled">>, B2, true) =:= false}, [admin_locked]};
 %% a line disabled by an admin can only be enabled again by an admin
 prep(<<"lines">>, update, B = #{<<"enabled">> := E}) when is_boolean(E) -> {B#{<<"admin_locked">> => not E}, [admin_locked]};
-%% a file is delivered by the server holding it; a link by the least loaded of its servers (none = the main server)
+%% XC VM server tree: the ticked servers deliver it (least loaded); a file keeps the server it was picked on among them,
+%% a link has no holder. Nothing ticked: the file's server, or the main server for a link.
 prep(Res, _, B) when Res =:= <<"movies">>; Res =:= <<"episodes">> ->
     B1 = case maps:find(<<"server_ids">>, B) of
              {ok, L} when is_list(L) -> B#{<<"server_ids">> => lists:usort([I || I <- [np_util:int(X, 0) || X <- L], I > 0])};
@@ -1063,9 +1079,13 @@ prep(Res, _, B) when Res =:= <<"movies">>; Res =:= <<"episodes">> ->
              error -> B
          end,
     B2 = case maps:find(<<"server_id">>, B1) of {ok, S} when S =:= 0; S =:= <<>> -> B1#{<<"server_id">> => null}; _ -> B1 end,
+    Holder = fun(Bx) -> case maps:get(<<"server_ids">>, Bx, undefined) of
+                            [F | _] = Ls -> case lists:member(maps:get(<<"server_id">>, Bx, null), Ls) of true -> Bx; false -> Bx#{<<"server_id">> => F} end;
+                            _ -> Bx
+                        end end,
     {case maps:get(<<"source">>, B2, undefined) of
-         <<"/", _/binary>> -> B2#{<<"server_ids">> => []};
-         <<"file://", _/binary>> -> B2#{<<"server_ids">> => []};
+         <<"/", _/binary>> -> Holder(B2);
+         <<"file://", _/binary>> -> Holder(B2);
          Src when is_binary(Src) -> B2#{<<"server_id">> => null};
          _ -> B2
      end, []};

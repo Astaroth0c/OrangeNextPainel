@@ -219,12 +219,16 @@ vod_route(_L, #{<<"direct_source">> := true, <<"sources">> := [<<"http", _/binar
     {ok, #{<<"conn_id">> => <<>>, <<"direct">> => Src}};
 vod_route(L, C, Type, Id, Ip, Ua, Fmt) ->
     Node = get(np_node),
+    Sids = case maps:get(<<"server_ids">>, C, []) of X when is_list(X) -> X; _ -> [] end,
+    Here = lists:member(Node, Sids),
     case maps:get(<<"server_id">>, C, null) of
         %% subtitle files do not take a connection slot
-        Sid when (Sid =:= null orelse Sid =:= Node) andalso Fmt =:= <<"sub">> ->
+        Sid when (Sid =:= null orelse Sid =:= Node orelse Here) andalso Fmt =:= <<"sub">> ->
             {ok, #{<<"conn_id">> => <<>>, <<"line_id">> => maps:get(<<"id">>, L),
                    <<"content">> => maps:with([<<"id">>, <<"name">>, <<"subtitles">>, <<"user_agent">>, <<"headers">>, <<"proxy">>], C)}};
-        null -> vod_link(L, C, Type, Id, Ip, Ua, Fmt);
+        %% XC VM server tree: the least loaded of the ticked servers (a file must be at the same path on each)
+        _ when Sids =/= [] -> vod_link(L, C, Type, Id, Ip, Ua, Fmt);
+        null -> connect(L, C, Type, Id, Ip, Ua, Fmt);
         Node -> connect(L, C, Type, Id, Ip, Ua, Fmt);
         Sid ->
             case [S || S = #{<<"id">> := I, <<"enabled">> := true} <- np_cluster:servers(), I =:= Sid] of
@@ -237,7 +241,7 @@ vod_route(L, C, Type, Id, Ip, Ua, Fmt) ->
             end
     end.
 
-%% a link with servers chosen (XC VM server tree): the least loaded of them delivers it; none chosen or none up = this server
+%% servers ticked (XC VM server tree): the least loaded of them delivers it; none up = this server for a link, refused for a file
 vod_link(L, C, Type, Id, Ip, Ua, Fmt) ->
     Node = get(np_node),
     case maps:get(<<"server_ids">>, C, []) of
@@ -249,7 +253,11 @@ vod_link(L, C, Type, Id, Ip, Ua, Fmt) ->
                     case pick(Forced, Sids, #{cc => cc()}) of
                         {ok, Node, _} -> connect(L, C, Type, Id, Ip, Ua, Fmt);
                         {ok, _, S} -> redirect(L, S);
-                        none -> connect(L, C, Type, Id, Ip, Ua, Fmt)
+                        none ->
+                            case maps:get(<<"server_id">>, C, null) =:= null orelse lists:member(Node, Sids) of
+                                true -> connect(L, C, Type, Id, Ip, Ua, Fmt);
+                                false -> deny(503, <<"the servers holding this file are offline">>)
+                            end
                     end
             end;
         _ -> connect(L, C, Type, Id, Ip, Ua, Fmt)

@@ -1,6 +1,6 @@
 -module(np_vodadd).
 -export([m3u_preview/1, m3u_import/3, files/1, season_bulk/3, bouquets/2, set_bouquets/3, parse/1, container/2, containers/3, detect/1,
-         browse/1, exists/1, folder_import/2]).
+         browse/1, exists/1, folder_import/2, folder_preview/1]).
 
 %% XC VM style ways to add movies and series: an M3U list (URL or pasted), a whole season at once, bouquets from the form
 
@@ -391,6 +391,25 @@ exists(B) ->
     Srcs = [S || S <- [string:trim(np_util:bin(X)) || X <- maps:get(<<"sources">>, B, []), is_binary(X)], S =/= <<>>],
     Srv = case np_util:int(maps:get(<<"server_id">>, B, 0), 0) of 0 -> null; S -> S end,
     sets:to_list(have(Srcs, Srv)).
+
+%% what a folder import would find: the videos directly in the folder, the ones in its sub folders, and those already added
+folder_preview(B) ->
+    Srv = np_util:int(maps:get(<<"server_id">>, B, 0), 0),
+    Path = string:trim(np_util:bin(maps:get(<<"path">>, B, <<>>)), trailing, "/ "),
+    (Srv > 0 andalso Path =/= <<>>) orelse err(<<"Choose the server and the folder">>),
+    case np_cluster:node_call(Srv, "/scan", #{<<"path">> => Path}, 60000) of
+        {200, Body} ->
+            Fs = [P || #{<<"path">> := P} <- maps:get(<<"files">>, json:decode(Body), [])],
+            {Direct, Sub} = lists:partition(fun(P) -> filename:dirname(P) =:= Path end, Fs),
+            Have = have(Fs, Srv),
+            Known = fun(L) -> length([P || P <- L, sets:is_element(P, Have)]) end,
+            Skip = byte_size(Path) + 1,
+            Dirs = lists:usort([hd(binary:split(binary:part(P, Skip, byte_size(P) - Skip), <<"/">>)) || P <- Sub]),
+            #{<<"direct">> => length(Direct), <<"sub">> => length(Sub), <<"sub_folders">> => length(Dirs),
+              <<"direct_exists">> => Known(Direct), <<"sub_exists">> => Known(Sub)};
+        {error, _} -> err(<<"The server did not answer (is it online?)">>);
+        {_, Body} -> err(try maps:get(<<"error">>, json:decode(Body)) catch _:_ -> <<"The folder could not be read">> end)
+    end.
 
 %% XC VM "Import" mode of Add movie / Add series: a folder (recursive or not) imported once, through a one-time watch folder
 folder_import(B, U) ->

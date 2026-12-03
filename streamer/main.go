@@ -191,7 +191,7 @@ func onNode(c Content) bool {
 
 func floodPath(p []string) bool {
 	switch p[0] {
-	case "live", "movie", "series", "player_api.php", "get.php", "xmltv.php", "panel_api.php", "timeshift", "streaming":
+	case "live", "movie", "series", "player_api.php", "get.php", "xmltv.php", "panel_api.php", "timeshift", "streaming", "playlist", "player_api", "epg":
 		return true
 	}
 	return len(p) == 3 && !reserved[p[0]]
@@ -301,7 +301,9 @@ func edge(panel http.Handler) http.Handler {
 }
 
 var reserved = map[string]bool{"api": true, "assets": true, "internal": true, "live": true, "movie": true, "series": true, "hls": true, "ctrl": true,
-	"timeshift": true, "streaming": true, "tsarc": true, "relay": true, "hlsd": true, "subtitle": true, "nexvideo": true}
+	"timeshift": true, "streaming": true, "tsarc": true, "relay": true, "hlsd": true, "subtitle": true, "nexvideo": true,
+	// XC VM / XUI account-in-path APIs (/epg/U/P, /playlist/U/P, /player_api/U/P): never a /U/P/id stream, even with a numeric password
+	"epg": true, "playlist": true, "player_api": true}
 
 // paths a load balancer serves itself (everything else goes to the main panel)
 var streamPath = map[string]bool{"live": true, "movie": true, "series": true, "hls": true, "timeshift": true, "streaming": true, "tsarc": true, "relay": true, "hlsd": true, "subtitle": true}

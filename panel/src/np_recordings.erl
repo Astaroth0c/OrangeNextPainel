@@ -73,6 +73,6 @@ server(B, Chan) ->
 programmes(StreamId) ->
     {ok, J} = np_db:json("SELECT coalesce(json_agg(json_build_object('start', p.start_at, 'end', p.stop_at, 'title', p.title, 'description', p.descr) ORDER BY p.start_at), '[]') "
                          "FROM (SELECT DISTINCT ON (p.start_at) p.* FROM epg_programmes p JOIN streams s ON s.epg_channel_id = p.channel_id"
-                         " AND (s.epg_source_id IS NULL OR p.source_id = s.epg_source_id) AND (s.epg_lang = '' OR p.lang IN (s.epg_lang, '')) WHERE s.id = $1 AND s.epg_channel_id <> '' AND p.stop_at > now() AND p.start_at < now() + interval '8 days' ORDER BY p.start_at LIMIT 400) p",
+                         " AND (s.epg_source_id IS NULL OR p.source_id = s.epg_source_id) AND (s.epg_lang = '' OR p.lang IN (s.epg_lang, '') OR NOT EXISTS (SELECT 1 FROM epg_programmes lq WHERE lq.channel_id = p.channel_id AND lq.start_at = p.start_at AND lq.lang = s.epg_lang)) WHERE s.id = $1 AND s.epg_channel_id <> '' AND p.stop_at > now() AND p.start_at < now() + interval '8 days' ORDER BY p.start_at LIMIT 400) p",
                          [StreamId]),
     J.

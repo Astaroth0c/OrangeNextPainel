@@ -1014,3 +1014,21 @@ ALTER TABLE movies ADD COLUMN IF NOT EXISTS server_ids bigint[] NOT NULL DEFAULT
 ALTER TABLE episodes ADD COLUMN IF NOT EXISTS server_ids bigint[] NOT NULL DEFAULT '{}';
 -- 1.2.131: XC VM "scan recursively" (folder import / watch folder)
 ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS recursive boolean NOT NULL DEFAULT true;
+-- 1.2.132: XC VM "adult content" per category (parental control: MAG / Ministra lock it behind the parental PIN, apps get is_adult);
+-- added once from the names the panel used to detect (adult, xxx, 18+, porn), then the admin's choice
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'categories' AND column_name = 'is_adult') THEN
+    ALTER TABLE categories ADD COLUMN is_adult boolean NOT NULL DEFAULT false;
+    UPDATE categories SET is_adult = true WHERE name ~* '(adult|xxx|18\+|porn)';
+  END IF;
+END $$;
+-- a new category named like adult content starts ticked (imports, inline creation, watch folders)
+CREATE OR REPLACE FUNCTION np_category_adult() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NOT NEW.is_adult AND NEW.name ~* '(adult|xxx|18\+|porn)' THEN NEW.is_adult := true; END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS np_category_adult ON categories;
+CREATE TRIGGER np_category_adult BEFORE INSERT ON categories FOR EACH ROW EXECUTE FUNCTION np_category_adult();
+-- 1.2.132: movies and series by year (newest first) in apps and playlists
+INSERT INTO settings(key, value) VALUES ('vod_sort_year', 'false') ON CONFLICT (key) DO NOTHING;

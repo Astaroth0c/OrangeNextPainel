@@ -8,7 +8,7 @@
 -define(PAGE, 14).
 -define(FLAGS, [<<"censored">>, <<"lock">>, <<"locked">>, <<"fav">>, <<"archive">>, <<"pvr">>, <<"hd">>, <<"open">>, <<"enable_tv_archive">>,
                 <<"allow_pvr">>, <<"allow_local_pvr">>, <<"allow_remote_pvr">>, <<"use_load_balancing">>]).
--define(ADULT, "(c.name ~* '(adult|xxx|18\\+|porn)')").
+-define(ADULT, "coalesce(c.is_adult, false)").
 
 portal(Req0) ->
     {P, Req} = np_xtream:params(Req0),
@@ -324,7 +324,7 @@ channels(P, D, Req, Genre, Mode, Fav) ->
     Off = case Mode of all -> 0; page -> (max(1, Pg) - 1) * ?PAGE end,
     Rows = np_db:rows([Base, "SELECT a.*, (SELECT to_char(e.start_at AT TIME ZONE $7, 'HH24:MI') || ' - ' || to_char(e.stop_at AT TIME ZONE $7, 'HH24:MI') || ': ' || e.title "
                        "FROM epg_programmes e WHERE e.channel_id = a.epg_channel_id AND a.epg_channel_id <> ''"
-                       " AND (a.epg_source_id IS NULL OR e.source_id = a.epg_source_id) AND (a.epg_lang = '' OR e.lang IN (a.epg_lang, '')) AND now() BETWEEN e.start_at AND e.stop_at LIMIT 1) AS now "
+                       " AND (a.epg_source_id IS NULL OR e.source_id = a.epg_source_id) AND (a.epg_lang = '' OR e.lang IN (a.epg_lang, '') OR NOT EXISTS (SELECT 1 FROM epg_programmes lq WHERE lq.channel_id = e.channel_id AND lq.start_at = e.start_at AND lq.lang = a.epg_lang)) AND now() BETWEEN e.start_at AND e.stop_at LIMIT 1) AS now "
                        "FROM a WHERE ", Filter, " ORDER BY ", Sort, " LIMIT ", Limit, " OFFSET $6"], Args ++ [Off, tz()]),
     Pl = player(),
     #{<<"total_items">> => Total, <<"max_page_items">> => ?PAGE, <<"selected_item">> => Sel,
@@ -360,7 +360,7 @@ progs(Ch, D, Where, Extra, Limit) ->
                 "to_char(p.start_at AT TIME ZONE $3, 'HH24:MI') AS h1, to_char(p.stop_at AT TIME ZONE $3, 'HH24:MI') AS h2, "
                 "s.tv_archive AND p.stop_at <= now() AND p.start_at >= now() - make_interval(days => s.tv_archive_days) AS arc "
                 "FROM streams s JOIN epg_programmes p ON p.channel_id = s.epg_channel_id AND s.epg_channel_id <> ''"
-                " AND (s.epg_source_id IS NULL OR p.source_id = s.epg_source_id) AND (s.epg_lang = '' OR p.lang IN (s.epg_lang, '')) "
+                " AND (s.epg_source_id IS NULL OR p.source_id = s.epg_source_id) AND (s.epg_lang = '' OR p.lang IN (s.epg_lang, '') OR NOT EXISTS (SELECT 1 FROM epg_programmes lq WHERE lq.channel_id = p.channel_id AND lq.start_at = p.start_at AND lq.lang = s.epg_lang)) "
                 "WHERE s.id = $1 AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($2::bigint[])) AND ", Where,
                 " ORDER BY p.start_at LIMIT ", integer_to_list(Limit)], [Ch, bq(D), tz() | Extra]).
 
@@ -483,7 +483,7 @@ movies(P, D) ->
         "AND ($3 = '' OR upper(left(m.name, 1)) = $3) AND ($4 = 0 OR m.year = $4) AND ($5 = '' OR m.name ILIKE '%' || $5 || '%') AND (NOT $6 OR m.id = ANY($7::bigint[]))",
     Args = [bq(D), Cat, Abc, Year, Search, Fav, Favs],
     Total = np_db:val(["SELECT count(*) FROM movies m WHERE ", W], Args),
-    Rows = np_db:rows(["SELECT m.id, m.name, m.plot, m.year, m.rating, m.duration_min, m.poster, m.category_id, m.container, extract(epoch FROM m.created_at)::bigint AS added, "
+    Rows = np_db:rows(["SELECT m.id, ", np_xtream:vname("m."), " AS name, m.plot, m.year, m.rating, m.duration_min, m.poster, m.category_id, m.container, extract(epoch FROM m.created_at)::bigint AS added, "
                        "coalesce(", ?ADULT, ", false) AS adult FROM movies m LEFT JOIN categories c ON c.id = m.category_id WHERE ", W, " ORDER BY ", Sort,
                        " LIMIT ", integer_to_list(?PAGE), " OFFSET $8"], Args ++ [(max(1, page(P)) - 1) * ?PAGE]),
     listing(Rows, Total, P, fun(R = #{<<"id">> := Id}) ->
@@ -505,11 +505,13 @@ series(P, D) ->
         "AND ($3 = '' OR upper(left(m.name, 1)) = $3) AND ($4 = 0 OR m.year = $4) AND ($5 = '' OR m.name ILIKE '%' || $5 || '%') AND (NOT $6 OR m.id = ANY($7::bigint[]))",
     Args = [bq(D), Cat, Abc, Year, Search, Fav, Favs],
     Total = np_db:val(["SELECT count(*) FROM series m WHERE ", W], Args),
-    Rows = np_db:rows(["SELECT m.id, m.name, m.plot, m.year, m.rating, m.poster, m.genre, m.category_id, extract(epoch FROM m.created_at)::bigint AS added "
-                       "FROM series m WHERE ", W, " ORDER BY ", Sort, " LIMIT ", integer_to_list(?PAGE), " OFFSET $8"], Args ++ [(max(1, page(P)) - 1) * ?PAGE]),
+    Rows = np_db:rows(["SELECT m.id, ", np_xtream:vname("m."), " AS name, m.plot, m.year, m.rating, m.poster, m.genre, m.category_id, extract(epoch FROM m.created_at)::bigint AS added, "
+                       "coalesce(", ?ADULT, ", false) AS adult FROM series m LEFT JOIN categories c ON c.id = m.category_id WHERE ", W, " ORDER BY ", Sort,
+                       " LIMIT ", integer_to_list(?PAGE), " OFFSET $8"], Args ++ [(max(1, page(P)) - 1) * ?PAGE]),
     listing(Rows, Total, P, fun(R = #{<<"id">> := Id}) ->
         {Ak, Av} = added(maps:get(<<"added">>, R)),
-        (vitem(R, maps:get(<<"name">>, R)))#{<<"time">> => <<"N/a">>, <<"censored">> => 0, <<"lock">> => 0, <<"is_series">> => 1, <<"series">> => [],
+        Ad = b(maps:get(<<"adult">>, R)),
+        (vitem(R, maps:get(<<"name">>, R)))#{<<"time">> => <<"N/a">>, <<"censored">> => Ad, <<"lock">> => Ad, <<"is_series">> => 1, <<"series">> => [],
                                              <<"year">> => na(maps:get(<<"year">>, R)), <<"genres_str">> => na(maps:get(<<"genre">>, R)),
                                              <<"fav">> => b(lists:member(Id, Favs)), <<"has_files">> => 1, <<"cmd">> => <<>>, Ak => Av}
     end).

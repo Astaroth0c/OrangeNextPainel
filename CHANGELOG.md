@@ -3,6 +3,35 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.132
+
+### Category order, like XC VM
+- Categories > Reorder: drag the categories (or use the arrows) and save. Apps (player API), M3U / M3U+ playlists, MAG
+  and Enigma2 list the categories in this order. One order per type (live, movies, series).
+
+### TV guide reaches the apps
+- The guide language of a channel is now a preference, like XC VM: the title in that language when the guide has it,
+  else the one the guide has. Before, a channel whose guide had no programme in its language sent no guide at all.
+  Applies to the player API (short and full EPG), XMLTV, MAG, Enigma2 and recordings.
+- XMLTV is sent as `epg.xml`, and gzipped as `epg.xml.gz` with `xmltv.php?...&gzip=1`.
+
+### M3U / M3U+ like XC VM / XUI
+- XC VM addresses with the account in the path: `/playlist/USER/PASS[/m3u|m3u_plus]`, `/player_api/USER/PASS[/action]`,
+  `/epg/USER/PASS` and `/epg/USER/PASS/gz` (also through the load balancers, also with a numeric password).
+- M3U+: `x-tvg-url` next to `url-tvg`, `timeshift="days"` on channels with catch-up, no `tvg-id` on movies and episodes,
+  episodes named `Show S01E01`.
+
+### Movies and series
+- Year in the names (Settings > Movies and series: "Add the year to movie and series names") in the player API, M3U,
+  MAG and Enigma2; "Movies and series by year": newest year first.
+- Adult content per category: "Adult content" in the category form (names with Adult, XXX, Porn or 18+ start ticked).
+  MAG locks it behind the parental PIN, apps receive `is_adult = 1`. Imported from XC VM.
+- Servers per title: a file keeps the server that holds it; the XC VM import reads the catch-up server of the channels.
+
+### Engine
+- `/epg`, `/playlist` and `/player_api` with the account in the path are never read as a `/USER/PASS/id` stream.
+- Engine version 1.2.132.
+
 ## 1.2.131
 
 ### Add movie / Add series / Add episode, like XC VM / XUI

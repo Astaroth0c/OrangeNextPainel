@@ -3,7 +3,7 @@
 
 %% resource specs: table, writable cols, search cols, filter cols, default order, extra select, fixed scope
 spec(<<"categories">>) ->
-    #{t => "categories", cols => [kind, name, sort, epg_source_id], search => [id, name], filters => [kind], order => "t.kind, t.sort, t.name",
+    #{t => "categories", cols => [kind, name, sort, epg_source_id, is_adult], search => [id, name], filters => [kind], order => "t.kind, t.sort, t.name",
       extra => ", (SELECT name FROM epg_sources WHERE id = t.epg_source_id) AS epg_source_name, "
                "(SELECT count(*) FROM streams WHERE category_id = t.id AND epg_auto = 'review' AND epg_channel_id = '') AS epg_review, (CASE t.kind WHEN 'live' THEN (SELECT count(*) FROM streams WHERE category_id = t.id) "
                "WHEN 'movie' THEN (SELECT count(*) FROM movies WHERE category_id = t.id OR t.id = ANY(category_ids)) "
@@ -36,7 +36,11 @@ spec(<<"series">>) ->
       extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT count(*) FROM episodes WHERE series_id = t.id) AS episode_count"};
 spec(<<"episodes">>) ->
     #{t => "episodes", cols => [series_id, season, episode, title, source, container, proxy_id, plot, duration_min, enabled, subtitles, image, rating, release_date, direct_source, server_id, server_ids],
-      search => [id, title, source], filters => [series_id, season], order => "t.season, t.episode", extra => ""};
+      search => [id, title, source], filters => [series_id, season], order => "t.season, t.episode",
+      conds => [{<<"server">>, fun(<<"none">>) -> {"t.server_id IS NULL AND t.server_ids = '{}'", none};
+                                  (V) -> {"?::bigint = ANY(t.server_ids || t.server_id)", np_util:int(V)} end}],
+      extra => ", (SELECT name FROM series WHERE id = t.series_id) AS series_name, "
+               "ARRAY(SELECT name FROM servers s WHERE s.id = ANY(t.server_ids || t.server_id) ORDER BY s.id) AS server_names"};
 spec(<<"recordings">>) ->
     #{t => "recordings", cols => [stream_id, server_id, title, description, start_at, end_at, category_id, bouquet_ids],
       search => [id, title], filters => [status, stream_id], order => "t.start_at DESC",

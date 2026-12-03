@@ -60,7 +60,7 @@ export function FormFields({ fields, value, set, lookups }) {
           default:
             el = <Input data-testid={tid} type={f.type === "password" || f.type === "date" ? f.type : "text"} autoComplete={f.type === "password" ? "new-password" : undefined} value={v ?? ""} onChange={(e) => set(f.key, e.target.value)} placeholder={f.placeholder} />;
         }
-        return <Field key={f.key} label={f.label + (f.required ? " *" : "")} hint={f.hint} className={f.full || ["textarea", "lines", "multiselect", "custom"].includes(f.type) ? "sm:col-span-2" : ""}>{el}</Field>;
+        return <Field key={f.key} as={f.type === "custom" ? "div" : undefined} label={f.label + (f.required ? " *" : "")} hint={f.hint} className={f.full || ["textarea", "lines", "multiselect", "custom"].includes(f.type) ? "sm:col-span-2" : ""}>{el}</Field>;
       })}
     </div>
   );
@@ -156,7 +156,7 @@ export default function ResourcePage(props) {
   const [fv, setFv] = useState(() => Object.fromEntries([...filters.flatMap((f) => (f.type === "dates" ? ["from", "to"] : [f.key])), ...urlKeys].map((k) => [k, sp.get(k)]).filter(([, v]) => v)));
   const [page, setPage] = useState(1);
   const [per, setPer] = useState(perPage);
-  const [sort, setSort] = useState(null);
+  const [sort, setSort] = useState(props.defaultSort || null);
   const [sel, setSel] = useState([]);
   const [loading, setLoading] = useState(true);
   const [edit, setEdit] = useState(null);

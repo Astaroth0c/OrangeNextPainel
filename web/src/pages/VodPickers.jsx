@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, CheckCircle2, Download, FileVideo, Folder, FolderInput, FolderOpen, Search, Subtitles, X } from "lucide-react";
+import { ArrowUp, CheckCircle2, Download, FileVideo, Folder, FolderInput, FolderOpen, Search, Server, Subtitles, X } from "lucide-react";
 import { api } from "../api";
 import { Button, Input, Modal, Select, Toggle, cx, usePoll, useToast } from "../ui";
 import { TMDB_LANGS } from "./Content";
@@ -15,7 +15,8 @@ const Chip = ({ on, onClick, children, testid }) => (
 /* ---- server file browser (XC VM file browser) ---------------------------------------------------------------- */
 
 // mode: "video" (pick a video file), "sub" (a subtitle file), "folder" (pick the folder shown)
-export function FileBrowser({ open, onClose, mode = "video", servers, server: s0, path: p0, onPick }) {
+// onFolder (video mode): also offer to add every video of the folder shown (folder import)
+export function FileBrowser({ open, onClose, mode = "video", servers, server: s0, path: p0, onPick, onFolder, folderLabel }) {
   const toast = useToast();
   const [server, setServer] = useState("");
   const [path, setPath] = useState("/");
@@ -41,6 +42,7 @@ export function FileBrowser({ open, onClose, mode = "video", servers, server: s0
   return (
     <Modal open={open} onClose={onClose} top wide title={mode === "folder" ? "Choose a folder on a server" : mode === "sub" ? "Choose a subtitle file" : "Choose a video file on a server"} testid="file-browser"
       footer={<><Button onClick={onClose} data-testid="file-browser-cancel">Cancel</Button>
+        {mode === "video" && onFolder && <Button icon={FolderInput} disabled={!ls || ls.path === "/"} onClick={() => { onFolder({ server_id: Number(server), path }); onClose(); }} data-testid="file-browser-import-folder">{folderLabel}</Button>}
         {mode === "folder" && <Button variant="primary" disabled={!ls} onClick={() => { onPick({ server_id: Number(server), path }); onClose(); }} data-testid="file-browser-use-folder">Use this folder</Button>}</>}>
       <div className="space-y-2">
         <div className="flex flex-wrap gap-2">
@@ -119,10 +121,11 @@ export function ProviderPick({ open, onClose, kind, providers, onPick, initial =
 
 /* ---- source field: path / link + browse a server + pick from a provider ------------------------------------- */
 
-export function SourceField({ v, set, lookups, kind = "movie", series }) {
+export function SourceField({ v, set, lookups, kind = "movie", series, onFolderDone }) {
   const [browse, setBrowse] = useState(false);
   const [prov, setProv] = useState(false);
   const [eps, setEps] = useState(null);
+  const [folder, setFolder] = useState(null);
   const fill = (k, val) => { if (val != null && val !== "" && !v[k]) set(k, val); };
   const useEpisode = (e) => { set("source", e.source); set("container", e.container || "auto"); set("server_id", null); set("season", e.season); set("episode", e.episode); fill("title", e.title); fill("plot", e.plot); fill("image", e.image); setEps(null); };
   return (
@@ -132,9 +135,12 @@ export function SourceField({ v, set, lookups, kind = "movie", series }) {
         <Button icon={FolderOpen} onClick={() => setBrowse(true)} data-testid="source-browse-btn" title="Browse the folders of a server">Server</Button>
         <Button icon={Download} onClick={() => setProv(true)} data-testid="source-provider-btn" title="Pick from a provider">Provider</Button>
       </div>
-      {isFile(v.source) && <p className="text-[11px] text-slate-500" data-testid="source-file-server">File on {(lookups.servers || []).find((s) => s.id === v.server_id)?.name || "the main server"} (Servers tab)</p>}
+      <p className="text-[11px] text-slate-500" data-testid="source-servers">Servers: {treeIds(v).map((id) => (lookups.servers || []).find((s) => s.id === id)?.name || `#${id}`).join(", ") || "main server"} (Servers tab)</p>
       <FileBrowser open={browse} onClose={() => setBrowse(false)} servers={lookups.servers} server={v.server_id} path={isFile(v.source) ? v.source : ""}
-        onPick={({ server_id, path }) => { set("source", path); set("server_id", server_id); set("server_ids", []); set("container", "auto"); }} />
+        onPick={({ server_id, path }) => { set("source", path); set("server_id", server_id); set("server_ids", [server_id]); set("container", "auto"); }}
+        onFolder={kind === "movie" && !v.id ? setFolder : undefined} folderLabel="Add all the movies of this folder" />
+      {kind === "movie" && <FolderImportModal open={!!folder} onClose={() => setFolder(null)} kind="movie" lookups={lookups} onDone={onFolderDone}
+        preset={{ ...folder, category_id: v.category_id, bouquet_ids: v.bouquet_ids || [], language: v.tmdb_language || "" }} />}
       <ProviderPick open={prov} onClose={() => setProv(false)} kind={kind === "episode" ? "series" : "movie"} providers={lookups.providers} initial={kind === "episode" ? series?.name : v.name}
         onPick={(d) => {
           if (kind === "episode") { setEps(d); return; }
@@ -213,17 +219,43 @@ export function ServerChips({ servers, value, onChange, testid = "field-server_i
   );
 }
 
-export function VodServers({ v, set, lookups }) {
-  if (isFile(v.source)) return (
-    <div className="space-y-1.5">
-      <div className="w-64"><Select value={v.server_id ?? ""} placeholder="Main server" options={opts(lookups.servers)} onChange={(e) => set("server_id", e.target.value ? Number(e.target.value) : null)} data-testid="field-server_id" /></div>
-      <p className="text-[11px] text-slate-500">A file is delivered by the server that holds it.</p>
-    </div>
+// ticked servers of a title (an older file only has the server holding it)
+export const treeIds = (v) => ((v.server_ids || []).length ? v.server_ids : v.server_id ? [v.server_id] : []);
+
+// XC VM server tree: the main server, its load balancers under it; tick the servers of this title
+export function VodServerTree({ servers, value, onChange, testid = "server-tree" }) {
+  const all = servers || [];
+  const roots = all.filter((s) => s.role === "main");
+  const kids = all.filter((s) => s.role !== "main");
+  const cur = value || [];
+  const row = (s, child) => (
+    <label key={s.id} className={cx("flex items-center gap-2 px-2 py-1.5 rounded text-xs cursor-pointer hover:bg-white/5", cur.includes(s.id) && "text-blue-100")} data-testid={`${testid}-${s.id}`}>
+      <input type="checkbox" className="accent-blue-500" checked={cur.includes(s.id)} onChange={() => onChange(cur.includes(s.id) ? cur.filter((x) => x !== s.id) : [...cur, s.id])} data-testid={`${testid}-check-${s.id}`} />
+      {child && <span className="text-slate-600 -ml-1">└</span>}
+      <Server className={cx("w-3.5 h-3.5", s.enabled === false ? "text-slate-600" : "text-slate-400")} />
+      <span>{s.name}</span>{s.role === "main" && <span className="text-[10px] text-slate-500">main server</span>}
+      {s.enabled === false && <span className="text-[10px] text-amber-300">disabled</span>}
+    </label>
   );
   return (
+    <div className="rounded-md border border-white/10 p-1.5" data-testid={testid}>
+      {roots.map((s) => row(s, false))}
+      <div className={cx(roots.length && "ml-4 pl-2 border-l border-white/10")}>{kids.map((s) => row(s, true))}</div>
+    </div>
+  );
+}
+
+export function VodServers({ v, set, lookups }) {
+  const ids = treeIds(v);
+  const file = isFile(v.source);
+  const put = (x) => { set("server_ids", x); if (file) set("server_id", x.includes(v.server_id) ? v.server_id : x[0] ?? null); };
+  return (
     <div className="space-y-1.5">
-      <ServerChips servers={lookups.servers} value={v.server_ids} onChange={(x) => set("server_ids", x)} />
-      <p className="text-[11px] text-slate-500" data-testid="field-server_ids-help">{(v.server_ids || []).length ? "Each viewer is sent to the least loaded of these servers (like live channels)." : "None ticked: the main server delivers it."}{v.direct_source ? " Direct source is on: apps go straight to the link." : ""}</p>
+      <VodServerTree servers={lookups.servers} value={ids} onChange={put} />
+      <p className="text-[11px] text-slate-500" data-testid="server-tree-help">
+        {file ? (ids.length > 1 ? "The file must be at this same path on every ticked server; each viewer goes to the least loaded one." : ids.length ? "The file is on this server." : "None ticked: the file is on the main server.")
+          : ids.length ? "Each viewer is sent to the least loaded of the ticked servers (like live channels)." : "None ticked: the main server delivers it."}
+        {v.direct_source ? " Direct source is on: apps go straight to the link." : ""}</p>
     </div>
   );
 }
@@ -231,13 +263,56 @@ export function VodServers({ v, set, lookups }) {
 /* ---- import a whole folder (XC VM "Import" in Add movie / Add series) ---------------------------------------- */
 
 export function FolderImport({ kind, lookups, onDone }) {
-  const toast = useToast();
   const [open, setOpen] = useState(false);
+  return (<>
+    <Button icon={FolderInput} onClick={() => setOpen(true)} data-testid="folder-import-btn">Import a folder</Button>
+    <FolderImportModal open={open} onClose={() => setOpen(false)} kind={kind} lookups={lookups} onDone={onDone} />
+  </>);
+}
+
+// Add series: a general folder of a server (each sub folder a series) or the folder of this series
+export function SeriesFolder({ v, lookups, onDone }) {
   const [browse, setBrowse] = useState(false);
-  const [o, setO] = useState({ server_id: null, path: "", recursive: true, category_id: null, bouquet_ids: [], disable_tmdb: false, skip_no_match: true, language: "" });
+  const [folder, setFolder] = useState(null);
+  return (<>
+    <Button icon={FolderOpen} onClick={() => setBrowse(true)} data-testid="series-folder-btn">Server folder</Button>
+    <FileBrowser open={browse} onClose={() => setBrowse(false)} mode="folder" servers={lookups.servers} onPick={setFolder} />
+    <FolderImportModal open={!!folder} onClose={() => setFolder(null)} kind="series" lookups={lookups} onDone={onDone}
+      preset={{ ...folder, category_id: v.category_id, bouquet_ids: v.bouquet_ids || [], language: v.tmdb_language || "" }} />
+  </>);
+}
+
+const FRESH = { server_id: null, path: "", recursive: false, category_id: null, bouquet_ids: [], disable_tmdb: false, skip_no_match: true, language: "" };
+
+function FolderPreview({ p, kind, recursive }) {
+  if (!p) return <p className="text-[11px] text-slate-500" data-testid="folder-import-preview">Counting the files…</p>;
+  const what = kind === "series" ? "episode file(s)" : "movie(s)";
+  const known = p.direct_exists + (recursive ? p.sub_exists : 0);
+  return (
+    <p className="text-[11px] text-slate-300" data-testid="folder-import-preview">
+      <span data-testid="folder-import-direct">{p.direct} {what} directly in this folder</span>
+      {" · "}<span data-testid="folder-import-sub" className={recursive ? "text-emerald-300" : "text-slate-500"}>{p.sub} more in {p.sub_folders} sub folder(s){recursive ? "" : " (not included)"}</span>
+      {known ? <span className="text-amber-300"> · {known} already in the panel (skipped)</span> : null}
+    </p>
+  );
+}
+
+// preset: server_id / path / category / bouquets / language of the form it is opened from
+export function FolderImportModal({ open, onClose, kind, lookups, onDone, preset }) {
+  const toast = useToast();
+  const [browse, setBrowse] = useState(false);
+  const [o, setO] = useState(FRESH);
+  const [prev, setPrev] = useState(null);
   const [job, setJob] = useState(null);
   const [busy, setBusy] = useState(false);
   const done = useRef(false);
+  useEffect(() => { if (open) { setO({ ...FRESH, ...(preset || {}), category_id: preset?.category_id ?? null, bouquet_ids: preset?.bouquet_ids || [] }); setJob(null); } }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setPrev(null);
+    if (!open || !o.server_id || !o.path) return;
+    api("/admin/vod_folder_preview", { method: "POST", body: { server_id: o.server_id, path: o.path } }).then(setPrev).catch((e) => toast(e.message, "err"));
+  }, [open, o.server_id, o.path]); // eslint-disable-line react-hooks/exhaustive-deps
+  const fresh = prev ? prev.direct - prev.direct_exists + (o.recursive ? prev.sub - prev.sub_exists : 0) : null;
   const start = async () => {
     setBusy(true);
     try { const r = await api("/admin/vod_folder_import", { method: "POST", body: { ...o, kind } }); done.current = false; setJob({ id: r.id }); } catch (e) { toast(e.message, "err"); }
@@ -254,16 +329,18 @@ export function FolderImport({ kind, lookups, onDone }) {
   const finished = f && !f.enabled && f.last_scan;
   return (
     <>
-      <Button icon={FolderInput} onClick={() => { setOpen(true); setJob(null); }} data-testid="folder-import-btn">Import a folder</Button>
-      <Modal open={open} onClose={() => setOpen(false)} wide title={`Import ${kind === "series" ? "series" : "movies"} from a server folder`} testid="folder-import-modal"
-        footer={<><Button onClick={() => setOpen(false)} data-testid="folder-import-close">Close</Button>
-          {!job && <Button variant="primary" loading={busy} disabled={!o.server_id || !o.path || !o.category_id} onClick={start} data-testid="folder-import-run">Import</Button>}</>}>
+      <Modal open={open} onClose={onClose} top wide title={`Import ${kind === "series" ? "series" : "movies"} from a server folder`} testid="folder-import-modal"
+        footer={<><Button onClick={onClose} data-testid="folder-import-close">Close</Button>
+          {!job && <Button variant="primary" loading={busy} disabled={!o.server_id || !o.path || !o.category_id || fresh === 0} onClick={start} data-testid="folder-import-run">Import</Button>}</>}>
         {!job ? <div className="space-y-3">
           <div className="flex gap-2">
             <Input className="flex-1" readOnly value={o.path ? `${(lookups.servers || []).find((s) => s.id === o.server_id)?.name || ""}: ${o.path}` : ""} placeholder="No folder chosen" data-testid="folder-import-path" />
             <Button icon={FolderOpen} onClick={() => setBrowse(true)} data-testid="folder-import-browse">Choose the folder</Button>
           </div>
-          <Toggle checked={o.recursive} onChange={(x) => setO({ ...o, recursive: x })} label="Scan the sub folders too" testid="folder-import-recursive" />
+          <Toggle checked={o.recursive} onChange={(x) => setO({ ...o, recursive: x })} testid="folder-import-recursive"
+            label={kind === "series" ? "Also add the sub folders (seasons, and one series per sub folder)" : "Also add the movies in the sub folders"} />
+          {o.server_id && o.path ? <FolderPreview p={prev} kind={kind} recursive={o.recursive} /> : null}
+          {fresh === 0 && <p className="text-[11px] text-amber-300" data-testid="folder-import-nothing">{prev.sub && !o.recursive ? "Nothing new directly in this folder: turn on the sub folders option." : "Nothing new to add from this folder."}</p>}
           <div className="grid sm:grid-cols-2 gap-3">
             <div className="space-y-1"><div className="text-[11px] text-slate-400">Category</div>
               <Select value={o.category_id ?? ""} placeholder="Choose the category" options={opts((lookups.categories || []).filter((c) => c.kind === kind))} onChange={(e) => setO({ ...o, category_id: e.target.value ? Number(e.target.value) : null })} data-testid="folder-import-category" /></div>

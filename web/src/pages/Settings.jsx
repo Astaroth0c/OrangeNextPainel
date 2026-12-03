@@ -42,9 +42,10 @@ const SECTIONS = {
       T("disable_xmltv", "Disable XMLTV guide", "Blocks xmltv.php"),
       T("disable_playlist_ministra", "No M3U download for MAG lines", "Lines used by a MAG box cannot download get.php playlists"),
     ]],
-    ["Movies (VOD)", [
-      T("movie_year_append", "Add the year to movie names", "\"Dune\" becomes \"Dune (2021)\" in apps"),
-      T("vod_sort_newest", "Newest movies first", "Off: alphabetical order"),
+    ["Movies and series (VOD)", [
+      T("movie_year_append", "Add the year to movie and series names", "\"Dune\" becomes \"Dune (2021)\" in apps, playlists, MAG and Enigma2"),
+      T("vod_sort_year", "Movies and series by year", "Newest year first (2026, 2025…), then by title. Comes before \"Newest movies first\""),
+      T("vod_sort_newest", "Newest movies first", "Last added first. Off: alphabetical order"),
     ]],
   ]],
   performance: ["Performance", Gauge, [

@@ -49,8 +49,8 @@ page(<<"get_live_streams">>, P, L, Base, Auth) ->
     Cat = np_util:int(maps:get(<<"cat_id">>, P, <<"0">>), 0),
     Rows = np_db:rows("SELECT s.id, s.name, s.logo, coalesce(s.category_id, 0) AS cat, "
                       "(SELECT string_agg('[' || to_char(e.start_at AT TIME ZONE $3, 'HH24:MI') || '] ' || e.title || coalesce(E'\\n(' || nullif(e.descr, '') || ')', ''), E'\\n' ORDER BY e.start_at) "
-                      " FROM (SELECT * FROM epg_programmes p WHERE p.channel_id = s.epg_channel_id AND s.epg_channel_id <> '' AND (s.epg_source_id IS NULL OR p.source_id = s.epg_source_id) AND (s.epg_lang = '' OR p.lang IN (s.epg_lang, '')) AND p.stop_at > now() ORDER BY p.start_at LIMIT 3) e) AS epg, "
-                      "(SELECT p.title FROM epg_programmes p WHERE p.channel_id = s.epg_channel_id AND s.epg_channel_id <> '' AND (s.epg_source_id IS NULL OR p.source_id = s.epg_source_id) AND (s.epg_lang = '' OR p.lang IN (s.epg_lang, '')) AND now() BETWEEN p.start_at AND p.stop_at LIMIT 1) AS now "
+                      " FROM (SELECT * FROM epg_programmes p WHERE p.channel_id = s.epg_channel_id AND s.epg_channel_id <> '' AND (s.epg_source_id IS NULL OR p.source_id = s.epg_source_id) AND (s.epg_lang = '' OR p.lang IN (s.epg_lang, '') OR NOT EXISTS (SELECT 1 FROM epg_programmes lq WHERE lq.channel_id = p.channel_id AND lq.start_at = p.start_at AND lq.lang = s.epg_lang)) AND p.stop_at > now() ORDER BY p.start_at LIMIT 3) e) AS epg, "
+                      "(SELECT p.title FROM epg_programmes p WHERE p.channel_id = s.epg_channel_id AND s.epg_channel_id <> '' AND (s.epg_source_id IS NULL OR p.source_id = s.epg_source_id) AND (s.epg_lang = '' OR p.lang IN (s.epg_lang, '') OR NOT EXISTS (SELECT 1 FROM epg_programmes lq WHERE lq.channel_id = p.channel_id AND lq.start_at = p.start_at AND lq.lang = s.epg_lang)) AND now() BETWEEN p.start_at AND p.stop_at LIMIT 1) AS now "
                       "FROM streams s LEFT JOIN categories c ON c.id = s.category_id WHERE s.enabled "
                       "AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2 = 0 OR s.category_id = $2) "
                       "ORDER BY c.sort NULLS LAST, c.name, s.sort, s.id", [bq(L), Cat, tz()]),
@@ -60,17 +60,18 @@ page(<<"get_live_streams">>, P, L, Base, Auth) ->
 page(<<"get_vod_streams">>, P, L, Base, Auth) ->
     _ = Auth,
     Cat = np_util:int(maps:get(<<"cat_id">>, P, <<"0">>), 0),
-    Rows = np_db:rows("SELECT m.id, m.name, m.poster, coalesce(m.category_id, 0) AS cat, m.container, "
+    Rows = np_db:rows(["SELECT m.id, ", np_xtream:vname("m."), " AS name, m.poster, coalesce(m.category_id, 0) AS cat, m.container, "
                       "concat_ws(E'\\n', 'NAME: ' || m.name, 'YEAR: ' || m.year, 'RATING: ' || m.rating, 'DURATION: ' || m.duration_min || ' min', 'PLOT: ' || nullif(m.plot, '')) AS info "
                       "FROM movies m WHERE m.enabled AND m.id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2 = 0 OR m.category_id = $2) "
-                      "ORDER BY m.name", [bq(L), Cat]),
+                      "ORDER BY ", np_xtream:by_year("m.", "m.name")], [bq(L), Cat]),
     xml(<<"VOD">>, [item(Name, Info, Img, C, <<"stream_url">>, iolist_to_binary([Base, "movie/", maps:get(<<"username">>, L), "/", maps:get(<<"password">>, L), "/",
                                                                                   integer_to_binary(Id), ".", Ext]))
                     || #{<<"id">> := Id, <<"name">> := Name, <<"poster">> := Img, <<"cat">> := C, <<"container">> := Ext, <<"info">> := Info} <- Rows]);
 page(<<"get_series">>, P, L, Base, Auth) ->
     Cat = np_util:int(maps:get(<<"cat_id">>, P, maps:get(<<"scat_id">>, P, <<"0">>)), 0),
-    Rows = np_db:rows("SELECT s.id, s.name, s.poster, s.plot, coalesce(s.category_id, 0) AS cat FROM series s WHERE s.enabled "
-                      "AND s.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2 = 0 OR s.category_id = $2) ORDER BY s.name", [bq(L), Cat]),
+    Rows = np_db:rows(["SELECT s.id, ", np_xtream:vname("s."), " AS name, s.poster, s.plot, coalesce(s.category_id, 0) AS cat FROM series s WHERE s.enabled "
+                      "AND s.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2 = 0 OR s.category_id = $2) ORDER BY ",
+                       np_xtream:by_year("s.", "s.name")], [bq(L), Cat]),
     xml(<<"TV Series">>, [item(Name, Plot, Img, C, <<"playlist_url">>, link(Base, Auth, ["type=get_seasons&series_id=", integer_to_binary(Id)]))
                           || #{<<"id">> := Id, <<"name">> := Name, <<"poster">> := Img, <<"plot">> := Plot, <<"cat">> := C} <- Rows]);
 page(<<"get_seasons">>, P, L, Base, Auth) ->

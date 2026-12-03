@@ -42,6 +42,7 @@ need([<<"vod_files">> | _]) -> [<<"movies">>, <<"series">>, <<"watch_folders">>]
 need([<<"vod_browse">> | _]) -> [<<"movies">>, <<"series">>, <<"watch_folders">>];
 need([<<"vod_exists">> | _]) -> [<<"movies">>, <<"series">>];
 need([<<"vod_folder_import">> | _]) -> [<<"movies">>, <<"series">>];
+need([<<"vod_folder_preview">> | _]) -> [<<"movies">>, <<"series">>];
 need([<<"vod_provider">> | _]) -> [<<"movies">>, <<"series">>];
 need([<<"genre_map">> | _]) -> [<<"watch_folders">>];
 need([<<"watch_logs">> | _]) -> [<<"watch_folders">>];

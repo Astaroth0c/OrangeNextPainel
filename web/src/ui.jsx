@@ -78,12 +78,13 @@ export function Toggle({ checked, onChange, label, testid }) {
   );
 }
 
-export const Field = ({ label, hint, children, className }) => (
-  <label className={cx("block", className)}>
+// as="div" for fields holding several controls (a <label> would forward clicks on its text to the first one)
+export const Field = ({ label, hint, children, className, as: T = "label" }) => (
+  <T className={cx("block", className)}>
     <span className="block text-[11px] font-medium uppercase tracking-wider text-slate-400 mb-1">{label}</span>
     {children}
     {hint && <span className="block text-[11px] text-slate-500 mt-1">{hint}</span>}
-  </label>
+  </T>
 );
 
 const STATUS = {
