@@ -3,6 +3,12 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.138
+
+- Release checks: the example modules may hold only source files (code, pages, SQL, docs) and no outside address (only
+  this repository, the local panel and placeholders such as YOUR-PANEL); the release stops otherwise. No change to the panel
+  or the streaming engine.
+
 ## 1.2.137
 
 - The example module ships complete: its SQL files (migrations, uninstall.sql) were missing from the 1.2.136 package and from
