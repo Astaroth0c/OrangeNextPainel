@@ -1,6 +1,8 @@
 # Never published: databases, backups, keys, local config, private deploy scripts, build output
 *.sql
 !db/schema.sql
+!examples/modules/*/migrations/*.sql
+!examples/modules/*/uninstall.sql
 *.sql.gz
 *.dump
 *.gob

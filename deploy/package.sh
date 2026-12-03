@@ -21,6 +21,7 @@ sed -i "s/{vsn, \"[^\"]*\"}/{vsn, \"$V\"}/" "$OUT/panel/src/nexpanel.app.src"
 sed -i "s/{release, {nexpanel, \"[^\"]*\"}/{release, {nexpanel, \"$V\"}/" "$OUT/panel/rebar.config"
 # the example module for developers (Modules page: install it or download its .zip)
 mkdir -p "$OUT/panel/priv/examples" && cp -a examples/modules/notes "$OUT/panel/priv/examples/notes"
+[ -f "$OUT/panel/priv/examples/notes/migrations/001_init.sql" ] && [ -f "$OUT/panel/priv/examples/notes/uninstall.sql" ] || { echo "example module: SQL files missing" >&2; exit 1; }
 (cd "$OUT/panel" && rebar3 as default release)
 cp -a "$OUT/panel/_build/default/rel/nexpanel" "$S/panel"
 

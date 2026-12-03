@@ -3,6 +3,11 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.137
+
+- The example module ships complete: its SQL files (migrations, uninstall.sql) were missing from the 1.2.136 package and from
+  the repository, so its tables were not created. The release build now stops if they are missing.
+
 ## 1.2.136
 
 ### Live streams: Online colour from the last hours
