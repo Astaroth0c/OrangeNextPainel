@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { GitBranch, Upload, RefreshCw, Settings2, ScrollText, Trash2, Puzzle, ArrowUpCircle, History, ShieldCheck } from "lucide-react";
+import { GitBranch, Upload, RefreshCw, Settings2, ScrollText, Trash2, Puzzle, ArrowUpCircle, History, ShieldCheck, Download, BookOpen } from "lucide-react";
 import { api, auth, fmt } from "../api";
 import { Button, Card, Field, IconBtn, Input, Modal, PageHead, Status, Toggle, cx, useToast } from "../ui";
 import { useUrlAction } from "../urlAction";
@@ -49,6 +49,40 @@ function InstallModal({ open, onClose, onReview }) {
       )}
       <p className="mt-4 text-[11px] text-slate-500">The panel first checks the module (risky database changes, system commands, hidden code, outside addresses) and shows you the report. Nothing is installed before you confirm.</p>
     </Modal>
+  );
+}
+
+async function downloadExample() {
+  const r = await fetch("/api/admin/modules/example/zip", { headers: { Authorization: "Bearer " + auth.token } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `Download failed (${r.status})`);
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(await r.blob()), download: "nexpanel-module-example-notes.zip" });
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+const DOCS = "https://github.com/Mightyjay396/nexpanel/tree/main/examples/modules";
+
+// the example module shipped with the panel: installed only on request, through the usual check
+function ExampleCard({ rows, onReview }) {
+  const toast = useToast();
+  const [ex, setEx] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api("/admin/modules/example").then(setEx).catch(() => {}); }, [rows]);
+  if (!ex?.available) return null;
+  const installed = rows?.some((m) => m.id === ex.id);
+  const check = async () => { setBusy(true); try { onReview(await api("/admin/modules/example/review", { method: "POST" })); } catch (e) { toast(e.message, "err"); } finally { setBusy(false); } };
+  return (
+    <Card className="mt-4 p-4 flex flex-wrap items-center gap-4" data-testid="module-example-card">
+      <BookOpen className="w-6 h-6 text-amber-300 shrink-0" />
+      <div className="min-w-0 flex-1">
+        <div className="text-sm text-slate-100 font-medium">Example module for developers <span className="font-mono text-[11px] text-slate-500" data-testid="module-example-version">{ex.name} v{ex.version}</span></div>
+        <p className="text-[11px] text-slate-400 mt-0.5">Every part of a module, commented: its own tables, a page in the menu, settings, its own program, a scheduled task, panel events and a public address. Install it to see it work, download it to start your own; read its README.md.</p>
+      </div>
+      {installed ? <span className="text-[11px] text-emerald-300" data-testid="module-example-installed">Installed (v{ex.installed})</span>
+        : <Button variant="primary" icon={ShieldCheck} loading={busy} onClick={check} data-testid="module-example-install">Install the example</Button>}
+      <Button icon={Download} onClick={() => downloadExample().catch((e) => toast(e.message, "err"))} data-testid="module-example-download">Download .zip</Button>
+      <a href={DOCS} target="_blank" rel="noreferrer" className="text-[11px] text-blue-300 hover:underline" data-testid="module-example-docs">Module guide</a>
+    </Card>
   );
 }
 
@@ -147,6 +181,7 @@ export default function Modules() {
           ? <p className="p-6 text-xs text-slate-500" data-testid="modules-empty">No module yet. Install one from a .zip or a GitHub repository.</p>
           : rows.map((m) => <ModuleRow key={m.id} m={m} act={act} />)}
       </Card>
+      <ExampleCard rows={rows} onReview={setRv} />
       <InstallModal open={inst} onClose={() => setInst(false)} onReview={setRv} />
       <ReviewModal rv={rv} onClose={() => setRv(null)} onDone={refresh} />
       <ReportModal m={rep} onClose={() => setRep(null)} />

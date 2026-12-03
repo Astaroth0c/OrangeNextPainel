@@ -6,6 +6,7 @@
 %% database is made, then it is installed; "Go back" restores that copy and the previous files.
 -export([start_link/0, init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 -export([list/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/4, discard/1, job/1, rollback/2, check_updates/0,
+         example/0, example_zip/0, review_example/2,
          enable/3, uninstall/3, save_settings/3, logs/1, proxy/3, public/2, static/2, sdk/3, event/2]).
 
 -define(PORT0, 26100).
@@ -51,6 +52,42 @@ review_github(Url, U, Ip) ->
                 {ok, Bin, Tag} -> stage(Bin, #{<<"source">> => <<"github">>, <<"repo">> => Repo, <<"latest">> => Tag}, U, Ip);
                 {error, E} -> {error, E}
             end
+    end.
+
+%% the example module shipped with the panel (priv/examples/notes), for developers: installed only when the admin asks,
+%% through the same check as any .zip
+example_dir() ->
+    case code:priv_dir(nexpanel) of
+        {error, _} -> none;
+        P -> D = filename:join([P, "examples", "notes"]), case filelib:is_regular(filename:join(D, "module.json")) of true -> D; false -> none end
+    end.
+
+example() ->
+    case example_dir() of
+        none -> #{<<"available">> => false};
+        D ->
+            {ok, J} = file:read_file(filename:join(D, "module.json")),
+            Mf = json:decode(J),
+            Id = maps:get(<<"id">>, Mf),
+            #{<<"available">> => true, <<"id">> => Id, <<"name">> => maps:get(<<"name">>, Mf), <<"version">> => maps:get(<<"version">>, Mf, <<"0">>),
+              <<"description">> => maps:get(<<"description">>, Mf, <<>>),
+              <<"installed">> => case np_db:row("SELECT version FROM modules WHERE id = $1", [Id]) of #{<<"version">> := V} -> V; _ -> null end}
+    end.
+
+%% the example as a .zip with one top folder (notes/...), like a module a developer would send
+example_zip() ->
+    case example_dir() of
+        none -> none;
+        D ->
+            Fs = [filename:join("notes", F) || F <- lists:sort(filelib:wildcard("**", D)), filelib:is_regular(filename:join(D, F))],
+            {ok, {_, Bin}} = zip:create("notes.zip", Fs, [memory, {cwd, filename:dirname(D)}]),
+            {ok, Bin}
+    end.
+
+review_example(U, Ip) ->
+    case example_zip() of
+        {ok, Bin} -> review_zip(Bin, U, Ip);
+        none -> {error, <<"The example module is not in this panel">>}
     end.
 
 %% GitHub update: the new version is checked again, with what changed since the installed one
@@ -497,7 +534,8 @@ proxy(Id, Req, U) ->
 public(Id, Req) ->
     case np_db:row("SELECT manifest FROM modules WHERE id = $1 AND enabled", [Id]) of
         #{<<"manifest">> := Mf} when is_binary(Mf) ->
-            case jd(Mf) of #{<<"public">> := true} -> forward(Id, Req, <<"/mod/", Id/binary>>, []); _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req) end;
+            %% x-np-public: 1 tells the program the request comes from anyone (no x-np-user), not from the panel or an admin
+            case jd(Mf) of #{<<"public">> := true} -> forward(Id, Req, <<"/mod/", Id/binary>>, [{"x-np-public", "1"}]); _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req) end;
         _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req)
     end.
 

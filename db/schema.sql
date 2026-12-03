@@ -1043,6 +1043,7 @@ DO $$ BEGIN
 END $$;
 CREATE INDEX IF NOT EXISTS stream_log_kind_idx ON stream_log(stream_id, kind, created_at) WHERE kind <> '';
 INSERT INTO settings(key, value) VALUES ('restart_window', '"24h"'), ('restart_warn', '10') ON CONFLICT (key) DO NOTHING;
+INSERT INTO settings(key, value) VALUES ('online_colour_hours', '3'), ('online_yellow', '2'), ('online_orange', '5') ON CONFLICT (key) DO NOTHING;
 
 -- 1.2.134: modules (like XC VM, with their own tables), from a .zip or a GitHub repository; full database access accepted at install
 CREATE TABLE IF NOT EXISTS modules (

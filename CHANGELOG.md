@@ -3,6 +3,20 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.136
+
+### Live streams: Online colour from the last hours
+- **Online** turns yellow or orange with the restarts (or failed attempts) of the **last 3 hours** only: older restarts keep it
+  green. Yellow from 2, orange from 5 by default; hours and levels in Settings > Streaming. The tooltip shows both counts.
+- The Restarts column keeps its own window and the problem level.
+
+### Example module for developers
+- Ships with the panel: **System > Modules > Example module for developers** installs it (through the usual check) or
+  downloads its `.zip`. Commented: own tables, menu page, settings (text and toggle), its own program, scheduled task,
+  panel events, activity log, public address. Its README.md walks through each part.
+- Public module addresses now reach the program with `x-np-public: 1`, so a program can tell anyone apart from the panel
+  and the admins (the example only answers `/hello` there).
+
 ## 1.2.135
 
 ### Live streams: Online in colour

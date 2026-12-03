@@ -5,7 +5,13 @@ import { Modal, Select, Status, cx } from "../ui";
 export const RESTART_WINDOWS = [["1h", "last hour"], ["24h", "last 24 h"], ["7d", "last 7 days"]];
 const KIND = { restart: ["Restart", "bg-rose-500/15 text-rose-300"], fail: ["Failed", "bg-amber-500/15 text-amber-300"], switch: ["Switch", "bg-blue-500/15 text-blue-300"] };
 
-// restarts (or failed attempts) of the window: 0 fine, 1 from half the problem level, 2 at the problem level (Settings > Streaming)
+// Online: restarts (or failed attempts) of the last hours only: 0 green, 1 yellow, 2 orange (Settings > Streaming)
+export const onlineLevel = (r) => {
+  const n = Math.max(r.recent_restarts || 0, r.recent_failures || 0);
+  return n >= (r.online_orange || 5) ? 2 : n >= (r.online_yellow || 2) ? 1 : 0;
+};
+
+// Restarts column: count of the window: 0 fine, 1 from half the problem level, 2 at the problem level
 export const restartLevel = (r) => {
   const w = r.restart_warn || 10;
   const n = Math.max(r.restarts || 0, r.failures || 0);
@@ -14,15 +20,15 @@ export const restartLevel = (r) => {
 const TONE = ["", "text-yellow-300", "text-orange-400"];
 const ONLINE = ["online", "online_warn", "online_bad"];
 
-// Live streams > Status: Online in green, yellow or orange with the restarts of the window, so problem channels show at a glance
+// Live streams > Status: Online in green, yellow or orange with the restarts of the last hours, so problem channels show at a glance
 export function StreamStatus({ r, value, onOpen }) {
   const online = value === "online";
-  const lv = online ? restartLevel(r) : 0;
+  const lv = online ? onlineLevel(r) : 0;
   const badge = <Status value={online ? ONLINE[lv] : value} label={online ? "online" : undefined} testid={`stream-status-${r.id}`} />;
   if (!online || !(r.restarts || r.failures)) return badge;
   return (
     <button type="button" onClick={() => onOpen(r)} data-level={lv} data-testid={`stream-status-btn-${r.id}`} className="hover:opacity-80 transition-opacity"
-      title={`${r.restarts || 0} restarts, ${r.failures || 0} failed connection attempts. Click for the details`}>{badge}</button>
+      title={`Last ${r.online_hours || 3} h: ${r.recent_restarts || 0} restarts, ${r.recent_failures || 0} failed connection attempts (${r.restarts || 0} and ${r.failures || 0} over the Restarts window). Click for the details`}>{badge}</button>
   );
 }
 

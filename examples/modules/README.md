@@ -81,7 +81,9 @@ The program runs as its own process, next to the panel (never inside it): a cras
 - No program at all (only pages + tables + the SDK below): costs nothing.
 
 Requests of the module pages to `/api/admin/modules/ID/api/...` reach the program as `/...` with `x-np-user`
-(the logged-in admin). Its output is in **Modules > Program log**.
+(the logged-in admin). With `"public": true`, `/mod/ID/...` reaches it without login, with `x-np-public: 1`: answer there
+only what anyone may see. `POST /cron` and `POST /events` come from the panel (neither header). Its output is in
+**Modules > Program log**.
 
 Without a database driver, the program can use the panel (header `x-np-module-secret`):
 
@@ -95,4 +97,6 @@ Without a database driver, the program can use the panel (header `x-np-module-se
 `web/index.html` loads `<script src="/modules/sdk.js" data-module="ID"></script>`, which gives the panel look and
 `NexPanel.api(path, {method, body})` (the module's program) and `NexPanel.panel(path)` (the admin API).
 
-See `notes/` for a complete example (own tables, page, settings, scheduled task, events, public address).
+See `notes/` for a complete example (own tables, page, settings, program, scheduled task, events, public address). It also
+ships with the panel: **System > Modules > Example module for developers** installs it (after the usual check) or downloads
+its `.zip`.

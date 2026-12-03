@@ -172,8 +172,18 @@ restart_count(Kind, Qs) ->
 
 restart_warn() -> max(np_util:int(np_db:setting(<<"restart_warn">>), 10), 1).
 
+%% Online in colour: only the restarts / failed attempts of the last hours (Settings > Streaming), not the whole Restarts window
+online_hours() -> min(max(np_util:int(np_db:setting(<<"online_colour_hours">>), 3), 1), 48).
+
+recent_count(Kind, H) ->
+    ["(SELECT count(*) FROM stream_log l WHERE l.stream_id = t.id AND l.kind = '", Kind, "' AND l.created_at > now() - interval '", H, " hours')"].
+
 restart_cols(Qs) ->
-    [", ", restart_count("restart", Qs), " AS restarts, ", restart_count("fail", Qs), " AS failures, ", integer_to_list(restart_warn()), " AS restart_warn"].
+    H = integer_to_list(online_hours()),
+    Lv = fun(K, D) -> integer_to_list(max(np_util:int(np_db:setting(K), D), 1)) end,
+    [", ", restart_count("restart", Qs), " AS restarts, ", restart_count("fail", Qs), " AS failures, ", integer_to_list(restart_warn()), " AS restart_warn, ",
+     recent_count("restart", H), " AS recent_restarts, ", recent_count("fail", H), " AS recent_failures, ", H, " AS online_hours, ",
+     Lv(<<"online_yellow">>, 2), " AS online_yellow, ", Lv(<<"online_orange">>, 5), " AS online_orange"].
 
 %% Live streams: every column sorts; viewers / bitrate / uptime / status / source come from the engines (passed as one jsonb)
 stream_sort(K, Dir, I) ->

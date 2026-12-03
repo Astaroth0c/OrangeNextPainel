@@ -1,18 +1,26 @@
 <!doctype html>
+<!-- Page of the "Notes" example module, shown inside the panel (menu "Team notes", module.json "menu").
+     sdk.js gives the panel look and NexPanel.api(path, {method, body}) -> the module's program (server/main.py),
+     NexPanel.panel(path) -> the admin API of the panel. -->
 <html><head><meta charset="utf-8"><script src="/modules/sdk.js" data-module="notes"></script></head>
 <body>
   <h2 id="title" data-testid="notes-title">Notes</h2>
   <form id="f" style="display:flex;gap:8px;margin-bottom:16px"><input id="t" data-testid="notes-input" placeholder="Write a note" style="flex:1"><button data-testid="notes-add">Add</button></form>
   <table><thead><tr><th>Note</th><th>By</th><th>When</th></tr></thead><tbody id="list" data-testid="notes-list"></tbody></table>
   <p id="info" style="color:#94a3b8" data-testid="notes-info"></p>
+  <p style="color:#94a3b8">Public address (no login): <a id="pub" target="_blank" rel="noreferrer" data-testid="notes-public-link"></a></p>
 <script>
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 async function load() {
   const i = await NexPanel.api("/info");
   document.getElementById("title").textContent = i.title;
-  document.getElementById("info").textContent = `${i.lines} lines in the panel · cron ${i.counters.cron} · events ${i.counters.events}`;
+  document.getElementById("info").textContent = `${i.lines === null ? "" : `${i.lines} lines in the panel · `}scheduled task ran ${i.counters.cron} times · ${i.counters.events} panel events received · you are ${i.user.username}`;
   const rows = await NexPanel.api("/notes");
-  document.getElementById("list").innerHTML = rows.map((r) => `<tr><td>${r.text.replace(/</g, "&lt;")}</td><td>${r.author}</td><td>${new Date(r.created_at).toLocaleString()}</td></tr>`).join("");
+  document.getElementById("list").innerHTML = rows.map((r) => `<tr><td>${esc(r.text)}</td><td>${esc(r.author)}</td><td>${new Date(r.created_at).toLocaleString()}</td></tr>`).join("");
 }
+const pub = `${location.origin}/mod/notes/hello`;
+document.getElementById("pub").href = pub;
+document.getElementById("pub").textContent = pub;
 document.getElementById("f").onsubmit = async (e) => { e.preventDefault(); await NexPanel.api("/notes", { method: "POST", body: { text: document.getElementById("t").value } }); document.getElementById("t").value = ""; load(); };
 load();
 </script>

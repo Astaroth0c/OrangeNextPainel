@@ -520,6 +520,15 @@ handle(<<"POST">>, [<<"series">>, Id, <<"tmdb">>], Req, U) ->
 %% ---- Modules (like XC VM, with their own tables): install from a .zip or GitHub, settings, logs, program pages
 handle(<<"GET">>, [<<"modules">>], Req, _U) -> np_util:ok(Req, #{<<"rows">> => np_modules:list()});
 handle(<<"GET">>, [<<"modules">>, <<"menu">>], Req, _U) -> np_util:ok(Req, np_modules:menu());
+%% the example module shipped with the panel (for developers): its details, its .zip, or checked then installed like any .zip
+handle(<<"GET">>, [<<"modules">>, <<"example">>], Req, _U) -> np_util:ok(Req, np_modules:example());
+handle(<<"GET">>, [<<"modules">>, <<"example">>, <<"zip">>], Req, _U) ->
+    case np_modules:example_zip() of
+        {ok, Bin} -> cowboy_req:reply(200, #{<<"content-type">> => <<"application/zip">>,
+                                             <<"content-disposition">> => <<"attachment; filename=\"nexpanel-module-example-notes.zip\"">>}, Bin, Req);
+        none -> np_util:err(Req, 404, <<"The example module is not in this panel">>)
+    end;
+handle(<<"POST">>, [<<"modules">>, <<"example">>, <<"review">>], Req, U) -> mod_reply(Req, np_modules:review_example(U, np_util:ip(Req)));
 %% install / update in two steps: the module is checked (report), then installed when the admin confirms
 handle(<<"POST">>, [<<"modules">>, <<"upload">>], Req, U) ->
     case np_util:raw_body(Req) of

@@ -19,6 +19,8 @@ cp -a panel/rebar.config panel/rebar.lock panel/src panel/config "$OUT/panel/"
 [ -d panel/include ] && cp -a panel/include "$OUT/panel/"
 sed -i "s/{vsn, \"[^\"]*\"}/{vsn, \"$V\"}/" "$OUT/panel/src/nexpanel.app.src"
 sed -i "s/{release, {nexpanel, \"[^\"]*\"}/{release, {nexpanel, \"$V\"}/" "$OUT/panel/rebar.config"
+# the example module for developers (Modules page: install it or download its .zip)
+mkdir -p "$OUT/panel/priv/examples" && cp -a examples/modules/notes "$OUT/panel/priv/examples/notes"
 (cd "$OUT/panel" && rebar3 as default release)
 cp -a "$OUT/panel/_build/default/rel/nexpanel" "$S/panel"
 
