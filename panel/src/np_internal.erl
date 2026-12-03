@@ -87,8 +87,9 @@ route([<<"internal">>, <<"stream">>, Id], Req, Node) ->
         _ -> np_util:ok(Req, np_lines:node_content(json:decode(J), Node))
     end;
 route([<<"internal">>, <<"always_on">>], Req, Node) ->
-    {ok, J} = np_db:json("SELECT coalesce(json_agg(id), '[]') FROM streams WHERE enabled AND NOT stopped AND (always_on OR (tv_archive AND archive_server_id = $1)) "
-                         "AND ($1::bigint = ANY(server_ids) OR (cardinality(server_ids) = 0 AND $1::bigint = 1))", [Node]),
+    %% a channel made by a module for each viewer never runs on its own
+    {ok, J} = np_db:json(["SELECT coalesce(json_agg(id), '[]') FROM streams WHERE enabled AND NOT stopped AND (always_on OR (tv_archive AND archive_server_id = $1)) "
+                         "AND ($1::bigint = ANY(server_ids) OR (cardinality(server_ids) = 0 AND $1::bigint = 1)) AND NOT ", np_lines:module_sql()], [Node]),
     np_util:ok(Req, J);
 route([<<"internal">>, <<"video">>, Kind], Req, _Node) ->
     case np_videos:file(Kind) of

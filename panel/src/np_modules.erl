@@ -6,7 +6,7 @@
 %% database is made, then it is installed; "Go back" restores that copy and the previous files.
 -export([start_link/0, init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 -export([list/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/5, discard/1, job/1, rollback/3, check_updates/0,
-         example/0, example_zip/0, review_example/2,
+         example/0, example_zip/0, review_example/2, viewer_source/2,
          enable/4, uninstall/3, save_settings/3, logs/1, proxy/3, frame_ticket/1, static/2, sdk/3, event/2]).
 
 -define(PORT0, 26100).
@@ -106,6 +106,19 @@ check_updates() ->
                           _ -> ok
                       end
                   end, np_db:rows("SELECT id, repo FROM modules WHERE source = 'github' AND repo <> ''", [])).
+
+%% a live channel made by a module for each viewer: module://ID/path, or the module's port on this server
+%% (http://127.0.0.1:PORT/path, the port a module keeps from one start / update to the next)
+viewer_source(Port, Path) when is_integer(Port) ->
+    case gen_server:call(?MODULE, {id_of_port, Port}) of
+        undefined -> error;
+        Id -> viewer_source(Id, Path)
+    end;
+viewer_source(Id, Path) ->
+    case gen_server:call(?MODULE, {port_of, Id}) of
+        {P, Sc} when is_integer(P) -> {ok, iolist_to_binary(["http://127.0.0.1:", integer_to_list(P), Path]), Sc};
+        _ -> error
+    end.
 
 %% installing, updating, turning a module on and Go back ask the admin's password again (a session left open is not enough)
 pw_ok(U, Pw) ->
@@ -692,6 +705,8 @@ event(Type, Data) -> gen_server:cast(?MODULE, {event, Type, Data}).
 handle_call(running, _, S = #{run := Run}) -> {reply, maps:map(fun(_, _) -> true end, Run), S};
 handle_call({port_of, Id}, _, S = #{run := Run}) ->
     {reply, case maps:find(Id, Run) of {ok, #{tcp := P, secret := Sc}} -> {P, Sc}; error -> undefined end, S};
+handle_call({id_of_port, P}, _, S = #{run := Run}) ->
+    {reply, case [Id || {Id, #{tcp := T}} <- maps:to_list(Run), T =:= P] of [Id | _] -> Id; [] -> undefined end, S};
 handle_call({logs, Id}, _, S) -> {reply, lists:reverse(maps:get(Id, maps:get(logs, S, #{}), [])), S};
 handle_call({stop, Id}, _, S) -> {reply, ok, stop_mod(Id, S, <<"stopped">>)};
 handle_call({restart, Id}, _, S0) ->
@@ -805,7 +820,7 @@ start_mod1(Id, S = #{run := Run}, Back) ->
                     case Exe of
                         false -> set_status(Id, <<"error: ", Exe0/binary, " is not installed on this server">>), S;
                         _ ->
-                            Tcp = free_port(?PORT0, [P || #{tcp := P} <- maps:values(Run)]),
+                            Tcp = keep_port(Id, [P || #{tcp := P} <- maps:values(Run)]),
                             Secret = base64:encode(crypto:strong_rand_bytes(24), #{mode => urlsafe, padding => false}),
                             Env = [{"NP_MODULE_ID", binary_to_list(Id)}, {"NP_MODULE_PORT", integer_to_list(Tcp)}, {"NP_MODULE_DIR", Dir},
                                    {"NP_MODULE_SECRET", binary_to_list(Secret)}, {"NP_MODULE_SETTINGS", binary_to_list(np_util:enc(Set))},
@@ -889,6 +904,18 @@ post(Port, Secret, Path, Body) ->
               httpc:request(post, {"http://127.0.0.1:" ++ integer_to_list(Port) ++ Path, [{"x-np-module-secret", binary_to_list(Secret)}], "application/json", Body},
                             [{timeout, 10000}, {connect_timeout, 3000}], [])
           end).
+
+%% a module keeps its port from one start / update to the next (channels may point to it); other modules' ports are not taken
+keep_port(Id, Running) ->
+    Mine = np_db:val("SELECT port FROM modules WHERE id = $1", [Id]),
+    Used = Running ++ [P || #{<<"port">> := P} <- np_db:rows("SELECT port FROM modules WHERE id <> $1 AND port IS NOT NULL", [Id])],
+    case is_integer(Mine) andalso free_port(Mine, Used) =:= Mine of
+        true -> Mine;
+        false ->
+            P = free_port(?PORT0, Used),
+            np_db:q("UPDATE modules SET port = $2 WHERE id = $1", [Id, P]),
+            P
+    end.
 
 free_port(P, Used) ->
     case lists:member(P, Used) of

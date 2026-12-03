@@ -3,7 +3,7 @@ import { Coins, Link2, CalendarPlus, KeyRound, Lock } from "lucide-react";
 import { api, fmt, lineStatus } from "../api";
 import { useAuth } from "../App";
 import ResourcePage, { useLookups } from "../Resource";
-import { BouquetOrder, Button, CopyBtn, Field, Go, IconBtn, Input, Modal, Status, useCopy, useToast } from "../ui";
+import { BouquetOrder, Button, CopyBtn, Field, Go, IconBtn, Input, Modal, Select, Status, useCopy, useToast } from "../ui";
 import { RefundBtn } from "./Support";
 import { ExtendModal } from "../ExtendLine";
 
@@ -50,14 +50,15 @@ export function Lines() {
     <ResourcePage testid="lines-page" title="Lines" sub="Subscriber accounts used in TiviMate, IPTV Smarters and other Xtream apps" endpoint="/admin/lines"
       lookups={lk} createLabel="Add line" modalWide bulk={["enable", "disable", "extend", "delete"]}
       defaults={{ enabled: true, is_trial: false, is_restreamer: false, max_connections: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [] }}
-      toBody={(f) => { const b = { ...f }; ["owner_name", "owner_dns", "package_name", "active_cons", "last_seen", "last_ip"].forEach((k) => delete b[k]); return b; }}
+      toBody={(f) => { const b = { ...f }; ["owner_name", "owner_dns", "package_name", "active_cons", "last_seen", "last_ip", "_orig"].forEach((k) => delete b[k]); return b; }}
       filters={[{ key: "status", label: "Any status", options: LINE_STATUS }, { key: "owner_id", label: "All owners", options: (l) => [{ value: "none", label: "Admin" }, ...(l.resellers || []).map((r) => ({ value: r.id, label: r.name }))] },
         { key: "package_id", label: "All packages", options: (l) => (l.packages || []).map((p) => ({ value: p.id, label: p.name })) }]}
       fields={[
         { key: "username", label: "Username", placeholder: "Leave empty to generate" },
         { key: "password", label: "Password", placeholder: "Leave empty to generate" },
         { key: "owner_id", label: "Reseller", type: "select", optionsFrom: (l) => (l.resellers || []).map((r) => ({ value: r.id, label: r.name })), placeholder: "Admin (no reseller)" },
-        { key: "package_id", label: "Package (label only)", type: "select", optionsFrom: (l) => (l.packages || []).map((p) => ({ value: p.id, label: p.name })) },
+        { key: "package_id", label: "Package", type: "custom", full: false, hint: "Sets connections and expiry (new line: from today, changed package: added to the time left). You can still change them.",
+          render: (v, set, l) => <PackagePick value={v} set={set} packages={l?.packages || []} /> },
         { key: "expires_at", label: "Expires at", type: "datetime", hint: "Empty = never expires" },
         { key: "max_connections", label: "Max connections", type: "number" },
         bqField,
@@ -86,6 +87,29 @@ export function Lines() {
     <ExtendModal line={ext?.line} base="/admin" packages={lk.packages} toast={toast} onClose={() => setExt(null)} onDone={() => { ext.reload(); setExt(null); }} />
     </>
   );
+}
+
+// expiry given by a package: from now, or added to the time left of base (an existing line's expiry)
+export const packageExpiry = (p, base) => {
+  const from = Math.max(Date.now(), base ? new Date(base).getTime() : 0);
+  return new Date(from + (p.is_trial ? p.trial_hours * 3600e3 : p.duration_days * 86400e3)).toISOString();
+};
+
+// choosing a package fills the connections and the expiry; going back to the line's own package restores its values
+function PackagePick({ value, set, packages }) {
+  const pick = (raw) => {
+    const id = raw === "" ? null : Number(raw);
+    const o = value._orig ?? { package_id: value.package_id ?? null, max_connections: value.max_connections, expires_at: value.expires_at ?? null };
+    const p = packages.find((x) => x.id === id);
+    set("_orig", o);
+    set("package_id", id);
+    if (!p) return;
+    const back = value.id && id === o.package_id;
+    set("max_connections", back ? o.max_connections : p.max_connections);
+    set("expires_at", back ? o.expires_at : packageExpiry(p, value.id ? o.expires_at : null));
+  };
+  return <Select data-testid="field-package_id" value={value.package_id ?? ""} placeholder="— None —" onChange={(e) => pick(e.target.value)}
+    options={packages.map((p) => ({ value: p.id, label: `${p.name} · ${p.is_trial ? `${p.trial_hours} h` : `${p.duration_days} days`} · ${p.max_connections} conn.` }))} />;
 }
 
 // credits this reseller pays per package; empty = the package's normal price

@@ -1,5 +1,5 @@
 -module(np_lines).
--export([rs/2, node_content/2, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
+-export([rs/2, node_content/2, module_sql/0, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
 
 -define(STALE, 45).
 
@@ -297,8 +297,19 @@ hidden(Node) ->
     end.
 
 %% what one server must pull for a channel: its parent in the server tree (relay) or the source;
-%% the timeshift recording runs only on the chosen server (which then keeps the channel running)
+%% the timeshift recording runs only on the chosen server (which then keeps the channel running).
+%% A channel made by a module for each viewer: nothing to pull, it never runs on its own
 node_content(C, Node) ->
+    case module_channel(maps:get(<<"sources">>, C, [])) of
+        none -> node_content1(C, Node);
+        _ -> (node_content1(C, Node))#{<<"sources">> => [], <<"always_on">> => false, <<"archive_days">> => 0}
+    end.
+
+%% SQL: the streams made by a module for each viewer (see module_channel/1)
+module_sql() ->
+    "coalesce(sources[1] LIKE 'module://%' OR (sources[1] ~ '^http://(127\\.0\\.0\\.1|localhost):[0-9]+/' AND sources[1] ~ '\\{(username|line_id)\\}'), false)".
+
+node_content1(C, Node) ->
     Tree = case maps:get(<<"server_tree">>, C, #{}) of
                T when is_map(T) -> T;
                T when is_binary(T) -> try json:decode(T) catch _:_ -> #{} end;
@@ -340,8 +351,51 @@ playlist_sources(P, Node) ->
          " UNION ALL SELECT it.o, 0, 0, it.v->>'path' FROM it WHERE it.v->>'type' = 'file' AND coalesce(it.v->>'path', '') <> '') q ORDER BY o, s, e"],
         [Pj, Node]), S =/= <<>>].
 
-%% live: the main server sends each viewer to the least loaded server of the channel; a load balancer serves only its own channels
 route(L, C, Type, Id, Ip, Ua, Fmt) ->
+    case module_channel(maps:get(<<"sources">>, C, [])) of
+        none -> route_live(L, C, Type, Id, Ip, Ua, Fmt);
+        {Mod, Path} -> route_module(L, C, Mod, fill(Path, L, Id), Type, Id, Ip, Ua, Fmt)
+    end.
+
+%% a channel made by a module for each viewer: module://ID/path, or the module's own address on this server
+%% (http://127.0.0.1:PORT/...) with {username} / {line_id} in it
+module_channel([<<"module://", Rest/binary>> | _]) ->
+    case binary:split(Rest, <<"/">>) of [M, P] -> {M, <<"/", P/binary>>}; [M] -> {M, <<"/">>} end;
+module_channel([<<"http://", _/binary>> = S | _]) ->
+    case re:run(S, "^http://(?:127\\.0\\.0\\.1|localhost):([0-9]{1,5})(/.*)$", [{capture, all_but_first, binary}]) of
+        {match, [P, Path]} ->
+            case binary:match(Path, [<<"{username}">>, <<"{line_id}">>]) of
+                nomatch -> none;
+                _ -> {binary_to_integer(P), Path}
+            end;
+        nomatch -> none
+    end;
+module_channel(_) -> none.
+
+%% who is watching, in the module's address (never the password)
+fill(Path, L, Id) ->
+    lists:foldl(fun({K, V}, P) -> binary:replace(P, K, V, [global]) end, Path,
+                [{<<"{username}">>, uri_string:quote(maps:get(<<"username">>, L, <<>>))},
+                 {<<"{line_id}">>, integer_to_binary(maps:get(<<"id">>, L))},
+                 {<<"{channel_id}">>, integer_to_binary(Id)}, {<<"{stream_id}">>, integer_to_binary(Id)}]).
+
+%% always served by the main server, where modules run
+route_module(L, C, Mod, Path, Type, Id, Ip, Ua, Fmt) ->
+    case get(np_node) of
+        1 ->
+            case np_modules:viewer_source(Mod, Path) of
+                {ok, Url, Key} -> connect_here(L, (node_content(C, 1))#{<<"sources">> => [], <<"viewer">> => Url, <<"viewer_key">> => Key}, Type, Id, Ip, Ua, Fmt);
+                error -> deny(503, <<"the module making this channel is not running">>)
+            end;
+        _ ->
+            case [S || S = #{<<"id">> := 1} <- np_cluster:servers()] of
+                [S] -> redirect(L, S);
+                _ -> deny(503, <<"no server available for this channel">>)
+            end
+    end.
+
+%% live: the main server sends each viewer to the least loaded server of the channel; a load balancer serves only its own channels
+route_live(L, C, Type, Id, Ip, Ua, Fmt) ->
     Node = get(np_node),
     Sids = case maps:get(<<"server_ids">>, C, []) of null -> []; [] -> []; X -> X end,
     Mine = (Sids =:= [] andalso Node =:= 1) orelse lists:member(Node, Sids),
@@ -484,7 +538,8 @@ connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, _LidB, Cid) ->
             stats(R, L, Ip, Ua, Type, Id, Cid),
             {ok, #{<<"conn_id">> => Cid, <<"line_id">> => Lid, <<"close">> => Close, <<"restreamer">> => maps:get(<<"is_restreamer">>, L, false) =:= true,
                    <<"content">> => maps:with([<<"id">>, <<"name">>, <<"sources">>, <<"user_agent">>, <<"headers">>, <<"proxy">>, <<"container">>, <<"server_ids">>, <<"enabled">>,
-                                            <<"always_on">>, <<"stopped">>, <<"relay">>, <<"relay_pin">>, <<"relay_fallback">>, <<"archive_days">>, <<"drm_keys">>, <<"type">>, <<"subtitles">>, <<"tracks">>], C)}}
+                                            <<"always_on">>, <<"stopped">>, <<"relay">>, <<"relay_pin">>, <<"relay_fallback">>, <<"archive_days">>, <<"drm_keys">>, <<"type">>, <<"subtitles">>, <<"tracks">>,
+                                            <<"viewer">>, <<"viewer_key">>], C)}}
     end.
 
 fields(L, Type, Id, Name, Ip, Ua, Fmt) ->

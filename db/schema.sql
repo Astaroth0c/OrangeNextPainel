@@ -1093,3 +1093,5 @@ UPDATE bouquets b SET live_ids = ARRAY(SELECT u.x FROM unnest(b.live_ids) WITH O
   movie_ids = ARRAY(SELECT u.x FROM unnest(b.movie_ids) WITH ORDINALITY u(x, i) WHERE EXISTS (SELECT 1 FROM movies m WHERE m.id = u.x) ORDER BY u.i),
   series_ids = ARRAY(SELECT u.x FROM unnest(b.series_ids) WITH ORDINALITY u(x, i) WHERE EXISTS (SELECT 1 FROM series s WHERE s.id = u.x) ORDER BY u.i)
 WHERE NOT (live_ids <@ ARRAY(SELECT id FROM streams) AND movie_ids <@ ARRAY(SELECT id FROM movies) AND series_ids <@ ARRAY(SELECT id FROM series));
+-- 1.2.141: a module keeps its local port from one start / update to the next (channels made by a module may point to it)
+ALTER TABLE modules ADD COLUMN IF NOT EXISTS port int;

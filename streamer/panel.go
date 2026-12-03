@@ -38,6 +38,9 @@ type Content struct {
 	Type          string   `json:"type"` // live | radio | created
 	Subtitles     []string `json:"subtitles"`
 	Tracks        trackSel `json:"tracks"`
+	// module://ID/path channel: the module's program on this server, one stream per viewer (viewer.go)
+	Viewer    string `json:"viewer"`
+	ViewerKey string `json:"viewer_key"`
 }
 
 // halted: a 24/7 channel stopped from the panel stays off until Start (a stopped on-demand channel is just idle)

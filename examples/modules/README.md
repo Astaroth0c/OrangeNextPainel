@@ -103,6 +103,26 @@ Without a database driver, the program can use the panel (header `x-np-module-se
 - `POST /api/module_sdk/ID/log` `{"type": "...", "details": {...}}` -> activity log
 - `GET /api/module_sdk/ID/settings`
 
+## A channel made by the module, for each viewer
+
+A module can make a live channel that is different for each viewer (account info, expiry, what's new...), with nothing to
+change in the panel or the streaming engine, so it keeps working after every update:
+
+1. **Live Streams > Add**: put `module://ID/path` as the channel's (first) source, e.g. `module://infotv/info`, and add the
+   channel to the bouquets as usual. `{username}`, `{line_id}` and `{channel_id}` in the path are replaced by the viewer's,
+   e.g. `module://infotv/stream?user={username}`. The module's own address (`http://127.0.0.1:PORT/stream?user={username}`)
+   works too: a module keeps its port from one start / update to the next.
+2. When a viewer opens it, the engine of the main server (where modules run) checks the line as for any channel (password,
+   expiry, connections, bouquets), then asks the module's program `GET /path` with:
+   - `x-np-module-secret`: check it, like any request from the panel;
+   - `x-np-viewer`: `{"username": "...", "line_id": 12, "channel_id": 345, "ip": "..."}` (never the line's password).
+3. The program answers `200` with an MPEG-TS stream (`video/mp2t`); the engine sends it to that viewer only, as long as
+   the viewer watches. Any other answer: the viewer gets "stream unavailable".
+
+Load balancers send these viewers to the main server; an HLS request (`.m3u8`) plays the same channel as `.ts`; the
+viewer holds one of the line's connections while watching. The program reads the viewer's data with the SDK below or
+`DATABASE_URL`, and should keep what it makes in memory for a while (many viewers can open the channel at once).
+
 ## The pages
 
 `web/index.html` loads `<script src="/modules/sdk.js" data-module="ID"></script>`, which gives the panel look and

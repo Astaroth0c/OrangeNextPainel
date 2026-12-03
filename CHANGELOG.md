@@ -3,6 +3,28 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.141
+
+### Modules: a channel for each viewer
+- A live channel whose source is `module://ID/path` is made by that module's program for each viewer: the engine of the
+  main server checks the line as for any channel, then asks the program with the module's secret and who is watching
+  (`x-np-viewer`: username, line id, channel id, IP; never the password), and streams its MPEG-TS answer to that viewer
+  only. Load balancers send these viewers to the main server; `.m3u8` plays as `.ts`; the viewer holds one connection.
+- Personal channels (account info, what's new...) no longer need a patched engine: they live in a module and keep working
+  after every update. See examples/modules/README.md.
+- `{username}`, `{line_id}` and `{channel_id}` in the source are replaced by the viewer's (`module://ID/stream?user={username}`).
+  A module's own address with them (`http://127.0.0.1:PORT/stream?user={username}`, what such modules show) works the same.
+- A module keeps its local port from one start / update to the next, so a channel pointing to it does not break.
+- These channels never run on their own (always-on ignored): there is one stream per viewer.
+- Streaming engine 1.2.141 (switched without cutting viewers on update).
+
+### Lines: the package sets connections and expiry
+- Lines > Add / Edit (admin): choosing a package fills Max connections and Expires at. New line: from today (package days,
+  or its trial hours). Changed package on a line: added to the time left (from today when expired or unlimited). Going back to
+  the line's own package restores its values. Both stay editable before saving.
+- Resellers: a line always takes the connections and the expiry of its package (create, trial, renew); a reseller can never
+  make a line unlimited. Only an administrator can.
+
 ## 1.2.140
 
 ### Modules: administrators only
