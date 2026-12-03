@@ -56,4 +56,5 @@ export const RESELLER_PERMS = [
   ["change_passwords", "Change line passwords", ""],
   ["line_restrictions", "Lock lines", "Lock a line to an IP address or an app (user agent)"],
   ["edit_bouquets", "Choose bouquets per line", "Keep part of the package's bouquets and set their order"],
+  ["anti_block", "Anti-block lines", "Turn on Force proxy on their lines: a customer blocked by his internet provider goes through a proxy"],
 ];

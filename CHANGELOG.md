@@ -3,6 +3,25 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.143
+
+- **Anti-block regions (ISP blocks on match days)**, Proxies > *Anti-block regions*: a region is a list of countries
+  (e.g. UK = `GB, IE`), an on/off switch and its proxies. When it is on, viewers whose country (GeoIP) is in it connect to
+  one of its proxies, which connects them to the server (live, movies, series); viewers are shared out equally between
+  its online proxies. Other countries go straight to the server. None of its proxies online: straight to the server.
+  Several proxies per region, and a proxy can be in several regions. Viewers already watching are never cut.
+- **Proxies of a region**: VPS proxies installed by the panel (they now reach every server; *Protects* is optional), and
+  **HTTP(S) relays**: an address of yours (Nginx, Caddy, BunnyCDN, Gcore) that forwards to one server. The viewer's real
+  address travels in a signed token; the panel checks each relay every 30 s.
+- **A VPS proxy can go out through a SOCKS5 / HTTP proxy** (Edit proxy > *Goes out through*). SOCKS5 / HTTP proxies cannot
+  take viewers directly: IPTV apps cannot be told to use them.
+- **Force proxy on a line**: a customer blocked by his internet provider always goes through a proxy (his region's, else
+  any), whatever his country. Admins, and resellers whose group has the new *Anti-block lines* permission. Also in Mass Edit.
+- Quick Tools > *Anti-block regions*: turn every region on or off at once. *Enable proxy* on a server works as before.
+- **Tables fit the screen on desktop** (1280 px and wider): no more horizontal scroll bar hiding the Edit buttons. A wide
+  table gets tighter (less padding, text on two lines, sort arrows only on the sorted column) and keeps every column.
+- **Columns button** on every table: tick the columns you want to see; the choice is kept in this browser.
+
 ## 1.2.142
 
 ### Lines: Note button (like XC VM)

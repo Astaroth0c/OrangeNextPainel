@@ -379,10 +379,11 @@ create_line(U, G, B) ->
         Restrict = can(U, <<"line_restrictions">>),
         Lock = fun(K) -> case Restrict of true -> maps:get(K, B, <<>>); false -> <<>> end end,
         Interval = case Trial of true -> {"make_interval(hours => $5)", Hours}; false -> {"make_interval(days => $5)", Days} end,
-        {ok, 1, _, [{Id, J}]} = np_db:cq(C, ["INSERT INTO lines(username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, notes, lock_ip, lock_ua) "
-                                             "VALUES ($1, $2, $3, $4, now() + ", element(1, Interval), ", $6, $7, $8, $9, $10, $11, $12) RETURNING id, to_jsonb(lines.*)"],
+        Fp = can(U, <<"anti_block">>) andalso maps:get(<<"force_proxy">>, B, false) =:= true,
+        {ok, 1, _, [{Id, J}]} = np_db:cq(C, ["INSERT INTO lines(username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, notes, lock_ip, lock_ua, force_proxy) "
+                                             "VALUES ($1, $2, $3, $4, now() + ", element(1, Interval), ", $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id, to_jsonb(lines.*)"],
                                          [User, Pass, Uid, Pid, element(2, Interval), MaxC, pick_bouquets(U, B, Bq), Fmts, Trial, maps:get(<<"notes">>, B, <<>>),
-                                          Lock(<<"lock_ip">>), Lock(<<"lock_ua">>)]),
+                                          Lock(<<"lock_ip">>), Lock(<<"lock_ua">>), Fp]),
         _ = Trial andalso is_tuple(np_db:cq(C, "INSERT INTO activity_log(actor_id, actor_name, role, action, target_type, target_id) VALUES ($1, $2, 'reseller', 'create_trial', 'lines', $3)",
                                         [Uid, maps:get(<<"username">>, U), Id])),
         case Trial orelse Cost =< 0 of
@@ -400,7 +401,8 @@ line_changes(U, G, Id, B0) ->
         ++ [<<"password">> || can(U, <<"change_passwords">>)]
         ++ [<<"username">> || can(U, <<"change_usernames">>)]
         ++ [<<"contact">>]
-        ++ [K || can(U, <<"line_restrictions">>), K <- [<<"lock_ip">>, <<"lock_ua">>, <<"isp_lock">>, <<"isp_asn">>]],
+        ++ [K || can(U, <<"line_restrictions">>), K <- [<<"lock_ip">>, <<"lock_ua">>, <<"isp_lock">>, <<"isp_asn">>]]
+        ++ [<<"force_proxy">> || can(U, <<"anti_block">>)],
     B = maps:filter(fun(K, V) -> not ((K =:= <<"username">> orelse K =:= <<"password">>) andalso V =:= <<>>) end, maps:with(Keys, B0)),
     _ = maps:is_key(<<"username">>, B) andalso cred(B, <<"username">>, maps:get(<<"min_username_length">>, G), <<"The username">>) =/= x,
     _ = maps:is_key(<<"password">>, B) andalso cred(B, <<"password">>, maps:get(<<"min_password_length">>, G), <<"The password">>) =/= x,

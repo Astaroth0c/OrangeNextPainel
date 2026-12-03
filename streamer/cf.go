@@ -64,6 +64,9 @@ func fromCloudflare(ip string) bool {
 
 // clientIP: real viewer address (CF-Connecting-IP only when the request really comes from Cloudflare)
 func clientIP(r *http.Request) string {
+	if h, ok := r.Context().Value(relayKey{}).(relayHit); ok {
+		return h.ip
+	}
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
 	if v := r.Header.Get("X-Np-Viewer"); v != "" && net.ParseIP(v) != nil && proxyVia(ip) > 0 {
 		return v

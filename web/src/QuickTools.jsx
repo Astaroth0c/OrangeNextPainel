@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Zap, ChevronDown, Radio, Film, Users, Tv2, ScrollText, Wrench, ListChecks } from "lucide-react";
+import { Zap, ChevronDown, Radio, Film, Users, Tv2, ScrollText, Wrench, ListChecks, Shield } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { api } from "./api";
 import { Button, Modal, cx, useToast } from "./ui";
@@ -39,6 +39,10 @@ export const QUICK_TOOLS = [
     ["remove_expired_devices", "Delete expired devices", "MAG and Enigma2 devices whose line has expired.", true],
     ["remove_trial_devices", "Delete trial devices", "MAG and Enigma2 devices on a trial line.", true],
     ["flush_device_locks", "Remove every device lock", "Devices locked to their MAC / serial can log in from another box."],
+  ]],
+  ["Anti-block regions", Shield, [
+    ["anti_block_on", "Turn on every anti-block region", "Viewers of their countries go through their proxies (match day). Each region also has its own switch in Proxies > Anti-block regions. Viewers already watching are not cut."],
+    ["anti_block_off", "Turn off every anti-block region", "Viewers of their countries go straight to the servers again; lines with Force proxy keep using a proxy. Viewers already watching are not cut."],
   ]],
   ["Logs", ScrollText, [
     ["clear_activity_logs", "Clear activity logs", "Every entry of Logs > Activity.", true],

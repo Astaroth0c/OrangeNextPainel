@@ -1,5 +1,5 @@
 -module(np_cluster).
--export([tls_url/1, redirect/1, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
+-export([tls_url/1, redirect/1, redirect/2, via_proxy/2, regions/0, relays/0, anti_block_status/0, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
          install/4, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1,
          action/2, main_action/1, main_action_status/0]).
 
@@ -15,11 +15,12 @@ servers() ->
 
 load() ->
     L = np_db:rows("SELECT id, name, role, ip, http_port, https_port, domain, ssl_status, ssl_enabled, enabled, max_clients, api_key, enable_proxy, parent_ids, "
-                    "net_speed_mbps, timeshift_only, geoip_enabled, geoip_countries, geoip_mode, private_ip, link_fp, link_since FROM servers ORDER BY id", []),
+                    "net_speed_mbps, timeshift_only, geoip_enabled, geoip_countries, geoip_mode, private_ip, link_fp, link_since, exit_proxy_id "
+                    "FROM servers ORDER BY id", []),
     np_cache:lput(np_servers, {erlang:system_time(second) + 10, L}),
     L.
 
-invalidate() -> np_cache:ldel(np_servers).
+invalidate() -> np_cache:ldel(np_servers), np_cache:ldel(np_regions), np_cache:ldel(np_relays).
 
 node_by_key(Key, Ip) ->
     case [I || #{<<"id">> := I, <<"role">> := R, <<"enabled">> := true, <<"api_key">> := K, <<"ip">> := SIp} <- servers(),
@@ -196,18 +197,95 @@ tls_url(S = #{<<"id">> := I, <<"ssl_enabled">> := true}) when I =/= 1 ->
     end;
 tls_url(_) -> <<>>.
 
-%% like XUI / XC_VM: a server with "enable proxy" is never handed out; its viewers go to one of its online proxies (at random),
-%% under a secret path segment that tells the proxy which parent to forward to. No proxy online: playback is refused.
-redirect(#{<<"enable_proxy">> := true, <<"id">> := Sid}) ->
-    case [P || P = #{<<"role">> := <<"proxy">>, <<"enabled">> := true, <<"parent_ids">> := Par, <<"id">> := I} <- servers(),
-               lists:member(Sid, Par), node_stats(I) =/= undefined, np_lbwatch:healthy(I)] of
-        [] -> {error, no_proxy};
-        Ps ->
-            P = #{<<"id">> := Pid} = lists:nth(rand:uniform(length(Ps)), Ps),
+%% like XUI / XC_VM: a server with "enable proxy" is never handed out; its viewers go to one of its online proxies, under a
+%% secret path segment that tells the proxy which server to forward to. Anti-block regions (like Xtream Masters, Proxies >
+%% Regions): viewers from the countries of a region turned on go through its online proxies, shared out equally: VPS
+%% proxies (they reach every server) and HTTP(S) relays of the server (Nginx / CDN, under a signed /np-r/ token that gives
+%% the viewer's address). None online: straight to the server (or one of its own proxies with enable proxy). A line with
+%% "Force proxy" goes through its region's proxies even when turned off, else any proxy; none online: straight to the server.
+%% Ctx: #{cc => viewer's country, force => the line's Force proxy, ip => viewer's address}
+redirect(S) -> redirect(S, #{}).
+redirect(S, Ctx) ->
+    case via_proxy(S, Ctx) of
+        direct -> #{<<"redirect">> => url(S), <<"redirect_tls">> => tls_url(S)};
+        R -> R
+    end.
+
+via_proxy(S = #{<<"id">> := Sid}, Ctx) ->
+    Cc = maps:get(cc, Ctx, <<>>),
+    Rs = [R || R = #{<<"countries">> := Cs} <- regions(), Cc =/= <<>>, is_list(Cs), lists:member(Cc, Cs)],
+    Legacy = maps:get(<<"enable_proxy">>, S, false) =:= true,
+    Mine = [{vps, P} || P = #{<<"role">> := <<"proxy">>, <<"enabled">> := true, <<"parent_ids">> := Par, <<"id">> := I} <- servers(),
+                        is_list(Par), lists:member(Sid, Par), up(I)],
+    case members([R || R = #{<<"enabled">> := true} <- Rs], Sid) of
+        [_ | _] = Ms -> hand(Ms, S, Ctx);
+        [] when Legacy, Mine =/= [] -> hand(Mine, S, Ctx);
+        [] when Legacy -> {error, no_proxy};
+        [] ->
+            case maps:get(force, Ctx, false) =:= true andalso forced_members(Rs, Sid, Mine) of
+                [_ | _] = Ms -> hand(Ms, S, Ctx);
+                _ -> direct
+            end
+    end.
+
+forced_members(Rs, Sid, Mine) ->
+    case members(Rs, Sid) of
+        [] -> lists:usort(members(regions(), Sid) ++ Mine);
+        Ms -> Ms
+    end.
+
+%% the online proxies of these regions that can take a viewer of server Sid
+members(Rs, Sid) ->
+    Pids = lists:usort(lists:append([P || #{<<"proxy_ids">> := P} <- Rs, is_list(P)])),
+    Rids = lists:usort(lists:append([X || #{<<"relay_ids">> := X} <- Rs, is_list(X)])),
+    [{vps, P} || P = #{<<"id">> := I, <<"role">> := <<"proxy">>, <<"enabled">> := true} <- servers(), lists:member(I, Pids), up(I)] ++
+    [{relay, X} || X = #{<<"id">> := I, <<"enabled">> := true, <<"server_id">> := Sv} <- relays(), Sv =:= Sid, lists:member(I, Rids), np_lbwatch:relay_ok(I)].
+
+up(I) -> node_stats(I) =/= undefined andalso np_lbwatch:healthy(I).
+
+%% equal shares: each new viewer goes to the next proxy of the list
+hand(Ms, S = #{<<"id">> := Sid}, Ctx) ->
+    Key = {Sid, [{T, maps:get(<<"id">>, M)} || {T, M} <- Ms]},
+    case lists:nth(rr(Key, length(Ms)), Ms) of
+        {vps, P = #{<<"id">> := Pid}} ->
             Seg = <<"/", (segment(Pid, Sid))/binary>>,
-            #{<<"redirect">> => <<(url(P))/binary, Seg/binary>>, <<"redirect_tls">> => case tls_url(P) of <<>> -> <<>>; T -> <<T/binary, Seg/binary>> end}
-    end;
-redirect(S) -> #{<<"redirect">> => url(S), <<"redirect_tls">> => tls_url(S)}.
+            #{<<"redirect">> => <<(url(P))/binary, Seg/binary>>, <<"redirect_tls">> => case tls_url(P) of <<>> -> <<>>; T -> <<T/binary, Seg/binary>> end};
+        {relay, #{<<"id">> := Rid, <<"url">> := U}} ->
+            L = <<U/binary, "/np-r/", (relay_token(S, Rid, maps:get(ip, Ctx, <<>>)))/binary>>,
+            #{<<"redirect">> => L, <<"redirect_tls">> => case U of <<"https://", _/binary>> -> L; _ -> <<>> end}
+    end.
+
+rr(Key, N) ->
+    A = case persistent_term:get(np_rr, undefined) of
+            undefined -> R = atomics:new(512, []), persistent_term:put(np_rr, R), R;
+            R -> R
+        end,
+    atomics:add_get(A, erlang:phash2(Key, 512) + 1, 1) rem N + 1.
+
+%% /np-r/<base64url(expiry|relay|viewer ip)>.<hmac>: signed with the key of the server behind the relay, valid a day
+relay_token(#{<<"id">> := Sid} = S, Rid, Ip) ->
+    P = base64:encode(iolist_to_binary(io_lib:format("~b|~b|~s", [erlang:system_time(second) + 86400, Rid, Ip])), #{mode => urlsafe, padding => false}),
+    K = case Sid of 1 -> list_to_binary(np_util:env("NP_INTERNAL_KEY")); _ -> np_util:bin(maps:get(<<"api_key">>, S, <<>>)) end,
+    Mac = binary:part(binary:encode_hex(crypto:mac(hmac, sha256, K, <<"np relay:", P/binary>>), lowercase), 0, 32),
+    <<P/binary, ".", Mac/binary>>.
+
+regions() -> cached(np_regions, "SELECT id, name, countries, enabled, proxy_ids, relay_ids FROM proxy_regions ORDER BY id").
+relays() -> cached(np_relays, "SELECT id, name, url, server_id, enabled FROM proxy_relays ORDER BY id").
+
+cached(K, Sql) ->
+    case np_cache:lget(K) of
+        {Exp, L} -> case erlang:system_time(second) < Exp of true -> L; false -> cache_load(K, Sql) end;
+        _ -> cache_load(K, Sql)
+    end.
+
+cache_load(K, Sql) ->
+    L = case np_db:rows(Sql, []) of Rows when is_list(Rows) -> Rows; _ -> [] end,
+    np_cache:lput(K, {erlang:system_time(second) + 10, L}),
+    L.
+
+%% Proxies > Regions: which relays answer through their address
+anti_block_status() ->
+    #{<<"relays">> => [#{<<"id">> => I, <<"ok">> => np_lbwatch:relay_state(I)} || #{<<"id">> := I} <- relays()]}.
 
 segment(Proxy, Parent) ->
     Mac = crypto:mac(hmac, sha256, list_to_binary(np_util:env("NP_INTERNAL_KEY")), io_lib:format("proxy route:~b:~b", [Proxy, Parent])),
@@ -223,10 +301,17 @@ role(Id) ->
 proxy_msg(N) ->
     All = servers(),
     Me = case [S || S = #{<<"id">> := I} <- All, I =:= N] of [S] -> S; _ -> #{} end,
-    List = [#{<<"id">> => I, <<"ip">> => Ip, <<"parents">> => Par}
+    %% a proxy of an anti-block region reaches every server, besides the ones it protects
+    Regs = regions(),
+    InRegion = lists:usort(lists:append([P || #{<<"proxy_ids">> := P} <- Regs, is_list(P)])),
+    Servable = [I || #{<<"id">> := I, <<"enabled">> := true, <<"role">> := R} <- All, R =/= <<"proxy">>],
+    Eff = fun(I, Par0) -> Par = case Par0 of L when is_list(L) -> L; _ -> [] end,
+                          case lists:member(I, InRegion) of true -> lists:usort(Par ++ Servable); false -> Par end end,
+    List = [#{<<"id">> => I, <<"ip">> => Ip, <<"parents">> => Eff(I, Par)}
             || #{<<"id">> := I, <<"role">> := <<"proxy">>, <<"enabled">> := true, <<"ip">> := Ip, <<"parent_ids">> := Par} <- All],
     Routes = case Me of
-                 #{<<"role">> := <<"proxy">>, <<"parent_ids">> := Par} ->
+                 #{<<"role">> := <<"proxy">>, <<"parent_ids">> := Par0} ->
+                     Par = Eff(N, Par0),
                      [#{<<"seg">> => segment(N, I), <<"url">> => url(S)} || S = #{<<"id">> := I, <<"enabled">> := true, <<"role">> := R} <- All,
                       R =/= <<"proxy">>, lists:member(I, Par)];
                  _ -> []
@@ -237,7 +322,20 @@ proxy_msg(N) ->
                 [#{<<"ip">> := MIp, <<"http_port">> := MP}] when N =/= 1, is_binary(MIp), MIp =/= <<>> -> <<"http://", MIp/binary, ":", (integer_to_binary(MP))/binary>>;
                 _ -> <<>>
             end,
-    #{t => proxies, v => #{list => List, hide => maps:get(<<"enable_proxy">>, Me, false) =:= true, routes => Routes, ports => Ports, panel => Panel}}.
+    %% anti-block: the countries of the regions turned on that have a proxy for it, so a load balancer serves the others
+    %% itself; lines with Force proxy are always asked to the panel
+    Px = [I || #{<<"id">> := I, <<"role">> := <<"proxy">>, <<"enabled">> := true} <- All],
+    Rl = [I || #{<<"id">> := I, <<"enabled">> := true, <<"server_id">> := Sv} <- relays(), Sv =:= N],
+    HideCc = lists:usort(lists:append([Cs || #{<<"enabled">> := true, <<"countries">> := Cs, <<"proxy_ids">> := P, <<"relay_ids">> := X} <- Regs, is_list(Cs),
+                                             lists:any(fun(I) -> lists:member(I, Px) end, P) orelse lists:any(fun(I) -> lists:member(I, Rl) end, X)])),
+    %% a VPS proxy may reach the servers through one of the SOCKS5 / HTTP proxies of the list
+    Exit = case Me of
+               #{<<"role">> := <<"proxy">>, <<"exit_proxy_id">> := X} when is_integer(X) ->
+                   case np_db:val("SELECT url FROM source_proxies WHERE id = $1 AND enabled", [X]) of U when is_binary(U) -> U; _ -> <<>> end;
+               _ -> <<>>
+           end,
+    #{t => proxies, v => #{list => List, hide => maps:get(<<"enable_proxy">>, Me, false) =:= true, hide_cc => HideCc,
+                           routes => Routes, ports => Ports, panel => Panel, exit => Exit}}.
 
 push_proxies() ->
     invalidate(),

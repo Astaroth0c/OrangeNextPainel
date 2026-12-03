@@ -207,6 +207,12 @@ func devicePath(p []string) bool {
 // edge routes stream URLs to the engine and everything else to the panel
 func edge(panel http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/np-r/") {
+			var ok bool
+			if r, ok = relayIn(rw, r); !ok {
+				return
+			}
+		}
 		ip := clientIP(r)
 		if wafStop(rw, r, ip) {
 			return

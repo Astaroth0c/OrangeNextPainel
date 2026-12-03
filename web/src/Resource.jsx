@@ -1,6 +1,7 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useSearchParams } from "react-router-dom";
-import { Search, ChevronRight, ArrowUpDown, Plus, Pencil, Trash2, RefreshCw, X } from "lucide-react";
+import { Search, ChevronRight, ArrowUpDown, Plus, Pencil, Trash2, RefreshCw, X, Columns3 } from "lucide-react";
 import { FilterControl, Pager } from "./Filters";
 
 import { api } from "./api";
@@ -74,22 +75,124 @@ export function useLookups(enabled = true) {
   return [l, load];
 }
 
-export function DataTable({ rows, columns, sel, setSel, sort, onSort, rowActions, loading, testid, onRowClick, expand }) {
+// desktop: every column on screen without a horizontal scroll bar. When the table is too wide it gets tighter step by step
+// (less padding, then text on several lines, then smaller text); only if that is still not enough are columns hidden
+// (prio: higher = hidden earlier; never the first two or keep: true), with a link to show them. Phones keep the scroll bar
+const TH = ["px-3 tracking-wider whitespace-nowrap", "px-2 tracking-wide whitespace-nowrap", "px-2 tracking-normal whitespace-normal", "px-1.5 tracking-normal whitespace-normal text-[10px]"];
+const TD = ["px-3 whitespace-nowrap text-xs", "px-2 whitespace-nowrap text-xs", "px-2 whitespace-normal break-words text-xs", "px-1.5 whitespace-normal break-words text-[11px]"];
+const PAD = ["px-3", "px-2", "px-2", "px-1.5"];
+
+function useFit(box, columns, off) {
+  const [hidden, setHidden] = useState([]);
+  const [level, setLevel] = useState(0);
+  const [boxW, setBoxW] = useState(0);
+  const sig = columns.map((c) => c.key).join("|");
+  useEffect(() => { setHidden([]); setLevel(0); }, [sig]);
+  useEffect(() => {
+    if (!box.current) return undefined;
+    let last = 0;
+    const ro = new ResizeObserver(() => {
+      const w = box.current?.clientWidth || 0;
+      if (w > last + 1) { setHidden([]); setLevel(0); }
+      last = w;
+      setBoxW(w);
+    });
+    ro.observe(box.current);
+    return () => ro.disconnect();
+  }, [box]);
+  const order = useMemo(() => columns.map((c, i) => ({ k: c.key, p: c.keep ? -1 : c.prio ?? (i < 2 ? -1 : i) })).filter((x) => x.p >= 0)
+    .sort((a, b) => b.p - a.p).map((x) => x.k), [sig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const on = window.innerWidth >= 1024;
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!on || !el || el.scrollWidth <= el.clientWidth + 1) return;
+    if (level < TD.length - 1) { setLevel(level + 1); return; }
+    const next = !off && order.find((k) => !hidden.includes(k));
+    if (next) setHidden((h) => (h.includes(next) ? h : [...h, next]));
+  });
+  return [on && !off ? hidden : [], on ? level : 0, boxW];
+}
+
+// Columns button: the columns this browser shows for this table, kept in memory (localStorage)
+function useChosen(id) {
+  const key = `np.cols.${id}`;
+  const [off, setOff] = useState(() => { try { return id ? JSON.parse(localStorage.getItem(key) || "[]") : []; } catch { return []; } });
+  const save = (next) => { setOff(next); if (id) localStorage.setItem(key, JSON.stringify(next)); };
+  return [off, save];
+}
+
+const colName = (c) => (typeof c.label === "string" && c.label ? c.label : c.key);
+
+function ColumnPicker({ columns, off, onChange, testid }) {
+  const [pos, setPos] = useState(null);
+  const btn = useRef(null);
+  const menu = useRef(null);
+  useEffect(() => {
+    if (!pos) return undefined;
+    const close = (e) => { if (!menu.current?.contains(e.target) && !btn.current?.contains(e.target)) setPos(null); };
+    const gone = () => setPos(null);
+    document.addEventListener("mousedown", close);
+    window.addEventListener("scroll", gone, true);
+    window.addEventListener("resize", gone);
+    return () => { document.removeEventListener("mousedown", close); window.removeEventListener("scroll", gone, true); window.removeEventListener("resize", gone); };
+  }, [pos]);
+  const openMenu = () => { if (pos) { setPos(null); return; } const r = btn.current.getBoundingClientRect(); setPos({ top: r.bottom + 4, right: window.innerWidth - r.right }); };
+  const shown = columns.filter((c) => !off.includes(c.key)).length;
+  const flip = (k) => onChange(off.includes(k) ? off.filter((x) => x !== k) : [...off, k]);
+  return (
+    <>
+      <button type="button" ref={btn} onClick={openMenu} data-testid={`${testid}-columns-btn`}
+        className={cx("inline-flex items-center gap-1 transition-colors hover:text-slate-200", off.length > 0 && "text-blue-300")}>
+        <Columns3 className="w-3.5 h-3.5" />Columns{off.length > 0 && ` ${shown}/${columns.length}`}
+      </button>
+      {pos && createPortal(
+        <div ref={menu} style={{ top: pos.top, right: pos.right }} data-testid={`${testid}-columns-menu`}
+          className="fixed z-[70] w-56 max-h-80 overflow-y-auto rounded-md border border-white/10 bg-side shadow-2xl p-1.5 space-y-0.5">
+          {columns.map((c) => {
+            const on = !off.includes(c.key);
+            return (
+              <label key={c.key} className="flex items-center gap-2 px-1.5 py-1 rounded text-xs text-slate-300 hover:bg-white/5 cursor-pointer">
+                <input type="checkbox" checked={on} disabled={on && shown === 1} onChange={() => flip(c.key)} className="accent-blue-500" data-testid={`${testid}-col-${c.key}`} />{colName(c)}
+              </label>
+            );
+          })}
+          {off.length > 0 && (
+            <button type="button" onClick={() => onChange([])} data-testid={`${testid}-columns-reset`}
+              className="w-full text-left px-1.5 pt-1.5 mt-1 border-t border-white/5 text-[11px] text-blue-300 hover:text-blue-200">Show every column</button>
+          )}
+        </div>, document.body)}
+    </>
+  );
+}
+
+export function DataTable({ rows, columns: allCols, sel, setSel, sort, onSort, rowActions, loading, testid, onRowClick, expand }) {
   const all = rows.length > 0 && rows.every((r) => sel?.includes(r.id));
   const [open, setOpen] = useState([]);
   const toggle = (id) => setOpen((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
-  const span = columns.length + (setSel ? 1 : 0) + (rowActions ? 1 : 0) + (expand ? 1 : 0);
   const box = useRef(null);
-  const [boxW, setBoxW] = useState(0);
-  useEffect(() => {
-    if (!expand || !box.current) return undefined;
-    const ro = new ResizeObserver(() => setBoxW(box.current?.clientWidth || 0));
-    ro.observe(box.current);
-    return () => ro.disconnect();
-  }, [expand]);
+  const [showAll, setShowAll] = useState(false);
+  const [chosenOff, setChosenOff] = useChosen(testid);
+  const picked = chosenOff.length ? allCols.filter((c) => !chosenOff.includes(c.key)) : allCols;
+  const [hidden, level, boxW] = useFit(box, picked, showAll);
+  const columns = hidden.length ? picked.filter((c) => !hidden.includes(c.key)) : picked;
+  const span = columns.length + (setSel ? 1 : 0) + (rowActions ? 1 : 0) + (expand ? 1 : 0);
+  const names = picked.filter((c) => hidden.includes(c.key)).map(colName);
+  const fit = (hidden.length > 0 || showAll) && window.innerWidth >= 1024;
   return (
+    <>
+    {(fit || testid) && (
+      <div className="flex justify-end items-center gap-4 px-3 pt-1.5 text-[11px] text-slate-500" data-testid={`${testid || "table"}-bar`}>
+        {fit && (
+          <button type="button" className="hover:text-slate-200 transition-colors" onClick={() => setShowAll(!showAll)} data-testid={`${testid || "table"}-fit-toggle`}
+            title={names.length ? `Hidden: ${names.join(", ")}` : undefined}>
+            {showAll ? "Fit the table to the screen" : `${hidden.length} column${hidden.length > 1 ? "s" : ""} hidden to fit the screen (${names.join(", ")}) · show all`}
+          </button>
+        )}
+        {testid && <ColumnPicker columns={allCols} off={chosenOff} onChange={setChosenOff} testid={testid} />}
+      </div>
+    )}
     <div className="overflow-x-auto" ref={box}>
-      <table className="w-full text-left border-collapse" data-testid={testid}>
+      <table className={cx("w-full text-left border-collapse", level >= 2 && "[&_td_.truncate]:whitespace-normal")} data-testid={testid}>
         <thead>
           <tr>
             {expand && <th className="w-6 border-b border-white/10 bg-side/80" />}
@@ -100,18 +203,18 @@ export function DataTable({ rows, columns, sel, setSel, sort, onSort, rowActions
             )}
             {columns.map((c) => (
               <th key={c.key} onClick={() => c.sort && onSort?.(c.sortKey || c.key)} data-testid={c.sort ? `sort-${c.key}` : undefined}
-                className={cx("px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-white/10 bg-side/80 whitespace-nowrap select-none", c.sort && "cursor-pointer hover:text-slate-200", c.className)}>
-                <span className="inline-flex items-center gap-1">{c.label}{c.sort && <ArrowUpDown className={cx("w-3 h-3", sort?.key === (c.sortKey || c.key) ? "text-blue-400" : "opacity-40")} />}</span>
+                className={cx("py-2.5 text-[11px] font-semibold uppercase text-slate-400 border-b border-white/10 bg-side/80 select-none", TH[level], c.sort && "cursor-pointer hover:text-slate-200", c.className)}>
+                <span className="inline-flex items-center gap-1">{c.label}{c.sort && (level < 2 || sort?.key === (c.sortKey || c.key)) && <ArrowUpDown className={cx("w-3 h-3", sort?.key === (c.sortKey || c.key) ? "text-blue-400" : "opacity-40")} />}</span>
               </th>
             ))}
-            {rowActions && <th className="px-3 py-2.5 border-b border-white/10 bg-side/80 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-400">Actions</th>}
+            {rowActions && <th className={cx("sticky right-0 z-[1] py-2.5 border-b border-white/10 bg-side text-right shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.6)] text-[11px] font-semibold uppercase tracking-wider text-slate-400", PAD[level])}>Actions</th>}
           </tr>
         </thead>
         <tbody>
           {rows.map((r) => (
             <Fragment key={r.id ?? r.conn_id}>
             <tr data-testid={`row-${r.id ?? r.conn_id}`} onClick={() => (onRowClick ? onRowClick(r) : expand && toggle(r.id))}
-              className={cx("transition-colors hover:bg-slate-800/60", sel?.includes(r.id) && "bg-blue-500/5", (onRowClick || expand) && "cursor-pointer", open.includes(r.id) && "bg-slate-800/40")}>
+              className={cx("group transition-colors hover:bg-slate-800/60", sel?.includes(r.id) && "bg-blue-500/5", (onRowClick || expand) && "cursor-pointer", open.includes(r.id) && "bg-slate-800/40")}>
               {expand && (
                 <td className="pl-3 py-2 border-b border-white/5 w-6" data-testid={`row-expand-toggle-${r.id}`}>
                   <ChevronRight className={cx("w-3.5 h-3.5 text-slate-500 transition-transform duration-200", open.includes(r.id) && "rotate-90 text-blue-400")} />
@@ -123,11 +226,11 @@ export function DataTable({ rows, columns, sel, setSel, sort, onSort, rowActions
                 </td>
               )}
               {columns.map((c) => (
-                <td key={c.key} className={cx("px-3 py-2 text-xs text-slate-200 border-b border-white/5 whitespace-nowrap align-middle", c.className)}>
+                <td key={c.key} className={cx("py-2 text-slate-200 border-b border-white/5 align-middle", TD[level], c.className)}>
                   {c.render ? c.render(r) : r[c.key] ?? "—"}
                 </td>
               ))}
-              {rowActions && <td className="px-3 py-1.5 border-b border-white/5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>{rowActions(r)}</td>}
+              {rowActions && <td data-testid={`row-actions-${r.id ?? r.conn_id}`} className={cx("sticky right-0 z-[1] py-1.5 border-b border-white/5 text-right whitespace-nowrap bg-surface transition-colors group-hover:bg-[#1b2333] shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.6)]", PAD[level])} onClick={(e) => e.stopPropagation()}>{rowActions(r)}</td>}
             </tr>
             {expand && open.includes(r.id) && (
               <tr data-testid={`row-expand-${r.id}`}><td colSpan={span} className="p-0 border-b border-white/10 bg-black/20"><div className="sticky left-0" style={boxW ? { width: boxW } : undefined}>{expand(r)}</div></td></tr>
@@ -140,6 +243,7 @@ export function DataTable({ rows, columns, sel, setSel, sort, onSort, rowActions
         </tbody>
       </table>
     </div>
+    </>
   );
 }
 

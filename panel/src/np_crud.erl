@@ -54,7 +54,7 @@ spec(<<"packages">>) ->
       search => [id, name], filters => [is_trial, enabled], order => "t.is_trial DESC, t.credit_cost, t.id", extra => ""};
 spec(<<"lines">>) ->
     #{t => "lines", cols => [username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, enabled, lock_ip, lock_ua, notes, is_restreamer,
-                               force_server_id, isp_lock, isp_asn, isp_name, admin_notes, contact, app_message],
+                               force_server_id, isp_lock, isp_asn, isp_name, admin_notes, contact, app_message, force_proxy],
       search => [id, username, password, notes, contact, max_connections, "to_char(t.expires_at, 'YYYY-MM-DD')"], filters => [owner_id, is_trial, enabled, package_id, is_restreamer], order => "t.id DESC",
       extra => ", (SELECT username FROM users WHERE id = t.owner_id) AS owner_name, (SELECT dns FROM users WHERE id = t.owner_id) AS owner_dns, "
                "(SELECT name FROM packages WHERE id = t.package_id) AS package_name"};
@@ -79,6 +79,11 @@ spec(<<"access_codes">>) ->
       order => "t.kind, t.id", extra => ""};
 spec(<<"proxies">>) ->
     #{t => "source_proxies", cols => [name, url, enabled, notes], search => [id, name, url, notes], filters => [enabled], order => "t.id", extra => ""};
+spec(<<"proxy_regions">>) ->
+    #{t => "proxy_regions", cols => [name, countries, enabled, proxy_ids, relay_ids, notes], search => [id, name, notes], filters => [enabled], order => "t.id", extra => ""};
+spec(<<"proxy_relays">>) ->
+    #{t => "proxy_relays", cols => [name, url, server_id, enabled, notes], search => [id, name, url, notes], filters => [server_id, enabled], order => "t.id",
+      extra => ", (SELECT name FROM servers WHERE id = t.server_id) AS server_name"};
 spec(<<"providers">>) ->
     #{t => "providers", hide => [<<"password_hash">>, <<"password">>], cols => [name, url, username, password, proxy_id, user_agent, output, enabled, notes], search => [name, url, username],
       filters => [enabled], order => "t.id",

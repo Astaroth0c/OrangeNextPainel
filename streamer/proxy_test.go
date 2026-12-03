@@ -2,11 +2,18 @@ package main
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -118,5 +125,165 @@ func TestClientIPTrustsOnlyProxies(t *testing.T) {
 	}
 	if !hideSelf.Load() {
 		t.Fatal("hide flag not applied")
+	}
+}
+
+func TestAntiBlockHidesOnlyTheRegionsCountries(t *testing.T) {
+	old := ccOf
+	ccOf = func(ip string) string { return map[string]string{"81.2.69.1": "GB", "2.2.2.2": "FR"}[ip] }
+	defer func() { ccOf = old; setProxies(proxyMsg(t, map[string]any{})) }()
+	setProxies(proxyMsg(t, map[string]any{"hide": true}))
+	if !hiddenFor("2.2.2.2") || !hiddenFor("81.2.69.1") {
+		t.Fatal("enable proxy: every country is handed out by the panel")
+	}
+	setProxies(proxyMsg(t, map[string]any{"hide": false, "hide_cc": []string{"gb", "ES"}}))
+	if !hiddenFor("81.2.69.1") || hiddenFor("2.2.2.2") || hiddenFor("127.0.0.1") {
+		t.Fatal("regions: only GB / ES are handed out by the panel")
+	}
+	setProxies(proxyMsg(t, map[string]any{}))
+	if hiddenFor("81.2.69.1") {
+		t.Fatal("no region, no enable proxy: served here")
+	}
+}
+
+func relaySign(payload string) string {
+	p := base64.RawURLEncoding.EncodeToString([]byte(payload))
+	m := hmac.New(sha256.New, []byte(key))
+	m.Write([]byte("np relay:" + p))
+	return p + "." + hex.EncodeToString(m.Sum(nil))[:32]
+}
+
+func TestRelayToken(t *testing.T) {
+	now := time.Now()
+	exp := strconv.FormatInt(now.Unix()+60, 10)
+	good := relaySign(exp + "|4|81.2.69.1")
+	if h, ok := relayToken(good, now); !ok || h.ip != "81.2.69.1" || h.id != 4 {
+		t.Fatalf("good token: %+v %v", h, ok)
+	}
+	bad := []string{
+		relaySign(strconv.FormatInt(now.Unix()-1, 10) + "|4|81.2.69.1"), // expired
+		relaySign(exp + "|4|not-an-ip"),
+		relaySign(exp + "|0|81.2.69.1"),
+		strings.Replace(good, ".", "x.", 1), // payload changed
+		good[:len(good)-1] + "0",            // signature changed
+		"garbage",
+	}
+	for i, b := range bad {
+		if _, ok := relayToken(b, now); ok {
+			t.Fatalf("bad token %d accepted", i)
+		}
+	}
+	r := httptest.NewRequest("GET", "/np-r/"+good+"/live/u/p/1.ts", nil)
+	r.RemoteAddr = "198.51.100.9:4000"
+	w := httptest.NewRecorder()
+	r2, ok := relayIn(w, r)
+	if !ok || r2.URL.Path != "/live/u/p/1.ts" || clientIP(r2) != "81.2.69.1" || viaOf(r2) != -4 {
+		t.Fatalf("relayed request: ok=%v path=%s ip=%s via=%d", ok, r2.URL.Path, clientIP(r2), viaOf(r2))
+	}
+	w = httptest.NewRecorder()
+	if _, ok := relayIn(w, httptest.NewRequest("GET", "/np-r/"+bad[0]+"/live/u/p/1.ts", nil)); ok || w.Code != 403 {
+		t.Fatalf("expired token: %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	if _, ok := relayIn(w, httptest.NewRequest("GET", "/np-r/ping", nil)); ok || w.Body.String() != "np-relay-ok" {
+		t.Fatal("ping")
+	}
+	// a viewer cannot fake the relay context with a header
+	r = httptest.NewRequest("GET", "/live/u/p/1.ts", nil)
+	r.RemoteAddr = "198.51.100.9:4000"
+	r.Header.Set("X-Np-Viewer", "81.2.69.1")
+	if clientIP(r) != "198.51.100.9" || viaOf(r) != 0 {
+		t.Fatal("direct request must keep its own address")
+	}
+}
+
+// tiny SOCKS5 server (no login, CONNECT only) counting its connections
+func socks5Server(t *testing.T, hits *atomic.Int64) net.Listener {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				b := make([]byte, 262)
+				if _, err := io.ReadFull(c, b[:2]); err != nil {
+					return
+				}
+				io.ReadFull(c, b[:b[1]])
+				c.Write([]byte{5, 0})
+				if _, err := io.ReadFull(c, b[:4]); err != nil {
+					return
+				}
+				var host string
+				switch b[3] {
+				case 1:
+					io.ReadFull(c, b[:4])
+					host = net.IP(b[:4]).String()
+				case 3:
+					io.ReadFull(c, b[:1])
+					n := int(b[0])
+					io.ReadFull(c, b[:n])
+					host = string(b[:n])
+				default:
+					return
+				}
+				io.ReadFull(c, b[:2])
+				port := int(b[0])<<8 | int(b[1])
+				up, err := net.Dial("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+				if err != nil {
+					c.Write([]byte{5, 5, 0, 1, 0, 0, 0, 0, 0, 0})
+					return
+				}
+				defer up.Close()
+				hits.Add(1)
+				c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+				go io.Copy(up, c)
+				io.Copy(c, up)
+			}(c)
+		}
+	}()
+	return ln
+}
+
+func TestProxyExitThroughSocks5(t *testing.T) {
+	parent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "from parent "+r.URL.Path) }))
+	defer parent.Close()
+	var hits atomic.Int64
+	sk := socks5Server(t, &hits)
+	defer sk.Close()
+	old := isProxy
+	isProxy = true
+	defer func() { isProxy = old; setProxies(proxyMsg(t, map[string]any{})) }()
+	routes := []map[string]string{{"seg": "s1", "url": parent.URL}}
+	px := httptest.NewServer(http.HandlerFunc(serveProxy))
+	defer px.Close()
+	get := func() string {
+		res, err := http.Get(px.URL + "/s1/live/u/p/1.ts")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		b, _ := io.ReadAll(res.Body)
+		return string(b)
+	}
+	setProxies(proxyMsg(t, map[string]any{"routes": routes, "exit": "socks5://" + sk.Addr().String()}))
+	if got := get(); got != "from parent /live/u/p/1.ts" || hits.Load() == 0 {
+		t.Fatalf("through socks5: %q, %d connection(s)", got, hits.Load())
+	}
+	n := hits.Load()
+	setProxies(proxyMsg(t, map[string]any{"routes": routes}))
+	proxyTransport.CloseIdleConnections()
+	if got := get(); got != "from parent /live/u/p/1.ts" || hits.Load() != n {
+		t.Fatalf("exit removed: %q, socks5 still used", got)
+	}
+	setProxies(proxyMsg(t, map[string]any{"routes": routes, "exit": "ftp://nope"}))
+	if got := get(); got != "from parent /live/u/p/1.ts" {
+		t.Fatalf("bad exit falls back to straight: %q", got)
 	}
 }

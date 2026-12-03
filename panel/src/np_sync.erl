@@ -109,7 +109,7 @@ sel(<<"lines">>) ->
     {"lines x", "json_build_object('id', x.id, 'u', x.username, 'p', x.password, 'o', coalesce(x.owner_id, 0), 'en', x.enabled, "
      "'exp', coalesce(extract(epoch FROM x.expires_at)::bigint, 0), 'max', x.max_connections, 'bq', x.bouquet_ids, 'fm', x.allowed_formats, "
      "'li', x.lock_ip, 'lu', x.lock_ua, 'rs', x.is_restreamer, 'tr', x.is_trial, 'fs', coalesce(x.force_server_id, 0), "
-     "'il', x.isp_lock, 'ia', coalesce(x.isp_asn, 0))"};
+     "'il', x.isp_lock, 'ia', coalesce(x.isp_asn, 0), 'fp', x.force_proxy)"};
 sel(<<"bouquets">>) -> {"bouquets x", "json_build_object('id', x.id, 'live', x.live_ids, 'movie', x.movie_ids, 'series', x.series_ids)"};
 sel(<<"movies">>) ->
     {"movies x LEFT JOIN source_proxies p ON p.id = x.proxy_id AND p.enabled",

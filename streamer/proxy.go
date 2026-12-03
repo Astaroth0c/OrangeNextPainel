@@ -1,9 +1,16 @@
 // Proxy servers (like XUI / XC_VM): a small VPS in front of the main server or load balancers. Viewers of a server with
-// "enable proxy" are sent to one of its proxies; the proxy forwards /<segment>/<path> to the parent the segment names.
+// "enable proxy", or of an anti-block region (Proxies > Regions), are sent to a proxy; the proxy forwards /<segment>/<path> to
+// the server the segment names. An HTTP(S) relay of a region (Nginx, CDN) forwards /np-r/<token>/<path> to its server as is:
+// the token, signed by the panel, gives the viewer's address.
 package main
 
 import (
 	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log"
@@ -26,7 +33,10 @@ var (
 	proxyMu     sync.RWMutex
 	proxyByIP   = map[string]proxyNode{}
 	hideSelf    atomic.Bool
+	hideCC      = map[string]bool{} // anti-block regions turned on: their viewers are handed out by the panel
+	ccOf        = viewerCC
 	routes      = map[string]*upstream{}
+	proxyExit   string // SOCKS5 / HTTP proxy this VPS proxy reaches the servers through ("" = straight)
 	proxyActive atomic.Int64
 )
 
@@ -50,7 +60,8 @@ func setProxies(raw json.RawMessage) {
 			IP      string  `json:"ip"`
 			Parents []int64 `json:"parents"`
 		} `json:"list"`
-		Hide   bool `json:"hide"`
+		Hide   bool     `json:"hide"`
+		HideCC []string `json:"hide_cc"`
 		Routes []struct {
 			Seg string `json:"seg"`
 			URL string `json:"url"`
@@ -60,6 +71,7 @@ func setProxies(raw json.RawMessage) {
 			HTTPS int `json:"https"`
 		} `json:"ports"`
 		Panel string `json:"panel"`
+		Exit  string `json:"exit"`
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return
@@ -76,19 +88,96 @@ func setProxies(raw json.RawMessage) {
 	defer proxyMu.Unlock()
 	proxyByIP = m
 	hideSelf.Store(v.Hide)
+	hideCC = map[string]bool{}
+	for _, c := range v.HideCC {
+		hideCC[strings.ToUpper(c)] = true
+	}
 	if !isProxy {
 		return
 	}
 	next := map[string]*upstream{}
+	same := v.Exit == proxyExit
+	proxyExit = v.Exit
+	tr := exitTransport(v.Exit)
 	for _, r := range v.Routes {
-		if u, ok := routes[r.Seg]; ok && u.base == r.URL {
+		if u, ok := routes[r.Seg]; ok && u.base == r.URL && same {
 			next[r.Seg] = u
-		} else if u, err := newUpstream(r.Seg, r.URL); err == nil {
+		} else if u, err := newUpstream(r.Seg, r.URL, tr); err == nil {
 			next[r.Seg] = u
 		}
 	}
 	routes = next
-	log.Printf("proxy routes: %d parent(s)", len(next))
+	log.Printf("proxy routes: %d server(s)%s", len(next), map[bool]string{true: ", through the exit proxy", false: ""}[v.Exit != ""])
+}
+
+// the panel hands this viewer out (enable proxy: everyone; an anti-block region turned on: its countries); the others
+// are served here from the local copy
+func hiddenFor(ip string) bool {
+	if hideSelf.Load() {
+		return true
+	}
+	proxyMu.RLock()
+	n := len(hideCC)
+	proxyMu.RUnlock()
+	if n == 0 {
+		return false
+	}
+	cc := strings.ToUpper(ccOf(ip))
+	proxyMu.RLock()
+	defer proxyMu.RUnlock()
+	return hideCC[cc]
+}
+
+type relayKey struct{}
+
+type relayHit struct {
+	ip string
+	id int64
+}
+
+// /np-r/<token>/<path> from an HTTP(S) relay: the viewer's address comes from the token the panel signed, the request
+// then goes on as /<path>. /np-r/ping answers the panel's health check through the relay
+func relayIn(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
+	tok, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/np-r/"), "/")
+	if tok == "ping" && rest == "" {
+		w.Write([]byte("np-relay-ok"))
+		return r, false
+	}
+	h, ok := relayToken(tok, time.Now())
+	if !ok || rest == "" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return r, false
+	}
+	r = r.WithContext(context.WithValue(r.Context(), relayKey{}, h))
+	r.URL.Path, r.URL.RawPath = "/"+rest, ""
+	return r, true
+}
+
+// <base64url(expiry|relay id|viewer ip)>.<hmac>, signed with this server's key
+func relayToken(tok string, now time.Time) (relayHit, bool) {
+	p, mac, ok := strings.Cut(tok, ".")
+	if !ok {
+		return relayHit{}, false
+	}
+	m := hmac.New(sha256.New, []byte(key))
+	m.Write([]byte("np relay:" + p))
+	if !hmac.Equal([]byte(mac), []byte(hex.EncodeToString(m.Sum(nil))[:32])) {
+		return relayHit{}, false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(p)
+	if err != nil {
+		return relayHit{}, false
+	}
+	f := strings.SplitN(string(raw), "|", 3)
+	if len(f) != 3 {
+		return relayHit{}, false
+	}
+	exp, e1 := strconv.ParseInt(f[0], 10, 64)
+	id, e2 := strconv.ParseInt(f[1], 10, 64)
+	if e1 != nil || e2 != nil || id <= 0 || exp < now.Unix() || net.ParseIP(f[2]) == nil {
+		return relayHit{}, false
+	}
+	return relayHit{f[2], id}, true
 }
 
 // proxy a request came through (0 = the viewer connected directly)
@@ -102,7 +191,11 @@ func proxyVia(peer string) int64 {
 	return 0
 }
 
+// a relay is told to the panel as -id (a proxy as its id)
 func viaOf(r *http.Request) int64 {
+	if h, ok := r.Context().Value(relayKey{}).(relayHit); ok {
+		return -h.id
+	}
 	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
 	return proxyVia(peer)
 }
@@ -118,7 +211,22 @@ var proxyTransport = &http.Transport{
 	WriteBufferSize:       16 << 10,
 }
 
-func newUpstream(seg, base string) (*upstream, error) {
+// the servers reached through a SOCKS5 / HTTP proxy (socks5:// or http:// URL); a bad one: straight
+func exitTransport(exit string) *http.Transport {
+	if exit == "" {
+		return proxyTransport
+	}
+	u, err := url.Parse(exit)
+	if err != nil || (u.Scheme != "socks5" && u.Scheme != "socks5h" && u.Scheme != "http" && u.Scheme != "https") {
+		log.Printf("exit proxy ignored: not a socks5:// or http:// address")
+		return proxyTransport
+	}
+	tr := proxyTransport.Clone()
+	tr.Proxy = http.ProxyURL(u)
+	return tr
+}
+
+func newUpstream(seg, base string, tr *http.Transport) (*upstream, error) {
 	u, err := url.Parse(base)
 	if err != nil {
 		return nil, err
@@ -131,7 +239,7 @@ func newUpstream(seg, base string) (*upstream, error) {
 			pr.Out.Header.Del("X-Np-Key")
 		},
 		FlushInterval:  -1,
-		Transport:      proxyTransport,
+		Transport:      tr,
 		BufferPool:     proxyBufs{},
 		ModifyResponse: up.fixResponse,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {

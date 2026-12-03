@@ -93,6 +93,7 @@ export const KINDS = {
       { key: "max_connections", label: "Max connections", type: "int", rel: true, min: 1, group: "Subscription" },
       { key: "package_id", label: "Package (label only)", type: "select", options: (l) => opts(l.packages), none: "No package", group: "Subscription", hint: "Only the label: use Renew to apply a package" },
       { ...F.enabled("lines"), group: "Account" }, { key: "is_trial", label: "Trial", type: "bool", group: "Account", on: "Trial", off: "Paid" },
+      { key: "force_proxy", label: "Force proxy (anti-block)", type: "bool", group: "Account", on: "Through a proxy", off: "Normal" },
       { key: "owner_id", label: "Owner (reseller)", type: "select", options: (l) => opts(l.resellers), none: "Admin", group: "Account" },
       { key: "notes", label: "Notes", type: "notes", rel: true, group: "Account" },
       { ...F.bouquets, group: "Access" }, { key: "allowed_formats", label: "Allowed formats", type: "formats", group: "Access" },

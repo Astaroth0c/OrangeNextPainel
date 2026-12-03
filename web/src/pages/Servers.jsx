@@ -162,6 +162,8 @@ function SslCard({ main, reload }) {
   );
 }
 
+const PROTECTS_HINT = "Servers whose viewers all go through this proxy (Enable proxy). Leave empty for a proxy used only by anti-block regions: it reaches every server.";
+
 // servers a proxy can protect (main + load balancers)
 function ParentPicker({ rows, value, onChange, testid }) {
   const opts = rows.filter((r) => r.role !== "proxy");
@@ -257,7 +259,7 @@ function AddServer({ open, onClose, onCreated, server, kind = "lb", rows = [] })
             <Field label="IP address *"><Input data-testid="srv-ip-input" value={f.ip} onChange={s("ip")} placeholder="203.0.113.10" /></Field>
             <PortFields f={f} setF={setF} proxy={proxy} prefix="srv" hint="80 by default. If XC_VM already runs on this server it uses 80: pick another port (e.g. 25461)" />
             {!proxy && <Field label="Max viewers" hint="0 = no limit"><Input data-testid="srv-max-clients-input" type="number" value={f.max_clients} onChange={s("max_clients")} /></Field>}
-            {proxy && <Field label="Protects *" className="sm:col-span-2" hint="Servers whose viewers this proxy forwards"><ParentPicker rows={rows} value={f.parent_ids} onChange={(v) => setF({ ...f, parent_ids: v })} testid="srv-parents" /></Field>}
+            {proxy && <Field label="Protects" className="sm:col-span-2" hint={PROTECTS_HINT}><ParentPicker rows={rows} value={f.parent_ids} onChange={(v) => setF({ ...f, parent_ids: v })} testid="srv-parents" /></Field>}
           </>}
           <Field label="SSH port"><Input data-testid="srv-ssh-port-input" type="number" value={f.ssh_port} onChange={s("ssh_port")} /></Field>
           <Field label="SSH user"><Input data-testid="srv-ssh-user-input" value={f.ssh_user} onChange={s("ssh_user")} /></Field>
@@ -301,11 +303,13 @@ function EditServer({ server, onClose, onSaved, rows = [] }) {
   const [f, setF] = useState({});
   useEffect(() => {
     if (!server) return;
-    const lb = server.role === "proxy" ? { parent_ids: server.parent_ids || [] }
+    const lb = server.role === "proxy" ? { parent_ids: server.parent_ids || [], exit_proxy_id: server.exit_proxy_id || 0 }
       : { net_speed_mbps: server.net_speed_mbps ?? 0, private_ip: server.private_ip || "", timeshift_only: !!server.timeshift_only, geoip_enabled: !!server.geoip_enabled, geoip_mode: server.geoip_mode || "high_priority", geoip_cc: (server.geoip_countries || []).join(", ") };
     setF({ name: server.name, max_clients: server.max_clients, enabled: server.enabled, notes: server.notes, ip: server.ip, enable_proxy: !!server.enable_proxy, http_port: server.http_port, https_port: server.https_port, ...lb });
   }, [server]);
   const mine = server ? proxiesOf(rows, server.id) : [];
+  const [exits, setExits] = useState([]);
+  useEffect(() => { if (server?.role === "proxy") api("/admin/proxies", { query: { per_page: 500 } }).then((d) => setExits(d.rows)).catch(() => setExits([])); }, [server]);
   const save = async () => {
     try {
       const { geoip_cc, ...body } = f;
@@ -330,12 +334,18 @@ function EditServer({ server, onClose, onSaved, rows = [] }) {
           <PortFields f={f} setF={setF} proxy={server.role === "proxy"} prefix="edit-srv" />
           <p className="sm:col-span-2 text-[11px] text-slate-500" data-testid="edit-srv-port-help">Ports are set per server. A new port opens at once and viewers already watching stay connected. {PORT_HELP[server.role] || ""} Ports below 1024 (80, 443) are allowed.</p>
           {server.role !== "main" && <div className="sm:col-span-2"><Toggle testid="edit-srv-enabled-toggle" checked={!!f.enabled} onChange={(x) => setF({ ...f, enabled: x })} label="Receives viewers" /></div>}
-          {server.role === "proxy" && <Field label="Protects" className="sm:col-span-2" hint="Servers whose viewers this proxy forwards"><ParentPicker rows={rows} value={f.parent_ids || []} onChange={(v) => setF({ ...f, parent_ids: v })} testid="edit-srv-parents" /></Field>}
+          {server.role === "proxy" && (
+            <Field label="Goes out through" className="sm:col-span-2" hint="Optional: this proxy reaches your servers through one of your SOCKS5 / HTTP proxies (Proxies > Channel sources). Viewers still connect to this VPS.">
+              <Select data-testid="edit-srv-exit-select" value={f.exit_proxy_id ?? 0} onChange={(e) => setF({ ...f, exit_proxy_id: Number(e.target.value) })}
+                options={[{ value: 0, label: "Straight to the servers" }, ...exits.map((x) => ({ value: x.id, label: `${x.name} (${(x.url || "").split(":")[0].toUpperCase()})${x.enabled ? "" : " - disabled"}` }))]} />
+            </Field>
+          )}
+          {server.role === "proxy" && <Field label="Protects" className="sm:col-span-2" hint={PROTECTS_HINT}><ParentPicker rows={rows} value={f.parent_ids || []} onChange={(v) => setF({ ...f, parent_ids: v })} testid="edit-srv-parents" /></Field>}
           {server.role !== "proxy" && <LbFields f={f} setF={setF} />}
           {server.role !== "proxy" && (
             <div className="sm:col-span-2 space-y-1.5" data-testid="edit-srv-proxy-section">
               <Toggle testid="edit-srv-enable-proxy-toggle" checked={!!f.enable_proxy} onChange={(x) => setF({ ...f, enable_proxy: x })} label="Enable proxy" />
-              <p className="text-[11px] text-slate-400">Viewers of this server are sent to one of its proxies, picked at random among those online. Its own address is never given to them. If none of its proxies is online, playback is refused.</p>
+              <p className="text-[11px] text-slate-400">Viewers of this server are sent to one of its proxies, picked at random among those online. If none of its proxies is online, playback is refused. Anti-block regions (Proxies > Regions) send the viewers of their countries through their own proxies.</p>
               <p className={cx("text-[11px]", mine.length ? "text-slate-500" : f.enable_proxy ? "text-rose-300" : "text-slate-500")} data-testid="edit-srv-proxy-list">
                 {mine.length ? `Proxies: ${mine.map((p) => p.name).join(", ")}` : "No proxy protects this server yet. Add one in Proxies > Add proxy > Install on a VPS."}
               </p>
@@ -471,7 +481,7 @@ export default function Servers({ view, addTick }) {
           <Button variant="primary" icon={Plus} onClick={() => setAdd({})} data-testid="add-server-btn">Add load balancer</Button>
         </PageHead>
       )}
-      {px && <p className="text-[11px] text-slate-400" data-testid="proxy-servers-help">A VPS proxy is placed in front of your main server or load balancers: when "Enable proxy" is on for a server, its viewers are sent to one of its proxies (picked at random among those online) and never see the server's address. If none is online, playback is refused.</p>}
+      {px && <p className="text-[11px] text-slate-400" data-testid="proxy-servers-help">A VPS proxy is placed in front of your main server or load balancers: when "Enable proxy" is on for a server, its viewers are sent to one of its proxies (picked at random among those online) and never see the server's address. If none is online, playback is refused. Anti-block regions (Regions tab): only the viewers of some countries go through proxies.</p>}
 
       {!px && main && (
         <Card className="p-5 space-y-5" data-testid="main-server-card">
@@ -561,7 +571,7 @@ export default function Servers({ view, addTick }) {
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="font-mono text-sm font-semibold truncate flex items-center gap-1.5" data-testid={`proxy-name-${s.id}`}><Shield className="w-3.5 h-3.5 text-blue-300" />{s.name}</div>
-                <div className="text-[11px] font-mono text-slate-500" data-testid={`proxy-parents-${s.id}`}>{s.ip}:{httpPort(s)} · protects {(s.parent_ids || []).map(nameOf).join(", ") || "nothing"}{!s.enabled && " · not receiving viewers"}</div>
+                <div className="text-[11px] font-mono text-slate-500" data-testid={`proxy-parents-${s.id}`}>{s.ip}:{httpPort(s)} · protects {(s.parent_ids || []).map(nameOf).join(", ") || "nothing (anti-block regions only)"}{s.exit_proxy_id ? " · goes out through a SOCKS5 / HTTP proxy" : ""}{!s.enabled && " · not receiving viewers"}</div>
                 <PortWarn s={s} />
               </div>
               <div className="flex items-center gap-2"><HealthBadge s={s} /><Status value={s.status === "installing" || s.status === "failed" ? s.status : online(s) ? "online" : "offline"} testid={`proxy-status-${s.id}`} /></div>

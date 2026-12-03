@@ -1165,3 +1165,39 @@ DROP TRIGGER IF EXISTS np_mod_content_i ON series;
 CREATE TRIGGER np_mod_content_i AFTER INSERT ON series REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION np_mod_content_ev('series');
 DROP TRIGGER IF EXISTS np_mod_content_i ON episodes;
 CREATE TRIGGER np_mod_content_i AFTER INSERT ON episodes REFERENCING NEW TABLE AS n FOR EACH STATEMENT EXECUTE FUNCTION np_mod_content_ev('episode');
+-- 1.2.143: anti-block regions (like Xtream Masters). A region = countries + an on/off switch + its proxies: VPS proxies (they
+-- reach every server) and HTTP(S) relays (Nginx / CDN in front of one server). Viewers of a region turned on go through its
+-- proxies, shared out equally; a proxy or relay may belong to several regions. A line can be forced through a proxy (Force proxy)
+ALTER TABLE servers DROP COLUMN IF EXISTS proxy_countries;
+ALTER TABLE servers DROP COLUMN IF EXISTS proxy_paused;
+-- a VPS proxy can reach the servers through one of your SOCKS5 / HTTP proxies (Proxies > Channel sources)
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS exit_proxy_id bigint REFERENCES source_proxies(id) ON DELETE SET NULL;
+CREATE TABLE IF NOT EXISTS proxy_relays (
+  id bigserial PRIMARY KEY,
+  name text NOT NULL DEFAULT '',
+  url text NOT NULL,
+  server_id bigint NOT NULL REFERENCES servers(id) ON DELETE CASCADE,
+  enabled boolean NOT NULL DEFAULT true,
+  notes text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS proxy_regions (
+  id bigserial PRIMARY KEY,
+  name text NOT NULL,
+  countries text[] NOT NULL DEFAULT '{}',
+  enabled boolean NOT NULL DEFAULT false,
+  proxy_ids bigint[] NOT NULL DEFAULT '{}',
+  relay_ids bigint[] NOT NULL DEFAULT '{}',
+  notes text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS force_proxy boolean NOT NULL DEFAULT false;
+-- the load balancers' copy of the lines follows every column it uses (restreamer, trial, server, ISP lock, Force proxy)
+DROP TRIGGER IF EXISTS np_sync_u ON lines;
+CREATE TRIGGER np_sync_u AFTER UPDATE OF username, password, owner_id, expires_at, max_connections, bouquet_ids, allowed_formats, enabled, lock_ip, lock_ua,
+  is_restreamer, is_trial, force_server_id, isp_lock, isp_asn, force_proxy ON lines FOR EACH ROW
+  WHEN (ROW(OLD.username, OLD.password, OLD.owner_id, OLD.expires_at, OLD.max_connections, OLD.bouquet_ids, OLD.allowed_formats, OLD.enabled, OLD.lock_ip,
+            OLD.lock_ua, OLD.is_restreamer, OLD.is_trial, OLD.force_server_id, OLD.isp_lock, OLD.isp_asn, OLD.force_proxy)
+        IS DISTINCT FROM ROW(NEW.username, NEW.password, NEW.owner_id, NEW.expires_at, NEW.max_connections, NEW.bouquet_ids, NEW.allowed_formats, NEW.enabled,
+            NEW.lock_ip, NEW.lock_ua, NEW.is_restreamer, NEW.is_trial, NEW.force_server_id, NEW.isp_lock, NEW.isp_asn, NEW.force_proxy))
+  EXECUTE FUNCTION np_sync_row();

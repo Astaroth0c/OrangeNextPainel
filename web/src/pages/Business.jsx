@@ -68,6 +68,7 @@ export function Lines() {
         ...ispFields,
         { key: "force_server_id", label: "Server", type: "select", placeholder: "Automatic (least loaded)", optionsFrom: (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.name })),
           hint: "Live channels always play from this server when it carries them and is online" },
+        { key: "force_proxy", label: "Anti-block", type: "toggle", toggleLabel: "Force proxy", hint: "For a customer blocked by his internet provider: this line always goes through an online proxy of its server (straight to the server when none is online)" },
         { key: "is_trial", label: "Trial", type: "toggle", toggleLabel: "Trial line" },
         { key: "is_restreamer", label: "Restreamer", type: "toggle", toggleLabel: "Restreamer line", hint: "Follows the rules of Settings > Restreamers (several IPs, no anti-flood, no auto-disconnect...)" },
         { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect" },

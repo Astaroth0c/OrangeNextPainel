@@ -186,8 +186,9 @@ func authorize(user, pass, typ string, id int64, ip, ua, fmtx string, via int64)
 func authorize1(user, pass, typ string, id int64, ip, ua, fmtx string, via int64) (*AuthResult, error) {
 	// load balancer: decided on the local copy (no round trip to the main server); the panel is asked only for what
 	// the copy cannot settle, and while it is unreachable the local answer stands
-	// a server behind proxies sends a direct viewer to the panel, which hands out one of its proxies
-	if isLB && (via > 0 || !hideSelf.Load()) {
+	// a server behind proxies sends a direct viewer to the panel, which hands out one of its proxies (anti-block: only the
+	// viewers of the countries its proxies take, and the lines forced through a proxy)
+	if isLB && (via != 0 || (!hiddenFor(ip) && !forcedProxy(user))) {
 		res, err, ok := localAuthorize(user, pass, typ, id, ip, ua, fmtx)
 		if ok {
 			return res, err

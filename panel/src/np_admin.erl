@@ -8,7 +8,7 @@
 
 -define(RES, [<<"categories">>, <<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>, <<"bouquets">>, <<"packages">>,
               <<"lines">>, <<"resellers">>, <<"proxies">>, <<"epg_sources">>, <<"providers">>, <<"watch_folders">>, <<"watch_logs">>,
-              <<"groups">>, <<"access_codes">>, <<"admins">>, <<"recordings">>]).
+              <<"groups">>, <<"access_codes">>, <<"admins">>, <<"recordings">>, <<"proxy_regions">>, <<"proxy_relays">>]).
 -define(CATALOG, [<<"categories">>, <<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>, <<"bouquets">>]).
 
 ctrl_all(Path, Body) -> np_cluster:broadcast(Path, Body), np_util:ctrl(Path, Body).
@@ -98,6 +98,7 @@ handle(<<"DELETE">>, [<<"connections">>, Cid], Req, U) ->
     np_log:act(U, np_util:ip(Req), <<"kill_connection">>, <<"connection">>, null, #{<<"conn">> => Cid}),
     np_util:ok(Req, #{<<"ok">> => true});
 handle(<<"GET">>, [<<"servers">>], Req, _U) -> np_util:ok(Req, servers_json());
+handle(<<"GET">>, [<<"anti_block_status">>], Req, _U) -> np_util:ok(Req, np_cluster:anti_block_status());
 handle(<<"GET">>, [<<"servers">>, Id], Req, _U) -> np_util:ok(Req, server_row(np_util:int(Id)));
 handle(<<"POST">>, [<<"servers">>], Req, U) ->
     {B, R} = np_util:body(Req),
@@ -108,7 +109,6 @@ handle(<<"POST">>, [<<"servers">>], Req, U) ->
     case {inet:parse_address(binary_to_list(Ip)), Pass} of
         {{error, _}, _} -> np_util:err(R, 400, <<"Enter a valid IP address">>);
         {_, P} when not is_binary(P); P =:= <<>> -> np_util:err(R, 400, <<"The root SSH password is required for the installation">>);
-        _ when Role =:= <<"proxy">>, Parents =:= [] -> np_util:err(R, 400, <<"Pick the server(s) this proxy protects">>);
         _ ->
             Port = np_util:int(maps:get(<<"http_port">>, B, 80), undefined),
             Tls = np_util:int(maps:get(<<"https_port">>, B, 443), undefined),
@@ -858,6 +858,7 @@ crud_delete(Res, Id, Req, U) ->
     case np_crud:delete(np_crud:spec(Res), [I], []) of
         {ok, N} ->
             _ = Res =:= <<"access_codes">> andalso np_access:invalidate(),
+            _ = (Res =:= <<"proxy_regions">> orelse Res =:= <<"proxy_relays">> orelse Res =:= <<"proxies">>) andalso np_cluster:push_proxies(),
             np_log:act(U, np_util:ip(Req), <<"delete">>, Res, I, #{}),
             np_util:ok(Req, #{<<"deleted">> => N});
         E -> np_api:db_error(Req, E)
@@ -1063,6 +1064,43 @@ validate(<<"resellers">>, B, Id) ->
         true -> {ok, B#{<<"group_id">> => G}}
     end;
 validate(<<"recordings">>, B, Id) -> np_recordings:validate(B, Id);
+%% anti-block region: 2-letter countries, VPS proxies and HTTP(S) relays that exist (several regions may share them)
+validate(<<"proxy_regions">>, B, _) ->
+    Ids = fun(K, Sql) -> case maps:get(K, B, null) of
+                             null -> ok;
+                             L when is_list(L) -> Is = lists:usort([np_util:int(X, 0) || X <- L]),
+                                                  case np_db:val(Sql, [Is]) =:= length(Is) of true -> {ok, Is}; false -> bad end;
+                             _ -> bad
+                         end end,
+    Cs = case maps:get(<<"countries">>, B, null) of
+             null -> ok;
+             L when is_list(L) -> case lists:all(fun(C) -> is_binary(C) andalso re:run(string:trim(C), "^[A-Za-z]{2}$") =/= nomatch end, L) of
+                                      true -> {ok, lists:usort([string:uppercase(string:trim(C)) || C <- L])};
+                                      false -> bad
+                                  end;
+             _ -> bad
+         end,
+    Px = Ids(<<"proxy_ids">>, "SELECT count(*) FROM servers WHERE id = ANY($1::bigint[]) AND role = 'proxy'"),
+    Rl = Ids(<<"relay_ids">>, "SELECT count(*) FROM proxy_relays WHERE id = ANY($1::bigint[])"),
+    Put = fun(K, {ok, V}, M) -> M#{K => V}; (_, ok, M) -> M end,
+    if
+        Cs =:= bad -> {error, <<"Countries: 2-letter country codes separated by commas (e.g. GB, ES, IT)">>};
+        Px =:= bad -> {error, <<"VPS proxies: choose proxies from the list">>};
+        Rl =:= bad -> {error, <<"HTTP(S) relays: choose relays from the list">>};
+        true -> {ok, Put(<<"relay_ids">>, Rl, Put(<<"proxy_ids">>, Px, Put(<<"countries">>, Cs, B)))}
+    end;
+%% HTTP(S) relay: the root address of a reverse proxy / CDN that forwards every request to one server (main or load balancer)
+validate(<<"proxy_relays">>, B, _) ->
+    Url = case maps:get(<<"url">>, B, null) of U when is_binary(U) -> string:trim(string:trim(U), trailing, "/"); U -> U end,
+    Srv = maps:get(<<"server_id">>, B, null),
+    UrlOk = Url =:= null orelse (is_binary(Url) andalso re:run(Url, "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$") =/= nomatch),
+    SrvOk = Srv =:= null orelse np_db:val("SELECT count(*) FROM servers WHERE id = $1 AND role <> 'proxy'", [np_util:int(Srv, 0)]) =:= 1,
+    if
+        not UrlOk -> {error, <<"Address: http:// or https:// then a domain or IP (and a port), without a path, e.g. https://uk.cdn.example.com">>};
+        not SrvOk -> {error, <<"Server: the main server or a load balancer this relay forwards to">>};
+        Url =:= null -> {ok, B};
+        true -> {ok, B#{<<"url">> => Url}}
+    end;
 validate(<<"epg_sources">>, B, _) ->
     Days = np_util:int(maps:get(<<"days_keep">>, B, 7), -1),
     Off = np_util:int(maps:get(<<"offset_min">>, B, 0), 99999),
@@ -1201,7 +1239,8 @@ after_write1(<<"providers">>, Op, #{<<"id">> := Id}) ->
     spawn(fun() -> catch np_providers:check(Id) end);
 after_write1(<<"lines">>, _, #{<<"id">> := Id, <<"enabled">> := false}) -> np_lines:kill_line(Id);
 after_write1(<<"access_codes">>, _, _) -> np_access:invalidate();
-after_write1(<<"proxies">>, _, _) -> ctrl_all("/control", #{<<"action">> => <<"reload_all">>, <<"id">> => 0});
+after_write1(Res, _, _) when Res =:= <<"proxy_regions">>; Res =:= <<"proxy_relays">> -> np_cluster:push_proxies();
+after_write1(<<"proxies">>, _, _) -> np_cluster:push_proxies(), ctrl_all("/control", #{<<"action">> => <<"reload_all">>, <<"id">> => 0});
 after_write1(_, _, _) -> ok.
 
 before_delete(Res, Ids) ->
@@ -1328,13 +1367,15 @@ update_server(I, B, Ports, R, U) ->
             "ssl_enabled = CASE WHEN role = 'proxy' THEN false ELSE coalesce($11, ssl_enabled) END, net_speed_mbps = coalesce($12, net_speed_mbps), "
             "timeshift_only = CASE WHEN role = 'proxy' THEN false ELSE coalesce($13, timeshift_only) END, geoip_enabled = coalesce($14, geoip_enabled), "
             "geoip_countries = coalesce($15::text[], geoip_countries), geoip_mode = coalesce($16, geoip_mode), "
-            "private_ip = CASE WHEN role = 'proxy' THEN '' ELSE coalesce($17, private_ip) END "
+            "private_ip = CASE WHEN role = 'proxy' THEN '' ELSE coalesce($17, private_ip) END, "
+            "exit_proxy_id = CASE WHEN role <> 'proxy' THEN NULL WHEN $18::bigint IS NULL THEN exit_proxy_id ELSE nullif($18::bigint, 0) END "
             "WHERE id = $1",
             [I, maps:get(<<"name">>, B, null), case maps:get(<<"max_clients">>, B, null) of null -> null; M -> np_util:int(M, 0) end,
              maps:get(<<"enabled">>, B, null), maps:get(<<"notes">>, B, null), maps:get(<<"ip">>, B, null), maps:get(<<"enable_proxy">>, B, null), Parents, Http, Https,
              maps:get(<<"ssl_enabled">>, B, null), maps:get(<<"net_speed_mbps">>, B, null), maps:get(<<"timeshift_only">>, B, null),
              maps:get(<<"geoip_enabled">>, B, null), case maps:get(<<"geoip_countries">>, B, null) of Cs when is_list(Cs) -> [string:uppercase(C) || C <- Cs]; _ -> null end,
-             maps:get(<<"geoip_mode">>, B, null), case maps:get(<<"private_ip">>, B, null) of Pi when is_binary(Pi) -> string:trim(Pi); _ -> null end]),
+             maps:get(<<"geoip_mode">>, B, null), case maps:get(<<"private_ip">>, B, null) of Pi when is_binary(Pi) -> string:trim(Pi); _ -> null end,
+             case maps:get(<<"exit_proxy_id">>, B, null) of null -> null; X -> np_util:int(X, 0) end]),
     case Res of
         {error, _} = E -> np_api:db_error(R, E);
         _ ->
@@ -1356,6 +1397,8 @@ lb_fields(B) ->
                <<"GeoIP countries: 2-letter country codes separated by commas (e.g. CA, US, FR)">>},
               {G(<<"ssl_enabled">>), Bool, <<"SSL must be on or off">>}, {G(<<"timeshift_only">>), Bool, <<"Timeshift only must be on or off">>},
               {G(<<"geoip_enabled">>), Bool, <<"GeoIP load balancing must be on or off">>},
+              {G(<<"exit_proxy_id">>), fun(V) -> V =:= 0 orelse (is_integer(V) andalso np_db:val("SELECT count(*) FROM source_proxies WHERE id = $1", [V]) =:= 1) end,
+               <<"Goes out through: choose a SOCKS5 / HTTP proxy of the list, or none">>},
               {G(<<"private_ip">>), fun(V) -> is_binary(V) andalso (string:trim(V) =:= <<>> orelse inet:parse_strict_address(binary_to_list(string:trim(V))) =/= {error, einval}) end,
                <<"Private IP: an IP address of the internal network (e.g. 10.0.0.2), or empty">>}],
     case [M || {V, F, M} <- Checks, V =/= null, not F(V)] of

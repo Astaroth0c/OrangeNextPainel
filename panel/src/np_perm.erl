@@ -7,7 +7,7 @@
                      <<"access_codes">>, <<"servers">>, <<"proxies">>, <<"logs">>, <<"settings">>, <<"recordings">>, <<"import">>, <<"backups">>,
                      <<"tickets">>, <<"blocks">>, <<"alerts">>, <<"devices">>, <<"updates">>, <<"quick_tools">>, <<"mass_edit">>, <<"telegram">>, <<"security">>, <<"modules">>]).
 -define(RESELLER_KEYS, [<<"create_subresellers">>, <<"delete_lines">>, <<"view_connections">>, <<"view_content">>, <<"change_usernames">>,
-                        <<"change_passwords">>, <<"line_restrictions">>, <<"edit_bouquets">>, <<"view_history">>]).
+                        <<"change_passwords">>, <<"line_restrictions">>, <<"edit_bouquets">>, <<"view_history">>, <<"anti_block">>]).
 
 admin_keys() -> ?ADMIN_KEYS.
 reseller_keys() -> ?RESELLER_KEYS.
@@ -52,6 +52,7 @@ need([<<"bans">> | _]) -> [<<"settings">>, <<"security">>];
 need([<<"videos">> | _]) -> [<<"settings">>];
 need([<<"update">> | _]) -> [<<"updates">>];
 need([<<"quick_tools">> | _]) -> [<<"quick_tools">>];
+need([R | _]) when R =:= <<"proxy_regions">>; R =:= <<"proxy_relays">>; R =:= <<"anti_block_status">> -> [<<"proxies">>, <<"servers">>];
 need([<<"mass">> | _]) -> [<<"mass_edit">>];
 %% modules: their pages for the Modules permission; installing, updating, turning on, settings, logs, Go back and uninstall
 %% only for full administrators ("*"), since a module gets the whole database and runs a program on the server

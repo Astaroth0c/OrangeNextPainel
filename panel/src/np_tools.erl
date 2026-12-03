@@ -13,7 +13,8 @@
                <<"clear_activity_logs">>, <<"clear_stream_logs">>, <<"clear_connection_history">>, <<"clear_watch_logs">>,
                <<"clear_resale_alerts">>, <<"clear_login_flood">>,
                <<"flush_blocked_ips">>, <<"flush_blocked_uas">>, <<"flush_blocked_asns">>, <<"flush_blocked_countries">>,
-               <<"force_epg_update">>, <<"clear_cache">>, <<"push_settings">>, <<"cleanup_database">>]).
+               <<"force_epg_update">>, <<"clear_cache">>, <<"push_settings">>, <<"cleanup_database">>,
+               <<"anti_block_on">>, <<"anti_block_off">>]).
 
 keys() -> ?KEYS.
 
@@ -113,6 +114,10 @@ tool(<<"unblock_trial_lines">>) ->
     N = q("UPDATE lines SET enabled = true, admin_locked = false WHERE is_trial AND NOT enabled", []), ok(N, [n(N), " trial line(s) enabled"]);
 tool(<<"flush_ip_locks">>) -> N = q("UPDATE lines SET lock_ip = '' WHERE lock_ip <> ''", []), ok(N, [n(N), " IP lock(s) removed"]);
 tool(<<"flush_ua_locks">>) -> N = q("UPDATE lines SET lock_ua = '' WHERE lock_ua <> ''", []), ok(N, [n(N), " app (user agent) lock(s) removed"]);
+%% anti-block (match days): the proxies limited to some countries take their viewers again / stop taking them (lines with
+%% Force proxy keep using them, viewers already watching are not cut); proxies for every country are not touched
+tool(<<"anti_block_on">>) -> anti_block(true, " anti-block region(s) turned on");
+tool(<<"anti_block_off">>) -> anti_block(false, " anti-block region(s) turned off");
 tool(<<"kill_all_connections">>) ->
     Cs = [C || #{<<"conn_id">> := C} <- np_lines:connections(all)],
     [catch np_lines:kill(C) || C <- Cs],
@@ -198,3 +203,8 @@ tmdb_rows(Type, T, [R | Rest], Refresh, Lang0, Done) ->
          end,
     timer:sleep(250),
     tmdb_rows(Type, T, Rest, Refresh, Lang0, Done + Ok).
+
+anti_block(On, Msg) ->
+    N = q("UPDATE proxy_regions SET enabled = $1 WHERE enabled <> $1", [On]),
+    np_cluster:push_proxies(),
+    ok(N, [n(N), Msg]).

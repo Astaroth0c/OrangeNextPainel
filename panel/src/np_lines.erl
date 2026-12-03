@@ -129,7 +129,7 @@ login_ok(_) -> false.
 line_sql() ->
     W = case np_util:sb(<<"case_sensitive_line">>) of true -> "username = $1"; false -> "lower(username) = lower($1)" end,
     "SELECT id, username, password, enabled, owner_id, (expires_at IS NULL OR expires_at > now()) AS valid, max_connections, "
-    "bouquet_ids, allowed_formats, lock_ip, lock_ua, is_restreamer, is_trial, force_server_id, isp_lock, isp_asn, "
+    "bouquet_ids, allowed_formats, lock_ip, lock_ua, is_restreamer, is_trial, force_server_id, isp_lock, isp_asn, force_proxy, "
     "coalesce(extract(epoch FROM expires_at)::bigint, 0) AS exp FROM lines WHERE " ++ W ++ " ORDER BY id LIMIT 1".
 
 %% Body: user, pass, type (live|movie|series), id, ip, ua, fmt, node
@@ -151,6 +151,7 @@ authorize1(B) ->
     Node = np_util:int(maps:get(<<"node">>, B, 1), 1),
     put(np_node, Node),
     put(np_via, np_util:int(maps:get(<<"via">>, B, 0), 0)),
+    put(np_ip, Ip),
     put(np_cc, maps:get(<<"cc">>, B, <<>>)),
     put(np_asn, np_util:int(maps:get(<<"asn">>, B, 0), 0)),
     put(np_isp, case maps:get(<<"isp">>, B, <<>>) of I when is_binary(I) -> I; _ -> <<>> end),
@@ -251,7 +252,7 @@ vod_link(L, C, Type, Id, Ip, Ua, Fmt) ->
     case maps:get(<<"server_ids">>, C, []) of
         Sids when is_list(Sids), Sids =/= [] ->
             Forced = forced(L, Sids),
-            case (Node =/= 1 orelse via() > 0) andalso lists:member(Node, Sids) andalso (Forced =:= none orelse Forced =:= Node) of
+            case (Node =/= 1 orelse via() =/= 0) andalso lists:member(Node, Sids) andalso (Forced =:= none orelse Forced =:= Node) of
                 true -> connect(L, C, Type, Id, Ip, Ua, Fmt);
                 false ->
                     case pick(Forced, Sids, #{cc => cc()}) of
@@ -285,18 +286,24 @@ archive_route(L, C, Id, Ip, Ua, Fmt) ->
             end
     end.
 
-redirect(L, S) ->
-    case np_cluster:redirect(S) of
-        {error, no_proxy} -> deny(503, <<"no proxy online for this server">>);
-        R -> {ok, R#{<<"conn_id">> => <<>>, <<"line_id">> => maps:get(<<"id">>, L), <<"content">> => #{}}}
-    end.
+redirect(L, S) -> sent(L, np_cluster:redirect(S, anti_block(L))).
 
-%% this server hides behind proxies and the viewer came straight here: send it through one of them
+sent(_, {error, no_proxy}) -> deny(503, <<"no proxy online for this server">>);
+sent(L, R) -> {ok, R#{<<"conn_id">> => <<>>, <<"line_id">> => maps:get(<<"id">>, L), <<"content">> => #{}}}.
+
+%% anti-block routing: the viewer's country, and whether his line goes through a proxy whatever the country (Force proxy)
+anti_block(L) -> #{cc => cc(), force => maps:get(<<"force_proxy">>, L, false) =:= true, ip => case get(np_ip) of I when is_binary(I) -> I; _ -> <<>> end}.
+
 via() -> case get(np_via) of V when is_integer(V) -> V; _ -> 0 end.
 
-hidden(Node) ->
+%% the viewer came straight to this server but a proxy of it must take him (enable proxy / anti-block): send him there
+hidden(L, Node) ->
     case via() of
-        0 -> case [S || S = #{<<"id">> := I, <<"enable_proxy">> := true} <- np_cluster:servers(), I =:= Node] of [S] -> {true, S}; _ -> false end;
+        0 ->
+            case [S || S = #{<<"id">> := I} <- np_cluster:servers(), I =:= Node] of
+                [S] -> case np_cluster:via_proxy(S, anti_block(L)) of direct -> false; R -> {true, R} end;
+                _ -> false
+            end;
         _ -> false
     end.
 
@@ -423,7 +430,7 @@ route_live(L, C, Type, Id, Ip, Ua, Fmt) ->
     Mine = (Sids =:= [] andalso Node =:= 1) orelse lists:member(Node, Sids),
     Cn = node_content(C, Node),
     Forced = forced(L, Sids),
-    case (Node =/= 1 orelse via() > 0) andalso Mine andalso (Forced =:= none orelse Forced =:= Node) of
+    case (Node =/= 1 orelse via() =/= 0) andalso Mine andalso (Forced =:= none orelse Forced =:= Node) of
         true -> connect(L, Cn, Type, Id, Ip, Ua, Fmt);
         false ->
             case pick(Forced, Sids, #{id => Id, cc => cc()}) of
@@ -523,8 +530,8 @@ no2nd(L) ->
         andalso (Max =< 0 orelse np_util:int(maps:get(<<"max_connections">>, L, 0), 0) =< Max).
 
 connect(L, C, Type, Id, Ip, Ua, Fmt) ->
-    case not rs(L, <<"restreamer_bypass_proxy">>) andalso hidden(get(np_node)) of
-        {true, S} -> redirect(L, S);
+    case not rs(L, <<"restreamer_bypass_proxy">>) andalso hidden(L, get(np_node)) of
+        {true, R} -> sent(L, R);
         false -> connect_here(L, C, Type, Id, Ip, Ua, Fmt)
     end.
 

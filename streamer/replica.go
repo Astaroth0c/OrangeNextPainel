@@ -40,6 +40,7 @@ type rLine struct {
 	Fs  int64    `json:"fs"`
 	IL  bool     `json:"il"`
 	IA  int64    `json:"ia"`
+	FP  bool     `json:"fp"`
 }
 
 type rBouquet struct {
@@ -438,6 +439,22 @@ func ipAllowed(ip, list string) bool {
 		}
 	}
 	return false
+}
+
+// a line with Force proxy (anti-block): the panel hands out a proxy
+func forcedProxy(user string) bool {
+	s := cfg()
+	repMu.RLock()
+	defer repMu.RUnlock()
+	if rep == nil {
+		return false
+	}
+	lid := rep.byUser[user]
+	if !s.CaseSensitive {
+		lid = rep.byLower[strings.ToLower(user)]
+	}
+	l := rep.Lines[lid]
+	return l != nil && l.FP
 }
 
 func viewerCC(ip string) string {
