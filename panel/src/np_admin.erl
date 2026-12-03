@@ -456,6 +456,11 @@ handle(<<"GET">>, [<<"tmdb">>, Act], Req, _U) ->
     try
         R = case Act of
                 <<"search">> -> np_tmdb:search(T, np_util:qv(Req, <<"q">>, <<>>), np_util:qv(Req, <<"year">>, <<>>), np_util:qv(Req, <<"lang">>, <<>>));
+                %% one season's episodes (episode form: TMDB per episode)
+                <<"season">> ->
+                    {_, Eps} = np_tmdb:season_full(np_util:int(np_util:qv(Req, <<"id">>, <<"0">>)), np_util:int(np_util:qv(Req, <<"season">>, <<"1">>)), np_util:qv(Req, <<"lang">>, <<>>)),
+                    Eps =:= #{} andalso throw(<<"TMDB has no episode for this season">>),
+                    [E#{<<"episode">> => N} || {N, E} <- lists:sort(maps:to_list(Eps))];
                 _ -> np_tmdb:details(T, np_util:qv(Req, <<"id">>, <<"0">>), np_util:qv(Req, <<"lang">>, <<>>))
             end,
         np_util:ok(Req, R)
@@ -474,6 +479,13 @@ handle(<<"POST">>, [<<"vod_container">>], Req, _U) ->
     try np_util:ok(R, np_vodadd:detect(B))
     catch throw:{vod, M} -> np_util:err(R, 400, M)
     end;
+%% XC VM forms: server file browser, sources already added, folder import, provider movies / series
+handle(<<"POST">>, [<<"vod_browse">>], Req, _U) -> vod(Req, fun np_vodadd:browse/1);
+handle(<<"POST">>, [<<"vod_exists">>], Req, _U) -> vod(Req, fun np_vodadd:exists/1);
+handle(<<"POST">>, [<<"vod_folder_import">>], Req, U) -> vod(Req, fun(B) -> np_vodadd:folder_import(B, U) end);
+handle(<<"POST">>, [<<"vod_provider">>, <<"search">>], Req, _U) -> vod(Req, fun np_providers:search/1);
+handle(<<"POST">>, [<<"vod_provider">>, <<"pick">>], Req, _U) -> vod(Req, fun np_providers:pick/1);
+handle(<<"POST">>, [<<"series">>, Id, <<"provider_episodes">>], Req, _U) -> vod(Req, fun(_) -> np_providers:series_episodes(np_util:int(Id)) end);
 %% video files of a server folder (a whole season at once)
 handle(<<"POST">>, [<<"vod_files">>], Req, _U) ->
     {B, R} = np_util:body(Req),
@@ -798,6 +810,13 @@ update_res(Res, Id, B00, R, U) ->
         E -> np_api:db_error(R, E)
     end.
 
+vod(Req, F) ->
+    {B, R} = np_util:body(Req),
+    try np_util:ok(R, F(B))
+    catch throw:{vod, M} -> np_util:err(R, 400, M);
+          throw:M when is_binary(M) -> np_util:err(R, 400, M)
+    end.
+
 %% movie / episode container "auto": read from the file on its server or from the link (np_vodadd)
 auto_container(Res, Id, B = #{<<"container">> := C}) when (Res =:= <<"movies">> orelse Res =:= <<"episodes">>),
                                                           (C =:= <<"auto">> orelse C =:= <<>> orelse C =:= null) ->
@@ -806,7 +825,8 @@ auto_container(Res, Id, B = #{<<"container">> := C}) when (Res =:= <<"movies">> 
               _ -> #{}
           end,
     Src = string:trim(np_util:bin(maps:get(<<"source">>, B, maps:get(<<"source">>, Old, <<>>)))),
-    {Cont, _} = np_vodadd:container(Src, maps:get(<<"server_id">>, Old, null)),
+    Srv = case maps:get(<<"server_id">>, B, undefined) of undefined -> maps:get(<<"server_id">>, Old, null); 0 -> null; S -> S end,
+    {Cont, _} = np_vodadd:container(Src, Srv),
     B#{<<"container">> => Cont};
 auto_container(_, _, B) -> B.
 
@@ -1035,6 +1055,20 @@ prep(<<"lines">>, create, B) ->
     {B2#{<<"admin_locked">> => maps:get(<<"enabled">>, B2, true) =:= false}, [admin_locked]};
 %% a line disabled by an admin can only be enabled again by an admin
 prep(<<"lines">>, update, B = #{<<"enabled">> := E}) when is_boolean(E) -> {B#{<<"admin_locked">> => not E}, [admin_locked]};
+%% a file is delivered by the server holding it; a link by the least loaded of its servers (none = the main server)
+prep(Res, _, B) when Res =:= <<"movies">>; Res =:= <<"episodes">> ->
+    B1 = case maps:find(<<"server_ids">>, B) of
+             {ok, L} when is_list(L) -> B#{<<"server_ids">> => lists:usort([I || I <- [np_util:int(X, 0) || X <- L], I > 0])};
+             {ok, _} -> B#{<<"server_ids">> => []};
+             error -> B
+         end,
+    B2 = case maps:find(<<"server_id">>, B1) of {ok, S} when S =:= 0; S =:= <<>> -> B1#{<<"server_id">> => null}; _ -> B1 end,
+    {case maps:get(<<"source">>, B2, undefined) of
+         <<"/", _/binary>> -> B2#{<<"server_ids">> => []};
+         <<"file://", _/binary>> -> B2#{<<"server_ids">> => []};
+         Src when is_binary(Src) -> B2#{<<"server_id">> => null};
+         _ -> B2
+     end, []};
 prep(_, _, B) -> {B, []}.
 
 %% ClearKey keys are write-only: empty on edit keeps them, drm_keys_clear removes them

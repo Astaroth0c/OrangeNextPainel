@@ -74,6 +74,7 @@ func main() {
 	ctrl.HandleFunc("/scan", localOnly(handleScan))
 	ctrl.HandleFunc("/sniff", localOnly(handleSniff))
 	ctrl.HandleFunc("/titles", localOnly(handleTitles))
+	ctrl.HandleFunc("/ls", localOnly(handleLs))
 	ctrl.HandleFunc("/fetch", localOnly(handleFetch))
 	ctrl.HandleFunc("/probe", localOnly(handleProbe))
 	ctrl.HandleFunc("/tracks", localOnly(handleTracks))

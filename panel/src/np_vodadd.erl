@@ -1,5 +1,6 @@
 -module(np_vodadd).
--export([m3u_preview/1, m3u_import/3, files/1, season_bulk/3, bouquets/2, set_bouquets/3, parse/1, container/2, containers/3, detect/1]).
+-export([m3u_preview/1, m3u_import/3, files/1, season_bulk/3, bouquets/2, set_bouquets/3, parse/1, container/2, containers/3, detect/1,
+         browse/1, exists/1, folder_import/2]).
 
 %% XC VM style ways to add movies and series: an M3U list (URL or pasted), a whole season at once, bouquets from the form
 
@@ -140,6 +141,7 @@ m3u_import(B, U, Ip) ->
     Items = [I || I = #{<<"source">> := S, <<"kind">> := K} <- maps:get(<<"items">>, B, []), is_binary(S), K =:= <<"movie">> orelse K =:= <<"episode">>],
     Items =:= [] andalso err(<<"Choose at least one movie or episode">>),
     Bqs = ints(maps:get(<<"bouquet_ids">>, B, [])),
+    put(np_vod_servers, ints(maps:get(<<"server_ids">>, B, []))),
     Tmdb = maps:get(<<"tmdb">>, B, true) =:= true andalso np_tmdb:enabled(),
     Movies = [I || I = #{<<"kind">> := <<"movie">>} <- Items],
     Eps = [I || I = #{<<"kind">> := <<"episode">>} <- Items],
@@ -171,9 +173,9 @@ movies_batch(Items, Cat) ->
     Rows = [#{<<"name">> => maps:get(<<"name">>, I, <<>>), <<"year">> => maps:get(<<"year">>, I, null), <<"source">> => maps:get(<<"source">>, I),
               <<"container">> => maps:get(<<"container">>, I, <<"mp4">>), <<"poster">> => maps:get(<<"poster">>, I, <<>>), <<"cid">> => Cat(I)} || I <- Items],
     {ok, _, _, R} = np_db:q("WITH x AS (SELECT DISTINCT ON (source) * FROM jsonb_to_recordset($1::text::jsonb) AS x(name text, year int, source text, container text, poster text, cid bigint)) "
-                            "INSERT INTO movies(name, year, source, container, poster, category_id, enabled) "
-                            "SELECT x.name, x.year, x.source, x.container, coalesce(x.poster, ''), x.cid, true FROM x "
-                            "WHERE x.name <> '' AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.source = x.source) RETURNING id", [np_util:enc(Rows)]),
+                            "INSERT INTO movies(name, year, source, container, poster, category_id, enabled, server_ids) "
+                            "SELECT x.name, x.year, x.source, x.container, coalesce(x.poster, ''), x.cid, true, CASE WHEN x.source LIKE '/%' THEN '{}' ELSE $2::bigint[] END FROM x "
+                            "WHERE x.name <> '' AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.source = x.source) RETURNING id", [np_util:enc(Rows), servers()]),
     [I || {I} <- R].
 
 %% one series per name: an existing one (same name) or a new one -> {#{lower name => id}, created}
@@ -193,13 +195,15 @@ eps_batch(Items, Sids) ->
     Rows = [#{<<"sid">> => maps:get(string:lowercase(maps:get(<<"series">>, I)), Sids), <<"season">> => maps:get(<<"season">>, I),
               <<"episode">> => maps:get(<<"episode">>, I), <<"title">> => maps:get(<<"name">>, I, <<>>), <<"source">> => maps:get(<<"source">>, I),
               <<"container">> => maps:get(<<"container">>, I, <<"mp4">>)} || I <- Items],
-    case np_db:q("INSERT INTO episodes(series_id, season, episode, title, source, container, enabled) "
-                 "SELECT x.sid, x.season, x.episode, x.title, x.source, x.container, true "
+    case np_db:q("INSERT INTO episodes(series_id, season, episode, title, source, container, enabled, server_ids) "
+                 "SELECT x.sid, x.season, x.episode, x.title, x.source, x.container, true, CASE WHEN x.source LIKE '/%' THEN '{}' ELSE $2::bigint[] END "
                  "FROM jsonb_to_recordset($1::text::jsonb) AS x(sid bigint, season int, episode int, title text, source text, container text) "
-                 "WHERE NOT EXISTS (SELECT 1 FROM episodes e WHERE e.source = x.source) ON CONFLICT DO NOTHING", [np_util:enc(Rows)]) of
+                 "WHERE NOT EXISTS (SELECT 1 FROM episodes e WHERE e.source = x.source) ON CONFLICT DO NOTHING", [np_util:enc(Rows), servers()]) of
         {ok, N} -> N;
         _ -> 0
     end.
+
+servers() -> case get(np_vod_servers) of L when is_list(L) -> L; _ -> [] end.
 
 add_bouquets(Bqs, Mids, Sids) ->
     np_db:q("UPDATE bouquets SET movie_ids = movie_ids || ARRAY(SELECT x FROM unnest($1::bigint[]) x WHERE NOT x = ANY(movie_ids)), "
@@ -217,8 +221,9 @@ files(B) ->
     case np_cluster:node_call(Srv, "/scan", #{<<"path">> => Path, <<"exts">> => ?VIDEO}, 60000) of
         {200, Body} ->
             Fs = case json:decode(Body) of #{<<"files">> := L} when is_list(L) -> L; _ -> [] end,
+            Have = have([maps:get(<<"path">>, F) || F <- Fs, is_map(F)], Srv),
             lists:sort(fun(A, C) -> natural(maps:get(<<"path">>, A)) =< natural(maps:get(<<"path">>, C)) end,
-                       [maps:with([<<"path">>, <<"size">>], F) || F <- Fs, is_map(F)]);
+                       [(maps:with([<<"path">>, <<"size">>], F))#{<<"exists">> => sets:is_element(maps:get(<<"path">>, F), Have)} || F <- Fs, is_map(F)]);
         {error, _} -> err(<<"The server did not answer (is it online?)">>);
         {_, Body} -> err(try maps:get(<<"error">>, json:decode(Body)) catch _:_ -> <<"The folder could not be read">> end)
     end.
@@ -228,8 +233,9 @@ natural(B) -> [case re:run(P, "^\\d+$") of {match, _} -> {0, binary_to_integer(P
                || P <- re:split(B, "(\\d+)", [{return, binary}, trim]), P =/= <<>>].
 
 season_bulk(Sid, B, U) ->
-    np_db:row("SELECT id FROM series WHERE id = $1", [Sid]) =:= undefined andalso err(<<"Series not found">>),
+    Series = case np_db:row("SELECT name FROM series WHERE id = $1", [Sid]) of undefined -> err(<<"Series not found">>); Sr -> Sr end,
     Srv = case np_util:int(maps:get(<<"server_id">>, B, 0), 0) of 0 -> null; S -> S end,
+    Sids = case Srv of null -> ints(maps:get(<<"server_ids">>, B, [])); _ -> [] end,
     Rows0 = [#{<<"season">> => Se, <<"episode">> => Ep, <<"title">> => np_util:bin(maps:get(<<"title">>, I, <<>>)), <<"source">> => Src}
              || I <- maps:get(<<"items">>, B, []), is_map(I), Src <- [string:trim(np_util:bin(maps:get(<<"source">>, I, <<>>)))], Src =/= <<>>,
                 Se <- [np_util:int(maps:get(<<"season">>, I, 1), -1)], Ep <- [np_util:int(maps:get(<<"episode">>, I, 0), -1)], Se >= 0, Ep > 0],
@@ -239,15 +245,34 @@ season_bulk(Sid, B, U) ->
     Rows = [R#{<<"container">> => element(1, maps:get(maps:get(<<"source">>, R), Cs))} || R <- Rows0],
     length(lists:usort([{maps:get(<<"season">>, R), maps:get(<<"episode">>, R)} || R <- Rows])) =:= length(Rows)
         orelse err(<<"Two episodes have the same number">>),
-    {ok, N, _, Ids} = np_db:q("INSERT INTO episodes(series_id, season, episode, title, source, container, server_id, enabled) "
-                              "SELECT $1, x.season, x.episode, x.title, x.source, x.container, $3, true "
+    %% files / links already added (any series) are skipped
+    {ok, N, _, Ids} = np_db:q("INSERT INTO episodes(series_id, season, episode, title, source, container, server_id, server_ids, enabled) "
+                              "SELECT $1, x.season, x.episode, x.title, x.source, x.container, $3, $4, true "
                               "FROM jsonb_to_recordset($2::text::jsonb) AS x(season int, episode int, title text, source text, container text) "
-                              "ON CONFLICT DO NOTHING RETURNING id", [Sid, np_util:enc(Rows), Srv]),
+                              "WHERE NOT EXISTS (SELECT 1 FROM episodes e WHERE e.source = x.source AND (e.server_id IS NOT DISTINCT FROM $3 OR $3 IS NULL OR e.server_id IS NULL)) "
+                              "ON CONFLICT DO NOTHING RETURNING id", [Sid, np_util:enc(Rows), Srv, Sids]),
     np_cache:bump(),
     Tmdb = maps:get(<<"tmdb">>, B, false) =:= true andalso np_tmdb:enabled() andalso N > 0,
-    _ = Tmdb andalso spawn(fun() -> catch np_tmdb:fill_series(Sid, false) end),
+    %% XC VM "Add series name" / "Add episode number": "Show - S01E05 - " before the title (the TMDB one when it is added)
+    Prefix = fun(Se, Ep) -> iolist_to_binary([[[maps:get(<<"name">>, Series), " - "] || maps:get(<<"name_series">>, B, false) =:= true],
+                                              [[io_lib:format("S~2..0BE~2..0B", [Se, Ep]), " - "] || maps:get(<<"name_number">>, B, false) =:= true]]) end,
+    New = [I || {I} <- Ids],
+    Name = fun() -> name_episodes(New, Prefix) end,
+    _ = case Tmdb of
+            true -> spawn(fun() -> catch np_tmdb:fill_series(Sid, false), catch Name() end);
+            false -> Name()
+        end,
     np_log:act(U, <<>>, <<"season_add">>, <<"series">>, Sid, #{<<"added">> => N}),
     #{<<"added">> => N, <<"skipped">> => length(Rows) - N, <<"ids">> => [I || {I} <- Ids], <<"tmdb">> => Tmdb}.
+
+name_episodes([], _) -> ok;
+name_episodes(Ids, Prefix) ->
+    Rows = [#{<<"id">> => I, <<"t">> => P} || #{<<"id">> := I, <<"season">> := Se, <<"episode">> := Ep} <- np_db:rows("SELECT id, season, episode FROM episodes WHERE id = ANY($1::bigint[])", [Ids]),
+                                            P <- [Prefix(Se, Ep)], P =/= <<>>],
+    _ = Rows =/= [] andalso
+        np_db:q("UPDATE episodes e SET title = CASE WHEN e.title = '' THEN regexp_replace(x.t, ' - $', '') ELSE x.t || e.title END "
+                "FROM jsonb_to_recordset($1::text::jsonb) AS x(id bigint, t text) WHERE e.id = x.id", [np_util:enc(Rows)]) =/= x,
+    np_cache:bump().
 
 %% ---- container read from the file or the link ("Auto") -----------------------------------------------------------
 
@@ -337,3 +362,53 @@ set_bouquets(Res, Id, Bqs0) ->
     np_db:q(["UPDATE bouquets SET ", C, " = ", C, " || $1::bigint WHERE id = ANY($2::bigint[]) AND NOT $1::bigint = ANY(", C, ")"], [Id, Bqs]),
     np_cache:bump(),
     bouquets(Res, Id).
+
+%% ---- XC VM forms: server file browser, already added, folder import ------------------------------------------------
+
+%% one folder of a server: sub folders, video and subtitle files
+browse(B) ->
+    Srv = np_util:int(maps:get(<<"server_id">>, B, 0), 0),
+    Srv > 0 orelse err(<<"Choose the server">>),
+    Path = case string:trim(np_util:bin(maps:get(<<"path">>, B, <<>>))) of <<>> -> <<"/">>; P -> P end,
+    case np_cluster:node_call(Srv, "/ls", #{<<"path">> => Path}, 30000) of
+        {200, Body} ->
+            R = json:decode(Body),
+            Fs = maps:get(<<"files">>, R, []),
+            Have = have([maps:get(<<"path">>, F) || F <- Fs, maps:get(<<"kind">>, F, <<>>) =:= <<"video">>], Srv),
+            R#{<<"files">> => [F#{<<"exists">> => sets:is_element(maps:get(<<"path">>, F), Have)} || F <- Fs]};
+        {error, _} -> err(<<"The server did not answer (is it online?)">>);
+        {_, Body} -> err(try maps:get(<<"error">>, json:decode(Body)) catch _:_ -> <<"The folder could not be read">> end)
+    end.
+
+%% sources already used by a movie or an episode (on this server for files)
+have([], _) -> sets:new();
+have(Paths, Srv) ->
+    sets:from_list([S || #{<<"source">> := S} <- np_db:rows("SELECT source FROM movies WHERE source = ANY($1::text[]) AND (server_id IS NULL OR $2::bigint IS NULL OR server_id = $2) "
+                                                            "UNION SELECT source FROM episodes WHERE source = ANY($1::text[]) AND (server_id IS NULL OR $2::bigint IS NULL OR server_id = $2)",
+                                                            [Paths, Srv])]).
+
+exists(B) ->
+    Srcs = [S || S <- [string:trim(np_util:bin(X)) || X <- maps:get(<<"sources">>, B, []), is_binary(X)], S =/= <<>>],
+    Srv = case np_util:int(maps:get(<<"server_id">>, B, 0), 0) of 0 -> null; S -> S end,
+    sets:to_list(have(Srcs, Srv)).
+
+%% XC VM "Import" mode of Add movie / Add series: a folder (recursive or not) imported once, through a one-time watch folder
+folder_import(B, U) ->
+    Srv = np_util:int(maps:get(<<"server_id">>, B, 0), 0),
+    Path = string:trim(np_util:bin(maps:get(<<"path">>, B, <<>>)), trailing, "/ "),
+    (Srv > 0 andalso Path =/= <<>>) orelse err(<<"Choose the server and the folder">>),
+    Kind = case maps:get(<<"kind">>, B, <<"movie">>) of <<"series">> -> <<"series">>; _ -> <<"movie">> end,
+    np_db:val("SELECT 1 FROM watch_folders WHERE server_id = $1 AND rtrim(path, '/') = $2 AND kind = $3 AND enabled", [Srv, Path, Kind]) =:= 1
+        andalso err(<<"This folder is already watched (Watch folders)">>),
+    Cat = case np_util:int(maps:get(<<"category_id">>, B, 0), 0) of 0 -> err(<<"Choose the category">>); C -> C end,
+    Row = #{<<"name">> => <<"Import: ", Path/binary>>, <<"server_id">> => Srv, <<"path">> => Path, <<"kind">> => Kind,
+            <<"category_id">> => Cat, <<"fb_category_id">> => Cat, <<"bouquet_ids">> => ints(maps:get(<<"bouquet_ids">>, B, [])),
+            <<"fb_bouquet_ids">> => ints(maps:get(<<"bouquet_ids">>, B, [])),
+            <<"use_tmdb">> => maps:get(<<"disable_tmdb">>, B, false) =/= true, <<"ignore_no_match">> => maps:get(<<"skip_no_match">>, B, true) =:= false,
+            <<"recursive">> => maps:get(<<"recursive">>, B, true) =/= false, <<"language">> => np_util:bin(maps:get(<<"language">>, B, <<>>)),
+            <<"once">> => true, <<"enabled">> => true},
+    {ok, J} = np_crud:create(np_crud:spec(<<"watch_folders">>), Row),
+    Id = maps:get(<<"id">>, json:decode(J)),
+    np_watch:scan_now(Id),
+    np_log:act(U, <<>>, <<"folder_import">>, <<"watch_folders">>, Id, Row),
+    #{<<"id">> => Id}.

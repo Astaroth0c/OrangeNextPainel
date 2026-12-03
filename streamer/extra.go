@@ -33,6 +33,7 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Path string   `json:"path"`
 		Exts []string `json:"exts"`
+		Flat bool     `json:"flat"` // only the folder itself, not its sub folders (XC VM "scan recursively" off)
 	}
 	json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
 	allow := videoExt
@@ -58,7 +59,7 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		if d.IsDir() {
-			if strings.HasPrefix(d.Name(), ".") && p != root {
+			if p != root && (req.Flat || strings.HasPrefix(d.Name(), ".")) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -81,6 +82,65 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	json.NewEncoder(w).Encode(map[string]any{"files": files, "subtitles": subs})
+}
+
+type lsEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	Size int64  `json:"size,omitempty"`
+	Kind string `json:"kind,omitempty"`
+}
+
+// handleLs lists one folder of this server for the panel's file browser: sub folders, video and subtitle files (hidden ones skipped)
+func handleLs(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string `json:"path"`
+	}
+	json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
+	dir := filepath.Clean(req.Path)
+	if !filepath.IsAbs(dir) {
+		jsonErr(w, 400, "path must be absolute")
+		return
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		jsonErr(w, 404, "folder not found or not readable on this server")
+		return
+	}
+	dirs, files := []lsEntry{}, []lsEntry{}
+	for _, e := range ents {
+		n := e.Name()
+		if strings.HasPrefix(n, ".") {
+			continue
+		}
+		p := filepath.Join(dir, n)
+		info, err := os.Stat(p) // follows symlinks
+		if err != nil {
+			continue
+		}
+		if info.IsDir() {
+			if len(dirs) < 5000 {
+				dirs = append(dirs, lsEntry{Name: n, Path: p})
+			}
+			continue
+		}
+		ext := strings.ToLower(filepath.Ext(n))
+		kind := ""
+		if videoExt[ext] {
+			kind = "video"
+		} else if subExt[ext] {
+			kind = "sub"
+		}
+		if kind != "" && len(files) < 5000 {
+			files = append(files, lsEntry{Name: n, Path: p, Size: info.Size(), Kind: kind})
+		}
+	}
+	parent := filepath.Dir(dir)
+	if parent == dir {
+		parent = ""
+	}
+	json.NewEncoder(w).Encode(map[string]any{"path": dir, "parent": parent, "dirs": dirs, "files": files,
+		"truncated": len(dirs) >= 5000 || len(files) >= 5000})
 }
 
 // handleFetch downloads a provider URL through the engine (same proxy / user agent logic as sources)

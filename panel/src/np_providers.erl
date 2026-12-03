@@ -1,5 +1,5 @@
 -module(np_providers).
--export([check/1, check_all/0, categories/2, items/3, import/4, relink/2, row/1]).
+-export([check/1, check_all/0, categories/2, items/3, import/4, relink/2, row/1, search/1, pick/1, series_episodes/1]).
 
 %% Xtream accounts of upstream providers: account check, browse, manual import, link rewrite after credential change.
 %% Provider requests go through the local Go engine (/fetch) so the provider proxy / user agent apply.
@@ -189,4 +189,86 @@ relink(Old, New) ->
             np_cluster:broadcast("/control", #{<<"action">> => <<"reload_all">>, <<"id">> => 0}),
             np_cache:bump(),
             ok
+    end.
+
+%% ---- Add movie / Add series / Add episode: pick from a provider (XC VM provider search) ---------------------------
+
+%% the provider catalog (get_vod_streams / get_series), kept 10 minutes so searches do not download it again
+catalog(Id, Kind) ->
+    K = {np_prov_catalog, Id, Kind},
+    Now = erlang:system_time(second),
+    case np_cache:lget(K) of
+        {T, L} when Now - T < 600 -> L;
+        _ ->
+            {_, SA, _} = act(Kind),
+            np_cache:lput(K, {Now, list(api(row(Id), [{<<"action">>, SA}]))}),
+            element(2, np_cache:lget(K))
+    end.
+
+%% #{provider_id (0 = every enabled one), kind: movie | series, q} -> 100 best matches
+search(B) ->
+    Kind = case maps:get(<<"kind">>, B, <<"movie">>) of <<"series">> -> <<"series">>; _ -> <<"movie">> end,
+    Q = string:lowercase(string:trim(np_util:bin(maps:get(<<"q">>, B, <<>>)))),
+    byte_size(Q) >= 2 orelse throw(<<"Type at least 2 letters">>),
+    Ps = case np_util:int(maps:get(<<"provider_id">>, B, 0), 0) of
+             0 -> np_db:rows("SELECT id, name FROM providers WHERE enabled ORDER BY id", []);
+             P -> np_db:rows("SELECT id, name FROM providers WHERE id = $1", [P])
+         end,
+    Ps =:= [] andalso throw(<<"No provider">>),
+    {_, _, Key} = act(Kind),
+    Hits = lists:append([[#{<<"provider_id">> => Pid, <<"provider_name">> => PN, <<"ref">> => np_util:bin(maps:get(Key, R, <<>>)),
+                            <<"name">> => N, <<"poster">> => icon(R), <<"year">> => year(R), <<"container">> => nb(maps:get(<<"container_extension">>, R, <<>>))}
+                          || R <- (try catalog(Pid, Kind) catch _:_ -> [] end), is_map(R), N <- [nb(maps:get(<<"name">>, R, <<>>))],
+                             binary:match(string:lowercase(N), Q) =/= nomatch]
+                         || #{<<"id">> := Pid, <<"name">> := PN} <- Ps]),
+    %% names starting with the search first, then the shortest
+    Sorted = lists:sort(fun(A, C) -> rank(A, Q) =< rank(C, Q) end, Hits),
+    lists:sublist(Sorted, 100).
+
+rank(#{<<"name">> := N}, Q) -> {case string:prefix(string:lowercase(N), Q) of nomatch -> 1; _ -> 0 end, byte_size(N)}.
+
+%% what the form needs: movie -> its link; series -> its info + episodes (for Add episode: the episodes to choose from)
+pick(B) ->
+    Id = np_util:int(maps:get(<<"provider_id">>, B, 0), 0),
+    Ref = np_util:bin(maps:get(<<"ref">>, B, <<>>)),
+    P = case row(Id) of undefined -> throw(<<"Provider not found">>); P0 -> P0 end,
+    case maps:get(<<"kind">>, B, <<"movie">>) of
+        <<"series">> ->
+            Info = api(P, [{<<"action">>, <<"get_series_info">>}, {<<"series_id">>, Ref}]),
+            I = case maps:get(<<"info">>, Info, #{}) of M when is_map(M) -> M; _ -> #{} end,
+            Eps = case maps:get(<<"episodes">>, Info, #{}) of E when is_map(E) -> lists:append(maps:values(E)); E when is_list(E) -> lists:append(E); _ -> [] end,
+            #{<<"provider_id">> => Id, <<"provider_ref">> => Ref, <<"name">> => nb(maps:get(<<"name">>, I, <<>>)), <<"poster">> => nb(maps:get(<<"cover">>, I, <<>>)),
+              <<"plot">> => nb(maps:get(<<"plot">>, I, <<>>)), <<"genre">> => nb(maps:get(<<"genre">>, I, <<>>)), <<"year">> => year(I),
+              <<"rating">> => num(maps:get(<<"rating">>, I, null)),
+              <<"episodes">> => lists:sort(fun(#{<<"season">> := S1, <<"episode">> := E1}, #{<<"season">> := S2, <<"episode">> := E2}) -> {S1, E1} =< {S2, E2} end,
+                                           [ep_link(P, E) || E <- Eps, is_map(E)])};
+        _ ->
+            R = case [X || X <- catalog(Id, <<"movie">>), np_util:bin(maps:get(<<"stream_id">>, X, <<>>)) =:= Ref] of [X1 | _] -> X1; [] -> throw(<<"Movie not found at the provider">>) end,
+            Ext = case nb(maps:get(<<"container_extension">>, R, <<>>)) of <<>> -> <<"mp4">>; X2 -> X2 end,
+            #{<<"provider_id">> => Id, <<"provider_ref">> => Ref, <<"name">> => nb(maps:get(<<"name">>, R, <<>>)), <<"poster">> => icon(R),
+              <<"source">> => <<(base(P))/binary, "/movie/", (auth(P))/binary, Ref/binary, ".", Ext/binary>>, <<"container">> => Ext,
+              <<"year">> => year(R), <<"rating">> => num(maps:get(<<"rating">>, R, null)), <<"tmdb_id">> => int_or_null(maps:get(<<"tmdb">>, R, null))}
+    end.
+
+ep_link(P, E) ->
+    Ref = np_util:bin(maps:get(<<"id">>, E)),
+    Ext = case nb(maps:get(<<"container_extension">>, E, <<>>)) of <<>> -> <<"mp4">>; X -> X end,
+    I = case maps:get(<<"info">>, E, #{}) of M when is_map(M) -> M; _ -> #{} end,
+    #{<<"season">> => np_util:int(maps:get(<<"season">>, E, 1), 1), <<"episode">> => np_util:int(maps:get(<<"episode_num">>, E, 1), 1),
+      <<"title">> => nb(maps:get(<<"title">>, E, <<>>)), <<"container">> => Ext, <<"plot">> => nb(maps:get(<<"plot">>, I, <<>>)),
+      <<"image">> => nb(maps:get(<<"movie_image">>, I, <<>>)),
+      <<"source">> => <<(base(P))/binary, "/series/", (auth(P))/binary, Ref/binary, ".", Ext/binary>>}.
+
+%% a series created from a provider in the form: its episodes are added from that provider
+series_episodes(Sid) ->
+    case np_db:row("SELECT provider_id, provider_ref FROM series WHERE id = $1", [Sid]) of
+        #{<<"provider_id">> := Pid, <<"provider_ref">> := Ref} when is_integer(Pid), Ref =/= <<>> ->
+            P = row(Pid),
+            Info = api(P, [{<<"action">>, <<"get_series_info">>}, {<<"series_id">>, Ref}]),
+            Eps = case maps:get(<<"episodes">>, Info, #{}) of E when is_map(E) -> lists:append(maps:values(E)); E when is_list(E) -> lists:append(E); _ -> [] end,
+            Before = np_db:val("SELECT count(*) FROM episodes WHERE series_id = $1", [Sid]),
+            [catch episode(P, Sid, E) || E <- Eps, is_map(E)],
+            np_cache:bump(),
+            #{<<"added">> => np_db:val("SELECT count(*) FROM episodes WHERE series_id = $1", [Sid]) - Before};
+        _ -> throw(<<"This series does not come from a provider">>)
     end.

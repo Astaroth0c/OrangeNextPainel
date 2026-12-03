@@ -3,6 +3,43 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.131
+
+### Add movie / Add series / Add episode, like XC VM / XUI
+- Forms in tabs like XC VM: Details / Information / Advanced / Servers (movies and episodes), Details / Information
+  (series).
+- Server file browser: a "Server" button next to the source opens the folders of any server (main or load balancer);
+  click a video to use it (the server holding it is set at the same time). Also for subtitle files (the language is taken
+  from `Movie.fr.srt`), the folder of a whole season and the folder import. Hidden files are not shown, files already in
+  the panel are marked.
+- Pick from a provider: search a title in one or all of your providers (their list is kept 10 minutes) and click it.
+  Movie: its link, container, title, poster, year and TMDB id are filled in. Series: its info is filled in and its
+  episodes are added when the series is saved. Episode: choose the series, then the episode (link, season, number,
+  title, plot, image).
+- Categories in a single field: type to add one, or a new name to create it. The first one is the main category
+  ("make main" to change it), the others are the extra categories.
+- Import a whole folder (Movies and Series pages, XC VM "Import"): a folder of a server, with or without its sub folders,
+  a category, bouquets, TMDB language, "Don't use TMDB" and "Skip the files not found on TMDB" (on by default; off, they
+  are added with the file name). Runs as a one-time watch folder (TMDB / TVDB ids in the names, `.titles.json` and
+  duplicates are handled the same way) and shows the result when it is done.
+
+### Episodes
+- TMDB per episode: "TMDB episodes of season N" lists the episodes of the series' season; a click fills in the number,
+  title, plot, image, air date, rating and duration.
+- Whole season: XC VM naming "Add the series name" / "Add the episode number" (`Show - S01E05 - Title`, the TMDB title
+  when it is added), files and links already added (in any series) come unticked and are skipped.
+
+### Servers per title (XC VM server tree)
+- A movie or episode played from a link can be given several servers: each viewer is sent to the least loaded one that
+  is up, like live channels (a line's forced server is honored). None ticked, or none up: the main server delivers it,
+  as before. A file is always delivered by the server that holds it.
+- Also in the M3U import and the whole season from links ("Delivered by").
+
+### Engine
+- `/ls`: one folder of the server (sub folders, video and subtitle files) for the file browser.
+- Watch folder scan without the sub folders ("Scan the sub folders too" off).
+- Engine version 1.2.131.
+
 ## 1.2.130
 
 ### Watch folders: TMDB / TVDB ids in the names, like XC VM

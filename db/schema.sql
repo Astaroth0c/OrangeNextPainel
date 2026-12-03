@@ -1009,3 +1009,8 @@ ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS once boolean NOT NULL DEFAULT
 ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS tvdb_fallback boolean NOT NULL DEFAULT true;
 -- 1.2.130: watch folders imported from XC VM / XUI
 ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS import_ref text;
+-- 1.2.131: XC VM server tree for movies / episodes played from a link (the least loaded of these servers delivers it)
+ALTER TABLE movies ADD COLUMN IF NOT EXISTS server_ids bigint[] NOT NULL DEFAULT '{}';
+ALTER TABLE episodes ADD COLUMN IF NOT EXISTS server_ids bigint[] NOT NULL DEFAULT '{}';
+-- 1.2.131: XC VM "scan recursively" (folder import / watch folder)
+ALTER TABLE watch_folders ADD COLUMN IF NOT EXISTS recursive boolean NOT NULL DEFAULT true;

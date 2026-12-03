@@ -54,7 +54,8 @@ scan1(Id) ->
     F = np_db:row("SELECT * FROM watch_folders WHERE id = $1", [Id]),
     #{<<"server_id">> := Srv, <<"path">> := Root} = F,
     status(Id, <<"scanning">>),
-    case np_cluster:node_call(Srv, "/scan", #{<<"path">> => Root, <<"exts">> => nz(maps:get(<<"extensions">>, F))}, 180000) of
+    case np_cluster:node_call(Srv, "/scan", #{<<"path">> => Root, <<"exts">> => nz(maps:get(<<"extensions">>, F)),
+                                              <<"flat">> => maps:get(<<"recursive">>, F, true) =:= false}, 180000) of
         {200, B} -> scanned(F, json:decode(B));
         {error, E} ->
             np_db:q("UPDATE watch_folders SET last_scan = now(), last_status = $2 WHERE id = $1",

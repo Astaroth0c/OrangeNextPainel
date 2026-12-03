@@ -4,6 +4,7 @@ import { api } from "../api";
 import { DataTable } from "../Resource";
 import { Pager } from "../Filters";
 import { Button, Input, Modal, Select, Tabs, Textarea, Toggle, cx, useToast } from "../ui";
+import { FileBrowser, ServerChips } from "./VodPickers";
 
 const opts = (list) => (list || []).map((x) => ({ value: x.id, label: x.name }));
 const VIDEO = /\.(mp4|mkv|avi|m4v|mov|webm|mpg|mpeg|wmv|flv|m2ts|ts)$/i;
@@ -110,7 +111,7 @@ export function M3uImport({ lookups, onDone }) {
   const [kind, setKind] = useState("all");
   const [page, setPage] = useState(1);
   const [per, setPer] = useState(100);
-  const [o, setO] = useState({ movie_category: "group", series_category: "group", bouquet_ids: [], tmdb: true });
+  const [o, setO] = useState({ movie_category: "group", series_category: "group", bouquet_ids: [], tmdb: true, server_ids: [] });
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(null);
   const reset = () => { setPv(null); setSel([]); setDone(null); setPage(1); };
@@ -170,6 +171,8 @@ export function M3uImport({ lookups, onDone }) {
             <div className="flex flex-wrap gap-1.5">{(lookups.bouquets || []).map((b) => { const on = o.bouquet_ids.includes(b.id); return (
               <button type="button" key={b.id} onClick={() => setO({ ...o, bouquet_ids: on ? o.bouquet_ids.filter((x) => x !== b.id) : [...o.bouquet_ids, b.id] })} data-testid={`m3u-bouquet-${b.id}`}
                 className={cx("px-2 py-0.5 rounded text-[11px] border", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400")}>{b.name}</button>); })}</div></div>
+          <div className="space-y-1"><div className="text-[11px] text-slate-400">Delivered by (none ticked: the main server)</div>
+            <ServerChips servers={lookups.servers} value={o.server_ids} onChange={(x) => setO({ ...o, server_ids: x })} testid="m3u-servers" /></div>
           <Toggle checked={o.tmdb} onChange={(v) => setO({ ...o, tmdb: v })} label="Add the TMDB info (poster, plot, cast, seasons...)" testid="m3u-tmdb-toggle" />
           <div className="flex items-center gap-2">
             <Tabs testid="m3u-kind" value={kind} onChange={(k) => { setKind(k); setPage(1); }} tabs={[["all", "All"], ["movie", "Movies"], ["episode", "Episodes"]]} />
@@ -209,17 +212,26 @@ export function SeasonAdd({ series, lookups, reload }) {
   const [rows, setRows] = useState([]);
   const [tmdb, setTmdb] = useState(true);
   const [busy, setBusy] = useState(false);
-  const fromList = (list) => setRows(list.map((p, i) => ({ id: i + 1, source: p, episode: epNumber(p, i), title: "", on: true })));
-  const listFiles = async () => {
+  const [browse, setBrowse] = useState(false);
+  const [naming, setNaming] = useState({ name_series: true, name_number: true });
+  const [servers, setServers] = useState([]);
+  // files / links already in the panel come unticked (XC VM skips them)
+  const fromList = (list, have = []) => setRows(list.map((p, i) => ({ id: i + 1, source: p, episode: epNumber(p, i), title: "", on: !have.includes(p), exists: have.includes(p) })));
+  const listFiles = async (srv = server, dir = path) => {
     setBusy(true);
-    try { const f = await api("/admin/vod_files", { method: "POST", body: { server_id: Number(server), path } }); fromList(f.map((x) => x.path)); if (!f.length) toast("No video file in this folder", "err"); } catch (e) { toast(e.message, "err"); }
+    try { const f = await api("/admin/vod_files", { method: "POST", body: { server_id: Number(srv), path: dir } }); fromList(f.map((x) => x.path), f.filter((x) => x.exists).map((x) => x.path)); if (!f.length) toast("No video file in this folder", "err"); } catch (e) { toast(e.message, "err"); }
     setBusy(false);
+  };
+  const useLinks = async () => {
+    const list = links.split("\n").map((x) => x.trim()).filter((x) => x && (/^https?:\/\//.test(x) || x.startsWith("/")));
+    const have = list.length ? await api("/admin/vod_exists", { method: "POST", body: { sources: list } }).catch(() => []) : [];
+    fromList(list, have);
   };
   const add = async () => {
     setBusy(true);
     try {
       const items = rows.filter((r) => r.on).map((r) => ({ season: Number(season), episode: Number(r.episode), title: r.title, source: r.source }));
-      const r = await api(`/admin/series/${series.id}/episodes`, { method: "POST", body: { items, tmdb, server_id: src === "folder" ? Number(server) : 0 } });
+      const r = await api(`/admin/series/${series.id}/episodes`, { method: "POST", body: { items, tmdb, ...naming, server_id: src === "folder" ? Number(server) : 0, server_ids: src === "links" ? servers : [] } });
       toast(`${r.added} episode(s) added${r.skipped ? `, ${r.skipped} already there` : ""}${r.tmdb ? " · TMDB info on its way" : ""}`);
       setOpen(false); setRows([]); reload();
     } catch (e) { toast(e.message, "err"); }
@@ -241,23 +253,33 @@ export function SeasonAdd({ series, lookups, reload }) {
           {src === "folder" ? <div className="flex flex-wrap items-center gap-2">
             <div className="w-48"><Select value={server} placeholder="Server" options={opts(lookups.servers)} onChange={(e) => setServer(e.target.value)} data-testid="season-server" /></div>
             <Input className="flex-1 min-w-[16rem]" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/home/series/Show/Season 1" data-testid="season-path" />
-            <Button loading={busy} disabled={!server || !path} onClick={listFiles} data-testid="season-list-btn">List the files</Button>
+            <Button icon={FolderOpen} onClick={() => setBrowse(true)} data-testid="season-browse-btn">Browse</Button>
+            <Button loading={busy} disabled={!server || !path} onClick={() => listFiles()} data-testid="season-list-btn">List the files</Button>
           </div> : <div className="space-y-2">
             <Textarea rows={6} value={links} onChange={(e) => setLinks(e.target.value)} placeholder="One link per line, in episode order" data-testid="season-links" />
-            <Button onClick={() => fromList(links.split("\n").map((x) => x.trim()).filter((x) => x && (/^https?:\/\//.test(x) || x.startsWith("/"))))} data-testid="season-links-btn">Use these links</Button>
+            <div className="space-y-1"><div className="text-[11px] text-slate-400">Delivered by (none ticked: the main server)</div>
+              <ServerChips servers={lookups.servers} value={servers} onChange={setServers} testid="season-servers" /></div>
+            <Button onClick={useLinks} data-testid="season-links-btn">Use these links</Button>
           </div>}
+          <FileBrowser open={browse} onClose={() => setBrowse(false)} mode="folder" servers={lookups.servers} server={server ? Number(server) : null} path={path}
+            onPick={({ server_id, path: p }) => { setServer(String(server_id)); setPath(p); listFiles(server_id, p); }} />
           {rows.length > 0 && <div className="max-h-[45vh] overflow-auto rounded-md border border-white/10" data-testid="season-rows">
             <table className="w-full text-xs"><thead><tr className="text-[10px] uppercase text-slate-500"><th className="p-2 w-8"></th><th className="p-2 w-20 text-left">Episode</th><th className="p-2 text-left">File / link</th><th className="p-2 text-left w-64">Title (empty = TMDB)</th></tr></thead>
               <tbody>{rows.map((r) => (
                 <tr key={r.id} className={cx("border-t border-white/5", !r.on && "opacity-40")}>
                   <td className="p-2"><input type="checkbox" checked={r.on} onChange={(e) => upd(r.id, { on: e.target.checked })} data-testid={`season-row-on-${r.id}`} /></td>
                   <td className="p-2"><Input type="number" min="1" className={cx("h-7 w-16", r.on && dup.has(Number(r.episode)) && "border-rose-500")} value={r.episode} onChange={(e) => upd(r.id, { episode: e.target.value })} data-testid={`season-row-ep-${r.id}`} /></td>
-                  <td className="p-2 font-mono text-[11px] text-slate-300 break-all">{VIDEO.test(r.source) || r.source.startsWith("http") ? baseName(r.source) : r.source}</td>
+                  <td className="p-2 font-mono text-[11px] text-slate-300 break-all">{VIDEO.test(r.source) || r.source.startsWith("http") ? baseName(r.source) : r.source}{r.exists && <span className="ml-2 font-sans text-[10px] text-amber-300" data-testid={`season-row-exists-${r.id}`}>already added</span>}</td>
                   <td className="p-2"><Input className="h-7" value={r.title} onChange={(e) => upd(r.id, { title: e.target.value })} data-testid={`season-row-title-${r.id}`} /></td>
                 </tr>))}</tbody></table>
           </div>}
           {dup.size > 0 && <p className="text-[11px] text-rose-300">Two ticked files have the same episode number: {[...dup].join(", ")}</p>}
           <Toggle checked={tmdb} onChange={setTmdb} label="Then add the TMDB info (titles, plots, images)" testid="season-tmdb-toggle" />
+          <div className="flex flex-wrap gap-4">
+            <Toggle checked={naming.name_series} onChange={(x) => setNaming({ ...naming, name_series: x })} label="Add the series name to the titles" testid="season-name-series" />
+            <Toggle checked={naming.name_number} onChange={(x) => setNaming({ ...naming, name_number: x })} label="Add the episode number (S01E05)" testid="season-name-number" />
+          </div>
+          {(naming.name_series || naming.name_number) && <p className="text-[11px] text-slate-500" data-testid="season-name-example">Example: {[naming.name_series && series.name, naming.name_number && `S${String(season).padStart(2, "0")}E01`].filter(Boolean).join(" - ")} - Episode title</p>}
         </div>
       </Modal>
     </>
