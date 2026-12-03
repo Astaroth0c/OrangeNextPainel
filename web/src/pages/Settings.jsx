@@ -59,6 +59,10 @@ const SECTIONS = {
     ]],
   ]],
   streaming: ["Streaming", Radio, [
+    ["Restart count (Live streams)", [
+      S("restart_window", "Count restarts over", [["1h", "The last hour"], ["24h", "The last 24 hours"], ["7d", "The last 7 days"]], "Default of the Restarts column; each admin can pick another window on the Live streams page"),
+      N("restart_warn", "Problem channel from (restarts or failed attempts)", "In red at this number, amber at half. \"Problem channels\" lists the channels at this level"),
+    ]],
     ["Delivery", [
       T("disable_ts", "Disable MPEG-TS output", "Live channels only in HLS"),
       T("disable_hls", "Disable HLS output", "Live channels only in MPEG-TS"),

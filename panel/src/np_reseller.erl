@@ -68,7 +68,7 @@ handle(<<"GET">>, [<<"me">>], Req, U) ->
     G = grp(U),
     {ok, J} = np_db:json(
         "SELECT json_build_object('lines', count(*), 'active', count(*) FILTER (WHERE enabled AND (expires_at IS NULL OR expires_at > now())), "
-        "'expired', count(*) FILTER (WHERE expires_at <= now()), 'expiring_7d', count(*) FILTER (WHERE expires_at > now() AND expires_at < now() + interval '7 days'), "
+        "'expired', count(*) FILTER (WHERE expires_at <= now()), 'expiring_14d', count(*) FILTER (WHERE expires_at > now() AND expires_at <= now() + interval '14 days'), "
         "'subresellers', (SELECT count(*) - 1 FROM np_tree($1))) FROM lines WHERE owner_id IN (SELECT id FROM np_tree($1))", [Uid]),
     Stats = json:decode(J),
     Conns = length(np_lines:connections(branch(U))),

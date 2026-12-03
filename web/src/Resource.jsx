@@ -98,9 +98,9 @@ export function DataTable({ rows, columns, sel, setSel, sort, onSort, rowActions
               </th>
             )}
             {columns.map((c) => (
-              <th key={c.key} onClick={() => c.sort && onSort?.(c.key)}
+              <th key={c.key} onClick={() => c.sort && onSort?.(c.sortKey || c.key)} data-testid={c.sort ? `sort-${c.key}` : undefined}
                 className={cx("px-3 py-2.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-b border-white/10 bg-side/80 whitespace-nowrap select-none", c.sort && "cursor-pointer hover:text-slate-200", c.className)}>
-                <span className="inline-flex items-center gap-1">{c.label}{c.sort && <ArrowUpDown className={cx("w-3 h-3", sort?.key === c.key ? "text-blue-400" : "opacity-40")} />}</span>
+                <span className="inline-flex items-center gap-1">{c.label}{c.sort && <ArrowUpDown className={cx("w-3 h-3", sort?.key === (c.sortKey || c.key) ? "text-blue-400" : "opacity-40")} />}</span>
               </th>
             ))}
             {rowActions && <th className="px-3 py-2.5 border-b border-white/10 bg-side/80 text-right text-[11px] font-semibold uppercase tracking-wider text-slate-400">Actions</th>}

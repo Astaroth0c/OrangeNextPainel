@@ -126,7 +126,10 @@ dashboard() ->
         "  FROM watch_stats w WHERE w.day > current_date - 7 GROUP BY w.kind, w.content_id ORDER BY views DESC LIMIT 8) x), '[]'))", []),
     Counts = json:decode(J),
     Go = streams(),
-    St = [maps:get(<<"status">>, V, <<>>) || V <- maps:values(Go)],
+    %% only channels that still exist (an engine can still report one deleted while it was offline): same count as Live Streams > Down
+    {ok, _, Ids} = np_db:q("SELECT id::text FROM streams", []),
+    Known = sets:from_list([I || {I} <- Ids], [{version, 2}]),
+    St = [maps:get(<<"status">>, V, <<>>) || {K, V} <- maps:to_list(Go), sets:is_element(K, Known)],
     Viewers = lists:foldl(fun(V, A) -> A + np_util:int(maps:get(<<"viewers">>, V, 0)) end, 0, maps:values(Go)),
     Lb = [S || S = #{<<"role">> := <<"lb">>} <- np_cluster:servers()],
     LbUp = length([x || #{<<"id">> := I} <- Lb, np_cluster:node_stats(I) =/= undefined]),

@@ -132,6 +132,9 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
   down channels, close connections, clean-ups... on every server) and Mass Edit for channels, movies, series, episodes and lines.
 - Reconnection tuning: attempts, delay, retry interval once every source failed, stall timeout, source 1 check interval.
 - XC VM compatible APIs: trial API, line API and XAccel-compatible stream API, same addresses and answers.
+- Modules like XC VM: install from a `.zip` or a GitHub repository (updates offered), own tables, pages in the menu,
+  settings, own program, scheduled tasks, panel events. Each install and update is checked first (report, serious risks
+  need a typed confirmation) and the database is copied before its migrations (Go back). See [examples/modules](examples/modules/README.md).
 - Import from XC_VM / XUI.one over SSH or from a backup `.sql` file (categories, streams, movies, series, bouquets,
   packages, resellers, lines, EPG sources, proxies, watch folders, TMDB key...). Nothing is started by an import. On a panel that already has data:
   import only the differences, or replace the current content and customers (automatic backup first, typed confirmation).
@@ -145,6 +148,7 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
 - [Updates](docs/updates.md)
 - [Load balancers, proxy servers and source proxies](docs/servers-and-proxies.md)
 - [XC VM compatible APIs (trial, line, XAccel)](docs/xc-compatible-apis.md)
+- [Writing a module](examples/modules/README.md)
 - [Development, building and releasing](docs/development.md)
 - [Changelog](CHANGELOG.md)
 

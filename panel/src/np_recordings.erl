@@ -1,13 +1,5 @@
 -module(np_recordings).
--export([done/2, validate/2, programmes/1, drop_files/1]).
-
-%% a deleted movie that came from a recording: its server removes rec_<id>.ts.
-%% Only NexPanel's own recording files can go; movie and series files of the library are never deleted.
-drop_files(MovieIds) ->
-    Rows = np_db:rows("SELECT r.id, coalesce(r.server_id, 1) AS srv FROM recordings r JOIN movies m ON m.id = r.movie_id "
-                      "WHERE r.movie_id = ANY($1::bigint[]) AND m.source LIKE '%/rec_' || r.id || '.ts'", [MovieIds]),
-    [np_cluster:node_call(S, "/rec_delete", #{<<"id">> => I}, 10000) || #{<<"id">> := I, <<"srv">> := S} <- Rows],
-    ok.
+-export([done/2, validate/2, programmes/1]).
 
 %% the engine finished a recording: keep it as a movie (category + bouquets chosen on the recording)
 done(B, _Node) ->

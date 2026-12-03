@@ -325,8 +325,10 @@ spec(<<"providers">>, _) ->
         "x.name, x.url, x.username, x.password, x.output, false"), "providers"};
 
 %% XC VM / XUI "adult content" comes along; a re-import only turns it on
+%% XUI / XC VM number the radio categories apart (1, 2...): here they are live categories, placed after the live ones like in the apps
 spec(<<"categories">>, #{conn := C, cmd := Cmd}) ->
-    {["SELECT JSON_OBJECT('id', id, 'type', category_type, 'name', category_name, 'sort', cat_order, 'adult', ",
+    {["SELECT JSON_OBJECT('id', id, 'type', category_type, 'name', category_name, 'sort', CASE WHEN category_type = 'radio' THEN cat_order + "
+      "(SELECT COALESCE(MAX(l.cat_order), 0) FROM streams_categories l WHERE l.category_type = 'live') ELSE cat_order END, 'adult', ",
       opt(src_cols(C, Cmd, "streams_categories"), "is_adult"), ") FROM streams_categories ORDER BY id"],
      fun(R, P) ->
          Kind = case s(R, <<"type">>) of <<"movie">> -> <<"movie">>; <<"series">> -> <<"series">>; _ -> <<"live">> end,
@@ -472,7 +474,8 @@ spec(<<"episodes">>, #{conn := C, cmd := Cmd}) ->
      "  CASE WHEN y.added > 0 THEN to_timestamp(y.added) ELSE now() END FROM y "
      "WHERE NOT EXISTS (SELECT 1 FROM episodes e WHERE e.import_ref = y.ref) ON CONFLICT DO NOTHING", "episodes"};
 
-spec(<<"bouquets">>, _) ->
+spec(<<"bouquets">>, #{conn := C, cmd := Cmd}) ->
+    channel_order(C, Cmd),
     {"SELECT JSON_OBJECT('id', id, 'n', bouquet_name, 'ch', bouquet_channels, 'rd', bouquet_radios, 'mv', bouquet_movies, 'se', bouquet_series) FROM bouquets ORDER BY bouquet_order, id",
      fun(R, P) ->
          Refs = fun(K) -> [ref(P, I) || I <- ids(g(R, K))] end,
@@ -758,6 +761,17 @@ tmdb_settings(C, Cmd) ->
                     end;
                 _ -> ok
             end
+    end.
+
+%% XUI / XC VM "Channel numbering": bouquet (their default: order inside the line's bouquets) or manual (Channel order page),
+%% so the apps keep the same channel order
+channel_order(C, Cmd) ->
+    case query(C, Cmd, "SELECT JSON_OBJECT('t', channel_number_type) FROM settings LIMIT 1", fun(R, A) -> A ++ R end, []) of
+        {ok, [R | _]} ->
+            V = case s(R, <<"t">>) of <<"manual">> -> <<"manual">>; _ -> <<"bouquet">> end,
+            np_db:q("INSERT INTO settings(key, value) VALUES ('channel_order', $1::text::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [np_util:enc(V)]),
+            np_cache:ldel(settings);
+        _ -> ok
     end.
 
 %% columns of a source table (older XC / XUI versions do not have all of them)

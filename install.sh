@@ -146,6 +146,7 @@ install -d -m 750 -o nexpanel -g nexpanel /var/lib/nexpanel
 install -d -m 700 -o nexpanel -g nexpanel /var/lib/nexpanel-valkey /var/backups/nexpanel /var/lib/nexpanel/backups
 chmod -R go-rwx /var/lib/nexpanel-valkey /var/backups/nexpanel /var/lib/nexpanel/backups
 install -d -m 700 -o nexpanel -g nexpanel /var/lib/nexpanel/ssh
+install -d -m 750 -o nexpanel -g nexpanel /var/lib/nexpanel/modules
 install -d -m 755 /var/lib/nexpanel/acme /var/lib/nexpanel/acme/.well-known /var/lib/nexpanel/acme/.well-known/acme-challenge
 install -d -m 750 -o root -g nexpanel /etc/nexpanel /etc/nexpanel/tls
 install -d -m 750 -o nexpanel -g nexpanel /var/lib/nexpanel/update /var/lib/nexpanel/action

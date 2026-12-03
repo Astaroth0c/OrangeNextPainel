@@ -1,8 +1,8 @@
 -module(np_dbbackup).
 -behaviour(gen_server).
 %% Scheduled backups of the panel database on the panel server (pg_dump custom format), 1 to 24 a day, kept N days; manual
-%% backup, download and restore from the Backups page.
--export([start_link/0, list/0, create/0, delete/1, file/1, restore/1, hours/0]).
+%% backup, download and restore from the Backups page. Modules: a copy before each install / update (nexpanel-...-mod-ID.dump).
+-export([start_link/0, list/0, create/0, create/1, delete/1, file/1, restore/1, toc/1, hours/0]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 -define(DIR, "/var/lib/nexpanel/backups").
@@ -14,6 +14,7 @@ list() ->
     lists:reverse(lists:sort([#{name => list_to_binary(F), size => filelib:file_size(filename:join(?DIR, F))} || F <- Fs, valid(F)])).
 
 create() -> gen_server:call(?MODULE, create, 1800000).
+create(Tag) -> gen_server:call(?MODULE, {create, Tag}, 1800000).
 restore(Name) -> gen_server:call(?MODULE, {restore, Name}, 3600000).
 
 delete(Name) ->
@@ -29,7 +30,14 @@ file(Name) ->
         false -> {error, <<"No such backup">>}
     end.
 
-valid(F) -> re:run(F, "^nexpanel-[0-9]{8}-[0-9]{6}\\.dump$") =/= nomatch.
+%% what a copy contains (pg_restore -l), <<>> if it cannot be read
+toc(Name) ->
+    case file(Name) of
+        {ok, P} -> case run("/usr/bin/pg_restore", ["-l", P], []) of {0, T} -> T; _ -> <<>> end;
+        _ -> <<>>
+    end.
+
+valid(F) -> re:run(F, "^nexpanel-[0-9]{8}-[0-9]{6}(-mod-[a-z][a-z0-9_]{1,39})?\\.dump$") =/= nomatch.
 
 init([]) ->
     filelib:ensure_dir(?DIR ++ "/"),
@@ -52,7 +60,8 @@ newest_slot() ->
         _ -> none
     end.
 
-handle_call(create, _, S) -> {reply, dump(), S};
+handle_call(create, _, S) -> {reply, dump(""), S};
+handle_call({create, Tag}, _, S) -> {reply, dump("-" ++ binary_to_list(Tag)), S};
 handle_call({restore, Name}, _, S) ->
     R = case file(Name) of
             {ok, P} -> restore_file(P);
@@ -85,7 +94,7 @@ handle_info(tick, S = #{last := Last}) ->
     Slot = {Y, M, D, H},
     case Slot =/= Last andalso lists:member(H, hours()) of
         true ->
-            case dump() of
+            case dump("") of
                 {ok, _} -> ok;
                 {error, E} -> logger:error("scheduled backup failed: ~s", [E])
             end,
@@ -95,9 +104,9 @@ handle_info(tick, S = #{last := Last}) ->
     end;
 handle_info(_, S) -> {noreply, S}.
 
-dump() ->
+dump(Tag) ->
     {{Y, M, D}, {H, Mi, Se}} = calendar:local_time(),
-    Name = lists:flatten(io_lib:format("nexpanel-~4..0B~2..0B~2..0B-~2..0B~2..0B~2..0B.dump", [Y, M, D, H, Mi, Se])),
+    Name = lists:flatten(io_lib:format("nexpanel-~4..0B~2..0B~2..0B-~2..0B~2..0B~2..0B~s.dump", [Y, M, D, H, Mi, Se, Tag])),
     Tmp = filename:join(?DIR, Name ++ ".part"),
     case pg("/usr/bin/pg_dump", ["-Fc", "--exclude-table-data=sync_log", "-f", Tmp]) of
         {0, _} -> ok = file:change_mode(Tmp, 8#600), ok = file:rename(Tmp, filename:join(?DIR, Name)), {ok, list_to_binary(Name)};

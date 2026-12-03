@@ -1,5 +1,5 @@
 import { LayoutDashboard, Radio, Film, Clapperboard, FolderTree, Layers, CalendarClock, Users, Store, Package, Activity, ScrollText,
-  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, ShieldAlert, CircleArrowUp, Zap, ListChecks, ListVideo } from "lucide-react";
+  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, ShieldAlert, CircleArrowUp, Zap, ListChecks, ListVideo, Puzzle } from "lucide-react";
 
 export const can = (user, k) => { const p = user?.permissions || []; return p.includes("*") || p.includes(k); };
 export const pageOk = (user, pg) => (pg.any || [pg.key]).some((k) => can(user, k));
@@ -38,6 +38,7 @@ export const ADMIN_PAGES = [
   { key: "backups", path: "/backups", label: "Backups", icon: Archive, group: "System" },
   { key: "import", path: "/import", label: "Import a panel", icon: DatabaseZap, group: "System" },
   { key: "settings", path: "/settings", label: "Settings", icon: Settings, group: "System", sub: [["General", "/settings"], ["Playlists & API", "/settings?tab=playlists"], ["Performance", "/settings?tab=performance"], ["Streaming", "/settings?tab=streaming"], ["Security", "/settings?tab=security"], ["Lines & Resellers", "/settings?tab=lines"], ["Restreamers", "/settings?tab=restreamers"], ["Integrations", "/settings?tab=integrations"], ["MAG & Enigma2", "/settings?tab=devices"], ["Status videos", "/settings?tab=videos"], ["Logs", "/settings?tab=logs"]] },
+  { key: "modules", path: "/modules", label: "Modules", icon: Puzzle, group: "System", sub: [["Install a module", "/modules?new=1"], ["Manage modules", "/modules"]] },
   { key: "updates", path: "/updates", label: "Updates", icon: CircleArrowUp, group: "System" },
   { key: "telegram", path: "/telegram", label: "Telegram Bot", icon: Bot, group: "System" },
   // top bar menus (not in the sidebar)

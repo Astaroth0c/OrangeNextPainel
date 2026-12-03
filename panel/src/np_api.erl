@@ -15,6 +15,8 @@ handle(<<"GET">>, [<<"api">>, <<"ssl_probe">>, Code], Req) ->
             end;
         _ -> np_util:err(Req, 404, <<"Not found">>)
     end;
+%% a module's own program (its secret): SQL, cache refresh, activity log, its settings
+handle(_, [<<"api">>, <<"module_sdk">>, Id | Rest], Req) -> np_modules:sdk(Id, Rest, Req);
 handle(<<"GET">>, [<<"api">>, <<"info">>], Req) ->
     np_util:ok(Req, #{<<"service_name">> => np_db:setting(<<"service_name">>), <<"public_url">> => np_util:public_base(Req), <<"version">> => version()});
 handle(M, [<<"api">>, Area | Rest], Req) ->

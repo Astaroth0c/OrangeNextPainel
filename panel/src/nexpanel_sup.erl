@@ -23,6 +23,7 @@ init([]) ->
         #{id => np_remind, start => {np_remind, start_link, []}},
         #{id => np_autorestart, start => {np_autorestart, start_link, []}},
         #{id => np_update, start => {np_update, start_link, []}},
+        #{id => np_modules, start => {np_modules, start_link, []}, shutdown => 10000},
         #{id => np_boot, start => {np_boot, start_link, []}, restart => transient}
     ],
     {ok, {#{strategy => one_for_one, intensity => 100, period => 10}, Children}}.

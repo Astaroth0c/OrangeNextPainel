@@ -101,10 +101,10 @@ export function ResellerHome() {
       {me?.motd && <div className="rounded-lg p-3 border border-amber-500/30 bg-amber-500/5 text-xs text-amber-100 whitespace-pre-line" data-testid="reseller-motd">{me.motd}</div>}
       {g.notice && <div className="rounded-lg p-3 border border-blue-500/30 bg-blue-500/5 text-xs text-blue-100 whitespace-pre-line" data-testid="reseller-group-notice">{g.notice}</div>}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Kpi testid="reseller-kpi-credits" label="Credits" value={fmt.credits(user.credits)} icon={Coins} tone="green" />
-        <Kpi testid="reseller-kpi-active" label="Active lines" value={s.active ?? "—"} sub={`${s.lines ?? 0} total`} icon={Users} tone="blue" />
-        <Kpi testid="reseller-kpi-expiring" label="Expiring in 7 days" value={s.expiring_7d ?? "—"} sub={`${s.expired ?? 0} expired`} icon={Clock} tone={s.expiring_7d ? "amber" : "slate"} />
-        <Kpi testid="reseller-kpi-connections" label="Watching now" value={s.connections ?? "—"} sub={`${s.trials_used ?? 0}/${g.trials_allowed ?? 0} trials this ${g.trials_period || "day"}`} icon={Activity} />
+        <Kpi testid="reseller-kpi-credits" to="/logs" label="Credits" value={fmt.credits(user.credits)} icon={Coins} tone="green" />
+        <Kpi testid="reseller-kpi-active" to="/lines?status=active" label="Active lines" value={s.active ?? "—"} sub={`${s.lines ?? 0} total`} icon={Users} tone="blue" />
+        <Kpi testid="reseller-kpi-expiring" to="/lines?status=expiring" label="Expiring in 14 days" value={s.expiring_14d ?? "—"} sub={`${s.expired ?? 0} expired`} icon={Clock} tone={s.expiring_14d ? "amber" : "slate"} />
+        <Kpi testid="reseller-kpi-connections" to={can(user, "view_connections") ? "/connections" : undefined} label="Watching now" value={s.connections ?? "—"} sub={`${s.trials_used ?? 0}/${g.trials_allowed ?? 0} trials this ${g.trials_period || "day"}`} icon={Activity} />
       </div>
       <div className="grid lg:grid-cols-[1fr_1.3fr] gap-3">
         <Card className="p-5 space-y-4">

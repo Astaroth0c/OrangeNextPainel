@@ -80,7 +80,7 @@ export default function Backups() {
         {d && !d.items.length && <div className="p-4 text-xs text-slate-500">No backup yet.</div>}
         {d?.items.map((b) => (
           <div key={b.name} className="flex items-center gap-3 p-3 text-xs" data-testid={`backup-row-${b.name}`}>
-            <span className="font-mono text-slate-200 flex-1 truncate">{b.name}</span>
+            <span className="font-mono text-slate-200 flex-1 truncate">{b.name}{/-mod-([a-z0-9_]+)\.dump$/.test(b.name) && <span className="ml-2 font-sans text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300" data-testid={`backup-module-${b.name}`}>before module {b.name.match(/-mod-([a-z0-9_]+)\.dump$/)[1]}</span>}</span>
             <span className="font-mono text-slate-400">{fmt.bytes(b.size)}</span>
             <IconBtn icon={Download} title="Download" onClick={() => download(b.name).catch((e) => toast(e.message, "err"))} data-testid={`backup-download-${b.name}`} />
             <IconBtn icon={RotateCcw} title="Restore" onClick={() => setAsk({ kind: "restore", name: b.name })} data-testid={`backup-restore-${b.name}`} />

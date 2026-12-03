@@ -1,6 +1,6 @@
 -module(np_watch).
 -behaviour(gen_server).
--export([start_link/0, scan_now/1, init/1, handle_call/3, handle_cast/2, handle_info/2, parse/3]).
+-export([start_link/0, scan_now/1, init/1, handle_call/3, handle_cast/2, handle_info/2, parse/3, forget/2]).
 
 %% Watch folders, like XC_VM: every minute, folders whose interval is due are scanned on their server (Go /scan).
 %% New files settled for 30 s are read by the engine (Go /sniff: real container, complete or not) and become movies or
@@ -114,6 +114,7 @@ label(K) -> K.
 
 %% a file that gave nothing last time is tried again when it changed, else every 6 h (TMDB is not asked at every scan)
 retry(undefined, _) -> true;
+retry(#{<<"status">> := <<"removed">>}, _) -> false;
 retry(#{<<"status">> := St, <<"size">> := S0, <<"age">> := Age}, S) ->
     case lists:member(St, [<<"no_match">>, <<"no_category">>, <<"duplicate">>, <<"failed">>]) of
         true -> S =/= S0 orelse Age > ?RETRY_S;
@@ -364,6 +365,22 @@ delete_missing(F = #{<<"id">> := Id}, Sizes) ->
     N = Gone("movies") + Gone("episodes"),
     np_db:q("DELETE FROM series s WHERE watch_folder_id = $1 AND NOT EXISTS (SELECT 1 FROM episodes e WHERE e.series_id = s.id)", [Id]),
     N.
+
+%% deleted in the panel (movies, series, episodes): the file stays on its server and the watch folder does not add it again
+%% (Results > Add again)
+forget(Res, Ids) ->
+    Ep = "SELECT e.server_id, e.source, s.name || ' S' || lpad(e.season::text, 2, '0') || 'E' || lpad(e.episode::text, 2, '0') AS title "
+         "FROM episodes e JOIN series s ON s.id = e.series_id WHERE ",
+    Sql = case Res of
+              <<"movies">> -> "SELECT server_id, source, name AS title FROM movies WHERE id = ANY($1::bigint[])";
+              <<"episodes">> -> [Ep, "e.id = ANY($1::bigint[])"];
+              <<"series">> -> [Ep, "e.series_id = ANY($1::bigint[])"]
+          end,
+    np_db:q(["INSERT INTO watch_logs(folder_id, kind, path, status, title, detail) SELECT f.id, f.kind, x.source, 'removed', x.title, "
+             "'Deleted in the panel, the file is kept: not added again' FROM (", Sql, ") x JOIN watch_folders f ON f.server_id = x.server_id "
+             "AND starts_with(x.source, rtrim(f.path, '/') || '/') ON CONFLICT (folder_id, path) DO UPDATE SET status = 'removed', "
+             "title = EXCLUDED.title, detail = EXCLUDED.detail, item_id = NULL, updated_at = now()"], [Ids]),
+    ok.
 
 log(F, Path, {St, Title, Item, Detail}, Extra) ->
     np_db:q("INSERT INTO watch_logs(folder_id, kind, path, status, title, detail, item_id, container, size) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) "

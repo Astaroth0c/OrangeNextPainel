@@ -26,7 +26,8 @@ jobs:
           if git ls-files | grep -Ei '\.(sql\.gz|dump|gob|pem|key|p12|pfx|har|env)$|(^|/)\.env|(^|/)backups?/|(^|/)id_(rsa|ed25519)' ; then
             echo "database, backup or key file in the repository"; exit 1
           fi
-          git ls-files '*.sql' | grep -vx 'db/schema.sql' && { echo "SQL file in the repository"; exit 1; } || true
+          # only the schema and the migrations of the example modules (examples/modules/ID/migrations/*.sql, uninstall.sql)
+          git ls-files '*.sql' | grep -vx 'db/schema.sql' | grep -vE '^examples/modules/[a-z][a-z0-9_]*/(migrations/[^/]+|uninstall)\.sql$' && { echo "SQL file in the repository"; exit 1; } || true
 
       # sessions, backups and the panel node cookie must stay readable by the panel only on every installed server
       - name: Private files stay private

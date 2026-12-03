@@ -8,6 +8,7 @@ export const RESULTS = {
   imported: ["done", "Added"], linked: ["done", "Linked"], upgraded: ["done", "Upgraded"], duplicate: ["pending", "Duplicate"],
   no_match: ["trial", "No TMDB match"], no_category: ["trial", "No category"], writing: ["connecting", "Copying"],
   incomplete: ["trial", "Incomplete"], broken: ["failed", "Unreadable"], failed: ["failed", "Failed"], deleted: ["disabled", "Removed"],
+  removed: ["disabled", "Deleted in the panel"],
 };
 const STATUS_OPTS = Object.entries(RESULTS).map(([value, [, label]]) => ({ value, label }));
 const itemLink = (r) => (r.kind === "movie" ? `/movies?open=${r.item_id}` : `/series?q=${encodeURIComponent((r.title || "").replace(/ S\d+E\d+$/, ""))}`);
@@ -24,7 +25,7 @@ export function WatchLogs({ folderId }) {
     try { const r = await api("/admin/watch_logs/clear", { method: "POST", body: { folder_id: folderId || 0 } }); ctx.toast(`${r.deleted} result(s) cleared`); ctx.reload(); } catch (e) { ctx.toast(e.message, "err"); }
   };
   return (
-    <ResourcePage compact testid="watch-logs" title="Results" sub="Last result of every file found. Files that gave nothing are tried again when they change, or every 6 hours."
+    <ResourcePage compact testid="watch-logs" title="Results" sub="Last result of every file found. Files that gave nothing are tried again when they change, or every 6 hours. Items deleted in the panel are not added again (their file is kept): Clear results keeps them, use Add again on the row."
       endpoint="/admin/watch_logs" canCreate={false} canEdit={false} bulk={["delete"]} urlKeys={["folder_id"]}
       header={(ctx) => <Button onClick={() => clear(ctx)} data-testid="watch-logs-clear-btn">Clear results</Button>}
       filters={[
@@ -44,7 +45,7 @@ export function WatchLogs({ folderId }) {
         { key: "folder_name", label: "Folder", render: (r) => <span className="text-[11px] text-slate-400">{r.folder_name}</span> },
         { key: "updated_at", label: "When", render: (r) => <span className="font-mono text-[11px] text-slate-400">{fmt.dateTime(r.updated_at)}</span> },
       ]}
-      rowActions={(r, ctx) => <IconBtn icon={RotateCcw} title="Try again now" data-testid={`wl-retry-${r.id}`} onClick={() => retry(r, ctx)} />}
+      rowActions={(r, ctx) => <IconBtn icon={RotateCcw} title={r.status === "removed" ? "Add again (deleted in the panel, the file was kept)" : "Try again now"} data-testid={`wl-retry-${r.id}`} onClick={() => retry(r, ctx)} />}
     />
   );
 }

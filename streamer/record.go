@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"io"
 	"log"
@@ -201,28 +200,6 @@ func finishRec(r *recorder, cancelled bool) {
 		os.Remove(r.path)
 	}
 	panelPost("/internal/recording_done", map[string]any{"id": r.job.ID, "ok": ok, "path": r.path, "bytes": r.bytes, "error": msg}, nil)
-}
-
-// handleRecDelete removes one finished recording file (rec_<id>.ts in the recordings folder) and nothing else
-func handleRecDelete(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		ID int64 `json:"id"`
-	}
-	json.NewDecoder(io.LimitReader(r.Body, 1<<10)).Decode(&req)
-	recMu.Lock()
-	_, busy := running[req.ID]
-	recMu.Unlock()
-	if req.ID <= 0 || busy {
-		jsonErr(w, 400, "not a finished recording")
-		return
-	}
-	err := os.Remove(filepath.Join(recDir, fmt.Sprintf("rec_%d.ts", req.ID)))
-	if err != nil && !os.IsNotExist(err) {
-		jsonErr(w, 500, "cannot remove the file")
-		return
-	}
-	log.Printf("recording file %d removed", req.ID)
-	w.Write([]byte(`{"ok":true}`))
 }
 
 /* ---------- VOD subtitles: SRT / WebVTT files served as WebVTT (UTF-8) ---------- */

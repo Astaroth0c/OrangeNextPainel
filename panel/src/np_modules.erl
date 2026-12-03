@@ -1,0 +1,801 @@
+-module(np_modules).
+-behaviour(gen_server).
+%% Modules (like XC VM, plus their own tables): a .zip or a GitHub repository with module.json, SQL migrations,
+%% pages (web/) and an optional program run by the panel. Full database access, accepted by the admin at install.
+%% Each install / update: the module is checked first (np_modscan), the admin reads the report and confirms, a copy of the
+%% database is made, then it is installed; "Go back" restores that copy and the previous files.
+-export([start_link/0, init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
+-export([list/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/4, discard/1, job/1, rollback/2, check_updates/0,
+         enable/3, uninstall/3, save_settings/3, logs/1, proxy/3, public/2, static/2, sdk/3, event/2]).
+
+-define(PORT0, 26100).
+-define(MAX_ZIP, 30000000).
+-define(MAX_FILES, 200000000).
+
+dir() -> os:getenv("NP_MODULES_DIR", "/var/lib/nexpanel/modules").
+gh_api() -> os:getenv("NP_GITHUB_API", "https://api.github.com").
+
+start_link() -> gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
+
+init([]) ->
+    process_flag(trap_exit, true),
+    self() ! boot,
+    rm(filename:join(dir(), ".staging")),
+    {ok, #{run => #{}, staged => #{}, jobs => #{}}}.
+
+%% ---------------------------------------------------------------- admin API
+
+list() ->
+    Run = gen_server:call(?MODULE, running),
+    [M#{<<"running">> => maps:is_key(Id, Run), <<"update_available">> => newer(maps:get(<<"latest">>, M), maps:get(<<"version">>, M)),
+        <<"manifest">> => jd(maps:get(<<"manifest">>, M)), <<"settings">> => jd(maps:get(<<"settings">>, M)), <<"scan">> => jd(maps:get(<<"scan">>, M)),
+        <<"rollback">> => case rollback_info(Id) of undefined -> null; I -> I end}
+     || M = #{<<"id">> := Id} <- np_db:rows("SELECT id, name, version, description, author, author_url, source, repo, latest, enabled, manifest, settings, "
+                                           "scan, status, installed_at::text, updated_at::text FROM modules ORDER BY name", [])].
+
+menu() ->
+    [#{<<"id">> => Id, <<"module">> => N, <<"label">> => maps:get(<<"label">>, E, N), <<"path">> => maps:get(<<"path">>, E, <<"/">>)}
+     || #{<<"id">> := Id, <<"name">> := N, <<"manifest">> := Mf0} <- np_db:rows("SELECT id, name, manifest FROM modules WHERE enabled ORDER BY name", []),
+        Mf <- [jd(Mf0)],
+        E <- case maps:get(<<"menu">>, Mf, []) of L when is_list(L) -> [X || X <- L, is_map(X)]; _ -> [] end].
+
+%% step 1: unpack and check the module, nothing is installed yet; the admin reads the report, then confirms (step 2)
+review_zip(Bin, U, Ip) when byte_size(Bin) > ?MAX_ZIP -> install_err(U, Ip, <<"The .zip is bigger than 30 MB">>);
+review_zip(Bin, U, Ip) -> stage(Bin, #{<<"source">> => <<"zip">>, <<"repo">> => <<>>, <<"latest">> => <<>>}, U, Ip).
+
+review_github(Url, U, Ip) ->
+    case repo(Url) of
+        error -> {error, <<"Give a GitHub repository: https://github.com/owner/name or owner/name">>};
+        {ok, Repo} ->
+            case fetch(Repo) of
+                {ok, Bin, Tag} -> stage(Bin, #{<<"source">> => <<"github">>, <<"repo">> => Repo, <<"latest">> => Tag}, U, Ip);
+                {error, E} -> {error, E}
+            end
+    end.
+
+%% GitHub update: the new version is checked again, with what changed since the installed one
+review_update(Id, U, Ip) ->
+    case np_db:row("SELECT source, repo FROM modules WHERE id = $1", [Id]) of
+        #{<<"source">> := <<"github">>, <<"repo">> := Repo} -> review_github(Repo, U, Ip);
+        undefined -> {error, <<"Unknown module">>};
+        _ -> {error, <<"This module was sent as a .zip: send the new .zip to update it">>}
+    end.
+
+%% newest version of the GitHub modules (Modules page and once a day)
+check_updates() ->
+    lists:foreach(fun(#{<<"id">> := Id, <<"repo">> := Repo}) ->
+                      case latest(Repo) of
+                          {ok, V} -> np_db:q("UPDATE modules SET latest = $2 WHERE id = $1", [Id, V]);
+                          _ -> ok
+                      end
+                  end, np_db:rows("SELECT id, repo FROM modules WHERE source = 'github' AND repo <> ''", [])).
+
+enable(Id, On, {U, Ip}) ->
+    case np_db:q("UPDATE modules SET enabled = $2, updated_at = now() WHERE id = $1", [Id, On]) of
+        {ok, 1} ->
+            gen_server:call(?MODULE, {restart, Id}, 30000),
+            np_log:act(U, Ip, case On of true -> <<"module_enable">>; false -> <<"module_disable">> end, <<"modules">>, null, #{<<"id">> => Id}),
+            ok;
+        _ -> {error, <<"Unknown module">>}
+    end.
+
+save_settings(Id, Vals, {U, Ip}) when is_map(Vals) ->
+    case np_db:row("SELECT manifest, settings FROM modules WHERE id = $1", [Id]) of
+        undefined -> {error, <<"Unknown module">>};
+        #{<<"manifest">> := Mf0, <<"settings">> := Old0} ->
+            Mf = jd(Mf0), Old = jd(Old0),
+            Keys = [K || #{<<"key">> := K} <- setting_defs(Mf)],
+            New = maps:merge(Old, maps:with(Keys, Vals)),
+            np_db:q("UPDATE modules SET settings = $2::jsonb, updated_at = now() WHERE id = $1", [Id, np_util:enc(New)]),
+            gen_server:call(?MODULE, {restart, Id}, 30000),
+            np_log:act(U, Ip, <<"module_settings">>, <<"modules">>, null, #{<<"id">> => Id, <<"keys">> => maps:keys(maps:with(Keys, Vals))}),
+            ok
+    end;
+save_settings(_, _, _) -> {error, <<"Invalid settings">>}.
+
+uninstall(Id, KeepData, {U, Ip}) ->
+    case np_db:row("SELECT id FROM modules WHERE id = $1", [Id]) of
+        undefined -> {error, <<"Unknown module">>};
+        _ ->
+            gen_server:call(?MODULE, {stop, Id}, 30000),
+            Dir = filename:join(dir(), binary_to_list(Id)),
+            R = case {KeepData, file:read_file(filename:join(Dir, "uninstall.sql"))} of
+                    {false, {ok, Sql}} -> run_sql(Sql);
+                    _ -> ok
+                end,
+            case R of
+                ok ->
+                    np_db:q("DELETE FROM modules WHERE id = $1", [Id]),
+                    rm(Dir),
+                    rm(prev(Id)),
+                    file:delete(prev(Id) ++ ".json"),
+                    np_log:act(U, Ip, <<"module_uninstall">>, <<"modules">>, null, #{<<"id">> => Id, <<"keep_data">> => KeepData}),
+                    ok;
+                {error, E} -> {error, <<"uninstall.sql failed: ", E/binary>>}
+            end
+    end.
+
+logs(Id) -> gen_server:call(?MODULE, {logs, Id}).
+
+%% ---------------------------------------------------------------- install
+
+stage(Bin, Src, U, Ip) ->
+    Tok = token(),
+    Tmp = filename:join([dir(), ".staging", binary_to_list(Tok)]),
+    try
+        ok = filelib:ensure_dir(filename:join(Tmp, "x")),
+        Root = case unpack(Bin, Tmp) of {ok, R} -> R; {error, E1} -> throw(E1) end,
+        {Id, Name, Ver, Mf} = manifest(Root),
+        Old = np_db:row("SELECT version, manifest FROM modules WHERE id = $1", [Id]),
+        {Diff, Opts} = case Old of
+                           undefined -> {null, #{}};
+                           #{<<"version">> := OV, <<"manifest">> := OMf} ->
+                               {A, Rm, Ch} = diff(mdir(Id), Root),
+                               Cut = fun(L) -> lists:sublist(L, 100) end,
+                               {#{<<"from_version">> => OV, <<"added">> => Cut(A), <<"removed">> => Cut(Rm), <<"changed">> => Cut(Ch),
+                                  <<"counts">> => #{<<"added">> => length(A), <<"removed">> => length(Rm), <<"changed">> => length(Ch)}},
+                                #{changed => sets:from_list(A ++ Ch), old_mf => jd(OMf)}}
+                       end,
+        Report = np_modscan:scan(Root, Id, Mf, Opts),
+        Done = [N || #{<<"name">> := N} <- np_db:rows("SELECT name FROM module_migrations WHERE module_id = $1", [Id])],
+        Migs = [M || F <- lists:sort(filelib:wildcard(filename:join([Root, "migrations", "*.sql"]))), M <- [list_to_binary(filename:basename(F))],
+                     not lists:member(M, Done)],
+        {Nick, Url} = author(Mf),
+        Review = #{<<"token">> => Tok,
+                   <<"module">> => #{<<"id">> => Id, <<"name">> => Name, <<"version">> => Ver, <<"description">> => str(maps:get(<<"description">>, Mf, <<>>)),
+                                     <<"author">> => Nick, <<"author_url">> => Url, <<"source">> => maps:get(<<"source">>, Src), <<"repo">> => maps:get(<<"repo">>, Src)},
+                   <<"installed">> => case Old of undefined -> null; #{<<"version">> := V} -> V end,
+                   <<"report">> => Report, <<"diff">> => Diff, <<"migrations">> => Migs,
+                   <<"needs_name">> => maps:get(<<"level">>, Report) =:= <<"critical">>},
+        ok = gen_server:call(?MODULE, {stage, Tok, #{tmp => Tmp, root => Root, src => Src, id => Id, mf => Mf, review => Review}}),
+        np_log:act(U, Ip, <<"module_check">>, <<"modules">>, null, #{<<"id">> => Id, <<"version">> => Ver, <<"level">> => maps:get(<<"level">>, Report)}),
+        {ok, Review}
+    catch
+        throw:Msg when is_binary(Msg) -> rm(Tmp), install_err(U, Ip, Msg);
+        C:Er:St -> rm(Tmp), logger:error("module check ~p:~p ~p", [C, Er, St]), install_err(U, Ip, <<"The module could not be checked (see the panel log)">>)
+    end.
+
+manifest(Root) ->
+    Mf = case file:read_file(filename:join(Root, "module.json")) of
+             {ok, J} -> try json:decode(J) catch _:_ -> throw(<<"module.json is not valid JSON">>) end;
+             _ -> throw(<<"module.json is missing">>)
+         end,
+    is_map(Mf) orelse throw(<<"module.json is not valid JSON">>),
+    Id = case maps:get(<<"id">>, Mf, <<>>) of
+             I when is_binary(I) -> case re:run(I, "^[a-z][a-z0-9_]{1,39}$") of {match, _} -> I; _ -> throw(<<"module.json: id must be 2-40 lowercase letters, digits or _">>) end;
+             _ -> throw(<<"module.json: id is missing">>)
+         end,
+    Name = case maps:get(<<"name">>, Mf, <<>>) of N when is_binary(N), N =/= <<>> -> N; _ -> throw(<<"module.json: name is missing">>) end,
+    {Id, Name, str(maps:get(<<"version">>, Mf, <<"0">>)), Mf}.
+
+%% files added, removed, changed since the installed version
+diff(Dir, Root) ->
+    Old = case filelib:is_dir(Dir) of true -> np_modscan:hashes(Dir); false -> #{} end,
+    New = np_modscan:hashes(Root),
+    {lists:sort([F || F <- maps:keys(New), not maps:is_key(F, Old)]),
+     lists:sort([F || F <- maps:keys(Old), not maps:is_key(F, New)]),
+     lists:sort([F || {F, H} <- maps:to_list(New), maps:is_key(F, Old), maps:get(F, Old) =/= H])}.
+
+%% module.json "author": "Nick" or {"nickname": "Nick", "name": "...", "url": "https://..."}
+author(Mf) ->
+    case maps:get(<<"author">>, Mf, <<>>) of
+        A when is_binary(A) -> {clip(A, 60), <<>>};
+        #{} = A ->
+            N = case [X || K <- [<<"nickname">>, <<"name">>], X <- [maps:get(K, A, <<>>)], is_binary(X), string:trim(X) =/= <<>>] of [F | _] -> F; [] -> <<>> end,
+            U = case maps:get(<<"url">>, A, <<>>) of
+                    Url when is_binary(Url) -> case re:run(Url, "^https?://[^\\s\"'<>]+$") of {match, _} -> clip(Url, 300); _ -> <<>> end;
+                    _ -> <<>>
+                end,
+            {clip(N, 60), U};
+        _ -> {<<>>, <<>>}
+    end.
+
+clip(B, N) ->
+    T = string:trim(B),
+    case string:length(T) > N of true -> unicode:characters_to_binary(string:slice(T, 0, N)); false -> T end.
+
+%% step 2: install what was checked (box ticked; serious risks: the module name typed)
+confirm(Tok, Accept, Typed, UI) ->
+    case gen_server:call(?MODULE, {staged, Tok}) of
+        undefined -> {error, <<"This check has expired: check the module again">>};
+        #{id := Id, review := #{<<"needs_name">> := NeedName, <<"module">> := #{<<"name">> := Name}}} = St ->
+            case {Accept, NeedName andalso not name_ok(Typed, Id, Name)} of
+                {false, _} -> {error, <<"Tick the box: you are responsible for what this module does">>};
+                {true, true} -> {error, <<"Serious risks found: type the module name to install it anyway">>};
+                {true, false} ->
+                    case gen_server:call(?MODULE, {job_start, Tok, Id}) of
+                        busy -> {error, <<"This module is already being installed or restored">>};
+                        ok -> spawn(fun() -> run_install(Tok, St, UI) end), {ok, #{<<"job">> => Tok}}
+                    end
+            end
+    end.
+
+name_ok(T0, Id, Name) when is_binary(T0) ->
+    T = string:lowercase(string:trim(T0)),
+    T =/= <<>> andalso (T =:= Id orelse T =:= string:lowercase(string:trim(Name)));
+name_ok(_, _, _) -> false.
+
+discard(Tok) -> gen_server:call(?MODULE, {discard, Tok}).
+
+job(Tok) -> gen_server:call(?MODULE, {job, Tok}).
+
+run_install(Tok, #{tmp := Tmp, root := Root, src := Src, id := Id, mf := Mf, review := Rv}, {U, Ip}) ->
+    Step = fun(S) -> gen_server:cast(?MODULE, {job, Tok, #{<<"step">> => S}}) end,
+    Res = try
+              Step(<<"backup">>),
+              Backup = case catch np_dbbackup:create(<<"mod-", Id/binary>>) of
+                           {ok, B} -> B;
+                           {error, E} when is_binary(E) -> throw(<<"The copy of the database failed, nothing was changed. ", E/binary>>);
+                           _ -> throw(<<"The copy of the database failed, nothing was changed">>)
+                       end,
+              apply_install(Root, Src, Id, Mf, Backup, maps:get(<<"report">>, Rv), U, Ip, Step)
+          catch
+              throw:Msg when is_binary(Msg) -> install_err(U, Ip, Msg);
+              C:Er:St -> logger:error("module install ~p:~p ~p", [C, Er, St]), install_err(U, Ip, <<"The module could not be installed (see the panel log)">>)
+          after
+              rm(Tmp)
+          end,
+    gen_server:cast(?MODULE, {job, Tok, case Res of
+                                           {ok, M} -> #{<<"done">> => true, <<"result">> => M};
+                                           {error, E2} -> #{<<"done">> => true, <<"error">> => E2}
+                                       end}).
+
+apply_install(Root, Src, Id, Mf, Backup, Report, U, Ip, Step) ->
+    Name = maps:get(<<"name">>, Mf),
+    Ver = str(maps:get(<<"version">>, Mf, <<"0">>)),
+    Old = np_db:row("SELECT version, settings FROM modules WHERE id = $1", [Id]),
+    Step(<<"files">>),
+    gen_server:call(?MODULE, {stop, Id}, 30000),
+    Dir = mdir(Id),
+    Prev = prev(Id),
+    rm(Prev),
+    %% the files of the installed version are kept for "Go back"
+    case Old =/= undefined andalso filelib:is_dir(Dir) of
+        true -> ok = filelib:ensure_dir(Prev), ok = file:rename(Dir, Prev);
+        false -> rm(Dir)
+    end,
+    ok = file:rename(Root, Dir),
+    ok = filelib:ensure_dir(Prev),
+    ok = file:write_file(Prev ++ ".json", np_util:enc(#{<<"backup">> => Backup, <<"at">> => now_iso(), <<"to">> => Ver,
+                                                        <<"from">> => case Old of undefined -> null; #{<<"version">> := V} -> V end})),
+    Step(<<"database">>),
+    Defaults = maps:from_list([{K, maps:get(<<"default">>, D, null)} || D = #{<<"key">> := K} <- setting_defs(Mf)]),
+    Settings = maps:merge(Defaults, case Old of #{<<"settings">> := S} -> case jd(S) of SM when is_map(SM) -> SM; _ -> #{} end; _ -> #{} end),
+    {Nick, Url} = author(Mf),
+    {ok, _} = np_db:q("INSERT INTO modules(id, name, version, description, author, author_url, source, repo, latest, manifest, settings, scan, status) "
+                      "VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11::jsonb,$12::jsonb,'') ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, "
+                      "version = EXCLUDED.version, description = EXCLUDED.description, author = EXCLUDED.author, author_url = EXCLUDED.author_url, "
+                      "source = EXCLUDED.source, repo = EXCLUDED.repo, latest = EXCLUDED.latest, manifest = EXCLUDED.manifest, settings = EXCLUDED.settings, "
+                      "scan = EXCLUDED.scan, updated_at = now()",
+                      [Id, Name, Ver, str(maps:get(<<"description">>, Mf, <<>>)), Nick, Url, maps:get(<<"source">>, Src), maps:get(<<"repo">>, Src),
+                       maps:get(<<"latest">>, Src), np_util:enc(Mf), np_util:enc(Settings), np_util:enc(Report)]),
+    case migrate(Id, Dir) of
+        ok -> ok;
+        {error, E2} -> np_db:q("UPDATE modules SET enabled = false, status = $2 WHERE id = $1", [Id, <<"migration failed: ", E2/binary>>]),
+                       throw(<<"Migration failed: ", E2/binary, ". The module is off; Go back restores the database copy made just before.">>)
+    end,
+    Step(<<"start">>),
+    exec_bit(Dir, Mf),
+    np_cache:bump(),
+    gen_server:call(?MODULE, {restart, Id}, 30000),
+    np_log:act(U, Ip, case Old of undefined -> <<"module_install">>; _ -> <<"module_update">> end, <<"modules">>, null,
+               #{<<"id">> => Id, <<"version">> => Ver, <<"source">> => maps:get(<<"source">>, Src), <<"repo">> => maps:get(<<"repo">>, Src),
+                 <<"check">> => maps:get(<<"level">>, Report), <<"backup">> => Backup}),
+    {ok, #{<<"id">> => Id, <<"name">> => Name, <<"version">> => Ver, <<"updated">> => Old =/= undefined, <<"backup">> => Backup}}.
+
+%% ---------------------------------------------------------------- Go back (database copy + previous files)
+
+rollback_info(Id) ->
+    try
+        {ok, J} = file:read_file(prev(Id) ++ ".json"),
+        I = #{<<"backup">> := B} = json:decode(J),
+        {ok, _} = np_dbbackup:file(B),
+        I
+    catch _:_ -> undefined
+    end.
+
+rollback(Id, UI) ->
+    case rollback_info(Id) of
+        undefined -> {error, <<"No database copy to go back to for this module">>};
+        Info ->
+            Tok = token(),
+            case gen_server:call(?MODULE, {job_start, Tok, Id}) of
+                busy -> {error, <<"This module is already being installed or restored">>};
+                ok -> spawn(fun() -> run_rollback(Tok, Id, Info, UI) end), {ok, #{<<"job">> => Tok}}
+            end
+    end.
+
+run_rollback(Tok, Id, #{<<"backup">> := B}, {U, Ip}) ->
+    Step = fun(S) -> gen_server:cast(?MODULE, {job, Tok, #{<<"step">> => S}}) end,
+    Res = try
+              Step(<<"stop">>),
+              gen_server:call(?MODULE, {stop, Id}, 30000),
+              Dir = mdir(Id),
+              Prev = prev(Id),
+              Toc = case np_dbbackup:toc(B) of <<>> -> throw(<<"The database copy cannot be read">>); T -> T end,
+              Step(<<"restore">>),
+              %% its schema and its tables made after the copy would block the restore: removed first (the copy brings back what it had)
+              clear_module(Id, np_modscan:own_tables(Dir), Toc),
+              case catch np_dbbackup:restore(B) of
+                  ok ->
+                      Step(<<"files">>),
+                      rm(Dir),
+                      case filelib:is_dir(Prev) of true -> ok = file:rename(Prev, Dir); false -> ok end,
+                      file:delete(Prev ++ ".json"),
+                      np_cache:bump(),
+                      Step(<<"start">>),
+                      gen_server:call(?MODULE, resync, 60000),
+                      np_log:act(U, Ip, <<"module_rollback">>, <<"modules">>, null, #{<<"id">> => Id, <<"backup">> => B}),
+                      {ok, #{<<"id">> => Id, <<"backup">> => B, <<"removed">> => np_db:row("SELECT id FROM modules WHERE id = $1", [Id]) =:= undefined}};
+                  {error, E} when is_binary(E) -> {error, <<E/binary, " The copy is still there: try Go back again.">>};
+                  Other -> logger:error("module rollback restore ~p", [Other]), {error, <<"The restore failed (see the panel log). The copy is still there: try Go back again.">>}
+              end
+          catch
+              throw:Msg when is_binary(Msg) -> gen_server:call(?MODULE, {restart, Id}, 30000), {error, Msg};
+              C:Er:St -> logger:error("module rollback ~p:~p ~p", [C, Er, St]), {error, <<"Go back failed (see the panel log)">>}
+          end,
+    gen_server:cast(?MODULE, {job, Tok, case Res of
+                                           {ok, M} -> #{<<"done">> => true, <<"result">> => M};
+                                           {error, E2} -> #{<<"done">> => true, <<"error">> => E2}
+                                       end}).
+
+clear_module(Id, Own, Toc) ->
+    Sql = [<<"DROP SCHEMA IF EXISTS \"mod_", Id/binary, "\" CASCADE">> |
+           [<<"DROP TABLE IF EXISTS public.\"", T/binary, "\" CASCADE">> || T <- Own, re:run(T, "^[a-z_][a-z0-9_]*$") =/= nomatch,
+                                                                         re:run(Toc, <<"^\\d+; \\d+ \\d+ TABLE public ", T/binary, " ">>, [multiline]) =:= nomatch]],
+    [case np_db:q(Q, []) of {error, E} -> logger:error("module rollback ~s: ~p", [Q, E]); _ -> ok end || Q <- Sql],
+    ok.
+
+token() -> base64:encode(crypto:strong_rand_bytes(18), #{mode => urlsafe, padding => false}).
+
+mdir(Id) -> filename:join(dir(), binary_to_list(Id)).
+prev(Id) -> filename:join([dir(), ".prev", binary_to_list(Id)]).
+
+now_iso() -> np_util:bin(calendar:system_time_to_rfc3339(erlang:system_time(second), [{offset, "Z"}])).
+
+install_err(U, Ip, Msg) ->
+    np_log:act(U, Ip, <<"module_install_failed">>, <<"modules">>, null, #{<<"error">> => Msg}),
+    {error, Msg}.
+
+%% safe unpack: no absolute path, no "..", limited size; the module may sit in one top folder (GitHub archives)
+unpack(Bin, Tmp) ->
+    case zip:list_dir(Bin) of
+        {ok, [_ | Entries]} ->
+            Files = [{F, S} || {zip_file, F, {file_info, S, _, _, _, _, _, _, _, _, _, _, _, _}, _, _, _} <- Entries],
+            Bad = [F || {F, _} <- Files, filename:pathtype(F) =/= relative orelse lists:member("..", filename:split(F))],
+            Total = lists:sum([S || {_, S} <- Files, is_integer(S)]),
+            if
+                Bad =/= [] -> {error, <<"The .zip contains unsafe paths">>};
+                Total > ?MAX_FILES -> {error, <<"The module is bigger than 200 MB unpacked">>};
+                true ->
+                    case zip:extract(Bin, [{cwd, Tmp}]) of
+                        {ok, _} ->
+                            case {filelib:is_regular(filename:join(Tmp, "module.json")), filelib:wildcard(filename:join(Tmp, "*/module.json"))} of
+                                {true, _} -> {ok, Tmp};
+                                {false, [One]} -> {ok, filename:dirname(One)};
+                                _ -> {error, <<"module.json is missing">>}
+                            end;
+                        _ -> {error, <<"The .zip cannot be read">>}
+                    end
+            end;
+        _ -> {error, <<"This is not a .zip file">>}
+    end.
+
+exec_bit(Dir, Mf) ->
+    case cmd(Mf) of
+        [Exe | _] -> case binary:match(Exe, <<"/">>) of nomatch -> ok; _ -> file:change_mode(filename:join(Dir, Exe), 8#755) end;
+        _ -> ok
+    end.
+
+%% migrations/*.sql, by name, once each, each in its own transaction
+migrate(Id, Dir) ->
+    Done = [N || #{<<"name">> := N} <- np_db:rows("SELECT name FROM module_migrations WHERE module_id = $1", [Id])],
+    Todo = [F || F <- lists:sort(filelib:wildcard(filename:join([Dir, "migrations", "*.sql"]))), not lists:member(list_to_binary(filename:basename(F)), Done)],
+    lists:foldl(fun(_, {error, _} = E) -> E;
+                   (F, ok) ->
+                        {ok, Sql} = file:read_file(F),
+                        Name = list_to_binary(filename:basename(F)),
+                        case np_db:tx(fun(C) -> squery(C, Sql), np_db:cq(C, "INSERT INTO module_migrations(module_id, name) VALUES ($1, $2)", [Id, Name]), ok end) of
+                            ok -> ok;
+                            {error, E} -> {error, <<Name/binary, ": ", (db_msg(E))/binary>>}
+                        end
+                end, ok, Todo).
+
+run_sql(Sql) ->
+    case np_db:tx(fun(C) -> squery(C, Sql), ok end) of
+        ok -> ok;
+        {error, E} -> {error, db_msg(E)}
+    end.
+
+squery(C, Sql) ->
+    Rs = case epgsql:squery(C, Sql) of L when is_list(L) -> L; R -> [R] end,
+    case [E || {error, E} <- Rs] of [] -> ok; [E | _] -> throw({db, E}) end.
+
+db_msg({error, _, _, _, Msg, _}) -> np_util:bin(Msg);
+db_msg(E) -> np_util:bin(io_lib:format("~p", [E])).
+
+%% ---------------------------------------------------------------- GitHub
+
+repo(Url) ->
+    U = string:trim(np_util:bin(Url)),
+    case re:run(U, "^(?:https?://(?:www\\.)?github\\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?/?$", [{capture, all_but_first, binary}]) of
+        {match, [O, R]} -> {ok, <<O/binary, "/", R/binary>>};
+        _ -> error
+    end.
+
+gh(Path) -> http_get(gh_api() ++ Path).
+
+http_get(Url) ->
+    Hdr = [{"user-agent", "NexPanel"}, {"accept", "application/vnd.github+json"}],
+    case httpc:request(get, {Url, Hdr}, [{timeout, 60000}, {connect_timeout, 10000}, {autoredirect, true}], [{body_format, binary}]) of
+        {ok, {{_, 200, _}, _, B}} -> {ok, B};
+        {ok, {{_, 404, _}, _, _}} -> {error, not_found};
+        {ok, {{_, C, _}, _, _}} -> {error, np_util:bin(io_lib:format("GitHub answered ~p", [C]))};
+        {error, E} -> {error, np_util:bin(io_lib:format("GitHub cannot be reached (~p)", [E]))}
+    end.
+
+%% latest release (its .zip asset, else its source archive); without releases, the default branch
+fetch(Repo) ->
+    R = binary_to_list(Repo),
+    case gh("/repos/" ++ R ++ "/releases/latest") of
+        {ok, J} ->
+            Rel = json:decode(J),
+            Tag = vtag(maps:get(<<"tag_name">>, Rel, <<>>)),
+            Assets = [A || A = #{<<"name">> := N} <- maps:get(<<"assets">>, Rel, []), binary:longest_common_suffix([N, <<".zip">>]) =:= 4],
+            Url = case Assets of [#{<<"browser_download_url">> := D} | _] -> D; [] -> maps:get(<<"zipball_url">>, Rel) end,
+            case http_get(binary_to_list(Url)) of {ok, Bin} -> {ok, Bin, Tag}; E -> E end;
+        {error, not_found} ->
+            case gh("/repos/" ++ R) of
+                {ok, J2} ->
+                    Br = binary_to_list(maps:get(<<"default_branch">>, json:decode(J2), <<"main">>)),
+                    case gh("/repos/" ++ R ++ "/zipball/" ++ Br) of
+                        {ok, Bin} -> {ok, Bin, branch_version(R, Br)};
+                        {error, not_found} -> {error, <<"Repository not found">>};
+                        E -> E
+                    end;
+                {error, not_found} -> {error, <<"Repository not found (it must be public)">>};
+                E -> E
+            end;
+        E -> E
+    end.
+
+latest(Repo) ->
+    R = binary_to_list(Repo),
+    case gh("/repos/" ++ R ++ "/releases/latest") of
+        {ok, J} -> {ok, vtag(maps:get(<<"tag_name">>, json:decode(J), <<>>))};
+        {error, not_found} ->
+            case gh("/repos/" ++ R) of
+                {ok, J2} -> {ok, branch_version(R, binary_to_list(maps:get(<<"default_branch">>, json:decode(J2), <<"main">>)))};
+                E -> E
+            end;
+        E -> E
+    end.
+
+branch_version(R, Br) ->
+    case gh("/repos/" ++ R ++ "/contents/module.json?ref=" ++ Br) of
+        {ok, J} ->
+            try str(maps:get(<<"version">>, json:decode(base64:decode(binary:replace(maps:get(<<"content">>, json:decode(J)), <<"\n">>, <<>>, [global]))), <<>>))
+            catch _:_ -> <<>> end;
+        _ -> <<>>
+    end.
+
+vtag(<<"v", T/binary>>) -> T;
+vtag(T) -> T.
+
+newer(<<>>, _) -> false;
+newer(L, C) -> vparts(L) > vparts(C).
+vparts(V) -> [case string:to_integer(P) of {I, _} when is_integer(I) -> I; _ -> 0 end || P <- string:lexemes(binary_to_list(V), ".-")].
+
+%% ---------------------------------------------------------------- HTTP: proxy, public, pages, SDK
+
+%% /api/admin/modules/ID/api/... (logged-in admin with the Modules permission) -> the module's program
+proxy(Id, Req, U) ->
+    User = np_util:enc(maps:with([<<"id">>, <<"username">>, <<"role">>], U)),
+    forward(Id, Req, <<"/api/admin/modules/", Id/binary, "/api">>, [{"x-np-user", binary_to_list(User)}]).
+
+%% /mod/ID/... without login, when module.json says "public": true (webhooks, pages for viewers)
+public(Id, Req) ->
+    case np_db:row("SELECT manifest FROM modules WHERE id = $1 AND enabled", [Id]) of
+        #{<<"manifest">> := Mf} when is_binary(Mf) ->
+            case jd(Mf) of #{<<"public">> := true} -> forward(Id, Req, <<"/mod/", Id/binary>>, []); _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req) end;
+        _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req)
+    end.
+
+forward(Id, Req0, Prefix, Extra) ->
+    case gen_server:call(?MODULE, {port_of, Id}) of
+        undefined -> np_util:err(Req0, 503, <<"This module is not running">>);
+        {Port, Secret} ->
+            Path = cowboy_req:path(Req0),
+            Rest = case binary:part(Path, byte_size(Prefix), byte_size(Path) - byte_size(Prefix)) of <<>> -> <<"/">>; X -> X end,
+            Url = lists:flatten(["http://127.0.0.1:", integer_to_list(Port), binary_to_list(Rest), case cowboy_req:qs(Req0) of <<>> -> ""; Q -> ["?", binary_to_list(Q)] end]),
+            {Body, Req} = case cowboy_req:has_body(Req0) of true -> np_util:raw_body(Req0); false -> {<<>>, Req0} end,
+            case Body of
+                too_big -> np_util:err(Req, 413, <<"Too big">>);
+                _ ->
+                    M = list_to_atom(string:lowercase(binary_to_list(cowboy_req:method(Req)))),
+                    Hdr = [{"x-np-module-secret", binary_to_list(Secret)}, {"x-real-ip", binary_to_list(np_util:ip(Req))} | Extra],
+                    Ct = binary_to_list(cowboy_req:header(<<"content-type">>, Req, <<"application/octet-stream">>)),
+                    R = case lists:member(M, [post, put, patch, delete]) of
+                            true -> {Url, Hdr, Ct, Body};
+                            false -> {Url, Hdr}
+                        end,
+                    case httpc:request(M, R, [{timeout, 60000}, {connect_timeout, 5000}, {autoredirect, false}], [{body_format, binary}]) of
+                        {ok, {{_, Code, _}, RH, RB}} ->
+                            Keep = maps:from_list([{list_to_binary(K), list_to_binary(V)} || {K, V} <- RH, lists:member(K, ["content-type", "location", "cache-control", "content-disposition"])]),
+                            cowboy_req:reply(Code, Keep, RB, Req);
+                        {error, _} -> np_util:err(Req, 502, <<"The module did not answer">>)
+                    end
+            end
+    end.
+
+%% /modules/ID/... the module's pages (web/), /modules/sdk.js the helper they load
+static(<<"sdk.js">>, Req) -> cowboy_req:reply(200, #{<<"content-type">> => <<"application/javascript">>, <<"cache-control">> => <<"no-cache">>}, sdk_js(), Req);
+static(Rest, Req) ->
+    Parts = [P || P <- binary:split(Rest, <<"/">>, [global]), P =/= <<>>],
+    case Parts of
+        [Id | Fs] ->
+            Bad = lists:any(fun(P) -> P =:= <<"..">> orelse P =:= <<".">> orelse binary:match(P, <<"\\">>) =/= nomatch end, Fs),
+            F = filename:join([dir(), Id, "web" | case Fs of [] -> ["index.html"]; _ -> Fs end]),
+            case {Bad, file:read_file(F)} of
+                {false, {ok, B}} ->
+                    {T, S, _} = cow_mimetypes:all(iolist_to_binary(F)),
+                    cowboy_req:reply(200, #{<<"content-type">> => <<T/binary, "/", S/binary>>, <<"cache-control">> => <<"no-cache">>}, B, Req);
+                _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req)
+            end;
+        _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req)
+    end.
+
+%% /api/module_sdk/ID/...: the module's program (its secret) -> SQL on the whole database, cache refresh, activity log
+sdk(Id, Rest, Req0) ->
+    Secret = cowboy_req:header(<<"x-np-module-secret">>, Req0, <<>>),
+    case gen_server:call(?MODULE, {port_of, Id}) of
+        {_, S} when byte_size(Secret) =:= byte_size(S) ->
+            case crypto:hash_equals(Secret, S) of
+                true -> {B, Req} = np_util:body(Req0), sdk_call(Id, Rest, B, Req);
+                false -> np_util:err(Req0, 403, <<"Forbidden">>)
+            end;
+        _ -> np_util:err(Req0, 403, <<"Forbidden">>)
+    end.
+
+sdk_call(_Id, [<<"sql">>], B, Req) ->
+    Sql = maps:get(<<"sql">>, B, <<>>),
+    P = case maps:get(<<"params">>, B, []) of L when is_list(L) -> [case V of null -> null; _ -> V end || V <- L]; _ -> [] end,
+    Rows = re:run(Sql, "^\\s*(select|with)\\b|\\breturning\\b", [caseless]) =/= nomatch,
+    case Rows of
+        true ->
+            case np_db:q(["WITH np_x AS (", Sql, ") SELECT coalesce(json_agg(np_x), '[]'::json)::text FROM np_x"], P) of
+                {ok, _, [{J}]} -> np_util:ok(Req, <<"{\"rows\":", J/binary, "}">>);
+                {error, E} -> np_util:err(Req, 400, db_msg(E))
+            end;
+        false ->
+            case np_db:q(Sql, P) of
+                {ok, N} -> np_util:ok(Req, #{<<"affected">> => N});
+                {ok, _, _} -> np_util:ok(Req, #{<<"affected">> => 0});
+                {ok, N, _, _} -> np_util:ok(Req, #{<<"affected">> => N});
+                {error, E} -> np_util:err(Req, 400, db_msg(E))
+            end
+    end;
+sdk_call(_Id, [<<"cache_bump">>], _B, Req) -> np_cache:bump(), np_util:ok(Req, #{<<"ok">> => true});
+sdk_call(Id, [<<"log">>], B, Req) ->
+    np_log:act(undefined, <<"127.0.0.1">>, <<"module:", Id/binary>>, str(maps:get(<<"type">>, B, <<"module">>)), null, maps:get(<<"details">>, B, #{})),
+    np_util:ok(Req, #{<<"ok">> => true});
+sdk_call(Id, [<<"settings">>], _B, Req) ->
+    np_util:ok(Req, jd(maps:get(<<"settings">>, np_db:row("SELECT settings FROM modules WHERE id = $1", [Id]), <<"{}">>)));
+sdk_call(_, _, _, Req) -> np_util:err(Req, 404, <<"Not found">>).
+
+%% panel events to the modules that asked for them ("events": true): admin actions, channel restarts / failures
+event(Type, Data) -> gen_server:cast(?MODULE, {event, Type, Data}).
+
+%% ---------------------------------------------------------------- program supervision
+
+handle_call(running, _, S = #{run := Run}) -> {reply, maps:map(fun(_, _) -> true end, Run), S};
+handle_call({port_of, Id}, _, S = #{run := Run}) ->
+    {reply, case maps:find(Id, Run) of {ok, #{tcp := P, secret := Sc}} -> {P, Sc}; error -> undefined end, S};
+handle_call({logs, Id}, _, S) -> {reply, lists:reverse(maps:get(Id, maps:get(logs, S, #{}), [])), S};
+handle_call({stop, Id}, _, S) -> {reply, ok, stop_mod(Id, S, <<"stopped">>)};
+handle_call({restart, Id}, _, S0) ->
+    S = stop_mod(Id, S0, <<"stopped">>),
+    {reply, ok, start_mod(Id, S)};
+%% after a database restore: the programs follow the modules table
+handle_call(resync, _, S0 = #{run := Run}) ->
+    En = try [I || #{<<"id">> := I} <- np_db:rows("SELECT id FROM modules WHERE enabled", [])] catch _:_ -> [] end,
+    S1 = lists:foldl(fun(I, A) -> stop_mod(I, A, <<"stopped">>) end, S0, [I || I <- maps:keys(Run), not lists:member(I, En)]),
+    {reply, ok, lists:foldl(fun start_mod/2, S1, [I || I <- En, not maps:is_key(I, maps:get(run, S1))])};
+%% checked modules waiting for the admin (1 hour)
+handle_call({stage, Tok, M}, _, S = #{staged := St0}) ->
+    Now = erlang:system_time(second),
+    {Old, Keep} = maps:fold(fun(K, V = #{at := A}, {O, Kp}) -> case Now - A > 3600 of true -> {[V | O], Kp}; false -> {O, Kp#{K => V}} end end, {[], #{}}, St0),
+    [rm(T) || #{tmp := T} <- Old],
+    {reply, ok, S#{staged := Keep#{Tok => M#{at => Now}}}};
+handle_call({staged, Tok}, _, S = #{staged := St}) -> {reply, maps:get(Tok, St, undefined), S};
+handle_call({discard, Tok}, _, S = #{staged := St}) ->
+    case maps:take(Tok, St) of
+        {#{tmp := T}, St2} -> rm(T), {reply, ok, S#{staged := St2}};
+        error -> {reply, ok, S}
+    end;
+handle_call({job_start, Tok, Id}, _, S = #{staged := St, jobs := Jobs}) ->
+    case [x || #{id := I, done := false} <- maps:values(Jobs), I =:= Id] of
+        [_ | _] -> {reply, busy, S};
+        [] ->
+            Now = erlang:system_time(second),
+            J2 = maps:filter(fun(_, #{done := D, at := A}) -> not D orelse Now - A < 900 end, Jobs),
+            {reply, ok, S#{staged := maps:remove(Tok, St), jobs := J2#{Tok => #{id => Id, done => false, at => Now, info => #{<<"step">> => <<"queued">>}}}}}
+    end;
+handle_call({job, Tok}, _, S = #{jobs := Jobs}) ->
+    {reply, case maps:find(Tok, Jobs) of {ok, #{id := Id, info := I, done := D}} -> I#{<<"done">> => D, <<"id">> => Id}; error -> undefined end, S};
+handle_call(_, _, S) -> {reply, ok, S}.
+
+handle_cast({job, Tok, Upd}, S = #{jobs := Jobs}) ->
+    case maps:find(Tok, Jobs) of
+        {ok, J = #{info := I}} ->
+            {noreply, S#{jobs := Jobs#{Tok := J#{done := maps:get(<<"done">>, Upd, false), at := erlang:system_time(second),
+                                                  info := maps:merge(I, maps:remove(<<"done">>, Upd))}}}};
+        error -> {noreply, S}
+    end;
+handle_cast({event, Type, Data}, S = #{run := Run}) ->
+    Body = np_util:enc(#{<<"type">> => Type, <<"data">> => Data, <<"at">> => erlang:system_time(second)}),
+    maps:foreach(fun(_, #{events := true, tcp := P, secret := Sc}) -> post(P, Sc, "/events", Body); (_, _) -> ok end, Run),
+    {noreply, S};
+handle_cast(_, S) -> {noreply, S}.
+
+handle_info(boot, S) ->
+    erlang:send_after(3600000, self(), daily),
+    Ids = try [I || #{<<"id">> := I} <- np_db:rows("SELECT id FROM modules WHERE enabled", [])] catch _:_ -> [] end,
+    {noreply, lists:foldl(fun start_mod/2, S, Ids)};
+handle_info(daily, S) ->
+    erlang:send_after(86400000, self(), daily),
+    spawn(fun() -> catch check_updates() end),
+    {noreply, S};
+handle_info({Port, {data, {_, Line}}}, S) when is_port(Port) ->
+    case owner(Port, S) of
+        undefined -> {noreply, S};
+        Id -> {noreply, log(Id, Line, S)}
+    end;
+handle_info({Port, {exit_status, Code}}, S = #{run := Run}) when is_port(Port) ->
+    case owner(Port, S) of
+        undefined -> {noreply, S};
+        Id ->
+            Back = maps:get(backoff, maps:get(Id, Run)),
+            set_status(Id, <<"crashed (exit ", (integer_to_binary(Code))/binary, "), restarting in ", (integer_to_binary(Back))/binary, " s">>),
+            erlang:send_after(Back * 1000, self(), {retry, Id, min(Back * 2, 60)}),
+            {noreply, log(Id, <<"[panel] the program stopped (exit ", (integer_to_binary(Code))/binary, ")">>, S#{run := maps:remove(Id, Run)})}
+    end;
+handle_info({retry, Id, Back}, S = #{run := Run}) ->
+    case maps:is_key(Id, Run) of
+        true -> {noreply, S};
+        false -> {noreply, start_mod(Id, S, Back)}
+    end;
+handle_info({cron, Id, Gen, Every, Path}, S = #{run := Run}) ->
+    case maps:find(Id, Run) of
+        {ok, #{gen := Gen, tcp := P, secret := Sc}} ->
+            post(P, Sc, Path, <<"{}">>),
+            erlang:send_after(Every * 1000, self(), {cron, Id, Gen, Every, Path});
+        _ -> ok
+    end,
+    {noreply, S};
+handle_info(_, S) -> {noreply, S}.
+
+terminate(_, #{run := Run}) -> maps:foreach(fun(_, M) -> kill(M) end, Run).
+
+start_mod(Id, S) -> start_mod(Id, S, 5).
+start_mod(Id, S, Back) ->
+    try start_mod1(Id, S, Back)
+    catch C:E:St -> logger:error("module ~s start ~p:~p ~p", [Id, C, E, St]), catch set_status(Id, <<"error: cannot start (see the panel log)">>), S
+    end.
+start_mod1(Id, S = #{run := Run}, Back) ->
+    case np_db:row("SELECT enabled, manifest, settings FROM modules WHERE id = $1", [Id]) of
+        #{<<"enabled">> := true, <<"manifest">> := Mf0, <<"settings">> := Set0} ->
+            Mf = jd(Mf0), Set = jd(Set0),
+            case cmd(Mf) of
+                [] -> set_status(Id, <<"no program (pages and tables only)">>), S;
+                [Exe0 | Args] ->
+                    Dir = filename:join(dir(), binary_to_list(Id)),
+                    Exe = case binary:match(Exe0, <<"/">>) of
+                              nomatch -> os:find_executable(binary_to_list(Exe0));
+                              _ -> filename:join(Dir, Exe0)
+                          end,
+                    case Exe of
+                        false -> set_status(Id, <<"error: ", Exe0/binary, " is not installed on this server">>), S;
+                        _ ->
+                            Tcp = free_port(?PORT0, [P || #{tcp := P} <- maps:values(Run)]),
+                            Secret = base64:encode(crypto:strong_rand_bytes(24), #{mode => urlsafe, padding => false}),
+                            Env = [{"NP_MODULE_ID", binary_to_list(Id)}, {"NP_MODULE_PORT", integer_to_list(Tcp)}, {"NP_MODULE_DIR", Dir},
+                                   {"NP_MODULE_SECRET", binary_to_list(Secret)}, {"NP_MODULE_SETTINGS", binary_to_list(np_util:enc(Set))},
+                                   {"NP_PANEL_URL", "http://127.0.0.1:" ++ np_util:env("NP_HTTP_PORT")}, {"DATABASE_URL", db_url()}
+                                   | [{K, os:getenv(K, "")} || K <- ["NP_DB_HOST", "NP_DB_PORT", "NP_DB_NAME", "NP_DB_USER", "NP_DB_PASS"]]],
+                            try open_port({spawn_executable, Exe}, [{args, [binary_to_list(A) || A <- Args]}, {cd, Dir}, {env, Env}, exit_status, stderr_to_stdout, {line, 2000}, binary]) of
+                                Port ->
+                                    Gen = erlang:unique_integer([positive]),
+                                    [erlang:send_after(max(np_util:int(maps:get(<<"every">>, C, 60), 60), 10) * 1000, self(),
+                                                       {cron, Id, Gen, max(np_util:int(maps:get(<<"every">>, C, 60), 60), 10), binary_to_list(maps:get(<<"path">>, C, <<"/cron">>))})
+                                     || C <- case maps:get(<<"cron">>, Mf, []) of L when is_list(L) -> [X || X <- L, is_map(X)]; _ -> [] end],
+                                    set_status(Id, <<"running">>),
+                                    S2 = log(Id, <<"[panel] started on port ", (integer_to_binary(Tcp))/binary>>, S),
+                                    S2#{run := Run#{Id => #{port => Port, tcp => Tcp, secret => Secret, gen => Gen, backoff => Back,
+                                                            events => maps:get(<<"events">>, Mf, false) =:= true}}}
+                            catch _:E -> set_status(Id, np_util:bin(io_lib:format("error: cannot start (~p)", [E]))), S
+                            end
+                    end
+            end;
+        _ -> S
+    end.
+
+stop_mod(Id, S = #{run := Run}, Status) ->
+    case maps:take(Id, Run) of
+        {M, Run2} -> kill(M), catch set_status(Id, Status), S#{run := Run2};
+        error -> S
+    end.
+
+kill(#{port := Port}) ->
+    case erlang:port_info(Port, os_pid) of
+        {os_pid, P} -> os:cmd("kill -TERM " ++ integer_to_list(P));
+        _ -> ok
+    end,
+    catch port_close(Port).
+
+owner(Port, #{run := Run}) ->
+    case [Id || {Id, #{port := P}} <- maps:to_list(Run), P =:= Port] of [Id | _] -> Id; [] -> undefined end.
+
+log(Id, Line, S) ->
+    L = maps:get(logs, S, #{}),
+    Old = maps:get(Id, L, []),
+    S#{logs => L#{Id => lists:sublist([<<(np_util:bin(calendar:system_time_to_rfc3339(erlang:system_time(second), [{offset, "Z"}])))/binary, "  ", Line/binary>> | Old], 300)}}.
+
+set_status(Id, St) -> np_db:q("UPDATE modules SET status = $2 WHERE id = $1", [Id, St]).
+
+post(Port, Secret, Path, Body) ->
+    spawn(fun() ->
+              httpc:request(post, {"http://127.0.0.1:" ++ integer_to_list(Port) ++ Path, [{"x-np-module-secret", binary_to_list(Secret)}], "application/json", Body},
+                            [{timeout, 10000}, {connect_timeout, 3000}], [])
+          end).
+
+free_port(P, Used) ->
+    case lists:member(P, Used) of
+        true -> free_port(P + 1, Used);
+        false ->
+            case gen_tcp:listen(P, [{ip, {127, 0, 0, 1}}, {reuseaddr, true}]) of
+                {ok, L} -> gen_tcp:close(L), P;
+                _ -> free_port(P + 1, Used)
+            end
+    end.
+
+db_url() ->
+    E = fun(K) -> uri_string:quote(os:getenv(K, "")) end,
+    lists:flatten(["postgres://", E("NP_DB_USER"), ":", E("NP_DB_PASS"), "@", os:getenv("NP_DB_HOST", "127.0.0.1"), ":", os:getenv("NP_DB_PORT", "5432"), "/", E("NP_DB_NAME")]).
+
+cmd(Mf) ->
+    case maps:get(<<"service">>, Mf, #{}) of
+        #{<<"command">> := [_ | _] = C} -> [str(X) || X <- C];
+        #{<<"command">> := C} when is_binary(C), C =/= <<>> -> string:lexemes(C, " ");
+        _ -> []
+    end.
+
+setting_defs(Mf) -> case maps:get(<<"settings">>, Mf, []) of L when is_list(L) -> [D || D = #{<<"key">> := K} <- L, is_binary(K)]; _ -> [] end.
+
+str(V) when is_binary(V) -> V;
+str(V) when is_integer(V) -> integer_to_binary(V);
+str(V) when is_float(V) -> float_to_binary(V, [short]);
+str(_) -> <<>>.
+
+jd(V) when is_binary(V) -> json:decode(V);
+jd(V) -> V.
+
+rm(Dir) -> os:cmd("rm -rf '" ++ binary_to_list(iolist_to_binary(Dir)) ++ "'"), ok.
+
+sdk_js() -> <<"(function(){\n"
+  "  var s = document.currentScript, id = (s && s.dataset.module) || location.pathname.split('/')[2];\n"
+  "  function token(){ return localStorage.getItem('np_token') || ''; }\n"
+  "  async function call(url, o){ o = o || {}; var h = { Authorization: 'Bearer ' + token() };\n"
+  "    if (o.body !== undefined) h['Content-Type'] = 'application/json';\n"
+  "    var r = await fetch(url, { method: o.method || 'GET', headers: h, body: o.body !== undefined ? JSON.stringify(o.body) : undefined });\n"
+  "    var t = await r.text(), d; try { d = JSON.parse(t); } catch (e) { d = t; }\n"
+  "    if (!r.ok) throw new Error((d && d.error) || ('HTTP ' + r.status)); return d; }\n"
+  "  window.NexPanel = { id: id, token: token,\n"
+  "    api: function(p, o){ return call('/api/admin/modules/' + id + '/api' + p, o); },\n"
+  "    panel: function(p, o){ return call('/api/admin' + p, o); } };\n"
+  "  var st = document.createElement('style'); st.textContent = ':root{color-scheme:dark}body{margin:0;padding:24px;background:#0b0f17;color:#e2e8f0;"
+  "font:13px/1.5 system-ui,sans-serif}a{color:#93c5fd}input,select,textarea{background:#0f1520;color:#e2e8f0;border:1px solid #ffffff1f;border-radius:6px;padding:6px 8px}"
+  "button{background:#2563eb;color:#fff;border:0;border-radius:6px;padding:6px 12px;cursor:pointer}table{border-collapse:collapse;width:100%}"
+  "td,th{border-bottom:1px solid #ffffff14;padding:6px;text-align:left}';\n"
+  "  document.head.appendChild(st);\n"
+  "})();\n">>.

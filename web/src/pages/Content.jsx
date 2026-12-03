@@ -11,6 +11,7 @@ import { DrmKids, DrmWarning, PlaylistField, ProbeField, ProbeModal, StreamDetai
 import { BulkMap, TracksField } from "./Tracks";
 import { AddToBouquet } from "./BouquetEditor";
 import { CategoryOrder } from "./CategoryOrder";
+import { RestartCount, RestartDetails, RestartWindow } from "./StreamRestarts";
 import { AutoRestartField, restartOn, restartText } from "./AutoRestart";
 import { BouquetsPick, ContainerPick, M3uImport, SeasonAdd, saveBouquets } from "./VodAdd";
 import { CategoriesPick, EpisodeTmdb, FolderImport, ProviderPick, SeriesFolder, SourceField, SubBrowse, VodServers } from "./VodPickers";
@@ -209,9 +210,14 @@ export function Streams() {
   const status = (r) => (!r.enabled ? "disabled" : halted(r) ? "stopped" : r._st ? r._st.status : "idle");
   const [probe, setProbe] = useState(null);
   const [bulkMap, setBulkMap] = useState(null);
+  // Restarts column: window kept as a preference of this browser ("" = Settings > Streaming)
+  const [win, setWinState] = useState(() => localStorage.getItem("np_restart_window") || "");
+  const setWin = (v) => { setWinState(v); if (v) localStorage.setItem("np_restart_window", v); else localStorage.removeItem("np_restart_window"); };
+  const [rs, setRs] = useState(null);
   return (
     <>
-    <ResourcePage testid="streams-page" urlKeys={["provider_id"]} title="Live Streams" sub="Channels are live 24/7 by default. On-demand channels go offline after the idle delay without viewers." endpoint="/admin/streams"
+    <RestartDetails stream={rs} window={win} onClose={() => setRs(null)} />
+    <ResourcePage testid="streams-page" urlKeys={["provider_id", "problem"]} baseQuery={win ? { restarts_window: win } : undefined} title="Live Streams" sub="Channels are live 24/7 by default. On-demand channels go offline after the idle delay without viewers." endpoint="/admin/streams"
       lookups={lk} fields={streamFields} formTabs={STREAM_TABS} createLabel="Add stream" modalWide decorate={decorate}
       bulkExtra={(sel, done) => <><AddToBouquet kind="live" ids={sel} done={done} bouquets={lk.bouquets} /><Button icon={Layers} onClick={() => setBulkMap({ ids: sel, done })} data-testid="bulk-map-btn">Map</Button></>}
       defaults={{ stream_type: "live", playlist: [], enabled: true, on_demand: false, sources: [""], sort: 0, server_ids: [1], server_tree: {}, tree_fallback: false, tv_archive: false, tv_archive_days: 0, archive_server_id: null, tracks: {} }}
@@ -220,24 +226,26 @@ export function Streams() {
         label={<span title="Like XUI: on, the channel restarts when you save. Off, it keeps playing and the changes apply at its next restart">Restart on edit</span>} /> : null}
       toBody={({ on_demand, drm_key_count, keys_shown, category_name, provider_name, proxy_name, probe: _p, _st, ...f }) => ({ ...f, always_on: !on_demand, sources: f.stream_type === "created" ? [] : cleanList(f.sources), playlist: f.stream_type === "created" ? f.playlist || [] : [] })}
       filters={[catFilter("live"), serverFilter("No servers"), { key: "state", label: "No filter", options: STREAM_STATES },
+        { key: "problem", label: "All channels", options: [{ value: "1", label: "Problem channels (restarts)" }] },
         { key: "stream_type", label: "All types", options: STREAM_TYPES.map((t) => ({ value: t.value, label: t.value === "created" ? "Created channel" : t.label })) }, enabledFilter,
         { key: "resolution", type: "text", label: "Resolution", w: "w-24" }, { key: "video", type: "text", label: "Video", w: "w-24" }, { key: "audio", type: "text", label: "Audio", w: "w-24" }]}
       columns={[
         { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
         { key: "name", label: "Name", sort: true, render: (r) => (
           <div className="flex items-center gap-2">{r.logo ? <img src={r.logo} alt="" className="w-6 h-6 object-contain rounded bg-black/30" /> : <div className="w-6 h-6 rounded bg-slate-800" />}<div className="min-w-0"><span className="font-medium">{r.name}</span>{r.stream_type && r.stream_type !== "live" ? <span data-testid={`stream-type-${r.id}`} className={r.stream_type === "radio" ? "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-amber-500/15 text-amber-300" : "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-blue-500/15 text-blue-300"}>{r.stream_type}</span> : null}{infoLine(r._st?.info) || r._st?.tracks ? <div className="text-[10px] font-mono text-slate-500 truncate max-w-[300px]" data-testid={`stream-info-${r.id}`} title={[infoLine(r._st?.info), r._st?.tracks].filter(Boolean).join("\n")}>{infoLine(r._st?.info) || r._st.tracks}</div> : null}</div></div>) },
-        { key: "category_name", label: "Category", render: catLink },
-        { key: "status", label: "Status", render: (r) => <Status value={status(r)} testid={`stream-status-${r.id}`} /> },
-        { key: "servers", label: "Servers", render: (r) => <Go to="/servers" testid={`stream-servers-${r.id}`} className="text-[11px] font-mono text-slate-400">{(r.server_ids || []).map((i) => ((lk.servers || []).find((s) => s.id === i)?.name || `#${i}`) + ((r.server_tree || {})[String(i)] ? ` ← ${(lk.servers || []).find((s) => s.id === r.server_tree[String(i)])?.name || "#" + r.server_tree[String(i)]}` : "")).join(", ") || "—"}</Go> },
-        { key: "mode", label: "Mode", render: (r) => <span data-testid={`stream-mode-${r.id}`} className={r.always_on ? "text-[11px] font-mono text-emerald-300" : "text-[11px] font-mono text-amber-300"}>{r.always_on ? "24/7" : "On demand"}{r.tv_archive ? <span className="ml-1.5 text-purple-300" data-testid={`stream-timeshift-${r.id}`}>· TS {r.tv_archive_days}d</span> : null}{restartOn(r.auto_restart) ? <span className="ml-1.5 text-sky-300" title={`Scheduled restart: ${restartText(r.auto_restart)}`} data-testid={`stream-autorestart-${r.id}`}>· <RotateCw size={10} className="inline -mt-0.5" /> {r.auto_restart.at}</span> : null}</span> },
-        { key: "viewers", label: "Viewers", render: (r) => <span className="font-mono text-blue-300">{r._st?.viewers ?? 0}</span> },
-        { key: "bps", label: "Bitrate", render: (r) => <span className="font-mono text-slate-400">{r._st ? fmt.kbps(r._st.bps) : "—"}</span> },
-        { key: "uptime", label: "Uptime", render: (r) => <span className="font-mono text-slate-400">{r._st?.uptime ? fmt.dur(r._st.uptime) : "—"}</span> },
-        { key: "src", label: "Source", render: (r) => <span className="font-mono text-slate-400" title={r._st?.error || ""}>{r._st ? `${r._st.source}/${r._st.sources}` : `${(r.sources || []).length}`}{r.clearkey ? <span data-testid={`stream-direct-${r.id}`} className="ml-1.5 text-[11px] text-teal-300" title="ClearKey channel">Direct Source</span> : srcProvider(r) ? <Go to="/providers" testid={`stream-provider-${r.id}`} className="ml-1.5 text-[11px] text-amber-300">{srcProvider(r)}</Go> : null}{r.proxy_name ? <Go to={`/proxies?open=${r.proxy_id}`} testid={`stream-proxy-${r.id}`} className="ml-1.5 text-[10px] text-purple-300">via {r.proxy_name}</Go> : null}</span> },
-        { key: "epg", label: "EPG", render: (r) => <span className="font-mono text-[11px] text-slate-500">{r.epg_channel_id || "—"}</span> },
+        { key: "category_name", label: "Category", sort: true, render: catLink },
+        { key: "status", label: "Status", sort: true, render: (r) => <Status value={status(r)} testid={`stream-status-${r.id}`} /> },
+        { key: "servers", label: "Servers", sort: true, render: (r) => <Go to="/servers" testid={`stream-servers-${r.id}`} className="text-[11px] font-mono text-slate-400">{(r.server_ids || []).map((i) => ((lk.servers || []).find((s) => s.id === i)?.name || `#${i}`) + ((r.server_tree || {})[String(i)] ? ` ← ${(lk.servers || []).find((s) => s.id === r.server_tree[String(i)])?.name || "#" + r.server_tree[String(i)]}` : "")).join(", ") || "—"}</Go> },
+        { key: "mode", label: "Mode", sort: true, render: (r) => <span data-testid={`stream-mode-${r.id}`} className={r.always_on ? "text-[11px] font-mono text-emerald-300" : "text-[11px] font-mono text-amber-300"}>{r.always_on ? "24/7" : "On demand"}{r.tv_archive ? <span className="ml-1.5 text-purple-300" data-testid={`stream-timeshift-${r.id}`}>· TS {r.tv_archive_days}d</span> : null}{restartOn(r.auto_restart) ? <span className="ml-1.5 text-sky-300" title={`Scheduled restart: ${restartText(r.auto_restart)}`} data-testid={`stream-autorestart-${r.id}`}>· <RotateCw size={10} className="inline -mt-0.5" /> {r.auto_restart.at}</span> : null}</span> },
+        { key: "viewers", label: "Viewers", sort: true, render: (r) => <span className="font-mono text-blue-300" data-testid={`stream-viewers-${r.id}`}>{r._st?.viewers ?? 0}</span> },
+        { key: "bps", label: "Bitrate", sort: true, render: (r) => <span className="font-mono text-slate-400" data-testid={`stream-bitrate-${r.id}`}>{r._st ? fmt.kbps(r._st.bps) : "—"}</span> },
+        { key: "restarts", label: "Restarts", sort: true, render: (r) => <RestartCount r={r} onOpen={setRs} /> },
+        { key: "uptime", label: "Uptime", sort: true, render: (r) => <span className="font-mono text-slate-400" data-testid={`stream-uptime-${r.id}`}>{r._st?.uptime ? fmt.dur(r._st.uptime) : "—"}</span> },
+        { key: "src", label: "Source", sort: true, sortKey: "source", render: (r) => <span className="font-mono text-slate-400" title={r._st?.error || ""} data-testid={`stream-source-${r.id}`}>{r._st ? `${r._st.source}/${r._st.sources}` : `${(r.sources || []).length}`}{r.clearkey ? <span data-testid={`stream-direct-${r.id}`} className="ml-1.5 text-[11px] text-teal-300" title="ClearKey channel">Direct Source</span> : srcProvider(r) ? <Go to="/providers" testid={`stream-provider-${r.id}`} className="ml-1.5 text-[11px] text-amber-300">{srcProvider(r)}</Go> : null}{r.proxy_name ? <Go to={`/proxies?open=${r.proxy_id}`} testid={`stream-proxy-${r.id}`} className="ml-1.5 text-[10px] text-purple-300">via {r.proxy_name}</Go> : null}</span> },
+        { key: "epg", label: "EPG", sort: true, sortKey: "epg_channel_id", render: (r) => <span className="font-mono text-[11px] text-slate-500" data-testid={`stream-epg-${r.id}`}>{r.epg_channel_id || "—"}</span> },
       ]}
       expand={(r) => <StreamDetails r={r} lookups={lk} onProbe={() => setProbe(r)} />}
-      header={(ctx) => <><Button icon={Layers} onClick={() => setBulkMap({ ids: [], done: ctx.reload })} data-testid="bulk-map-category-btn">Map a category</Button>
+      header={(ctx) => <><RestartWindow value={win} onChange={setWin} /><Button icon={Layers} onClick={() => setBulkMap({ ids: [], done: ctx.reload })} data-testid="bulk-map-category-btn">Map a category</Button>
         <ProbeModal open={!!probe} body={{ stream_id: probe?.id }} title={`Stream information · ${probe?.name || ""}`} onClose={() => setProbe(null)} /></>}
       rowActions={(r, ctx) => (
         <>

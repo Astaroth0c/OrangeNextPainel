@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Users, ScrollText, Menu, LogOut, X, Wifi, UserCircle, Network, Tv, Tv2, LifeBuoy, ChevronRight } from "lucide-react";
+import { LayoutDashboard, Users, ScrollText, Menu, LogOut, X, Wifi, UserCircle, Network, Tv, Tv2, LifeBuoy, ChevronRight, Puzzle } from "lucide-react";
+import { api } from "./api";
 import { ADMIN_PAGES, can, pageOk } from "./perms";
 import { useAuth } from "./App";
 import { cx } from "./ui";
@@ -78,9 +79,24 @@ function NavMenu({ to, label, Icon, sub, onNav }) {
   );
 }
 
+// pages added by the installed modules (Modules group of the menu)
+function useModuleMenu(user) {
+  const [items, setItems] = useState([]);
+  useEffect(() => {
+    if (user.role !== "admin" || !can(user, "modules")) return undefined;
+    const load = () => api("/admin/modules/menu").then((l) => setItems(Array.isArray(l) ? l : [])).catch(() => setItems([]));
+    load();
+    window.addEventListener("np-modules", load);
+    return () => window.removeEventListener("np-modules", load);
+  }, [user]);
+  return items;
+}
+
 function Nav({ onNav }) {
   const { user } = useAuth();
+  const mods = useModuleMenu(user);
   const groups = user.role === "admin" ? adminMenu(user) : resellerMenu(user);
+  if (mods.length) groups.push(["Modules", mods.map((m) => [`/m/${m.id}${m.path === "/" ? "" : m.path}`, m.label, Puzzle])]);
   return (
     <nav className="space-y-5">
       {groups.map(([g, items]) => (

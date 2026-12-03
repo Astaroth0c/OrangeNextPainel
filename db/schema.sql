@@ -1032,3 +1032,61 @@ DROP TRIGGER IF EXISTS np_category_adult ON categories;
 CREATE TRIGGER np_category_adult BEFORE INSERT ON categories FOR EACH ROW EXECUTE FUNCTION np_category_adult();
 -- 1.2.132: movies and series by year (newest first) in apps and playlists
 INSERT INTO settings(key, value) VALUES ('vod_sort_year', 'false') ON CONFLICT (key) DO NOTHING;
+
+-- 1.2.134: Live streams > Restarts. Kind of each engine event: restart (the source dropped, the engine reconnected), fail (a connection attempt failed), switch (another source)
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'stream_log' AND column_name = 'kind') THEN
+    ALTER TABLE stream_log ADD COLUMN kind text NOT NULL DEFAULT '';
+    UPDATE stream_log SET kind = CASE WHEN message LIKE '% dropped after %' THEN 'restart' WHEN message LIKE '% failed: %' THEN 'fail' ELSE 'switch' END
+      WHERE message LIKE '% dropped after %' OR message LIKE '% failed: %' OR message LIKE '%switching to %';
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS stream_log_kind_idx ON stream_log(stream_id, kind, created_at) WHERE kind <> '';
+INSERT INTO settings(key, value) VALUES ('restart_window', '"24h"'), ('restart_warn', '10') ON CONFLICT (key) DO NOTHING;
+
+-- 1.2.134: modules (like XC VM, with their own tables), from a .zip or a GitHub repository; full database access accepted at install
+CREATE TABLE IF NOT EXISTS modules (
+  id text PRIMARY KEY,
+  name text NOT NULL,
+  version text NOT NULL DEFAULT '',
+  description text NOT NULL DEFAULT '',
+  author text NOT NULL DEFAULT '',
+  source text NOT NULL DEFAULT 'zip',
+  repo text NOT NULL DEFAULT '',
+  latest text NOT NULL DEFAULT '',
+  enabled boolean NOT NULL DEFAULT true,
+  manifest jsonb NOT NULL DEFAULT '{}',
+  settings jsonb NOT NULL DEFAULT '{}',
+  status text NOT NULL DEFAULT '',
+  installed_at timestamptz NOT NULL DEFAULT now(),
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS module_migrations (
+  module_id text NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
+  name text NOT NULL,
+  applied_at timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (module_id, name)
+);
+-- 1.2.134: modules are checked before install (report kept), creator link
+ALTER TABLE modules ADD COLUMN IF NOT EXISTS author_url text NOT NULL DEFAULT '';
+ALTER TABLE modules ADD COLUMN IF NOT EXISTS scan jsonb NOT NULL DEFAULT '{}';
+-- 1.2.134: deleting a channel, movie or series removes it from the bouquets too (any way it is deleted); files are never deleted
+CREATE OR REPLACE FUNCTION np_bouquet_forget() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE c text := CASE TG_TABLE_NAME WHEN 'streams' THEN 'live_ids' WHEN 'movies' THEN 'movie_ids' ELSE 'series_ids' END;
+BEGIN
+  EXECUTE format('UPDATE bouquets b SET %1$I = ARRAY(SELECT u.x FROM unnest(b.%1$I) WITH ORDINALITY u(x, i) WHERE NOT EXISTS (SELECT 1 FROM o WHERE o.id = u.x) ORDER BY u.i) '
+                 'WHERE b.%1$I && (SELECT array_agg(id) FROM o)', c);
+  RETURN NULL;
+END $$;
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['streams', 'movies', 'series'] LOOP
+    EXECUTE format('DROP TRIGGER IF EXISTS np_bq_forget ON %I', t);
+    EXECUTE format('CREATE TRIGGER np_bq_forget AFTER DELETE ON %I REFERENCING OLD TABLE AS o FOR EACH STATEMENT EXECUTE FUNCTION np_bouquet_forget()', t);
+  END LOOP;
+END $$;
+UPDATE bouquets b SET live_ids = ARRAY(SELECT u.x FROM unnest(b.live_ids) WITH ORDINALITY u(x, i) WHERE EXISTS (SELECT 1 FROM streams s WHERE s.id = u.x) ORDER BY u.i),
+  movie_ids = ARRAY(SELECT u.x FROM unnest(b.movie_ids) WITH ORDINALITY u(x, i) WHERE EXISTS (SELECT 1 FROM movies m WHERE m.id = u.x) ORDER BY u.i),
+  series_ids = ARRAY(SELECT u.x FROM unnest(b.series_ids) WITH ORDINALITY u(x, i) WHERE EXISTS (SELECT 1 FROM series s WHERE s.id = u.x) ORDER BY u.i)
+WHERE NOT (live_ids <@ ARRAY(SELECT id FROM streams) AND movie_ids <@ ARRAY(SELECT id FROM movies) AND series_ids <@ ARRAY(SELECT id FROM series));

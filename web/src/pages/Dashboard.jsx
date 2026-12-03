@@ -3,18 +3,28 @@ import { Link } from "react-router-dom";
 import { Activity, ArrowDownLeft, ArrowUpRight, Cpu, MemoryStick, Radio, Users, Store, Gauge, AlertTriangle, TrendingUp, Server, Building2, CalendarClock, KeyRound } from "lucide-react";
 import { api, fmt } from "../api";
 import { Card, Go, PageHead, Status, cx, usePoll } from "../ui";
+import { useAuth } from "../App";
+import { can } from "../perms";
 
-export function Kpi({ label, value, sub, icon: Icon, tone = "slate", testid }) {
+// a dashboard tile opens the page behind its number (only when the user may open that page)
+const tile = (to) => cx("p-4 h-full relative overflow-hidden group transition-colors", to ? "hover:border-blue-500/40 hover:bg-white/[0.03]" : "hover:border-white/20");
+const Tile = ({ to, testid, children }) => (to
+  ? <Link to={to} data-testid={`${testid}-link`} className="block h-full rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60">{children}</Link>
+  : children);
+
+export function Kpi({ label, value, sub, icon: Icon, tone = "slate", testid, to }) {
   const tones = { blue: "text-blue-300", green: "text-emerald-300", red: "text-rose-300", amber: "text-amber-300", slate: "text-slate-100" };
   return (
-    <Card className="p-4 relative overflow-hidden group transition-colors hover:border-white/20">
-      <div className="flex items-center justify-between">
-        <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">{label}</span>
-        {Icon && <Icon className="w-4 h-4 text-slate-600 group-hover:text-slate-400 transition-colors" />}
-      </div>
-      <div data-testid={testid} className={cx("font-mono text-2xl font-bold mt-2 tabular-nums", tones[tone])}>{value}</div>
-      {sub && <div className="text-[11px] text-slate-500 mt-0.5 font-mono">{sub}</div>}
-    </Card>
+    <Tile to={to} testid={testid}>
+      <Card className={tile(to)}>
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">{label}</span>
+          {Icon && <Icon className="w-4 h-4 text-slate-600 group-hover:text-slate-400 transition-colors" />}
+        </div>
+        <div data-testid={testid} className={cx("font-mono text-2xl font-bold mt-2 tabular-nums", tones[tone])}>{value}</div>
+        {sub && <div className="text-[11px] text-slate-500 mt-0.5 font-mono">{sub}</div>}
+      </Card>
+    </Tile>
   );
 }
 
@@ -119,6 +129,8 @@ function ClearKeyDown({ list }) {
 }
 
 export default function Dashboard() {
+  const { user } = useAuth();
+  const go = (perm, to) => (can(user, perm) ? to : undefined);
   const [d, setD] = useState(null);
   const [st, setSt] = useState({});
   usePoll(() => {
@@ -140,30 +152,34 @@ export default function Dashboard() {
       </PageHead>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Kpi testid="kpi-connections" label="Active connections" value={s.connections ?? 0} sub={`${d.live_viewers} live viewers`} icon={Activity} tone="blue" />
-        <Kpi testid="kpi-bandwidth" label="Bandwidth · all servers" value={<span>{fmt.mbps(s.all_out_mbps ?? s.net_out_mbps)} <span className="text-xs text-slate-500">out</span></span>}
+        <Kpi testid="kpi-connections" to={go("connections", "/connections")} label="Active connections" value={s.connections ?? 0} sub={`${d.live_viewers} live viewers`} icon={Activity} tone="blue" />
+        <Kpi testid="kpi-bandwidth" to={go("servers", "/servers")} label="Bandwidth · all servers" value={<span>{fmt.mbps(s.all_out_mbps ?? s.net_out_mbps)} <span className="text-xs text-slate-500">out</span></span>}
           sub={<span data-testid="kpi-bandwidth-in">in {fmt.mbps(s.all_in_mbps ?? s.net_in_mbps)} · {(d.server_list || []).filter((x) => x.live).length} server(s) reporting</span>} icon={ArrowUpRight} tone="green" />
-        <Card className="p-4">
-          <div className="flex items-center justify-between"><span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">CPU</span><Cpu className="w-4 h-4 text-slate-600" /></div>
-          <div data-testid="kpi-cpu" className="font-mono text-2xl font-bold mt-2 tabular-nums">{(s.cpu ?? 0).toFixed(1)}%</div>
-          <Bar pct={s.cpu || 0} tone="bg-blue-500" />
-          <div className="text-[11px] text-slate-500 mt-1 font-mono">load {s.load} · {s.cores} cores</div>
-        </Card>
-        <Card className="p-4">
-          <div className="flex items-center justify-between"><span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Memory</span><MemoryStick className="w-4 h-4 text-slate-600" /></div>
-          <div data-testid="kpi-memory" className="font-mono text-2xl font-bold mt-2 tabular-nums">{memPct.toFixed(0)}%</div>
-          <Bar pct={memPct} tone="bg-emerald-500" />
-          <div className="text-[11px] text-slate-500 mt-1 font-mono">{fmt.bytes(s.mem_used)} / {fmt.bytes(s.mem_total)}</div>
-        </Card>
+        <Tile to={go("servers", "/servers")} testid="kpi-cpu">
+          <Card className={tile(go("servers", "/servers"))}>
+            <div className="flex items-center justify-between"><span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">CPU</span><Cpu className="w-4 h-4 text-slate-600" /></div>
+            <div data-testid="kpi-cpu" className="font-mono text-2xl font-bold mt-2 tabular-nums">{(s.cpu ?? 0).toFixed(1)}%</div>
+            <Bar pct={s.cpu || 0} tone="bg-blue-500" />
+            <div className="text-[11px] text-slate-500 mt-1 font-mono">load {s.load} · {s.cores} cores</div>
+          </Card>
+        </Tile>
+        <Tile to={go("servers", "/servers")} testid="kpi-memory">
+          <Card className={tile(go("servers", "/servers"))}>
+            <div className="flex items-center justify-between"><span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">Memory</span><MemoryStick className="w-4 h-4 text-slate-600" /></div>
+            <div data-testid="kpi-memory" className="font-mono text-2xl font-bold mt-2 tabular-nums">{memPct.toFixed(0)}%</div>
+            <Bar pct={memPct} tone="bg-emerald-500" />
+            <div className="text-[11px] text-slate-500 mt-1 font-mono">{fmt.bytes(s.mem_used)} / {fmt.bytes(s.mem_total)}</div>
+          </Card>
+        </Tile>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
-        <Kpi testid="kpi-streams-online" label="Streams online" value={d.streams_online} tone="green" icon={Radio} />
-        <Kpi testid="kpi-streams-down" label="Streams down" value={d.streams_down} tone={d.streams_down ? "red" : "slate"} icon={AlertTriangle} />
-        <Kpi testid="kpi-streams-total" label="Live channels" value={c.streams} sub={`${c.streams_enabled} enabled`} icon={Gauge} />
-        <Kpi testid="kpi-lines-active" label="Active lines" value={c.lines_active} sub={`${c.lines_trial} trials · ${c.lines_expired} expired`} icon={Users} tone="blue" />
-        <Kpi testid="kpi-resellers" label="Resellers" value={c.resellers} sub={`${fmt.credits(c.credits_total)} credits held`} icon={Store} />
-        <Kpi testid="kpi-vod" label="VOD library" value={c.movies + c.series} sub={`${c.movies} movies · ${c.episodes} episodes`} icon={TrendingUp} />
+        <Kpi testid="kpi-streams-online" to={go("streams", "/streams?state=online")} label="Streams online" value={d.streams_online} tone="green" icon={Radio} />
+        <Kpi testid="kpi-streams-down" to={go("streams", "/streams?state=down")} label="Streams down" value={d.streams_down} tone={d.streams_down ? "red" : "slate"} icon={AlertTriangle} />
+        <Kpi testid="kpi-streams-total" to={go("streams", "/streams")} label="Live channels" value={c.streams} sub={`${c.streams_enabled} enabled`} icon={Gauge} />
+        <Kpi testid="kpi-lines-active" to={go("lines", "/lines?status=active")} label="Active lines" value={c.lines_active} sub={`${c.lines_trial} trials · ${c.lines_expired} expired`} icon={Users} tone="blue" />
+        <Kpi testid="kpi-resellers" to={go("resellers", "/resellers")} label="Resellers" value={c.resellers} sub={`${fmt.credits(c.credits_total)} credits held`} icon={Store} />
+        <Kpi testid="kpi-vod" to={go("movies", "/movies")} label="VOD library" value={c.movies + c.series} sub={`${c.movies} movies · ${c.episodes} episodes`} icon={TrendingUp} />
       </div>
 
       <div className="space-y-2">

@@ -78,7 +78,6 @@ func main() {
 	ctrl.HandleFunc("/fetch", localOnly(handleFetch))
 	ctrl.HandleFunc("/probe", localOnly(handleProbe))
 	ctrl.HandleFunc("/tracks", localOnly(handleTracks))
-	ctrl.HandleFunc("/rec_delete", localOnly(handleRecDelete))
 	ctrl.HandleFunc("/ssl", localOnly(handleSSL))
 	ctrl.HandleFunc("/sec_probe", localOnly(handleSecProbe))
 	ctrl.HandleFunc("/ssh_bans", localOnly(handleSSHBans))

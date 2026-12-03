@@ -1,5 +1,5 @@
 -module(np_crud).
--export([spec/1, list/3, get/3, create/2, create/3, update/4, update/5, delete/3, bulk_set/4, status_sql/2, add/3, where_sql/1, where_qs/3]).
+-export([restart_win/1, spec/1, list/3, get/3, create/2, create/3, update/4, update/5, delete/3, bulk_set/4, status_sql/2, add/3, where_sql/1, where_qs/3]).
 
 %% resource specs: table, writable cols, search cols, filter cols, default order, extra select, fixed scope
 spec(<<"categories">>) ->
@@ -12,7 +12,8 @@ spec(<<"streams">>) ->
     #{t => "streams", cols => [name, category_id, sources, proxy_id, user_agent, headers, epg_channel_id, epg_source_id, epg_lang, logo, always_on, enabled, sort, notes, server_ids,
                          server_tree, tree_fallback, tv_archive, tv_archive_days, archive_server_id, drm_keys, stream_type, playlist, tracks, auto_restart],
       search => [id, name, notes, epg_channel_id, sources], filters => [category_id, enabled, provider_id, stream_type], order => "t.sort, t.id", hide => [<<"drm_keys">>],
-      conds => [{<<"server_id">>, fun(<<"none">>) -> {"cardinality(t.server_ids) = 0", none}; (V) -> {"?::bigint = ANY(t.server_ids)", np_util:int(V)} end},
+      extra_qs => fun restart_cols/1, sort_extra => [<<"restarts">>, <<"failures">>, <<"category_name">>], sort_fun => fun stream_sort/3,
+      conds => [problem_cond(), {<<"server_id">>, fun(<<"none">>) -> {"cardinality(t.server_ids) = 0", none}; (V) -> {"?::bigint = ANY(t.server_ids)", np_util:int(V)} end},
                 {<<"state">>, fun(<<"on_demand">>) -> {"NOT t.always_on", none}; (<<"timeshift">>) -> {"t.tv_archive", none};
                                  (<<"looping">>) -> {"t.stream_type = 'created'", none}; (<<"has_epg">>) -> {"t.epg_channel_id <> ''", none};
                                  (<<"no_epg">>) -> {"t.epg_channel_id = ''", none}; (_) -> skip end}],
@@ -91,7 +92,7 @@ spec(<<"watch_folders">>) ->
                "(SELECT name FROM categories WHERE id = t.fb_category_id) AS fb_category_name, "
                "(SELECT count(*) FROM genre_map WHERE kind = t.kind AND category_id IS NOT NULL) AS genres_mapped, "
                "(CASE t.kind WHEN 'movie' THEN (SELECT count(*) FROM movies WHERE watch_folder_id = t.id) ELSE (SELECT count(*) FROM episodes WHERE watch_folder_id = t.id) END) AS item_count, "
-               "(SELECT count(*) FROM watch_logs WHERE folder_id = t.id AND status NOT IN ('imported', 'upgraded', 'linked', 'deleted')) AS problem_count"};
+               "(SELECT count(*) FROM watch_logs WHERE folder_id = t.id AND status NOT IN ('imported', 'upgraded', 'linked', 'deleted', 'removed')) AS problem_count"};
 spec(<<"watch_logs">>) ->
     #{t => "watch_logs", cols => [], search => [path, title, detail], filters => [folder_id, status, kind], order => "t.updated_at DESC, t.id DESC",
       extra => ", (SELECT name FROM watch_folders WHERE id = t.folder_id) AS folder_name"};
@@ -146,7 +147,9 @@ where_qs(Spec, Qs, Scope) ->
     Acc3 = case status_sql("t", maps:get(<<"status">>, Qs, <<>>)) of none -> Acc2; S -> add(S, none, Acc2) end,
     Acc4 = lists:foldl(fun({K, Fun}, A) ->
                 case maps:get(K, Qs, <<>>) of
-                    V when is_binary(V), V =/= <<>> -> case Fun(V) of skip -> A; {Frag, Pv} -> add(Frag, Pv, A) end;
+                    V when is_binary(V), V =/= <<>> ->
+                        R = case erlang:fun_info(Fun, arity) of {arity, 2} -> Fun(V, Qs); _ -> Fun(V) end,
+                        case R of skip -> A; {Frag, Pv} -> add(Frag, Pv, A) end;
                     _ -> A
                 end
            end, Acc3, maps:get(conds, Spec, [])),
@@ -155,6 +158,50 @@ where_qs(Spec, Qs, Scope) ->
 cols_sql(Cols) -> string:join([atom_to_list(C) || C <- Cols], ", ").
 
 hide(Spec) -> [[" - '", H, "'"] || H <- maps:get(hide, Spec, [<<"password_hash">>])].
+
+%% Live streams > Restarts: times the source dropped and the engine reconnected (all servers), failed attempts, over 1 h / 24 h / 7 days
+restart_win(Qs) ->
+    case maps:get(<<"restarts_window">>, Qs, np_db:setting(<<"restart_window">>)) of
+        <<"1h">> -> "1 hour";
+        <<"7d">> -> "7 days";
+        _ -> "24 hours"
+    end.
+
+restart_count(Kind, Qs) ->
+    ["(SELECT count(*) FROM stream_log l WHERE l.stream_id = t.id AND l.kind = '", Kind, "' AND l.created_at > now() - interval '", restart_win(Qs), "')"].
+
+restart_warn() -> max(np_util:int(np_db:setting(<<"restart_warn">>), 10), 1).
+
+restart_cols(Qs) ->
+    [", ", restart_count("restart", Qs), " AS restarts, ", restart_count("fail", Qs), " AS failures, ", integer_to_list(restart_warn()), " AS restart_warn"].
+
+%% Live streams: every column sorts; viewers / bitrate / uptime / status / source come from the engines (passed as one jsonb)
+stream_sort(K, Dir, I) ->
+    L = ["($", integer_to_list(I), "::jsonb -> t.id::text)"],
+    Num = fun(F) -> {["coalesce((", L, " ->> '", F, "')::numeric, 0)", Dir, ", t.id"], [live_stats()]} end,
+    case K of
+        <<"viewers">> -> Num("viewers");
+        <<"bps">> -> Num("bps");
+        <<"uptime">> -> Num("uptime");
+        <<"source">> -> {["coalesce((", L, " ->> 'source')::int, 0)", Dir, ", cardinality(t.sources)", Dir, ", t.id"], [live_stats()]};
+        %% down, connecting, online, idle, stopped, disabled: the channels in trouble first
+        <<"status">> -> {["CASE WHEN NOT t.enabled THEN 5 WHEN t.stopped AND t.always_on THEN 4 ELSE CASE ", L, " ->> 'status' WHEN 'down' THEN 0 "
+                          "WHEN 'connecting' THEN 1 WHEN 'online' THEN 2 ELSE 3 END END", Dir, ", t.id"], [live_stats()]};
+        <<"servers">> -> {["(SELECT string_agg(s.name, ', ' ORDER BY x.n) FROM unnest(t.server_ids) WITH ORDINALITY x(i, n) JOIN servers s ON s.id = x.i)",
+                           Dir, " NULLS LAST, t.id"], []};
+        <<"mode">> -> {["t.always_on", Dir, ", t.tv_archive", Dir, ", t.id"], []};
+        _ -> none
+    end.
+
+live_stats() ->
+    np_util:enc(maps:map(fun(_, V) -> maps:with([<<"status">>, <<"viewers">>, <<"bps">>, <<"uptime">>, <<"source">>], V) end, np_stats:streams())).
+
+%% "Problem channels": at the warning level of restarts or failed attempts in the window
+problem_cond() ->
+    {<<"problem">>, fun(_, Qs) ->
+        W = integer_to_list(restart_warn()),
+        {lists:flatten(io_lib:format("(~s >= ~s OR ~s >= ~s)", [iolist_to_binary(restart_count("restart", Qs)), W, iolist_to_binary(restart_count("fail", Qs)), W])), none}
+    end}.
 
 %% a movie / series is in its main category and its extra ones (XC VM / XUI: several categories per title)
 cat_cond() ->
@@ -165,20 +212,27 @@ list(Spec, Req, Scope) ->
     Per = min(max(np_util:int(np_util:qv(Req, <<"per_page">>), 50), 1), 5000),
     Page = max(np_util:int(np_util:qv(Req, <<"page">>), 1), 1),
     SortCols = [atom_to_binary(C) || C <- maps:get(cols, Spec)] ++ [<<"id">>, <<"created_at">>, <<"credits">>, <<"last_seen">>],
-    Order = case np_util:qv(Req, <<"sort">>) of
-                undefined -> maps:get(order, Spec);
-                S -> case lists:member(S, SortCols) of
-                         true -> Dir = case np_util:qv(Req, <<"dir">>) of <<"desc">> -> " DESC"; _ -> " ASC" end,
-                                 "t." ++ binary_to_list(S) ++ Dir ++ " NULLS LAST";
-                         false -> maps:get(order, Spec)
-                     end
-            end,
+    Dir = case np_util:qv(Req, <<"dir">>) of <<"desc">> -> " DESC"; _ -> " ASC" end,
+    Def = {maps:get(order, Spec), []},
+    {Order, SortP} = case np_util:qv(Req, <<"sort">>) of
+                         undefined -> Def;
+                         S -> case {lists:member(S, SortCols), lists:member(S, maps:get(sort_extra, Spec, []))} of
+                                  {true, _} -> {"t." ++ binary_to_list(S) ++ Dir ++ " NULLS LAST", []};
+                                  %% computed columns (restart count of the live streams)
+                                  {_, true} -> {binary_to_list(S) ++ Dir ++ " NULLS LAST, t.id", []};
+                                  _ -> case maps:find(sort_fun, Spec) of
+                                           {ok, SF} -> case SF(S, Dir, length(P) + 3) of none -> Def; R -> R end;
+                                           error -> Def
+                                       end
+                              end
+                     end,
+    Extra = [maps:get(extra, Spec), case maps:find(extra_qs, Spec) of {ok, XF} -> XF(np_util:qs(Req)); error -> "" end],
     T = maps:get(t, Spec),
     N = length(P),
     Sql = ["SELECT json_build_object('total', (SELECT count(*) FROM ", T, " t WHERE ", W, "), 'rows', coalesce((SELECT json_agg(to_jsonb(y)", hide(Spec), ") FROM (",
-           "SELECT t.* ", maps:get(extra, Spec), " FROM ", T, " t WHERE ", W, " ORDER BY ", Order,
+           "SELECT t.* ", Extra, " FROM ", T, " t WHERE ", W, " ORDER BY ", Order,
            " LIMIT $", integer_to_list(N + 1), " OFFSET $", integer_to_list(N + 2), ") y), '[]'::json))"],
-    np_db:json(iolist_to_binary(Sql), P ++ [Per, (Page - 1) * Per]).
+    np_db:json(iolist_to_binary(Sql), P ++ [Per, (Page - 1) * Per] ++ SortP).
 
 get(Spec, Id, Scope) ->
     {W, P} = lists:foldl(fun({F, V}, A) -> add(F, V, A) end, {[], []}, maps:get(scope, Spec, []) ++ Scope),

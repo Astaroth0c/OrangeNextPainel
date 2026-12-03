@@ -47,6 +47,8 @@ route(<<"/stalker_portal/c/portal.php">>, Req) -> np_mag:portal(Req);
 route(P, Req) when P =:= <<"/trial_api">>; P =:= <<"/trial_api.php">> -> np_xcapi:trial(Req);
 route(P, Req) when P =:= <<"/line_api">>; P =:= <<"/line_api.php">> -> np_xcapi:line(Req);
 route(<<"/xaapi/", _/binary>>, Req) -> np_xaapi:handle(Req);
+route(<<"/modules/", Rest/binary>>, Req) -> np_modules:static(Rest, Req);
+route(<<"/mod/", Rest/binary>>, Req) -> np_modules:public(hd(binary:split(Rest, <<"/">>) ++ [<<>>]), Req);
 route(<<"/favicon.svg">>, Req) -> file(Req, "favicon.svg", <<"image/svg+xml">>);
 route(P, Req) ->
     case np_access:enforced() of

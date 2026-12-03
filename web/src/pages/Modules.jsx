@@ -1,0 +1,196 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useParams } from "react-router-dom";
+import { GitBranch, Upload, RefreshCw, Settings2, ScrollText, Trash2, Puzzle, ArrowUpCircle, History, ShieldCheck } from "lucide-react";
+import { api, auth, fmt } from "../api";
+import { Button, Card, Field, IconBtn, Input, Modal, PageHead, Status, Toggle, cx, useToast } from "../ui";
+import { useUrlAction } from "../urlAction";
+import { Creator, JobStatus, ReportModal, ReviewModal, ScanBadge, useJob } from "./ModuleReview";
+
+async function uploadZip(file) {
+  const r = await fetch("/api/admin/modules/upload", { method: "POST", headers: { Authorization: "Bearer " + auth.token, "Content-Type": "application/zip" }, body: file });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || `Upload failed (${r.status})`);
+  return d;
+}
+
+// step 1: send the module, the panel checks it (nothing is installed yet)
+function InstallModal({ open, onClose, onReview }) {
+  const toast = useToast();
+  const [tab, setTab] = useState("zip");
+  const [file, setFile] = useState(null);
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { if (open) { setFile(null); setUrl(""); } }, [open]);
+  const go = async () => {
+    setBusy(true);
+    try {
+      onReview(tab === "zip" ? await uploadZip(file) : await api("/admin/modules/github", { method: "POST", body: { url } }));
+      onClose();
+    } catch (e) { toast(e.message, "err"); } finally { setBusy(false); }
+  };
+  const ready = tab === "zip" ? !!file : !!url.trim();
+  return (
+    <Modal open={open} onClose={onClose} title="Install a module" testid="module-install-modal"
+      footer={<><Button onClick={onClose} data-testid="module-install-cancel">Cancel</Button><Button variant="primary" icon={ShieldCheck} loading={busy} disabled={!ready} onClick={go} data-testid="module-check-btn">Check the module</Button></>}>
+      <div className="flex gap-2 mb-4">
+        {[["zip", "Send a .zip", Upload], ["github", "From GitHub", GitBranch]].map(([k, l, I]) => (
+          <button key={k} type="button" onClick={() => setTab(k)} data-testid={`module-install-tab-${k}`}
+            className={cx("h-8 px-3 rounded-md text-xs border inline-flex items-center gap-1.5", tab === k ? "border-blue-500/50 text-blue-200 bg-blue-600/15" : "border-white/10 text-slate-400")}><I className="w-3.5 h-3.5" />{l}</button>
+        ))}
+      </div>
+      {tab === "zip" ? (
+        <Field label="Module (.zip, 30 MB max)" hint="Sending the .zip of a module already installed updates it (its settings and data are kept)">
+          <input type="file" accept=".zip,application/zip" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="module-zip-input" className="text-xs text-slate-300" />
+        </Field>
+      ) : (
+        <Field label="GitHub repository" hint="Public repository with module.json. Its latest release is installed (else its main branch); the panel checks for updates every day">
+          <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/owner/module" data-testid="module-github-input" />
+        </Field>
+      )}
+      <p className="mt-4 text-[11px] text-slate-500">The panel first checks the module (risky database changes, system commands, hidden code, outside addresses) and shows you the report. Nothing is installed before you confirm.</p>
+    </Modal>
+  );
+}
+
+function SettingsModal({ m, onClose, onSaved }) {
+  const toast = useToast();
+  const [v, setV] = useState({});
+  useEffect(() => { if (m) setV({ ...(m.settings || {}) }); }, [m]);
+  const defs = m?.manifest?.settings || [];
+  const save = async () => {
+    try { await api(`/admin/modules/${m.id}/settings`, { method: "PUT", body: { settings: v } }); toast("Settings saved, the module restarted"); onSaved(); onClose(); } catch (e) { toast(e.message, "err"); }
+  };
+  return (
+    <Modal open={!!m} onClose={onClose} title={`Settings · ${m?.name || ""}`} testid="module-settings-modal"
+      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save} data-testid="module-settings-save">Save</Button></>}>
+      {defs.length === 0 ? <p className="text-xs text-slate-500">This module has no settings.</p> : defs.map((d) => (
+        <Field key={d.key} label={d.label || d.key} hint={d.hint}>
+          {d.type === "toggle" ? <Toggle checked={!!v[d.key]} onChange={(x) => setV({ ...v, [d.key]: x })} testid={`module-setting-${d.key}`} />
+            : <Input type={d.type === "password" ? "password" : d.type === "number" ? "number" : "text"} value={v[d.key] ?? ""} data-testid={`module-setting-${d.key}`}
+                onChange={(e) => setV({ ...v, [d.key]: d.type === "number" ? (e.target.value === "" ? null : Number(e.target.value)) : e.target.value })} />}
+        </Field>
+      ))}
+    </Modal>
+  );
+}
+
+function LogsModal({ m, onClose }) {
+  const [lines, setLines] = useState([]);
+  useEffect(() => {
+    if (!m) return undefined;
+    const load = () => api(`/admin/modules/${m.id}/logs`).then((d) => setLines(d.lines || [])).catch(() => {});
+    load();
+    const t = setInterval(load, 3000);
+    return () => clearInterval(t);
+  }, [m]);
+  return (
+    <Modal open={!!m} onClose={onClose} wide title={`Program log · ${m?.name || ""}`} testid="module-logs-modal">
+      <pre className="max-h-[60vh] overflow-auto text-[11px] font-mono text-slate-300 whitespace-pre-wrap" data-testid="module-logs">{lines.length ? lines.join("\n") : "Nothing yet."}</pre>
+    </Modal>
+  );
+}
+
+function ModuleRow({ m, act }) {
+  return (
+    <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-white/5" data-testid={`module-row-${m.id}`}>
+      <Puzzle className="w-5 h-5 text-blue-300 shrink-0" />
+      <div className="min-w-0 flex-1">
+        <div className="text-sm text-slate-100 font-medium flex flex-wrap items-center gap-x-2 gap-y-1">{m.name} <span className="font-mono text-[11px] text-slate-500" data-testid={`module-version-${m.id}`}>v{m.version}</span>
+          <Creator name={m.author} url={m.author_url} testid={`module-author-${m.id}`} />
+          <ScanBadge m={m} onOpen={act.report} />
+          {m.update_available && <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300" data-testid={`module-update-available-${m.id}`}>v{m.latest} available</span>}</div>
+        <div className="text-[11px] text-slate-500 truncate">{m.description || "—"} · {m.source === "github" ? <a href={`https://github.com/${m.repo}`} target="_blank" rel="noreferrer">{m.repo}</a> : ".zip"} · {fmt.dateTime(m.updated_at)}</div>
+      </div>
+      <span className="text-[11px] font-mono text-slate-400 max-w-[260px] truncate" title={m.status} data-testid={`module-status-${m.id}`}>{m.status || (m.enabled ? "—" : "disabled")}</span>
+      <Status value={m.enabled ? "enabled" : "disabled"} />
+      <Toggle checked={m.enabled} onChange={(v) => act.enable(m, v)} testid={`module-enable-${m.id}`} />
+      {m.source === "github" && <IconBtn icon={ArrowUpCircle} title="Update from GitHub (checked again first)" onClick={() => act.update(m)} data-testid={`module-update-${m.id}`} />}
+      {m.rollback && <IconBtn icon={History} title={`Go back to before ${m.rollback.from ? `the update to v${m.rollback.to}` : "its install"} (${fmt.dateTime(m.rollback.at)})`} onClick={() => act.rollback(m)} data-testid={`module-rollback-${m.id}`} />}
+      <IconBtn icon={Settings2} title="Settings" onClick={() => act.settings(m)} data-testid={`module-settings-${m.id}`} />
+      <IconBtn icon={ScrollText} title="Program log" onClick={() => act.logs(m)} data-testid={`module-logs-${m.id}`} />
+      <IconBtn icon={Trash2} tone="danger" title="Uninstall" onClick={() => act.remove(m)} data-testid={`module-uninstall-${m.id}`} />
+    </div>
+  );
+}
+
+export default function Modules() {
+  const toast = useToast();
+  const [rows, setRows] = useState(null);
+  const [inst, setInst] = useState(false);
+  const [set, setSet] = useState(null);
+  const [lg, setLg] = useState(null);
+  const [del, setDel] = useState(null);
+  const [keep, setKeep] = useState(false);
+  const [rv, setRv] = useState(null);
+  const [rep, setRep] = useState(null);
+  const [back, setBack] = useState(null);
+  const add = useUrlAction("new");
+  useEffect(() => { if (add) setInst(true); }, [add]);
+  const load = useCallback(() => api("/admin/modules").then((d) => setRows(d.rows)).catch((e) => toast(e.message, "err")), [toast]);
+  useEffect(() => { load(); }, [load]);
+  const run = (p, msg) => p.then(() => { if (msg) toast(msg); load(); window.dispatchEvent(new Event("np-modules")); }).catch((e) => toast(e.message, "err"));
+  const act = {
+    enable: (m, v) => run(api(`/admin/modules/${m.id}/enable`, { method: "POST", body: { enabled: v } }), `${m.name} ${v ? "enabled" : "disabled"}`),
+    update: (m) => api(`/admin/modules/${m.id}/update`, { method: "POST" }).then(setRv).catch((e) => toast(e.message, "err")),
+    settings: setSet, logs: setLg, remove: (m) => { setKeep(false); setDel(m); }, report: setRep, rollback: setBack,
+  };
+  const refresh = () => { load(); window.dispatchEvent(new Event("np-modules")); };
+  return (
+    <div data-testid="modules-page">
+      <PageHead title="Modules" sub="Like XC VM: add features to the panel. A module can create its own tables, add pages to the menu and run its own program."
+>
+        <Button icon={RefreshCw} onClick={() => run(api("/admin/modules/check", { method: "POST" }), "Updates checked")} data-testid="modules-check-btn">Check for updates</Button>
+        <Button variant="primary" icon={Upload} onClick={() => setInst(true)} data-testid="modules-install-btn">Install a module</Button>
+      </PageHead>
+      <Card className="p-0">
+        {!rows ? <p className="p-6 text-xs text-slate-500">Loading…</p> : rows.length === 0
+          ? <p className="p-6 text-xs text-slate-500" data-testid="modules-empty">No module yet. Install one from a .zip or a GitHub repository.</p>
+          : rows.map((m) => <ModuleRow key={m.id} m={m} act={act} />)}
+      </Card>
+      <InstallModal open={inst} onClose={() => setInst(false)} onReview={setRv} />
+      <ReviewModal rv={rv} onClose={() => setRv(null)} onDone={refresh} />
+      <ReportModal m={rep} onClose={() => setRep(null)} />
+      <RollbackModal m={back} onClose={() => setBack(null)} onDone={refresh} />
+      <SettingsModal m={set} onClose={() => setSet(null)} onSaved={load} />
+      <LogsModal m={lg} onClose={() => setLg(null)} />
+      <Modal open={!!del} onClose={() => setDel(null)} title={`Uninstall ${del?.name || ""}?`} testid="module-uninstall-modal"
+        footer={<><Button onClick={() => setDel(null)}>Cancel</Button><Button variant="danger" data-testid="module-uninstall-confirm"
+          onClick={() => { const m = del; setDel(null); run(api(`/admin/modules/${m.id}`, { method: "DELETE", query: keep ? { keep_data: 1 } : {} }), `${m.name} uninstalled`); }}>Uninstall</Button></>}>
+        <p className="text-xs text-slate-400 mb-3">Its program stops, its files and pages are removed. Without the box below, its uninstall.sql also removes its tables.</p>
+        <Toggle checked={keep} onChange={setKeep} label="Keep its data (tables)" testid="module-keep-data" />
+      </Modal>
+    </div>
+  );
+}
+
+// Go back: the database copy made before the last install / update, and the previous files
+function RollbackModal({ m, onClose, onDone }) {
+  const toast = useToast();
+  const [job, setJob] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { setJob(null); setBusy(false); }, [m]);
+  const st = useJob(job, (s) => { setBusy(false); if (s.error) toast(s.error, "err"); else { toast(`${m.name}: back to before ${m.rollback.from ? `v${m.rollback.to}` : "its install"}`); onDone(); onClose(); } });
+  if (!m?.rollback) return null;
+  const r = m.rollback;
+  const go = async () => { setBusy(true); try { setJob((await api(`/admin/modules/${m.id}/rollback`, { method: "POST" })).job); } catch (e) { setBusy(false); toast(e.message, "err"); } };
+  return (
+    <Modal open onClose={job && !st?.done ? () => {} : onClose} title={`Go back · ${m.name}`} testid="module-rollback-modal"
+      footer={<><JobStatus st={st} /><span className="flex-1" /><Button onClick={onClose} disabled={!!job && !st?.done} data-testid="module-rollback-cancel">Cancel</Button>
+        <Button variant="danger" loading={busy} disabled={!!job} onClick={go} data-testid="module-rollback-confirm">Go back</Button></>}>
+      <p className="text-xs text-slate-300">{r.from ? `Back to v${r.from}, as it was before the update to v${r.to}` : "Back to before this module was installed"}.</p>
+      <div className="p-3 rounded-md border border-rose-500/40 bg-rose-500/10 text-[12px] text-rose-200" data-testid="module-rollback-warning">
+        The whole database goes back to the copy made on {fmt.dateTime(r.at)}: everything changed since then (lines, credits, channels, settings, other modules) is lost. {r.from ? "The previous files of the module come back." : "The module and its tables are removed."}</div>
+      <div className="font-mono text-[11px] text-slate-500" data-testid="module-rollback-backup">{r.backup}</div>
+    </Modal>
+  );
+}
+
+// /m/ID/page: the module's page inside the panel
+export function ModuleFrame() {
+  const { id, "*": rest } = useParams();
+  const ref = useRef(null);
+  return (
+    <iframe ref={ref} title={id} src={`/modules/${id}/index.html#/${rest || ""}`} data-testid="module-frame"
+      className="w-full h-[calc(100vh-7rem)] rounded-lg border border-white/10 bg-[#0b0f17]" />
+  );
+}

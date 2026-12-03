@@ -3,6 +3,47 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.134
+
+### Restart count of the live channels
+- Live streams > **Restarts**: how many times each channel's source dropped and the engine reconnected (all servers),
+  with its failed connection attempts, over the last hour, 24 hours or 7 days (each admin picks the window, kept in
+  the browser). Sortable, red at the warning level, amber at half.
+- Click the count: restarts, failed attempts and source switches per server, and the latest events.
+- Filter **Problem channels (restarts)**: the channels at the warning level in the window.
+- Settings > Streaming > Restart count: default window and warning level.
+
+### Modules
+- System > Modules, like XC VM, and a module can create its own tables: install from a `.zip` or a GitHub repository
+  (latest release, updates offered), SQL migrations, pages in the menu, settings, its own program (started,
+  restarted and logged by the panel), scheduled tasks, panel events, public address, uninstall with or without its data.
+- Full database access, accepted by the admin at install. Documentation and a complete example in `examples/modules`.
+- Safety check before every install and GitHub update: a report of what the module does (database changes, its own
+  program, network, system files...). Serious risks need the module name typed and the responsibility box ticked.
+  A copy of the database is made before its migrations, with **Go back** if something goes wrong.
+- The creator's nickname (and link) declared in the module is shown. Guide: Go recommended for a module's program
+  (one file, about 5 MB of memory, runs next to the panel, never inside it).
+
+### Live streams
+- Every column sorts, including viewers, uptime, bitrate, status and source from the engines.
+
+### Dashboard
+- Every tile opens its page: Active connections > Live connections, Streams online / down > Live streams filtered
+  online / down, Live channels > Live streams, Active lines > Lines (active), Resellers, VOD library > Movies,
+  Bandwidth / CPU / Memory > Servers. Only the pages the admin may open. Reseller home: Credits > Activity,
+  Active lines, Expiring (now 14 days, like the Expiring soon filter).
+- Streams down / online count only channels that still exist (same number as the filtered list).
+
+### XUI.one / XC VM import: channel order
+- The source's **Channel numbering** comes along (Settings > Channel order in apps): with XUI's default "bouquet", apps
+  list the channels in the order set inside the bouquets, like before the migration (not by the old channel ID).
+- Radio categories (numbered apart in XUI) come after the live categories instead of mixing with them (Radio was first).
+
+### Deleting movies, series and episodes
+- Removed from the panel and from the bouquets; the file is never deleted on the server (recordings included).
+- A watch folder does not add a deleted item back: Results shows it as "Deleted in the panel" with **Add again**.
+  Clear results keeps these.
+
 ## 1.2.133
 
 ### Menus like XC VM

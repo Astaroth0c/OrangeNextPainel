@@ -251,8 +251,9 @@ handle(<<"DELETE">>, [<<"servers">>, Id], Req, U) ->
 handle(<<"POST">>, [<<"watch_logs">>, <<"clear">>], Req, U) ->
     {B, R} = np_util:body(Req),
     {ok, N} = case np_util:int(maps:get(<<"folder_id">>, B, 0), 0) of
-                  0 -> np_db:q("DELETE FROM watch_logs", []);
-                  F -> np_db:q("DELETE FROM watch_logs WHERE folder_id = $1", [F])
+                  %% items deleted in the panel stay remembered (their file must not be added again)
+                  0 -> np_db:q("DELETE FROM watch_logs WHERE status <> 'removed'", []);
+                  F -> np_db:q("DELETE FROM watch_logs WHERE folder_id = $1 AND status <> 'removed'", [F])
               end,
     np_log:act(U, np_util:ip(R), <<"clear">>, <<"watch_logs">>, null, #{<<"deleted">> => N}),
     np_util:ok(R, #{<<"deleted">> => N});
@@ -516,6 +517,43 @@ handle(<<"POST">>, [<<"series">>, Id, <<"tmdb">>], Req, U) ->
         np_util:ok(R, Res)
     catch throw:M -> np_util:err(R, 400, M)
     end;
+%% ---- Modules (like XC VM, with their own tables): install from a .zip or GitHub, settings, logs, program pages
+handle(<<"GET">>, [<<"modules">>], Req, _U) -> np_util:ok(Req, #{<<"rows">> => np_modules:list()});
+handle(<<"GET">>, [<<"modules">>, <<"menu">>], Req, _U) -> np_util:ok(Req, np_modules:menu());
+%% install / update in two steps: the module is checked (report), then installed when the admin confirms
+handle(<<"POST">>, [<<"modules">>, <<"upload">>], Req, U) ->
+    case np_util:raw_body(Req) of
+        {too_big, R} -> np_util:err(R, 413, <<"The .zip is bigger than 30 MB">>);
+        {Bin, R} -> mod_reply(R, np_modules:review_zip(Bin, U, np_util:ip(R)))
+    end;
+handle(<<"POST">>, [<<"modules">>, <<"github">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    mod_reply(R, np_modules:review_github(maps:get(<<"url">>, B, <<>>), U, np_util:ip(R)));
+handle(<<"POST">>, [<<"modules">>, <<"install">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    mod_reply(R, np_modules:confirm(maps:get(<<"token">>, B, <<>>), maps:get(<<"accept">>, B, false) =:= true, maps:get(<<"confirm">>, B, <<>>), {U, np_util:ip(R)}));
+handle(<<"POST">>, [<<"modules">>, <<"discard">>], Req, _U) ->
+    {B, R} = np_util:body(Req),
+    mod_reply(R, np_modules:discard(maps:get(<<"token">>, B, <<>>)));
+handle(<<"GET">>, [<<"modules">>, <<"jobs">>, Tok], Req, _U) ->
+    case np_modules:job(Tok) of
+        undefined -> np_util:err(Req, 404, <<"Unknown job">>);
+        J -> np_util:ok(Req, J)
+    end;
+handle(<<"POST">>, [<<"modules">>, <<"check">>], Req, _U) -> np_modules:check_updates(), np_util:ok(Req, #{<<"rows">> => np_modules:list()});
+handle(<<"POST">>, [<<"modules">>, Id, <<"update">>], Req, U) -> mod_reply(Req, np_modules:review_update(Id, U, np_util:ip(Req)));
+handle(<<"POST">>, [<<"modules">>, Id, <<"rollback">>], Req, U) -> mod_reply(Req, np_modules:rollback(Id, {U, np_util:ip(Req)}));
+handle(<<"POST">>, [<<"modules">>, Id, <<"enable">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    mod_reply(R, np_modules:enable(Id, maps:get(<<"enabled">>, B, true) =:= true, {U, np_util:ip(R)}));
+handle(<<"PUT">>, [<<"modules">>, Id, <<"settings">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    mod_reply(R, np_modules:save_settings(Id, maps:get(<<"settings">>, B, #{}), {U, np_util:ip(R)}));
+handle(<<"GET">>, [<<"modules">>, Id, <<"logs">>], Req, _U) -> np_util:ok(Req, #{<<"lines">> => np_modules:logs(Id)});
+handle(<<"DELETE">>, [<<"modules">>, Id], Req, U) ->
+    Keep = np_util:qv(Req, <<"keep_data">>) =:= <<"1">>,
+    mod_reply(Req, np_modules:uninstall(Id, Keep, {U, np_util:ip(Req)}));
+handle(_, [<<"modules">>, Id, <<"api">> | _], Req, U) -> np_modules:proxy(Id, Req, U);
 handle(<<"GET">>, [<<"lookups">>], Req, U) ->
     {ok, J} = np_db:json(
         "SELECT json_build_object("
@@ -586,6 +624,18 @@ handle(<<"POST">>, [<<"streams">>, <<"map">>], Req, U) ->
             np_log:act(U, np_util:ip(R), <<"map">>, <<"streams">>, null, #{<<"count">> => length(Done), <<"category_id">> => Cat, <<"set">> => Patch}),
             np_util:ok(R, #{<<"updated">> => length(Done)})
     end;
+%% Live streams > Restarts: what happened to the channel in the window, per server, with the latest events
+handle(<<"GET">>, [<<"streams">>, Id, <<"restarts">>], Req, _U) ->
+    Win = np_crud:restart_win(np_util:qs(Req)),
+    Sid = np_util:int(Id, 0),
+    From = [" FROM stream_log l LEFT JOIN servers sv ON sv.id = l.node_id WHERE l.stream_id = $1 AND l.kind <> '' AND l.created_at > now() - interval '", Win, "'"],
+    By = ["SELECT coalesce(sv.name, 'Server ' || l.node_id) AS server, count(*) FILTER (WHERE l.kind = 'restart') AS restarts, "
+          "count(*) FILTER (WHERE l.kind = 'fail') AS failures, count(*) FILTER (WHERE l.kind = 'switch') AS switches, "
+          "max(l.created_at) FILTER (WHERE l.kind = 'restart') AS last_restart", From, " GROUP BY 1 ORDER BY 2 DESC, 3 DESC"],
+    Ev = ["SELECT l.created_at, l.kind, l.message, coalesce(sv.name, 'Server ' || l.node_id) AS server", From, " ORDER BY l.created_at DESC LIMIT 200"],
+    {ok, J} = np_db:json(iolist_to_binary(["SELECT json_build_object('window', '", Win, "', 'servers', coalesce((SELECT json_agg(b) FROM (", By, ") b), '[]'::json), "
+                                                 "'events', coalesce((SELECT json_agg(e) FROM (", Ev, ") e), '[]'::json))"]), [Sid]),
+    np_util:ok(Req, J);
 handle(<<"POST">>, [<<"streams">>, Id, <<"control">>], Req, U) ->
     {B, R} = np_util:body(Req),
     Act = maps:get(<<"action">>, B, <<"restart">>),
@@ -1128,7 +1178,8 @@ before_delete(Res, Ids) ->
 
 before_delete1(<<"streams">>, Ids) -> [ctrl_all("/control", #{<<"action">> => <<"stop">>, <<"id">> => I}) || I <- Ids];
 before_delete1(<<"lines">>, Ids) -> [np_lines:kill_line(I) || I <- Ids];
-before_delete1(<<"movies">>, Ids) -> np_recordings:drop_files(Ids);
+%% movies / series / episodes: only removed from the panel, their files are never deleted (a watch folder does not add them again)
+before_delete1(Res, Ids) when Res =:= <<"movies">>; Res =:= <<"series">>; Res =:= <<"episodes">> -> np_watch:forget(Res, Ids);
 before_delete1(_, _) -> ok.
 
 bulk(Res, Req, U) ->
@@ -1320,3 +1371,7 @@ store_settings(B, R, U) ->
                           case binary:match(K, [<<"key">>, <<"pass">>, <<"token">>, <<"secret">>]) of nomatch -> V; _ -> <<"(hidden)">> end
                       end, Changed),
     np_log:act(U, np_util:ip(R), <<"update_settings">>, <<"settings">>, null, Hidden).
+
+mod_reply(R, ok) -> np_util:ok(R, #{<<"ok">> => true});
+mod_reply(R, {ok, M}) -> np_util:ok(R, M);
+mod_reply(R, {error, E}) -> np_util:err(R, 400, E).
