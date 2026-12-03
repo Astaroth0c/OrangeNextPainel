@@ -1,8 +1,8 @@
 {
   "id": "notes",
   "name": "Notes (example)",
-  "version": "1.1.0",
-  "description": "Example module for developers: its own tables, a page in the menu, settings, its own program, a scheduled task, panel events and a public address. Read its README.md",
+  "version": "1.2.0",
+  "description": "Example module for developers: its own tables, a page in the menu, settings, its own program, a scheduled task and panel events. Read its README.md",
   "author": { "nickname": "NexPanel", "url": "https://github.com/Mightyjay396/nexpanel/tree/main/examples/modules" },
   "service": { "command": ["python3", "server/main.py"] },
   "menu": [{ "label": "Team notes", "path": "/" }],
@@ -11,6 +11,5 @@
     { "key": "show_lines", "label": "Show the number of lines", "type": "toggle", "default": true }
   ],
   "cron": [{ "every": 60, "path": "/cron" }],
-  "events": true,
-  "public": true
+  "events": true
 }

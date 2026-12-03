@@ -8,7 +8,6 @@
   <form id="f" style="display:flex;gap:8px;margin-bottom:16px"><input id="t" data-testid="notes-input" placeholder="Write a note" style="flex:1"><button data-testid="notes-add">Add</button></form>
   <table><thead><tr><th>Note</th><th>By</th><th>When</th></tr></thead><tbody id="list" data-testid="notes-list"></tbody></table>
   <p id="info" style="color:#94a3b8" data-testid="notes-info"></p>
-  <p style="color:#94a3b8">Public address (no login): <a id="pub" target="_blank" rel="noreferrer" data-testid="notes-public-link"></a></p>
 <script>
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 async function load() {
@@ -18,9 +17,6 @@ async function load() {
   const rows = await NexPanel.api("/notes");
   document.getElementById("list").innerHTML = rows.map((r) => `<tr><td>${esc(r.text)}</td><td>${esc(r.author)}</td><td>${new Date(r.created_at).toLocaleString()}</td></tr>`).join("");
 }
-const pub = `${location.origin}/mod/notes/hello`;
-document.getElementById("pub").href = pub;
-document.getElementById("pub").textContent = pub;
 document.getElementById("f").onsubmit = async (e) => { e.preventDefault(); await NexPanel.api("/notes", { method: "POST", body: { text: document.getElementById("t").value } }); document.getElementById("t").value = ""; load(); };
 load();
 </script>

@@ -17,7 +17,7 @@ confirms. It points out:
   remote shells, system files (SSH keys, cron, services, firewall), the panel's private files, miners. The admin must type the
   module name to install it anyway;
 - **points to check**: rows added / changed in the panel tables, columns added to them, triggers, system commands, code built
-  while running (`eval`), hidden (obfuscated or encoded) code, compiled programs, archives, raw IP addresses, public address;
+  while running (`eval`), hidden (obfuscated or encoded) code, compiled programs, archives, raw IP addresses;
 - the outside addresses the module contacts, the database changes (migrations) it will run, and for an update the files changed
   since the installed version (risks in these files are marked **new**).
 
@@ -52,8 +52,7 @@ server/              the module's program (any language available on the server)
   "menu": [{ "label": "Team notes", "path": "/" }],          // pages in the menu (Modules group): web/index.html#/path
   "settings": [{ "key": "title", "label": "Page title", "type": "text", "default": "Team notes" }],  // text, number, toggle, password
   "cron": [{ "every": 300, "path": "/cron" }],                // POST to the program every N seconds (10 min.)
-  "events": true,                                             // POST /events: admin actions and channel restarts / failures
-  "public": false                                             // true: /mod/ID/... reachable without login (webhooks)
+  "events": true                                              // POST /events: admin actions and channel restarts / failures
 }
 ```
 
@@ -81,9 +80,15 @@ The program runs as its own process, next to the panel (never inside it): a cras
 - No program at all (only pages + tables + the SDK below): costs nothing.
 
 Requests of the module pages to `/api/admin/modules/ID/api/...` reach the program as `/...` with `x-np-user`
-(the logged-in admin). With `"public": true`, `/mod/ID/...` reaches it without login, with `x-np-public: 1`: answer there
-only what anyone may see. `POST /cron` and `POST /events` come from the panel (neither header). Its output is in
+(the logged-in admin). `POST /cron` and `POST /events` come from the panel (no `x-np-user`). Its output is in
 **Modules > Program log**.
+
+### Only through the panel
+
+A module is never reachable from the internet: there is no public address (`"public"` in module.json is ignored), its pages
+open only inside the panel for a logged-in admin with the Modules permission, its program listens on 127.0.0.1 and only
+gets what the panel forwards, and the SDK below answers only calls made on the server itself. If the program (or a process
+it starts) listens on any other address, the panel stops it within seconds and turns the module off.
 
 Without a database driver, the program can use the panel (header `x-np-module-secret`):
 
@@ -97,6 +102,6 @@ Without a database driver, the program can use the panel (header `x-np-module-se
 `web/index.html` loads `<script src="/modules/sdk.js" data-module="ID"></script>`, which gives the panel look and
 `NexPanel.api(path, {method, body})` (the module's program) and `NexPanel.panel(path)` (the admin API).
 
-See `notes/` for a complete example (own tables, page, settings, program, scheduled task, events, public address). It also
+See `notes/` for a complete example (own tables, page, settings, program, scheduled task, events). It also
 ships with the panel: **System > Modules > Example module for developers** installs it (after the usual check) or downloads
 its `.zip`.

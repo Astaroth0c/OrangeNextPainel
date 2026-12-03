@@ -7,7 +7,7 @@
 -export([start_link/0, init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
 -export([list/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/4, discard/1, job/1, rollback/2, check_updates/0,
          example/0, example_zip/0, review_example/2,
-         enable/3, uninstall/3, save_settings/3, logs/1, proxy/3, public/2, static/2, sdk/3, event/2]).
+         enable/3, uninstall/3, save_settings/3, logs/1, proxy/3, frame_ticket/1, static/2, sdk/3, event/2]).
 
 -define(PORT0, 26100).
 -define(MAX_ZIP, 30000000).
@@ -530,13 +530,26 @@ proxy(Id, Req, U) ->
     User = np_util:enc(maps:with([<<"id">>, <<"username">>, <<"role">>], U)),
     forward(Id, Req, <<"/api/admin/modules/", Id/binary, "/api">>, [{"x-np-user", binary_to_list(User)}]).
 
-%% /mod/ID/... without login, when module.json says "public": true (webhooks, pages for viewers)
-public(Id, Req) ->
-    case np_db:row("SELECT manifest FROM modules WHERE id = $1 AND enabled", [Id]) of
-        #{<<"manifest">> := Mf} when is_binary(Mf) ->
-            %% x-np-public: 1 tells the program the request comes from anyone (no x-np-user), not from the panel or an admin
-            case jd(Mf) of #{<<"public">> := true} -> forward(Id, Req, <<"/mod/", Id/binary>>, [{"x-np-public", "1"}]); _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req) end;
-        _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req)
+%% modules are reached only through the panel: their pages need a ticket given to a logged-in admin (Modules permission)
+%% when the panel opens the page; it is kept 4 h in a cookie limited to /modules/ID/ for the page's own files
+frame_ticket(Id) ->
+    Exp = integer_to_binary(erlang:system_time(second) + 4 * 3600),
+    <<Exp/binary, ".", (frame_sig(Id, Exp))/binary>>.
+
+frame_sig(Id, Exp) -> base64:encode(crypto:mac(hmac, sha256, frame_key(), [Id, ".", Exp]), #{mode => urlsafe, padding => false}).
+
+frame_key() ->
+    case persistent_term:get({?MODULE, frame_key}, undefined) of
+        undefined -> K = crypto:strong_rand_bytes(32), persistent_term:put({?MODULE, frame_key}, K), K;
+        K -> K
+    end.
+
+ticket_ok(Id, T) ->
+    case binary:split(T, <<".">>) of
+        [Exp, S] ->
+            Live = try binary_to_integer(Exp) > erlang:system_time(second) catch _:_ -> false end,
+            Live andalso byte_size(S) =:= byte_size(frame_sig(Id, Exp)) andalso crypto:hash_equals(S, frame_sig(Id, Exp));
+        _ -> false
     end.
 
 forward(Id, Req0, Prefix, Extra) ->
@@ -572,21 +585,45 @@ static(Rest, Req) ->
     Parts = [P || P <- binary:split(Rest, <<"/">>, [global]), P =/= <<>>],
     case Parts of
         [Id | Fs] ->
-            Bad = lists:any(fun(P) -> P =:= <<"..">> orelse P =:= <<".">> orelse binary:match(P, <<"\\">>) =/= nomatch end, Fs),
-            F = filename:join([dir(), Id, "web" | case Fs of [] -> ["index.html"]; _ -> Fs end]),
-            case {Bad, file:read_file(F)} of
-                {false, {ok, B}} ->
-                    {T, S, _} = cow_mimetypes:all(iolist_to_binary(F)),
-                    cowboy_req:reply(200, #{<<"content-type">> => <<T/binary, "/", S/binary>>, <<"cache-control">> => <<"no-cache">>}, B, Req);
-                _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req)
+            case re:run(Id, "^[a-z][a-z0-9_]{1,39}$") of
+                {match, _} -> static(Id, Fs, Req);
+                nomatch -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req)
             end;
         _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req)
     end.
 
-%% /api/module_sdk/ID/...: the module's program (its secret) -> SQL on the whole database, cache refresh, activity log
+static(Id, Fs, Req) ->
+    Cookie = <<"np_mod_", Id/binary>>,
+    Qt = try proplists:get_value(<<"np_ticket">>, cowboy_req:parse_qs(Req), <<>>) catch _:_ -> <<>> end,
+    Ct = try proplists:get_value(Cookie, cowboy_req:parse_cookies(Req), <<>>) catch _:_ -> <<>> end,
+    {Ok, Set} = case is_binary(Qt) andalso ticket_ok(Id, Qt) of
+                    true -> {true, Qt};
+                    false -> {is_binary(Ct) andalso ticket_ok(Id, Ct), none}
+                end,
+    Bad = lists:any(fun(P) -> P =:= <<"..">> orelse P =:= <<".">> orelse binary:match(P, <<"\\">>) =/= nomatch end, Fs),
+    F = filename:join([dir(), Id, "web" | case Fs of [] -> ["index.html"]; _ -> Fs end]),
+    case {Ok, Bad, file:read_file(F)} of
+        {false, _, _} -> cowboy_req:reply(401, #{<<"content-type">> => <<"text/plain">>}, <<"Open this module from the panel">>, Req);
+        {true, false, {ok, B}} ->
+            {T, S, _} = cow_mimetypes:all(iolist_to_binary(F)),
+            Req1 = case Set of
+                       none -> Req;
+                       _ ->
+                           Sec = cowboy_req:header(<<"x-forwarded-proto">>, Req) =:= <<"https">>,
+                           cowboy_req:set_resp_cookie(Cookie, Set, Req, #{path => <<"/modules/", Id/binary, "/">>, http_only => true,
+                                                                           same_site => strict, max_age => 4 * 3600, secure => Sec})
+                   end,
+            cowboy_req:reply(200, #{<<"content-type">> => <<T/binary, "/", S/binary>>, <<"cache-control">> => <<"no-cache, private">>}, B, Req1);
+        _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req)
+    end.
+
+%% /api/module_sdk/ID/...: the module's program (its secret) -> SQL on the whole database, cache refresh, activity log.
+%% Only from the server itself: the program calls the panel directly; anything from the internet comes through the
+%% streaming engine, which always adds x-real-ip
 sdk(Id, Rest, Req0) ->
     Secret = cowboy_req:header(<<"x-np-module-secret">>, Req0, <<>>),
-    case gen_server:call(?MODULE, {port_of, Id}) of
+    Local = cowboy_req:header(<<"x-real-ip">>, Req0) =:= undefined andalso element(1, cowboy_req:peer(Req0)) =:= {127, 0, 0, 1},
+    case Local andalso gen_server:call(?MODULE, {port_of, Id}) of
         {_, S} when byte_size(Secret) =:= byte_size(S) ->
             case crypto:hash_equals(Secret, S) of
                 true -> {B, Req} = np_util:body(Req0), sdk_call(Id, Rest, B, Req);
@@ -678,6 +715,7 @@ handle_cast(_, S) -> {noreply, S}.
 
 handle_info(boot, S) ->
     erlang:send_after(3600000, self(), daily),
+    erlang:send_after(10000, self(), listen_check),
     Ids = try [I || #{<<"id">> := I} <- np_db:rows("SELECT id FROM modules WHERE enabled", [])] catch _:_ -> [] end,
     {noreply, lists:foldl(fun start_mod/2, S, Ids)};
 handle_info(daily, S) ->
@@ -698,6 +736,12 @@ handle_info({Port, {exit_status, Code}}, S = #{run := Run}) when is_port(Port) -
             erlang:send_after(Back * 1000, self(), {retry, Id, min(Back * 2, 60)}),
             {noreply, log(Id, <<"[panel] the program stopped (exit ", (integer_to_binary(Code))/binary, ")">>, S#{run := maps:remove(Id, Run)})}
     end;
+%% modules are reached only through the panel: a program (or a process it started) listening on anything but the server
+%% itself (127.0.0.1, ::1) is stopped and the module turned off
+handle_info(listen_check, S = #{run := Run}) ->
+    erlang:send_after(10000, self(), listen_check),
+    Open = case maps:size(Run) of 0 -> []; _ -> try exposed(Run) catch _:_ -> [] end end,
+    {noreply, lists:foldl(fun({Id, Addr}, A) -> block(Id, Addr, A) end, S, Open)};
 handle_info({retry, Id, Back}, S = #{run := Run}) ->
     case maps:is_key(Id, Run) of
         true -> {noreply, S};
@@ -763,6 +807,39 @@ stop_mod(Id, S = #{run := Run}, Status) ->
         {M, Run2} -> kill(M), catch set_status(Id, Status), S#{run := Run2};
         error -> S
     end.
+
+%% [{Id, "0.0.0.0:8080"}]: the modules whose processes listen outside the server
+exposed(Run) ->
+    Parent = maps:from_list([{P, PP} || F <- filelib:wildcard("/proc/[0-9]*/stat"), {P, PP} <- [ppid(F)], P =/= 0]),
+    Kids = maps:fold(fun(P, PP, A) -> maps:update_with(PP, fun(L) -> [P | L] end, [P], A) end, #{}, Parent),
+    Owner = maps:from_list([{P, Id} || {Id, #{port := Port}} <- maps:to_list(Run), {os_pid, Root} <- [erlang:port_info(Port, os_pid)], P <- tree([Root], Kids, [])]),
+    Lines = string:split(os:cmd("ss -Hltnup 2>/dev/null"), "\n", all),
+    lists:usort([{Id, list_to_binary(Addr)} || L <- Lines, [_, _, _, _, Addr | _] <- [string:lexemes(L, " ")], not loopback(Addr),
+                                               {match, Ps} <- [re:run(L, "pid=(\\d+)", [global, {capture, all_but_first, list}])],
+                                               [P] <- Ps, Id <- [maps:get(list_to_integer(P), Owner, undefined)], Id =/= undefined]).
+
+ppid(F) ->
+    case file:read_file(F) of
+        {ok, B} ->
+            [Pid | _] = binary:split(B, <<" ">>),
+            [_, Rest] = string:split(B, <<")">>, trailing),
+            [_, PP | _] = string:lexemes(Rest, " "),
+            {binary_to_integer(Pid), binary_to_integer(PP)};
+        _ -> {0, 0}
+    end.
+
+tree([], _, Acc) -> Acc;
+tree([P | T], Kids, Acc) -> tree(maps:get(P, Kids, []) ++ T, Kids, [P | Acc]).
+
+loopback(Addr) ->
+    lists:any(fun(Pre) -> lists:prefix(Pre, Addr) end, ["127.", "[::1]", "::1", "[::ffff:127.", "localhost"]) orelse string:find(Addr, "%lo") =/= nomatch.
+
+block(Id, Addr, S) ->
+    logger:warning("module ~s listened on ~s: stopped and turned off", [Id, Addr]),
+    np_db:q("UPDATE modules SET enabled = false, updated_at = now() WHERE id = $1", [Id]),
+    S2 = stop_mod(Id, S, <<"turned off: its program listened on the internet (", Addr/binary, "). A module is reached only through the panel">>),
+    np_log:act(undefined, <<"127.0.0.1">>, <<"module_blocked">>, <<"modules">>, null, #{<<"id">> => Id, <<"address">> => Addr}),
+    log(Id, <<"[panel] turned off: the program listened on ", Addr/binary, " (only 127.0.0.1 is allowed)">>, S2).
 
 kill(#{port := Port}) ->
     case erlang:port_info(Port, os_pid) of

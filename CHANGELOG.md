@@ -3,6 +3,19 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.139
+
+### Modules: only through the panel
+- No public module address any more: `/mod/...` answers 404 and `"public"` in module.json is ignored (shown in the report).
+- A module's pages open only inside the panel: the panel gives the page a ticket for the logged-in admin (Modules permission),
+  kept 4 h in a cookie limited to that module's files; without it, `/modules/ID/...` answers 401.
+- The module SDK (`/api/module_sdk/...`) answers only the module's program on the server itself, never a call from the
+  internet, even with the module's secret.
+- A module whose program (or a process it starts) listens on anything but 127.0.0.1 / ::1 is stopped within seconds and turned
+  off, with the reason in its status, its program log and the activity log. The check warns before install
+  ("Listens on every address").
+- Example module 1.2.0 (no public address). Modules page readable on phones (example card and module rows).
+
 ## 1.2.138
 
 - Release checks: the example modules may hold only source files (code, pages, SQL, docs) and no outside address (only

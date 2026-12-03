@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { GitBranch, Upload, RefreshCw, Settings2, ScrollText, Trash2, Puzzle, ArrowUpCircle, History, ShieldCheck, Download, BookOpen } from "lucide-react";
 import { api, auth, fmt } from "../api";
@@ -72,16 +72,20 @@ function ExampleCard({ rows, onReview }) {
   const installed = rows?.some((m) => m.id === ex.id);
   const check = async () => { setBusy(true); try { onReview(await api("/admin/modules/example/review", { method: "POST" })); } catch (e) { toast(e.message, "err"); } finally { setBusy(false); } };
   return (
-    <Card className="mt-4 p-4 flex flex-wrap items-center gap-4" data-testid="module-example-card">
-      <BookOpen className="w-6 h-6 text-amber-300 shrink-0" />
-      <div className="min-w-0 flex-1">
-        <div className="text-sm text-slate-100 font-medium">Example module for developers <span className="font-mono text-[11px] text-slate-500" data-testid="module-example-version">{ex.name} v{ex.version}</span></div>
-        <p className="text-[11px] text-slate-400 mt-0.5">Every part of a module, commented: its own tables, a page in the menu, settings, its own program, a scheduled task, panel events and a public address. Install it to see it work, download it to start your own; read its README.md.</p>
+    <Card className="mt-4 p-4" data-testid="module-example-card">
+      <div className="flex items-start gap-3">
+        <BookOpen className="w-6 h-6 text-amber-300 shrink-0" />
+        <div className="min-w-0 flex-1">
+          <div className="text-sm text-slate-100 font-medium flex flex-wrap items-baseline gap-x-2">Example module for developers <span className="font-mono text-[11px] text-slate-500" data-testid="module-example-version">{ex.name} v{ex.version}</span></div>
+          <p className="text-[11px] text-slate-400 mt-0.5">Every part of a module, commented: its own tables, a page in the menu, settings, its own program, a scheduled task and panel events. Install it to see it work, download it to start your own; read its README.md.</p>
+        </div>
       </div>
+      <div className="mt-3 sm:pl-9 flex flex-wrap items-center gap-2">
       {installed ? <span className="text-[11px] text-emerald-300" data-testid="module-example-installed">Installed (v{ex.installed})</span>
         : <Button variant="primary" icon={ShieldCheck} loading={busy} onClick={check} data-testid="module-example-install">Install the example</Button>}
       <Button icon={Download} onClick={() => downloadExample().catch((e) => toast(e.message, "err"))} data-testid="module-example-download">Download .zip</Button>
       <a href={DOCS} target="_blank" rel="noreferrer" className="text-[11px] text-blue-300 hover:underline" data-testid="module-example-docs">Module guide</a>
+      </div>
     </Card>
   );
 }
@@ -128,7 +132,7 @@ function ModuleRow({ m, act }) {
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-white/5" data-testid={`module-row-${m.id}`}>
       <Puzzle className="w-5 h-5 text-blue-300 shrink-0" />
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0 flex-1 basis-[calc(100%-2.5rem)] sm:basis-0">
         <div className="text-sm text-slate-100 font-medium flex flex-wrap items-center gap-x-2 gap-y-1">{m.name} <span className="font-mono text-[11px] text-slate-500" data-testid={`module-version-${m.id}`}>v{m.version}</span>
           <Creator name={m.author} url={m.author_url} testid={`module-author-${m.id}`} />
           <ScanBadge m={m} onOpen={act.report} />
@@ -176,7 +180,7 @@ export default function Modules() {
         <Button icon={RefreshCw} onClick={() => run(api("/admin/modules/check", { method: "POST" }), "Updates checked")} data-testid="modules-check-btn">Check for updates</Button>
         <Button variant="primary" icon={Upload} onClick={() => setInst(true)} data-testid="modules-install-btn">Install a module</Button>
       </PageHead>
-      <Card className="p-0">
+      <Card className="p-0 mt-3 sm:mt-0">
         {!rows ? <p className="p-6 text-xs text-slate-500">Loading…</p> : rows.length === 0
           ? <p className="p-6 text-xs text-slate-500" data-testid="modules-empty">No module yet. Install one from a .zip or a GitHub repository.</p>
           : rows.map((m) => <ModuleRow key={m.id} m={m} act={act} />)}
@@ -220,12 +224,14 @@ function RollbackModal({ m, onClose, onDone }) {
   );
 }
 
-// /m/ID/page: the module's page inside the panel
+// /m/ID/page: the module's page inside the panel; its files need the ticket the panel gives a logged-in admin
 export function ModuleFrame() {
   const { id, "*": rest } = useParams();
-  const ref = useRef(null);
+  const [t, setT] = useState(null);
+  useEffect(() => { setT(null); api(`/admin/modules/${id}/frame`).then((d) => setT(d.ticket)).catch(() => setT("")); }, [id]);
+  if (!t) return <p className="p-6 text-xs text-slate-500" data-testid="module-frame-loading">{t === "" ? "This module cannot be opened." : "Loading…"}</p>;
   return (
-    <iframe ref={ref} title={id} src={`/modules/${id}/index.html#/${rest || ""}`} data-testid="module-frame"
+    <iframe title={id} src={`/modules/${id}/index.html?np_ticket=${encodeURIComponent(t)}#/${rest || ""}`} data-testid="module-frame"
       className="w-full h-[calc(100vh-7rem)] rounded-lg border border-white/10 bg-[#0b0f17]" />
   );
 }

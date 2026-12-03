@@ -1,12 +1,10 @@
 # Program of the "Notes" example module: plain Python 3, no extra package.
 #
 # The panel starts it in the module folder (module.json "service"), restarts it if it stops and when its settings change,
-# and shows what it prints in Modules > Program log. It listens on 127.0.0.1 only: every request comes through the panel.
-#
-# Three kinds of requests reach it, all with the x-np-module-secret header (anything else is refused):
+# and shows what it prints in Modules > Program log. It listens on 127.0.0.1 only: nobody reaches it from the internet,
+# every request comes through the panel, with the x-np-module-secret header (anything else is refused):
 #   - from the module page, for a logged-in admin: /api/admin/modules/notes/api/X -> /X, with x-np-user (the admin)
 #   - from the panel itself: POST /cron (module.json "cron") and POST /events (module.json "events"), no x-np-user
-#   - from anyone, without login: /mod/notes/X -> /X with x-np-public: 1 (module.json "public": true)
 import hmac, json, os, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -47,12 +45,10 @@ class H(BaseHTTPRequestHandler):
         n = int(self.headers.get("content-length") or 0)
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
-    # who is calling: None (refused), "public", "panel" or the admin (dict)
+    # who is calling: None (refused), "panel" or the admin (dict)
     def caller(self):
         if not hmac.compare_digest(self.headers.get("x-np-module-secret", ""), SECRET):
             return None
-        if self.headers.get("x-np-public") == "1":
-            return "public"
         user = self.headers.get("x-np-user")
         return json.loads(user) if user else "panel"
 
@@ -60,11 +56,6 @@ class H(BaseHTTPRequestHandler):
         who = self.caller()
         if who is None:
             return self.reply(403, {"error": "forbidden"})
-        if who == "public":
-            # https://YOUR-PANEL/mod/notes/hello: open to anyone, so it shows nothing private
-            if self.path == "/hello":
-                return self.reply(200, {"module": MID, "hello": "This answer comes from the program of the Notes example module"})
-            return self.reply(404, {"error": "not found"})
         if not isinstance(who, dict):
             return self.reply(404, {"error": "not found"})
         if self.path == "/notes":

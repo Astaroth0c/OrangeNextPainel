@@ -30,7 +30,7 @@ scan(Root, Id, Mf, Opts) ->
     Changed = maps:get(changed, Opts, undefined),
     New = fun(F) -> Changed =/= undefined andalso sets:is_element(F, Changed) end,
     FileRisks = [R#{<<"new">> => New(maps:get(<<"file">>, R))} || R <- group(Risks0)],
-    MfRisks = manifest_risks(Mf, maps:get(old_mf, Opts, undefined), Id),
+    MfRisks = manifest_risks(Mf, maps:get(old_mf, Opts, undefined)),
     All = lists:sublist(lists:sort(fun(A, B) -> rank(A) =< rank(B) end, MfRisks ++ FileRisks), ?MAX_RISKS),
     Count = fun(L) -> length([x || #{<<"level">> := X} <- MfRisks ++ FileRisks, X =:= L]) end,
     Level = case {Count(<<"critical">>), Count(<<"warning">>)} of {C, _} when C > 0 -> <<"critical">>; {_, W} when W > 0 -> <<"warning">>; _ -> <<"ok">> end,
@@ -52,7 +52,7 @@ rank(#{<<"level">> := L, <<"file">> := F}) -> {case L of <<"critical">> -> 0; <<
 
 %% ---------------------------------------------------------------- module.json
 
-manifest_risks(Mf, OldMf, Id) ->
+manifest_risks(Mf, OldMf) ->
     Changed = fun(K) -> OldMf =/= undefined andalso maps:get(K, Mf, undefined) =/= maps:get(K, OldMf, undefined) end,
     R = fun(L, Code, Title, K) -> #{<<"level">> => L, <<"code">> => Code, <<"title">> => Title, <<"file">> => <<"module.json">>, <<"line">> => 0,
                                     <<"excerpt">> => <<>>, <<"count">> => 1, <<"new">> => Changed(K)} end,
@@ -68,7 +68,7 @@ manifest_risks(Mf, OldMf, Id) ->
                      || binary:first(E) =:= $/]]
            end,
     Prog ++
-        [R(<<"warning">>, <<"public">>, <<"Part of it is reachable from the internet without login (/mod/", Id/binary, "/)">>, <<"public">>)
+        [R(<<"info">>, <<"public">>, <<"Asks for a public address: not given, a module is reached only through the panel">>, <<"public">>)
          || maps:get(<<"public">>, Mf, false) =:= true] ++
         [R(<<"info">>, <<"events">>, <<"Receives the admin actions and the channel events">>, <<"events">>) || maps:get(<<"events">>, Mf, false) =:= true].
 
@@ -282,6 +282,8 @@ code_rules() ->
      {Warn, <<"decode">>, "\\bb64decode\\b|\\batob\\s*\\(|base64\\s+(?:-d|--decode)|Buffer\\.from\\([^)]*['\"]base64['\"]|\\bbase64_decode\\b|\\bcodecs\\.decode\\b",
       <<"Decodes hidden (encoded) content">>},
      {Warn, <<"outside_files">>, "(?:^|[\"'\\s=(])/(?:root|home|usr/s?bin|var/lib/nexpanel|opt/nexpanel|boot)/", <<"Uses files outside its own folder">>},
+     {Warn, <<"listen_all">>, "0\\.0\\.0\\.0|\\bINADDR_ANY\\b|['\"]::['\"]|\\.listen\\(\\s*(?:\\d+|port|PORT)\\s*\\)|ListenAndServe\\(\\s*['\"]:|\\(\\s*\\(\\s*['\"]['\"]\\s*,\\s*(?:\\d+|port|PORT)\\b",
+      <<"Listens on every address: the panel turns the module off, its program must listen on 127.0.0.1 only">>},
      {Warn, <<"raw_ip">>, "\\b(?:https?|tcp|udp|wss?)://(?!127\\.|0\\.0\\.0\\.0|10\\.|192\\.168\\.)(?:\\d{1,3}\\.){3}\\d{1,3}\\b", <<"Contacts a server by its raw IP address">>}].
 
 %% ---------------------------------------------------------------- whole file: hidden code

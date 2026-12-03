@@ -562,6 +562,7 @@ handle(<<"GET">>, [<<"modules">>, Id, <<"logs">>], Req, _U) -> np_util:ok(Req, #
 handle(<<"DELETE">>, [<<"modules">>, Id], Req, U) ->
     Keep = np_util:qv(Req, <<"keep_data">>) =:= <<"1">>,
     mod_reply(Req, np_modules:uninstall(Id, Keep, {U, np_util:ip(Req)}));
+handle(<<"GET">>, [<<"modules">>, Id, <<"frame">>], Req, _U) -> np_util:ok(Req, #{<<"ticket">> => np_modules:frame_ticket(Id)});
 handle(_, [<<"modules">>, Id, <<"api">> | _], Req, U) -> np_modules:proxy(Id, Req, U);
 handle(<<"GET">>, [<<"lookups">>], Req, U) ->
     {ok, J} = np_db:json(
