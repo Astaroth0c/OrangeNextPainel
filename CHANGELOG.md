@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.148
+
+- **Live Streams > Speed**, like XC VM: how fast each channel plays compared with real time (ffmpeg's speed: media sent
+  since the source connected / real time since then). 1.00x = real time (green), below 0.95x the source does not keep
+  up (orange), below 0.80x (red), above 1.10x it catches up (blue). A channel on several servers shows its slowest
+  server, each server in the tooltip; the column sorts with the slowest channels first. Also on Created Channels.
+- Engine 1.2.148: the speed in the channel stats (`speed`).
+
 ## 1.2.147
 
 - **DASH sources behind a load balancer (Telus)**: after a redirect the engine keeps asking the manifest where it was

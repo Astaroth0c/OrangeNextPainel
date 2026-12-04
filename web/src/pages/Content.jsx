@@ -277,6 +277,18 @@ const streamFields = (reload) => [
 // menu Created Channels (like XUI): the same list, only created channels
 export const CreatedChannels = () => <Streams created />;
 
+// XC VM's speed (ffmpeg's): media sent per second of real time since the source connected; the slowest server shows
+function StreamSpeed({ r, servers }) {
+  const v = r._st?.speed;
+  if (typeof v !== "number") return <span className="font-mono text-slate-600" data-testid={`stream-speed-${r.id}`}>—</span>;
+  const tone = v < 0.8 ? "text-red-400" : v < 0.95 ? "text-amber-300" : v > 1.1 ? "text-sky-300" : "text-emerald-300";
+  const per = (r._st.nodes || []).filter((n) => typeof n.speed === "number");
+  const name = (id) => (servers || []).find((s) => s.id === id)?.name || `#${id}`;
+  const title = [`Like XC VM: 1.00x = real time, below 0.95x the source does not keep up${v > 1.1 ? ", above: catching up" : ""}`,
+    ...(per.length > 1 ? per.map((n) => `${name(n.id)}: ${n.speed.toFixed(2)}x`) : [])].join("\n");
+  return <span className={`font-mono font-medium ${tone}`} title={title} data-testid={`stream-speed-${r.id}`}>{v.toFixed(2)}x</span>;
+}
+
 export function Streams({ created = false }) {
   const toast = useToast();
   const [lk, reloadLk] = useLookups();
@@ -324,6 +336,7 @@ export function Streams({ created = false }) {
         { key: "mode", label: "Mode", sort: true, prio: 80, render: (r) => <span data-testid={`stream-mode-${r.id}`} className={r.always_on ? "text-[11px] font-mono text-emerald-300" : "text-[11px] font-mono text-amber-300"}>{r.always_on ? "24/7" : "On demand"}{r.tv_archive ? <span className="ml-1.5 text-purple-300" data-testid={`stream-timeshift-${r.id}`}>· TS {r.tv_archive_days}d</span> : null}{restartOn(r.auto_restart) ? <span className="ml-1.5 text-sky-300" title={`Scheduled restart: ${restartText(r.auto_restart)}`} data-testid={`stream-autorestart-${r.id}`}>· <RotateCw size={10} className="inline -mt-0.5" /> {r.auto_restart.at}</span> : null}</span> },
         { key: "viewers", label: "Viewers", sort: true, prio: 60, render: (r) => <span className="font-mono text-blue-300" data-testid={`stream-viewers-${r.id}`}>{r._st?.viewers ?? 0}</span> },
         { key: "bps", label: "Bitrate", sort: true, prio: 85, render: (r) => <span className="font-mono text-slate-400" data-testid={`stream-bitrate-${r.id}`}>{r._st ? fmt.kbps(r._st.bps) : "—"}</span> },
+        { key: "speed", label: "Speed", sort: true, prio: 62, render: (r) => <StreamSpeed r={r} servers={lk.servers} /> },
         { key: "restarts", label: "Restarts", sort: true, prio: 65, render: (r) => <RestartCount r={r} onOpen={setRs} /> },
         { key: "uptime", label: "Uptime", sort: true, prio: 90, render: (r) => <span className="font-mono text-slate-400" data-testid={`stream-uptime-${r.id}`}>{r._st?.uptime ? fmt.dur(r._st.uptime) : "—"}</span> },
         { key: "src", label: "Source", sort: true, sortKey: "source", prio: 95, render: (r) => <span className="font-mono text-slate-400" title={r._st?.error || ""} data-testid={`stream-source-${r.id}`}>{r._st ? `${r._st.source}/${r._st.sources}` : `${(r.sources || []).length}`}{r.clearkey ? <span data-testid={`stream-direct-${r.id}`} className="ml-1.5 text-[11px] text-teal-300" title="ClearKey channel">Direct Source</span> : srcProvider(r) ? <Go to="/providers" testid={`stream-provider-${r.id}`} className="ml-1.5 text-[11px] text-amber-300">{srcProvider(r)}</Go> : null}{r.proxy_name ? <Go to={`/proxies?open=${r.proxy_id}`} testid={`stream-proxy-${r.id}`} className="ml-1.5 text-[10px] text-purple-300">via {r.proxy_name}</Go> : null}</span> },

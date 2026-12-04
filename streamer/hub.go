@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"slices"
@@ -99,6 +100,7 @@ type Hub struct {
 	failAt     atomic.Int64        // unix ms of the last failed attempt
 	kick       chan struct{}       // a viewer arrived on a dead channel: try again now
 	bps        float64
+	speed      float64 // speedMeter (meter), under mu
 	upSince    time.Time
 	prober     *tsProber
 	kind       atomic.Value // ts | hls | dash | audio | playlist
@@ -395,6 +397,9 @@ func (h *Hub) stats(hls int) map[string]any {
 	}
 	if d := h.drmLocked(); d != nil {
 		m["drm"] = d
+	}
+	if st == "online" && h.speed > 0 {
+		m["speed"] = math.Round(h.speed*100) / 100
 	}
 	if n := h.now; n != nil && st == "online" {
 		m["now"] = map[string]any{"index": n.index, "total": n.total, "title": n.title, "elapsed": int(time.Since(n.start).Seconds()), "duration": int(n.dur)}
@@ -727,18 +732,47 @@ func (h *Hub) meter(ctx context.Context) {
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
 	var last int64
+	var sp speedMeter
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-t.C:
+		case now := <-t.C:
 			cur := h.bytesIn.Load()
+			online := h.status() == "online"
 			h.mu.Lock()
 			h.bps = float64(cur-last) * 8 / 5
+			h.speed = sp.tick(now, h.seg.lastPTS(), online, h.upSince)
 			h.mu.Unlock()
 			last = cur
 		}
 	}
+}
+
+// speedMeter: the speed XC VM shows (ffmpeg's): media time sent since the source connected / real time since then;
+// 1.00x = real time, below = the source does not keep up. A timestamp jump (new source clock, a created channel's
+// next file) is left out of both
+type speedMeter struct {
+	since       time.Time // the connection measured (Hub.upSince)
+	at          time.Time
+	pts         int64
+	media, wall time.Duration
+}
+
+func (m *speedMeter) tick(now time.Time, pts int64, online bool, since time.Time) float64 {
+	if !online || pts < 0 || since != m.since || m.at.IsZero() {
+		*m = speedMeter{since: since, at: now, pts: pts}
+		return 0
+	}
+	dt := now.Sub(m.at)
+	if dm := time.Duration((pts-m.pts)&(1<<33-1)) * time.Second / 90000; dm <= 6*dt+time.Second {
+		m.media, m.wall = m.media+dm, m.wall+dt
+	}
+	m.at, m.pts = now, pts
+	if m.wall < 10*time.Second {
+		return 0
+	}
+	return m.media.Seconds() / m.wall.Seconds()
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) {

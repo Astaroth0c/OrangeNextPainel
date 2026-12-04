@@ -84,6 +84,7 @@ type Segmenter struct {
 	onSeg    func(seg *segBuf, start time.Time)
 	lastLen  int
 	hlsAt    atomic.Int64
+	ptsAt    atomic.Int64 // 1 + the newest PTS sent (90 kHz), 0: none yet
 }
 
 type keyMark struct {
@@ -147,6 +148,9 @@ func (s *Segmenter) header() []byte {
 	return append(append([]byte{}, s.pat...), s.pmt...)
 }
 
+// lastPTS: the newest PTS sent, -1 before the first one
+func (s *Segmenter) lastPTS() int64 { return s.ptsAt.Load() - 1 }
+
 func pesPTS(pkt []byte, afc byte) (int64, bool) {
 	i := 4
 	if afc&2 != 0 {
@@ -200,6 +204,7 @@ func (s *Segmenter) feed(p []byte, base int64) {
 				}
 				if pid == s.ptsPID {
 					pts = v
+					s.ptsAt.Store(v + 1)
 				}
 			}
 		}

@@ -96,22 +96,34 @@ streams() -> case np_cache:lget(np_go) of undefined -> #{}; M -> M end.
 
 %% add the load balancers' stream states (from their heartbeats) to the main engine's
 merge_nodes(Local) ->
-    L0 = maps:map(fun(_, V) -> V#{<<"nodes">> => [#{<<"id">> => 1, <<"status">> => maps:get(<<"status">>, V, <<>>), <<"viewers">> => maps:get(<<"viewers">>, V, 0)}]} end, Local),
+    L0 = maps:map(fun(_, V) -> V#{<<"nodes">> => [node_state(1, V)]} end, Local),
     Lbs = [{I, S} || #{<<"id">> := I, <<"role">> := <<"lb">>} <- np_cluster:servers(), S = #{<<"streams">> := _} <- [np_cluster:node_stats(I)]],
     lists:foldl(fun({I, #{<<"streams">> := Ss}}, Acc) ->
         maps:fold(fun(Sid, V, A) ->
-            N = #{<<"id">> => I, <<"status">> => maps:get(<<"status">>, V, <<>>), <<"viewers">> => maps:get(<<"viewers">>, V, 0)},
+            N = node_state(I, V),
             case maps:get(Sid, A, undefined) of
                 undefined -> A#{Sid => V#{<<"nodes">> => [N]}};
                 Cur ->
                     St = case {maps:get(<<"status">>, Cur, <<>>), maps:get(<<"status">>, V, <<>>)} of
                              {<<"online">>, _} -> <<"online">>; {_, <<"online">>} -> <<"online">>; {C, _} -> C
                          end,
-                    A#{Sid => Cur#{<<"status">> => St, <<"viewers">> => np_util:int(maps:get(<<"viewers">>, Cur, 0)) + np_util:int(maps:get(<<"viewers">>, V, 0)),
+                    A#{Sid => (worst_speed(Cur, V))#{<<"status">> => St, <<"viewers">> => np_util:int(maps:get(<<"viewers">>, Cur, 0)) + np_util:int(maps:get(<<"viewers">>, V, 0)),
                                    <<"nodes">> => maps:get(<<"nodes">>, Cur, []) ++ [N]}}
             end
         end, Acc, Ss)
     end, L0, Lbs).
+
+node_state(I, V) ->
+    N = #{<<"id">> => I, <<"status">> => maps:get(<<"status">>, V, <<>>), <<"viewers">> => maps:get(<<"viewers">>, V, 0)},
+    case maps:get(<<"speed">>, V, undefined) of S when is_number(S) -> N#{<<"speed">> => S}; _ -> N end.
+
+%% a channel on several servers shows its slowest speed (XC VM's ffmpeg speed, per server in "nodes")
+worst_speed(Cur, V) ->
+    case {maps:get(<<"speed">>, Cur, undefined), maps:get(<<"speed">>, V, undefined)} of
+        {A, B} when is_number(A), is_number(B) -> Cur#{<<"speed">> => min(A, B)};
+        {_, B} when is_number(B) -> Cur#{<<"speed">> => B};
+        _ -> Cur
+    end.
 
 dashboard() ->
     {ok, J} = np_db:json(

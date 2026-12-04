@@ -198,6 +198,8 @@ stream_sort(K, Dir, I) ->
         <<"viewers">> -> Num("viewers");
         <<"bps">> -> Num("bps");
         <<"uptime">> -> Num("uptime");
+        %% the slowest first (ascending), channels without a speed (not playing) last
+        <<"speed">> -> {["(", L, " ->> 'speed')::numeric", Dir, " NULLS LAST, t.id"], [live_stats()]};
         <<"source">> -> {["coalesce((", L, " ->> 'source')::int, 0)", Dir, ", cardinality(t.sources)", Dir, ", t.id"], [live_stats()]};
         %% down, connecting, online, idle, stopped, disabled: the channels in trouble first
         <<"status">> -> {["CASE WHEN NOT t.enabled THEN 5 WHEN t.stopped AND t.always_on THEN 4 ELSE CASE ", L, " ->> 'status' WHEN 'down' THEN 0 "
@@ -209,7 +211,7 @@ stream_sort(K, Dir, I) ->
     end.
 
 live_stats() ->
-    np_util:enc(maps:map(fun(_, V) -> maps:with([<<"status">>, <<"viewers">>, <<"bps">>, <<"uptime">>, <<"source">>], V) end, np_stats:streams())).
+    np_util:enc(maps:map(fun(_, V) -> maps:with([<<"status">>, <<"viewers">>, <<"bps">>, <<"uptime">>, <<"source">>, <<"speed">>], V) end, np_stats:streams())).
 
 %% "Problem channels": at the warning level of restarts or failed attempts in the window
 problem_cond() ->
