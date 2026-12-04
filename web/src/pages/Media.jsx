@@ -174,8 +174,7 @@ export function PlaylistField({ value = [], onChange }) {
   const [browse, setBrowse] = useState(false);
   const [servers, setServers] = useState([]);
   const onServer = type === "file" || type === "folder";
-  const hasFolder = value.some((x) => x.type === "folder");
-  useEffect(() => { if ((onServer || hasFolder) && !servers.length) api("/admin/servers").then((s) => setServers(s.filter((x) => x.role !== "proxy"))).catch(() => {}); }, [onServer, hasFolder, servers.length]);
+  useEffect(() => { api("/admin/servers").then((s) => setServers(s.filter((x) => x.role !== "proxy"))).catch(() => {}); }, []);
   const mainId = servers.find((x) => x.role === "main")?.id || servers[0]?.id || 1;
   const addItem = () => { const p = q.trim(); if (p) add(type === "folder" ? { type: "folder", path: p, server_id: mainId } : { type: "file", path: p }); };
   const addFolders = (l) => { onChange([...value, ...l.map((x) => ({ type: "folder", path: x.path, server_id: x.server_id }))]); toast(`${l.length} folder(s) added`); };
@@ -192,8 +191,12 @@ export function PlaylistField({ value = [], onChange }) {
   const move = (i, d) => { const a = [...value]; [a[i], a[i + d]] = [a[i + d], a[i]]; onChange(a); };
   return (
     <div className="space-y-2" data-testid="playlist-field">
+      <div className="flex flex-wrap items-center gap-3 rounded-md border border-blue-500/30 bg-blue-500/5 p-3" data-testid="playlist-folders-cta">
+        <Button variant="primary" icon={FolderTree} disabled={!servers.length} onClick={() => setBrowse("folders")} data-testid="playlist-choose-folders-btn">Choose folders on the servers</Button>
+        <span className="text-[11px] text-slate-400">Pick a server, then tick its folders: every video plays in name order, sub folders included.</span>
+      </div>
       <div className="rounded-md border border-white/10 divide-y divide-white/5 max-h-60 overflow-y-auto" data-testid="playlist-items">
-        {value.length === 0 && <div className="p-3 text-[11px] text-slate-500" data-testid="playlist-empty">Nothing yet: add movies, series, files or folders below</div>}
+        {value.length === 0 && <div className="p-3 text-[11px] text-slate-500" data-testid="playlist-empty">Nothing yet: choose folders on the servers above, or add movies, series or files below</div>}
         {value.map((it, i) => (
           <div key={i} className="flex flex-wrap items-center gap-2 px-2 py-1.5" data-testid={`playlist-item-${i}`}>
             <span className={`text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded w-14 text-center ${it.type === "folder" ? "bg-amber-500/15 text-amber-200" : "bg-slate-800 text-slate-300"}`}>{it.type}</span>

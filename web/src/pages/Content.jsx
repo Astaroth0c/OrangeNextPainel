@@ -252,6 +252,7 @@ const STREAM_TABS = [["details", "Details", FileText], ["sources", "Sources", Ar
 const streamFields = (reload) => [
   { key: "name", tab: "details", label: "Name", required: true },
   { key: "stream_type", tab: "details", label: "Type", type: "select", options: STREAM_TYPES, placeholder: undefined, stringValue: true },
+  { key: "playlist", tab: "details", full: true, label: "Created channel content", type: "custom", show: (v) => v.stream_type === "created", render: (v, set) => <PlaylistField value={v.playlist || []} onChange={(x) => set("playlist", x)} />, hint: "Played one after another in a loop at normal speed, without re-encoding: use files with the same video and audio codecs (TS, MP4 or MKV). Files and folders must be on the channel's servers. After an engine update or a restart the channel goes on with the item that was playing." },
   catsField("live", reload),
   { key: "bouquet_ids", label: "Bouquets", type: "custom", full: true, tab: "details", render: (v, set, l) => <BouquetsPick res="streams" id={v.id} value={v.bouquet_ids} set={(x) => set("bouquet_ids", x)} lookups={l} reload={reload} /> },
   { key: "logo", tab: "details", label: "Logo URL" },
@@ -260,7 +261,6 @@ const streamFields = (reload) => [
   { key: "notes", tab: "details", label: "Notes", type: "textarea" },
   { key: "sources", tab: "sources", label: "Sources (one per line, tried in order)", type: "lines", required: true, show: notCreated, placeholder: "https://example.com/live/playlist.m3u8\nhttp://backup.example.com/stream.ts", hint: "Live: HLS (.m3u8), DASH (.mpd) or MPEG-TS URLs. Radio: Icecast / Shoutcast or HTTP audio (MP3, AAC), or an HLS / TS audio stream. If a source fails, the next one is used automatically." },
   { key: "probe", tab: "sources", label: "Source test", type: "custom", show: notCreated, render: (v) => <ProbeField v={v} />, hint: "Reads the source for a few seconds on the channel's first server and shows its codecs, resolution, frame rate, audio tracks and bitrate." },
-  { key: "playlist", tab: "sources", label: "Created channel content", type: "custom", show: (v) => v.stream_type === "created", render: (v, set) => <PlaylistField value={v.playlist || []} onChange={(x) => set("playlist", x)} />, hint: "Played one after another in a loop at normal speed, without re-encoding: use files with the same video and audio codecs (TS, MP4 or MKV). Files and folders must be on the channel's servers. After an engine update or a restart the channel goes on with the item that was playing." },
   { key: "proxy_id", tab: "advanced", label: "Source proxy", type: "select", optionsFrom: proxyOpts, placeholder: "Direct (no proxy)", show: notCreated },
   { key: "user_agent", tab: "advanced", label: "User agent", placeholder: "Default from settings", show: notCreated },
   { key: "headers", tab: "advanced", label: "Extra source headers", type: "textarea", show: notCreated, placeholder: "Referer: https://example.com\nOrigin: https://example.com" },

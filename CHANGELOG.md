@@ -3,6 +3,13 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.149
+
+- **Add created channel**: the content is now on the first tab (Details), right under the type, with a
+  **Choose folders on the servers** button: pick the server, tick its folders, "Add N folders". It was hidden in the
+  Sources tab behind the "Folders on the server" type. The Sources tab is no longer shown for created channels.
+  Movies, series and files are still added below the button. Engine unchanged (1.2.148).
+
 ## 1.2.148
 
 - **Live Streams > Speed**, like XC VM: how fast each channel plays compared with real time (ffmpeg's speed: media sent
