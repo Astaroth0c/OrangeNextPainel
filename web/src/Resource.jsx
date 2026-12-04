@@ -207,7 +207,7 @@ export function DataTable({ rows, columns: allCols, sel, setSel, sort, onSort, r
                 <span className="inline-flex items-center gap-1">{c.label}{c.sort && (level < 2 || sort?.key === (c.sortKey || c.key)) && <ArrowUpDown className={cx("w-3 h-3", sort?.key === (c.sortKey || c.key) ? "text-blue-400" : "opacity-40")} />}</span>
               </th>
             ))}
-            {rowActions && <th className={cx("sticky right-0 z-[1] py-2.5 border-b border-white/10 bg-side text-right shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.6)] text-[11px] font-semibold uppercase tracking-wider text-slate-400", PAD[level])}>Actions</th>}
+            {rowActions && <th className={cx("lg:sticky lg:right-0 lg:z-[1] py-2.5 border-b border-white/10 bg-side text-right lg:shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.6)] text-[11px] font-semibold uppercase tracking-wider text-slate-400", PAD[level])}>Actions</th>}
           </tr>
         </thead>
         <tbody>
@@ -230,7 +230,7 @@ export function DataTable({ rows, columns: allCols, sel, setSel, sort, onSort, r
                   {c.render ? c.render(r) : r[c.key] ?? "—"}
                 </td>
               ))}
-              {rowActions && <td data-testid={`row-actions-${r.id ?? r.conn_id}`} className={cx("sticky right-0 z-[1] py-1.5 border-b border-white/5 text-right whitespace-nowrap bg-surface transition-colors group-hover:bg-[#1b2333] shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.6)]", PAD[level])} onClick={(e) => e.stopPropagation()}>{rowActions(r)}</td>}
+              {rowActions && <td data-testid={`row-actions-${r.id ?? r.conn_id}`} className={cx("lg:sticky lg:right-0 lg:z-[1] py-1.5 border-b border-white/5 text-right whitespace-nowrap lg:bg-surface transition-colors lg:group-hover:bg-[#1b2333] lg:shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.6)]", PAD[level])} onClick={(e) => e.stopPropagation()}>{rowActions(r)}</td>}
             </tr>
             {expand && open.includes(r.id) && (
               <tr data-testid={`row-expand-${r.id}`}><td colSpan={span} className="p-0 border-b border-white/10 bg-black/20"><div className="sticky left-0" style={boxW ? { width: boxW } : undefined}>{expand(r)}</div></td></tr>

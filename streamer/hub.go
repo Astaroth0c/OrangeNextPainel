@@ -70,7 +70,9 @@ type Hub struct {
 	movable    atomic.Int32 // TS viewers here that can move with their socket
 	arc        atomic.Pointer[archiver]
 	dash       atomic.Pointer[dashSession]
-	dout       *dashOut     // DASH TS output kept across reconnects (pull goroutine only)
+	dout       *dashOut              // DASH TS output kept across reconnects (pull goroutine only)
+	dinits     map[string]*initEntry // DASH inits kept across reconnects to the same source (pull goroutine only)
+	dinitSrc   string
 	dashPos    atomic.Int64 // DASH: source time (90 kHz) the TS output reached; HLS lists up to there
 	numMu      sync.Mutex
 	hlsNums    map[string]*hlsNum // DASH HLS renditions: sequence / discontinuity numbers

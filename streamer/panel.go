@@ -26,6 +26,7 @@ type Content struct {
 	UserAgent string   `json:"user_agent"`
 	Headers   string   `json:"headers"`
 	Proxy     string   `json:"proxy"`
+	ProxyAlts []string `json:"proxy_alts"` // the other proxies of its group (same name, other number): late segments may go by them
 	Container string   `json:"container"`
 	Enabled   bool     `json:"enabled"`
 	AlwaysOn  bool     `json:"always_on"`
@@ -467,7 +468,7 @@ func applySettings(s Settings) {
 
 func (s Settings) fastReconnect() bool { return s.FastReconnect == nil || *s.FastReconnect }
 
-// on unless Settings turns it off (1.2.144: a duplicate only for a segment at risk, about 10 % of the bytes)
+// on unless Settings turns it off (1.2.145: a duplicate only for a segment at risk, by another proxy of its group, half the bytes at most)
 func (s Settings) hedgeClearKey() bool { return s.HedgeClearKey == nil || *s.HedgeClearKey }
 
 func (s Settings) ispLock() bool { return s.IspLock == nil || *s.IspLock }

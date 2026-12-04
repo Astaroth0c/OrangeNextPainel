@@ -128,9 +128,9 @@ func TestHedgeBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// 4 MB at start, 1 MB per duplicate whose size is not known yet, 10 KB earned per 100 KB segment
-	if h := ds.st.hedged.Load(); h != 4 {
-		t.Fatalf("%d duplicates for 40 segments, want 4", h)
+	// 4 MB at start, 1 MB per duplicate whose size is not known yet, 50 KB earned per 100 KB segment (half)
+	if h := ds.st.hedged.Load(); h != 5 {
+		t.Fatalf("%d duplicates for 40 segments, want 5", h)
 	}
 	ds.hedgeMu.Lock()
 	ds.hedgeBytes = hedgeBurst * 3
@@ -169,9 +169,9 @@ func TestHedgeNeverPilesUp(t *testing.T) {
 	if h := ds.st.hedged.Load(); h != 1 {
 		t.Fatalf("one channel: %d duplicates in flight, want 1", h)
 	}
-	// 50 channels at once: at most hedgeMax duplicates on the server
+	// more channels than hedgeMax at once: at most hedgeMax duplicates on the server
 	var total atomic.Int64
-	for i := 0; i < 50; i++ {
+	for i := 0; i < hedgeMax+30; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -182,7 +182,7 @@ func TestHedgeNeverPilesUp(t *testing.T) {
 	}
 	wg.Wait()
 	if total.Load() != hedgeMax {
-		t.Fatalf("50 channels: %d duplicates, want hedgeMax %d", total.Load(), hedgeMax)
+		t.Fatalf("%d channels: %d duplicates, want hedgeMax %d", hedgeMax+30, total.Load(), hedgeMax)
 	}
 	time.Sleep(300 * time.Millisecond)
 	if len(hedgeSlots) != 0 {

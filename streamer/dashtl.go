@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"net"
 	"net/http"
@@ -21,7 +22,7 @@ import (
 // DASH live played the way the big open-source players do it (Shaka, dash.js, ExoPlayer): every Period — the
 // programme and each SSAI ad break — sits on one presentation timeline and each output track is followed
 // across periods; segments download ahead and in parallel, are asked again until their deadline (a second
-// request on a fresh connection for a segment at risk of coming too late, about 10 % of the bytes at most) and
+// request by another proxy of its group for a segment at risk of coming too late, half the bytes at most) and
 // are checked complete; the TS output keeps continuous
 // timestamps and counters, also across a reconnect.
 
@@ -436,8 +437,10 @@ func (d *dashSession) edgeMoved() time.Time {
 }
 
 func (d *dashSession) stats() map[string]any {
+	slow, _ := d.lat.p95()
 	return map[string]any{"retried": d.st.retried.Load(), "hedged": d.st.hedged.Load(), "skipped": d.st.skipped.Load(), "held": d.st.held.Load(), "filled": d.st.filled.Load(),
-		"silence_ms": d.st.silenceMs.Load(), "periods": d.st.periods.Load()}
+		"silence_ms": d.st.silenceMs.Load(), "periods": d.st.periods.Load(), "evicted": d.st.evicted.Load(),
+		"cache_mb": d.cacheBytes.Load() >> 20, "p95_ms": slow.Milliseconds()}
 }
 
 // ---- downloads ----
@@ -497,12 +500,7 @@ func (d *dashSession) start(u, rng string, budget, slow, playIn time.Duration) *
 	if playIn <= 0 {
 		e.wake()
 	}
-	keep := readAhead + 45*time.Second // what was downloaded ahead stays until played
-	for kk, v := range d.cache {
-		if !v.used.IsZero() && time.Since(v.used) > usedKeep || time.Since(v.at) > keep {
-			delete(d.cache, kk)
-		}
-	}
+	d.sweepLocked(e.at)
 	d.cache[k] = e
 	go func() {
 		data, err := d.download(d.ctx, u, rng, time.Now().Add(budget), slow, e)
@@ -517,6 +515,119 @@ func (d *dashSession) start(u, rng string, budget, slow, playIn time.Duration) *
 		close(e.done)
 	}()
 	return e
+}
+
+// segCacheMax: RAM of one channel's segments at most (a 4K channel read 30 s ahead fits)
+const segCacheMax = 192 << 20
+
+// sweepLocked (d.mu held): a played segment goes after usedKeep, any segment after readAhead + 45 s (what was downloaded
+// ahead stays until played); past segCacheMax the played ones go first (oldest first), then the ones that play last.
+// A segment still downloading holds no data: not counted, removed only by time (its download ends with its deadline)
+func (d *dashSession) sweepLocked(now time.Time) {
+	keep := readAhead + 45*time.Second
+	type held struct {
+		k string
+		e *segEntry
+		n int64
+	}
+	var done []held
+	var total int64
+	for k, v := range d.cache {
+		if !v.used.IsZero() && now.Sub(v.used) > usedKeep || now.Sub(v.at) > keep {
+			delete(d.cache, k)
+			continue
+		}
+		select {
+		case <-v.done:
+			done = append(done, held{k, v, int64(len(v.data))})
+			total += int64(len(v.data))
+		default:
+		}
+	}
+	if total > segCacheMax {
+		slices.SortFunc(done, func(a, b held) int {
+			if ap, bp := !a.e.used.IsZero(), !b.e.used.IsZero(); ap != bp {
+				if ap {
+					return -1
+				}
+				return 1
+			} else if ap {
+				return a.e.used.Compare(b.e.used)
+			}
+			return b.e.needAt().Compare(a.e.needAt())
+		})
+		for _, x := range done {
+			if total <= segCacheMax*4/5 {
+				break
+			}
+			delete(d.cache, x.k)
+			total -= x.n
+			d.st.evicted.Add(1)
+		}
+	}
+	d.cacheBytes.Store(total)
+}
+
+// sweeper: the cache is cleaned every 5 s even when nothing new is downloaded, and emptied when the channel stops
+func (d *dashSession) sweeper(ctx context.Context) {
+	t := time.NewTicker(5 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			d.mu.Lock()
+			clear(d.cache)
+			d.cacheBytes.Store(0)
+			d.mu.Unlock()
+			return
+		case now := <-t.C:
+			d.mu.Lock()
+			d.sweepLocked(now)
+			d.mu.Unlock()
+		}
+	}
+}
+
+// latRing: the last latN download times of a channel; its 95th percentile is the channel's own "slow" (Tail at Scale)
+const (
+	latN      = 64
+	latMin    = 20                     // samples before it is trusted (the fixed threshold until then)
+	slowFloor = 500 * time.Millisecond // never sooner: a hiccup on a fast source is not worth a duplicate
+)
+
+type latRing struct {
+	mu sync.Mutex
+	v  [latN]time.Duration
+	n  int
+}
+
+func (l *latRing) add(t time.Duration) {
+	l.mu.Lock()
+	l.v[l.n%latN] = t
+	l.n++
+	l.mu.Unlock()
+}
+
+func (l *latRing) p95() (time.Duration, bool) {
+	l.mu.Lock()
+	k := min(l.n, latN)
+	s := append([]time.Duration(nil), l.v[:k]...)
+	l.mu.Unlock()
+	if k < latMin {
+		return 0, false
+	}
+	slices.Sort(s)
+	return s[(k*95+99)/100-1], true
+}
+
+// slowFor: the channel's usual 95th percentile, between slowFloor and the fixed threshold (0.75 x the segment, which
+// stays the latest a duplicate can leave and still be in time)
+func (d *dashSession) slowFor(fixed time.Duration) time.Duration {
+	p, ok := d.lat.p95()
+	if !ok {
+		return fixed
+	}
+	return min(max(p, slowFloor), fixed)
 }
 
 // warm starts the download of a piece (and of its init segment) without waiting for it
@@ -560,6 +671,8 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 			<-d.slots
 		}
 	}()
+	var lastPath string
+	netFail := false
 	for try := 0; ; try++ {
 		// one place of the server per attempt: a segment waiting before its next try does not hold one
 		select {
@@ -569,7 +682,15 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 		case <-late.C:
 			return nil, errQueuedLate
 		}
-		b, err := d.hedged(ctx, u, rng, max(time.Until(by), 3*time.Second), slow, e)
+		// asked again after a network failure: by another proxy of the group when there is one (dash.js / Shaka base URL failover)
+		primary := d.primaryPath()
+		if try > 0 && netFail {
+			if p, ok := bestPath(d.pathsOf(), lastPath); ok {
+				primary = p
+			}
+		}
+		lastPath = primary
+		b, err := d.hedgedVia(ctx, primary, u, rng, max(time.Until(by), 3*time.Second), slow, e)
 		<-segSlots
 		if held {
 			held = false
@@ -579,11 +700,12 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 			return b, nil
 		}
 		e.fail(err)
+		netFail = httpCode(err) == 0
 		if !d.again(err) {
 			return nil, err
 		}
 		left := time.Until(by)
-		wait := backoff(min(try, 3), err)
+		wait := backoffJitter(min(try, 3), err)
 		if ctx.Err() != nil || left < wait+500*time.Millisecond {
 			return nil, err
 		}
@@ -608,22 +730,35 @@ func (d *dashSession) again(err error) bool {
 
 // hedged: when the answer risks coming too late (it plays soon and the download in progress will not make it, or nothing
 // comes), the same request goes out once more on another connection; the first complete answer wins, the other is cancelled.
-// It can never pile up: one duplicate at a time per channel, about 10 % of the channel's bytes (+ a small burst), hedgeMax
+// It can never pile up: one duplicate at a time per channel, at most half the channel's bytes (+ a small burst), hedgeMax
 // on the server, never queued (no place: no duplicate). ClearKey channels: Settings > dash_hedge_clearkey (on by default)
 func (d *dashSession) hedged(ctx context.Context, u, rng string, limit, slow time.Duration, e *segEntry) ([]byte, error) {
+	return d.hedgedVia(ctx, d.primaryPath(), u, rng, limit, slow, e)
+}
+
+func (d *dashSession) hedgedVia(ctx context.Context, primary, u, rng string, limit, slow time.Duration, e *segEntry) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	t0 := time.Now()
 	if !d.keys.empty() && !cfg().hedgeClearKey() {
-		return d.fetchOnce(ctx, client(d.c.Proxy), u, rng)
+		b, err := d.via(primary, func() ([]byte, error) { return d.fetchOnce(ctx, client(primary), u, rng) })
+		d.pathResult(primary, err, time.Since(t0))
+		return b, err
 	}
 	type res struct {
-		b   []byte
-		err error
+		b     []byte
+		err   error
+		hedge bool
 	}
 	ch := make(chan res, 2)
 	pr := &fetchProgress{}
-	go func() { b, err := d.fetch(ctx, client(d.c.Proxy), u, rng, pr); ch <- res{b, err} }()
-	t0 := time.Now()
+	go func() {
+		b, err := d.via(primary, func() ([]byte, error) { return d.fetch(ctx, client(primary), u, rng, pr) })
+		ch <- res{b, err, false}
+	}()
+	var hp string
+	var ht0 time.Time
+	slow = d.slowFor(slow)
 	timer := time.NewTimer(time.Until(e.hedgeAt(t0, slow)))
 	defer timer.Stop()
 	var wake <-chan struct{}
@@ -636,10 +771,20 @@ func (d *dashSession) hedged(ctx context.Context, u, rng string, limit, slow tim
 		select {
 		case r := <-ch:
 			running--
+			p, took := primary, time.Since(t0)
+			if r.hedge {
+				p, took = hp, time.Since(ht0)
+			}
 			if r.err == nil {
+				d.pathResult(p, nil, took)
+				if r.hedge && hp != primary {
+					d.pathResult(primary, errLate, 0) // its own proxy was beaten by another one
+				}
 				d.hedgeEarn(len(r.b))
+				d.lat.add(time.Since(t0))
 				return r.b, nil
 			}
+			d.pathResult(p, r.err, 0)
 			if first == nil {
 				first = r.err
 			}
@@ -666,10 +811,11 @@ func (d *dashSession) hedged(ctx context.Context, u, rng string, limit, slow tim
 			second = true
 			running++
 			d.st.hedged.Add(1)
+			hp, ht0 = d.hedgePath(primary), time.Now()
 			go func() {
 				defer d.hedgeDone()
-				b, err := d.fetchOnce(ctx, hedgeClient(d.c.Proxy), u, rng)
-				ch <- res{b, err}
+				b, err := d.via(hp, func() ([]byte, error) { return d.fetchOnce(ctx, hedgeClient(hp), u, rng) })
+				ch <- res{b, err, true}
 			}()
 		}
 	}
@@ -680,12 +826,12 @@ type fetchProgress struct {
 	got, total, last atomic.Int64 // bytes received, Content-Length (-1: not given), when the last byte came
 }
 
-// late: nothing came yet, nothing for `slow`, or at its pace it still needs more than `slow` and ends after the segment must
-// play (+ slow of margin); a download about to end is never asked twice
+// late: nothing came yet, nothing for `slow` (1 s at least), or at its pace it still needs more than `slow` and ends after
+// the segment must play (+ slow of margin); a download about to end is never asked twice
 func (p *fetchProgress) late(t0, need time.Time, slow time.Duration) bool {
 	now := time.Now()
 	got, total := p.got.Load(), p.total.Load()
-	if got == 0 || now.Sub(time.Unix(0, p.last.Load())) > slow {
+	if got == 0 || now.Sub(time.Unix(0, p.last.Load())) > max(slow, time.Second) {
 		return true
 	}
 	if total <= 0 {
@@ -696,10 +842,10 @@ func (p *fetchProgress) late(t0, need time.Time, slow time.Duration) bool {
 }
 
 const (
-	hedgeRatio   = 10      // a duplicate may use 1/hedgeRatio of the bytes the channel downloads
+	hedgeRatio   = 2       // duplicates may use 1/hedgeRatio of the bytes the channel downloads (half)
 	hedgeBurst   = 8 << 20 // what a channel may save up for duplicates (about 2 segments of 1080p)
 	hedgeStart   = 4 << 20 // a channel starting may duplicate one segment at once
-	hedgeMax     = 32      // duplicates in flight on the whole server
+	hedgeMax     = 64      // duplicates in flight on the whole server
 	hedgeRecheck = time.Second
 )
 
@@ -994,6 +1140,16 @@ func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func(
 	defer cancel()
 	ds := newDashSession(src, *c)
 	ds.ctx, ds.onKID = ctx, h.noteKID
+	if h.dinitSrc == src {
+		maps.Copy(ds.inits, h.dinits) // a reconnect: the inits already had are not asked again
+	}
+	defer func() { h.dinits, h.dinitSrc = ds.goodInits(), src }()
+	ds.alts = func() []string {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.cfg.ProxyAlts
+	}
+	go ds.sweeper(ctx)
 	if err := ds.refresh(ctx); err != nil {
 		return err
 	}

@@ -95,11 +95,17 @@ a few segments at a time, in order:
   will not make it, or nothing comes) gets a second request on another connection (the first answer wins), when
   **Settings > Source monitoring & reconnection > Duplicate downloads on ClearKey channels** is on (on since 1.2.144).
   A segment read ahead with time to spare, or a download about to end, is never asked twice. Bounded: one duplicate at
-  a time per channel, about 10 % more traffic per channel, 32 at once per server, never queued;
-- a segment not published yet (404) or a server error is asked again until it is needed;
+  a time per channel, at most half more traffic per channel, 64 at once per server, never queued;
+- an init segment gets the same retries and duplicates as a segment, is kept across reconnects of the source, and a
+  segment that can no longer wait for it never cancels its download; only a refusal (401 / 403 / 404) twice in a row
+  gives it up (an ad break the ad server refuses);
+- a lost segment is skipped and the channel goes on; the source reconnects only when nothing came for the stall
+  timeout (15 s by default);
+- a segment not published yet (404) or a server error is asked again until it is needed, with growing, jittered delays;
 - a manifest or init hiccup shorter than the delay never reaches the viewers;
-- 30 s of the delay are downloaded in advance (about 1 MB per second of 1080p per channel in RAM), the rest is
-  margin; a played segment is freed after 15 s.
+- 30 s of the delay are downloaded in advance (about 1 MB per second of 1080p per channel in RAM, at most 192 MB per
+  channel), the rest is margin; a played segment is freed after 15 s, the memory is swept every 5 s even when nothing
+  new comes.
 
 The source clock follows the DASH-IF timing model like dash.js, Shaka Player and ExoPlayer: the MPD's `UTCTiming`
 (http-xsdate, http-iso, http-head, direct), else the `Date` of the manifest; segments older than

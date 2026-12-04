@@ -3,6 +3,20 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.145
+
+- **ClearKey slow segments, like dash.js / Shaka / ExoPlayer**:
+  - **Init segments**: same retries and duplicates as a segment (20 s budget instead of 8 s then 2 s), kept across
+    reconnects of the source, never cancelled by a segment that stops waiting for it (before, that segment's deadline
+    was stored as the init's error and the next segments were skipped). Only a refusal twice in a row gives it up.
+  - **Duplicates**: at most half more traffic per channel (was about 10 %), 64 at once per server (was 32), still one at
+    a time per channel and never queued.
+  - **Slow threshold learned per channel** (95th percentile of its last 64 downloads) instead of a fixed 0.75 x the
+    segment; **retries with growing, jittered delays**; **segment memory capped** at 192 MB per channel and swept every
+    5 s even when nothing new comes.
+- **Phones**: tables scroll sideways and down again; the Actions column stays at the end of the row (it is pinned to
+  the right only from 1024 px).
+
 ## 1.2.144
 
 - **Provider name / logo sync (like XC VM)**: Edit stream > *Sync with provider*: the channel's name and/or logo follow

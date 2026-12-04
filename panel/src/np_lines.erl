@@ -209,8 +209,10 @@ content(L, Type, Id, Ip, Ua, Fmt) ->
     Sql = case Type of
               T when T =:= <<"live">>; T =:= <<"timeshift">> ->
                   "SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.stopped, s.server_ids, s.server_tree::text AS server_tree, s.tree_fallback, "
-                  "s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist::text AS playlist, s.tracks::text AS tracks, coalesce(p.url, '') AS proxy FROM streams s "
-                  "LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
+                  "s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist::text AS playlist, s.tracks::text AS tracks, coalesce(p.url, '') AS proxy, "
+                  "coalesce((SELECT array_agg(q.url ORDER BY q.id) FROM source_proxies q WHERE q.enabled AND q.id <> p.id AND p.name ~ '[0-9]+\\s*$' "
+                  "AND lower(regexp_replace(q.name, '[\\s_-]*[0-9]+\\s*$', '')) = lower(regexp_replace(p.name, '[\\s_-]*[0-9]+\\s*$', ''))), '{}') AS proxy_alts "
+                  "FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
                   "AND ($2::bigint[] IS NULL OR EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.live_ids)))";
               <<"movie">> ->
                   "SELECT s.id, s.name, ARRAY[s.source] AS sources, s.user_agent, s.headers, s.enabled, s.container, s.server_id, s.server_ids, s.direct_source, "

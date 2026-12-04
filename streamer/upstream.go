@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"strconv"
@@ -65,6 +66,16 @@ func backoff(try int, err error) time.Duration {
 	return time.Duration(500<<try) * time.Millisecond
 }
 
+// backoffJitter: backoff with Shaka's fuzz (x 0.5 to 1.5) so the channels sharing a proxy do not all ask again at the same
+// moment; the source's Retry-After is never shortened (up to + 20 %)
+func backoffJitter(try int, err error) time.Duration {
+	b := backoff(try, err)
+	if se := (*statusErr)(nil); errors.As(err, &se) && se.wait > 0 {
+		return b + time.Duration(rand.Int64N(int64(b)/5+1))
+	}
+	return b/2 + time.Duration(rand.Int64N(int64(b)+1))
+}
+
 // getRetry asks a playlist / segment / key again on transient failures (0.5 s, 1 s, 2 s, or the source's Retry-After)
 // so a hiccup at the provider never cuts the channel
 func getRetry(ctx context.Context, get func(string) ([]byte, string, error), u string) ([]byte, string, error) {
@@ -75,6 +86,6 @@ func getRetry(ctx context.Context, get func(string) ([]byte, string, error), u s
 		if b, final, err = get(u); err == nil || !transient(err) || ctx.Err() != nil || try == 2 {
 			return b, final, err
 		}
-		sleepCtx(ctx, backoff(try, err))
+		sleepCtx(ctx, backoffJitter(try, err))
 	}
 }

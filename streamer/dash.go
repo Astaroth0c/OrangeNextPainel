@@ -477,13 +477,17 @@ type dashSession struct {
 	hedgeMu    sync.Mutex
 	hedgeBytes int64
 	hedging    atomic.Bool
+	lat        latRing         // how long this channel's segments take: its own "slow" threshold
+	alts       func() []string // the other proxies of its group (pathhealth.go), as the panel sends them now
+	altRefused atomic.Bool     // the source refused another exit: own proxy only
+	cacheBytes atomic.Int64    // RAM of the segments kept (sweepLocked)
 	st         dashStats
 	refused    map[float64]time.Time        // ad breaks (period start) the ad server refuses: the programme under them plays
 	fillReal   map[string]map[int64]dashSeg // programme segments under those breaks, on their real time (by init, number)
 }
 
 // dashStats: how hard the source made us work (shown in the channel stats)
-type dashStats struct{ retried, hedged, skipped, held, filled, silenceMs, periods atomic.Int64 }
+type dashStats struct{ retried, hedged, skipped, held, filled, silenceMs, periods, evicted atomic.Int64 }
 
 type initEntry struct {
 	tracks map[uint32]*mp4Track
@@ -575,13 +579,17 @@ func (d *dashSession) getRange(ctx context.Context, u, rng string, limit int64) 
 	}
 	rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	resp, err := client(d.c.Proxy).Do(req.WithContext(rctx))
+	p := d.primaryPath()
+	resp, err := client(p).Do(req.WithContext(rctx))
 	if err != nil {
+		d.pathResult(p, err, 0)
 		return nil, "", shortErr(err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 && resp.StatusCode != 206 {
-		return nil, "", newStatusErr(resp)
+		se := newStatusErr(resp)
+		d.pathResult(p, se, 0)
+		return nil, "", se
 	}
 	b, err := readBody(resp, limit)
 	return b, resp.Request.URL.String(), err
@@ -700,13 +708,17 @@ func (d *dashSession) fetchManifest(ctx context.Context) ([]byte, string, string
 		}
 		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		resp, err := client(d.c.Proxy).Do(req.WithContext(rctx))
+		p := d.primaryPath()
+		resp, err := client(p).Do(req.WithContext(rctx))
 		if err != nil {
+			d.pathResult(p, err, 0)
 			return nil, "", shortErr(err)
 		}
 		defer resp.Body.Close()
 		if resp.StatusCode != 200 {
-			return nil, "", newStatusErr(resp)
+			se := newStatusErr(resp)
+			d.pathResult(p, se, 0)
+			return nil, "", se
 		}
 		date = resp.Header.Get("Date")
 		b, err := readBody(resp, 16<<20)
@@ -772,7 +784,7 @@ func (d *dashSession) utcGet(ctx context.Context, method, u string) (time.Time, 
 	}
 	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	resp, err := client(d.c.Proxy).Do(req.WithContext(rctx))
+	resp, err := client(d.primaryPath()).Do(req.WithContext(rctx))
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -857,18 +869,24 @@ func (d *dashSession) rep(key string) *dashRep {
 	return nil
 }
 
+// initTracks: the init segment of r, downloaded once (kept across reconnects of the source) on the session's context. A caller
+// whose segment is due stops waiting, never the download: like dash.js / Shaka an init gets the retries and the duplicate of a
+// segment, and only a refusal of the source (401 / 403 / 404 ...) twice in a row makes it dead (an ad break the ad server refuses)
 func (d *dashSession) initTracks(ctx context.Context, r *dashRep) (map[uint32]*mp4Track, error) {
 	u := r.initU()
 	d.mu.Lock()
 	e, ok := d.inits[u]
-	if ok && e.err != nil && time.Since(e.at) > 3*time.Second {
+	if ok && e.err != nil && time.Since(e.at) > initRetry {
 		ok = false // failed a moment ago: asked again now
 	}
 	if !ok {
-		budget := 8 * time.Second
+		budget := initBudget
 		ne := &initEntry{done: make(chan struct{})}
 		if e != nil && e.err != nil {
-			ne.fails, budget = e.fails, 2*time.Second // already refused: asked again briefly
+			ne.fails = e.fails
+			if e.fails > 0 {
+				budget = 2 * time.Second // already refused: asked again briefly
+			}
 		}
 		e = ne
 		if len(d.inits) > 256 {
@@ -879,41 +897,73 @@ func (d *dashSession) initTracks(ctx context.Context, r *dashRep) (map[uint32]*m
 			}
 		}
 		d.inits[u] = e
-		d.mu.Unlock()
-		b, err := d.load(ctx, u, r.initRng, budget, 3*time.Second)
-		if err == nil {
-			e.tracks, err = parseInit(b)
-		}
-		for _, t := range e.tracks {
-			if t.enc != nil && d.onKID != nil {
-				d.onKID(t.enc.kid, trackLabel(r.kind, r.lang))
-			}
-		}
-		if err == nil && r.kind != "text" {
-			for _, t := range e.tracks {
-				if t.lang == "" {
-					t.lang = iso639(r.lang)
-				}
-			}
-		}
-		if err != nil && ctx.Err() == nil {
-			if e.fails++; e.fails >= 2 && !errors.Is(err, errDead) {
-				err = fmt.Errorf("%w: %w", errDead, err) // refused again: not waited for any more
-			}
-		}
-		d.mu.Lock()
-		e.err, e.at = err, time.Now()
-		d.mu.Unlock()
-		close(e.done)
-	} else {
-		d.mu.Unlock()
-		select {
-		case <-e.done:
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		go d.loadInit(e, r, budget)
+	}
+	d.mu.Unlock()
+	select {
+	case <-e.done:
+		return e.tracks, e.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+const (
+	initBudget = 20 * time.Second // like a segment's longest budget, asked again meanwhile
+	initRetry  = 3 * time.Second
+)
+
+func (d *dashSession) loadInit(e *initEntry, r *dashRep, budget time.Duration) {
+	b, err := d.load(d.ctx, r.initU(), r.initRng, budget, 3*time.Second)
+	var tracks map[uint32]*mp4Track
+	if err == nil {
+		tracks, err = parseInit(b)
+	}
+	for _, t := range tracks {
+		if t.enc != nil && d.onKID != nil {
+			d.onKID(t.enc.kid, trackLabel(r.kind, r.lang))
 		}
 	}
-	return e.tracks, e.err
+	if err == nil && r.kind != "text" {
+		for _, t := range tracks {
+			if t.lang == "" {
+				t.lang = iso639(r.lang)
+			}
+		}
+	}
+	fails := e.fails
+	switch {
+	case err == nil:
+		fails = 0
+	case d.ctx.Err() != nil:
+	case hardErr(err) || errors.Is(err, errDead):
+		if fails++; fails >= 2 && !errors.Is(err, errDead) {
+			err = fmt.Errorf("%w: %w", errDead, err) // refused again: not waited for any more
+		}
+	default:
+		fails = 0 // slow or broken network: never dead, asked again in full
+	}
+	d.mu.Lock()
+	e.tracks, e.err, e.at, e.fails = tracks, err, time.Now(), fails
+	d.mu.Unlock()
+	close(e.done)
+}
+
+// goodInits: the inits downloaded fine, kept for the next connection to the same source
+func (d *dashSession) goodInits() map[string]*initEntry {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	m := map[string]*initEntry{}
+	for k, e := range d.inits {
+		select {
+		case <-e.done:
+			if e.err == nil {
+				m[k] = e
+			}
+		default:
+		}
+	}
+	return m
 }
 
 // segment: one media segment, downloaded once for the TS pull, the read-ahead and the HLS viewers
