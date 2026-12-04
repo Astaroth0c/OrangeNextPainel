@@ -422,7 +422,7 @@ func (h *Hub) number(key string, l []piece) []hlsMark {
 		if n.last != unset && pc.start <= n.last {
 			continue // older than what players already saw: never listed, numbers must not move
 		}
-		init := pc.rep.initU()
+		init := pc.rep.initKey()
 		var m hlsMark
 		switch {
 		case !n.started:
@@ -525,7 +525,7 @@ func (d *dashSession) rendBytes() int64 { return d.rendN.Load() }
 
 // rendition converts one DASH segment to a single-track TS (video or audio) or a WebVTT file, once
 func (d *dashSession) rendition(r *http.Request, pc piece) ([]byte, error) {
-	k := pc.rep.segURL(pc.seg) + "#" + pc.seg.rng + "|" + strconv.FormatInt(pc.end, 10)
+	k := pc.rep.segKey(pc.seg) + "|" + strconv.FormatInt(pc.end, 10)
 	d.mu.Lock()
 	e := d.rend[k]
 	if e != nil {

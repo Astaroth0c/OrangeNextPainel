@@ -256,7 +256,7 @@ const (
 // readyLocked (d.mu held): whether a piece's segment is downloaded, in flight (since when), failed or not requested,
 // and its size
 func (d *dashSession) readyLocked(pc piece) (int, int64, time.Time) {
-	k := pc.rep.segURL(pc.seg) + "#" + pc.seg.rng
+	k := pc.rep.segKey(pc.seg)
 	e, ok := d.cache[k]
 	if !ok {
 		if _, f := d.failed[k]; f {
@@ -310,7 +310,7 @@ func (p *dashPull) steer(lead []piece, pc piece, st bhState, win time.Duration) 
 // urge: a segment not downloaded yet is wanted now (false when it is there already)
 func (d *dashSession) urge(pc piece) bool {
 	d.mu.Lock()
-	e, ok := d.cache[pc.rep.segURL(pc.seg)+"#"+pc.seg.rng]
+	e, ok := d.cache[pc.rep.segKey(pc.seg)]
 	d.mu.Unlock()
 	if !ok {
 		return false

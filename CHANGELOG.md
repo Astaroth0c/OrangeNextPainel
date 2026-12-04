@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.147
+
+- **DASH sources behind a load balancer (Telus)**: after a redirect the engine keeps asking the manifest where it was
+  sent (DASH-IF IOP 3.2.15.3, like ExoPlayer, Shaka Player and FFmpeg) instead of the original address at every
+  refresh. The load balancer sent each refresh to another CDN edge, which changed every segment address: segments
+  already downloaded ahead were downloaded again (Telus channels pulled 2.2 times their bitrate through the proxies,
+  up to 7 times on some). The redirected address stops answering: back to the original address at once.
+- A segment or init segment is now known by its path, whatever CDN edge it comes from: nothing is downloaded twice
+  when the edge changes, and a segment asked again goes to the newest address.
+- Engine 1.2.147.
+
 ## 1.2.146
 
 - **ClearKey / DASH channels stay on their own proxy**: retries and duplicate downloads of a late segment go through the

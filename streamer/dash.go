@@ -242,6 +242,20 @@ func (r *dashRep) initU() string {
 	return resolve(r.base, fillTpl(r.initURL, r, dashSeg{}))
 }
 
+// segKey / initKey: what identifies a file of the source in the caches: the same path on another CDN edge is the same file
+func (r *dashRep) segKey(s dashSeg) string { return srcKey(r.segURL(s)) + "#" + s.rng }
+func (r *dashRep) initKey() string         { return srcKey(r.initU()) }
+
+// srcKey: a URL without its scheme and host
+func srcKey(u string) string {
+	if i := strings.Index(u, "://"); i >= 0 {
+		if j := strings.IndexByte(u[i+3:], '/'); j >= 0 {
+			return u[i+3+j:]
+		}
+	}
+	return u
+}
+
 // seconds on the presentation timeline
 func (r *dashRep) sec(t int64) float64 { return r.pstart + float64(t-r.pto)/float64(r.ts) }
 
@@ -461,6 +475,7 @@ type dashSession struct {
 	utcAt    time.Time     // UTCTiming last read (refresh goroutine only)
 	utcOff   time.Duration
 	utcOK    bool
+	mpdAt    string        // where the source redirected the manifest: asked there at the next refreshes (refresh goroutine only)
 	gen      int           // one per manifest refresh
 	upd      chan struct{} // closed at each refresh
 	lines    map[string][]piece
@@ -525,6 +540,7 @@ type segEntry struct {
 	fails     atomic.Int32
 	failSince atomic.Int64
 	lastErr   atomic.Value
+	src       atomic.Pointer[string] // its address in the newest manifest: asked there at the next try
 	// its samples, parsed and decrypted once in data itself, shared read-only by the TS pull and the HLS renditions
 	decMu  sync.Mutex
 	decTr  *mp4Track
@@ -647,7 +663,7 @@ func (d *dashSession) getRange(ctx context.Context, u, rng string, limit int64) 
 
 // SegmentBase (on-demand profile): segments = sidx references, fetched by byte range
 func (d *dashSession) loadSidx(ctx context.Context, r *dashRep) {
-	k := r.base + "#" + r.idxRange
+	k := srcKey(r.base) + "#" + r.idxRange
 	d.mu.Lock()
 	segs, ok := d.sidx[k]
 	d.mu.Unlock()
@@ -748,10 +764,12 @@ func (d *dashSession) refresh(ctx context.Context) error {
 	return nil
 }
 
-// fetchManifest also reads the source clock (Date), like players do when the MPD has no UTCTiming
+// fetchManifest also reads the source clock (Date), like players do when the MPD has no UTCTiming. After a redirect
+// the next refreshes ask the redirected address (DASH-IF IOP 3.2.15.3, like ExoPlayer, Shaka and FFmpeg): a load
+// balancer sending each request to another CDN edge would change every segment URL; it fails -> the source's address
 func (d *dashSession) fetchManifest(ctx context.Context) ([]byte, string, string, error) {
 	var date string
-	b, final, err := getRetry(ctx, func(u string) ([]byte, string, error) {
+	get := func(u string) ([]byte, string, error) {
 		req, err := newUpstreamReq("GET", u, &d.c)
 		if err != nil {
 			return nil, "", err
@@ -773,7 +791,18 @@ func (d *dashSession) fetchManifest(ctx context.Context) ([]byte, string, string
 		date = resp.Header.Get("Date")
 		b, err := readBody(resp, 16<<20)
 		return b, resp.Request.URL.String(), err
-	}, d.url)
+	}
+	if d.mpdAt != "" {
+		if b, final, err := get(d.mpdAt); err == nil {
+			d.mpdAt = final
+			return b, final, date, nil
+		}
+		d.mpdAt = ""
+	}
+	b, final, err := getRetry(ctx, get, d.url)
+	if err == nil && final != d.url {
+		d.mpdAt = final
+	}
 	return b, final, date, err
 }
 
@@ -927,7 +956,7 @@ func (d *dashSession) rep(key string) *dashRep {
 // whose segment is due stops waiting, never the download: like dash.js / Shaka an init gets the retries and the duplicate of a
 // segment, and only a refusal of the source (401 / 403 / 404 ...) twice in a row makes it dead (an ad break the ad server refuses)
 func (d *dashSession) initTracks(ctx context.Context, r *dashRep) (map[uint32]*mp4Track, error) {
-	u := r.initU()
+	u := r.initKey()
 	d.mu.Lock()
 	e, ok := d.inits[u]
 	if ok && e.err != nil && time.Since(e.at) > initRetry {

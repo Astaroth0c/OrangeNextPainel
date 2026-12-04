@@ -198,7 +198,7 @@ func (d *dashSession) under(s slot, pi int, pst, end int64) *dashRep {
 	for _, p := range d.periods {
 		if r := d.pick(p.reps, s); r != nil && r.ts > 0 {
 			for _, sg := range r.segs {
-				tot[r.initU()] += to90k(sg.d, r.ts)
+				tot[r.initKey()] += to90k(sg.d, r.ts)
 			}
 		}
 	}
@@ -210,16 +210,16 @@ func (d *dashSession) under(s slot, pi int, pst, end int64) *dashRep {
 	}
 	var c *dashRep
 	for j := pi - 1; j >= 0 && c == nil; j-- {
-		if r := d.pick(d.periods[j].reps, s); r != nil && len(r.segs) > 0 && r.initU() == dom {
+		if r := d.pick(d.periods[j].reps, s); r != nil && len(r.segs) > 0 && r.initKey() == dom {
 			c = r
 		}
 	}
 	for j := pi + 1; j < len(d.periods) && c == nil; j++ {
-		if r := d.pick(d.periods[j].reps, s); r != nil && len(r.segs) > 0 && r.initU() == dom {
+		if r := d.pick(d.periods[j].reps, s); r != nil && len(r.segs) > 0 && r.initKey() == dom {
 			c = r
 		}
 	}
-	if ad := d.pick(d.periods[pi].reps, s); c == nil || c.mediaTpl == "" || ad != nil && ad.initU() == dom {
+	if ad := d.pick(d.periods[pi].reps, s); c == nil || c.mediaTpl == "" || ad != nil && ad.initKey() == dom {
 		return nil
 	}
 	step := usualDur(c.segs)
@@ -298,10 +298,10 @@ func (d *dashSession) learnFill(r *dashRep, sg dashSeg) {
 	if d.fillReal == nil || len(d.fillReal) > 64 {
 		d.fillReal = map[string]map[int64]dashSeg{}
 	}
-	m := d.fillReal[r.initU()]
+	m := d.fillReal[r.initKey()]
 	if m == nil || len(m) > 4000 {
 		m = map[int64]dashSeg{}
-		d.fillReal[r.initU()] = m
+		d.fillReal[r.initKey()] = m
 	}
 	m[sg.num] = sg
 	clear(d.lines)
@@ -338,10 +338,10 @@ func (d *dashSession) filled(s slot, pos int64) bool {
 func (d *dashSession) refusing(pc piece) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if e, ok := d.inits[pc.rep.initU()]; ok && e.err != nil {
+	if e, ok := d.inits[pc.rep.initKey()]; ok && e.err != nil {
 		return true
 	}
-	e, ok := d.cache[pc.rep.segURL(pc.seg)+"#"+pc.seg.rng]
+	e, ok := d.cache[pc.rep.segKey(pc.seg)]
 	return ok && e.fails.Load() >= 2
 }
 
@@ -510,16 +510,20 @@ func (d *dashSession) entry(ctx context.Context, u, rng string, budget, slow tim
 
 // playIn: how long before it plays (0: a player waits for it now)
 func (d *dashSession) start(u, rng string, budget, slow, playIn time.Duration) *segEntry {
-	k := u + "#" + rng
+	k := srcKey(u) + "#" + rng
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if e, ok := d.cache[k]; ok {
 		if playIn <= 0 {
 			e.wake()
 		}
+		if p := e.src.Load(); p == nil || *p != u {
+			e.src.Store(&u)
+		}
 		return e
 	}
 	e := &segEntry{done: make(chan struct{}), at: time.Now(), urgent: make(chan struct{}), rushC: make(chan struct{})}
+	e.src.Store(&u)
 	delete(d.failed, k)
 	e.need.Store(e.at.Add(playIn).UnixNano())
 	if playIn <= 0 {
@@ -686,7 +690,7 @@ func (d *dashSession) slowFor(fixed time.Duration) time.Duration {
 // warm starts the download of a piece (and of its init segment) without waiting for it
 func (d *dashSession) warm(p piece, budget, playIn time.Duration) {
 	d.mu.Lock()
-	_, ok := d.inits[p.rep.initU()]
+	_, ok := d.inits[p.rep.initKey()]
 	d.mu.Unlock()
 	if !ok {
 		go func() {
@@ -763,6 +767,9 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 			}
 		}
 		lastPath = primary
+		if p := e.src.Load(); p != nil {
+			u = *p
+		}
 		b, err := d.hedgedVia(ctx, primary, u, rng, max(time.Until(by), 3*time.Second), slow, e)
 		<-segSlots
 		if held {
@@ -1741,7 +1748,7 @@ func (p *dashPull) video(pc piece, tr *mp4Track, ss []mp4Sample) []muxSample {
 	}
 	// the rest of the segment the last piece stopped at a period end (a splice, or the programme under a refused
 	// break going on): its key frame went out, so it goes on from where it stopped
-	seg := pc.rep.segURL(pc.seg) + "#" + pc.seg.rng
+	seg := pc.rep.segKey(pc.seg)
 	same := seg == o.vSeg
 	o.vSeg = seg
 	toKey := false

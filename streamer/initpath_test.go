@@ -93,10 +93,10 @@ func TestGoodInitsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	bad := &dashRep{key: "0/x", kind: "video", base: srv.URL + "/missing.mp4"}
-	d.inits[bad.initU()] = &initEntry{done: make(chan struct{}), err: errors.New("refused")}
-	close(d.inits[bad.initU()].done)
+	d.inits[bad.initKey()] = &initEntry{done: make(chan struct{}), err: errors.New("refused")}
+	close(d.inits[bad.initKey()].done)
 	g := d.goodInits()
-	if len(g) != 1 || g[r.initU()] == nil {
+	if len(g) != 1 || g[r.initKey()] == nil {
 		t.Fatalf("kept %d inits", len(g))
 	}
 	d2, _ := initSession(srv.URL)
