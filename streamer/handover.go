@@ -769,7 +769,7 @@ func handlePeerRelay(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	h.viewers.Add(1)
+	h.join()
 	h.peerRelays.Add(1)
 	defer func() { h.leave(); h.peerRelays.Add(-1) }()
 	w.Header().Set("Content-Type", "video/mp2t")
@@ -1083,7 +1083,7 @@ func adoptTS(m adoptMsg, nc net.Conn) {
 	case h.kick <- struct{}{}:
 	default:
 	}
-	h.viewers.Add(1)
+	h.join()
 	defer h.leave()
 	if m.Relay {
 		h.relays.Add(1)

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, AudioLines, FolderOpen, Gauge, KeyRound, Plus, Radio, Server, Trash2, Video } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, AudioLines, ChevronDown, ChevronRight, FolderOpen, FolderTree, Gauge, KeyRound, Plus, Radio, Server, Trash2, Video } from "lucide-react";
 import { FileBrowser } from "./VodPickers";
 import { api, fmt } from "../api";
 import { Button, IconBtn, Input, Modal, Select, Status, useToast } from "../ui";
@@ -126,8 +126,37 @@ export function ProbeField({ v }) {
   );
 }
 
-/* created channel: movies, whole series or files played one after another in a loop */
-const ITEM_TYPES = [{ value: "movie", label: "Movie" }, { value: "series", label: "Series (every episode)" }, { value: "file", label: "File on the server" }];
+/* created channel: movies, whole series, files or folders played one after another in a loop */
+const ITEM_TYPES = [{ value: "movie", label: "Movie" }, { value: "series", label: "Series (every episode)" }, { value: "file", label: "File on the server" },
+  { value: "folder", label: "Folders on the server" }];
+
+// a folder item: how many videos it plays on its server right now and in which order (read again by the engine at every loop)
+function FolderInfo({ it, i, server }) {
+  const [r, setR] = useState(null);
+  const [open, setOpen] = useState(false);
+  const srv = it.server_id || server;
+  useEffect(() => {
+    if (!srv) return;
+    setR(null);
+    api("/admin/playlist_folder", { method: "POST", body: { server_id: srv, path: it.path } }).then(setR).catch((e) => setR({ error: e.message }));
+  }, [srv, it.path]);
+  const name = (p) => p.slice(it.path.replace(/\/$/, "").length + 1);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(!open)} disabled={!r?.total} data-testid={`playlist-folder-count-${i}`}
+        className={`shrink-0 flex items-center gap-0.5 text-[10px] transition-colors ${r?.error ? "text-amber-300" : "text-slate-400 hover:text-slate-200"}`}>
+        {r?.total ? (open ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />) : null}
+        {!r ? "…" : r.error ? r.error : `${r.total} video${r.total === 1 ? "" : "s"}`}
+      </button>
+      {open && r?.files && (
+        <ol className="order-last basis-full ml-16 mt-1 max-h-40 overflow-y-auto text-[10px] font-mono text-slate-400 list-decimal list-inside" data-testid={`playlist-folder-files-${i}`}>
+          {r.files.map((f) => <li key={f} className="truncate">{name(f)}</li>)}
+          {r.total > r.files.length && <li className="list-none text-slate-500">… and {r.total - r.files.length} more</li>}
+        </ol>
+      )}
+    </>
+  );
+}
 
 export function PlaylistField({ value = [], onChange }) {
   const [type, setType] = useState("movie");
@@ -144,7 +173,12 @@ export function PlaylistField({ value = [], onChange }) {
   const toast = useToast();
   const [browse, setBrowse] = useState(false);
   const [servers, setServers] = useState([]);
-  useEffect(() => { if (type === "file" && !servers.length) api("/admin/servers").then((s) => setServers(s.filter((x) => x.role !== "proxy"))).catch(() => {}); }, [type, servers.length]);
+  const onServer = type === "file" || type === "folder";
+  const hasFolder = value.some((x) => x.type === "folder");
+  useEffect(() => { if ((onServer || hasFolder) && !servers.length) api("/admin/servers").then((s) => setServers(s.filter((x) => x.role !== "proxy"))).catch(() => {}); }, [onServer, hasFolder, servers.length]);
+  const mainId = servers.find((x) => x.role === "main")?.id || servers[0]?.id || 1;
+  const addItem = () => { const p = q.trim(); if (p) add(type === "folder" ? { type: "folder", path: p, server_id: mainId } : { type: "file", path: p }); };
+  const addFolders = (l) => { onChange([...value, ...l.map((x) => ({ type: "folder", path: x.path, server_id: x.server_id }))]); toast(`${l.length} folder(s) added`); };
   // XC VM style: every video file of the folder, in name order
   const addFolder = async ({ server_id, path }) => {
     try {
@@ -159,11 +193,12 @@ export function PlaylistField({ value = [], onChange }) {
   return (
     <div className="space-y-2" data-testid="playlist-field">
       <div className="rounded-md border border-white/10 divide-y divide-white/5 max-h-60 overflow-y-auto" data-testid="playlist-items">
-        {value.length === 0 && <div className="p-3 text-[11px] text-slate-500" data-testid="playlist-empty">Nothing yet: add movies, series or files below</div>}
+        {value.length === 0 && <div className="p-3 text-[11px] text-slate-500" data-testid="playlist-empty">Nothing yet: add movies, series, files or folders below</div>}
         {value.map((it, i) => (
-          <div key={i} className="flex items-center gap-2 px-2 py-1.5" data-testid={`playlist-item-${i}`}>
-            <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-300 w-14 text-center">{it.type}</span>
-            <span className="flex-1 min-w-0 truncate text-xs font-mono">{it.type === "file" ? it.path : it.name || `#${it.id}`}</span>
+          <div key={i} className="flex flex-wrap items-center gap-2 px-2 py-1.5" data-testid={`playlist-item-${i}`}>
+            <span className={`text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded w-14 text-center ${it.type === "folder" ? "bg-amber-500/15 text-amber-200" : "bg-slate-800 text-slate-300"}`}>{it.type}</span>
+            <span className="flex-1 min-w-0 truncate text-xs font-mono" title={it.path || it.name}>{it.type === "file" || it.type === "folder" ? it.path : it.name || `#${it.id}`}</span>
+            {it.type === "folder" && <FolderInfo it={it} i={i} server={mainId} />}
             <IconBtn icon={ArrowUp} title="Up" disabled={i === 0} onClick={() => move(i, -1)} data-testid={`playlist-up-${i}`} />
             <IconBtn icon={ArrowDown} title="Down" disabled={i === value.length - 1} onClick={() => move(i, 1)} data-testid={`playlist-down-${i}`} />
             <IconBtn icon={Trash2} title="Remove" tone="danger" onClick={() => onChange(value.filter((_, j) => j !== i))} data-testid={`playlist-remove-${i}`} />
@@ -173,13 +208,16 @@ export function PlaylistField({ value = [], onChange }) {
       <div className="flex gap-2">
         <Select className="w-52" value={type} options={ITEM_TYPES} onChange={(e) => { setType(e.target.value); setQ(""); }} data-testid="playlist-add-type" />
         <Input value={q} onChange={(e) => setQ(e.target.value)} data-testid="playlist-add-input"
-          placeholder={type === "file" ? "/home/vod/clip.mkv (TS, MP4 or MKV)" : `Search a ${type === "movie" ? "movie" : "series"} by name`}
-          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (type === "file" && q.trim()) add({ type: "file", path: q.trim() }); } }} />
-        {type === "file" && <Button icon={Plus} disabled={!q.trim()} onClick={() => add({ type: "file", path: q.trim() })} data-testid="playlist-add-file-btn">Add</Button>}
+          placeholder={type === "file" ? "/home/vod/clip.mkv (TS, MP4 or MKV)" : type === "folder" ? "/home/vod/My Series (full path of the folder)" : `Search a ${type === "movie" ? "movie" : "series"} by name`}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (onServer) addItem(); } }} />
+        {onServer && <Button icon={Plus} disabled={!q.trim()} onClick={addItem} data-testid="playlist-add-file-btn">Add</Button>}
         {type === "file" && <Button icon={FolderOpen} disabled={!servers.length} onClick={() => setBrowse(true)} data-testid="playlist-browse-btn">Browse</Button>}
+        {type === "folder" && <Button icon={FolderTree} disabled={!servers.length} onClick={() => setBrowse("folders")} data-testid="playlist-browse-folders-btn">Choose folders</Button>}
       </div>
-      <FileBrowser open={browse} onClose={() => setBrowse(false)} servers={servers} onPick={({ path }) => add({ type: "file", path })}
+      {type === "folder" && <p className="text-[11px] text-slate-500" data-testid="playlist-folder-hint">Each folder plays all its videos, sub folders included, in name order (Saison 2 before Saison 10), then the next item. The folder is read again at every loop: new files play, removed ones are skipped.</p>}
+      <FileBrowser open={browse === true} onClose={() => setBrowse(false)} servers={servers} onPick={({ path }) => add({ type: "file", path })}
         onFolder={addFolder} folderLabel="Add every video of this folder" />
+      <FileBrowser open={browse === "folders"} mode="folders" onClose={() => setBrowse(false)} servers={servers} onPickMany={addFolders} />
       {found.length > 0 && (
         <div className="rounded-md border border-white/10 divide-y divide-white/5 max-h-48 overflow-y-auto" data-testid="playlist-search-results">
           {found.map((i) => (

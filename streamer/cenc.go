@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"strings"
+	"sync/atomic"
 )
 
 // ClearKey: "KID:KEY" lines (hex, KID may contain dashes); a single KEY alone applies to every KID
@@ -71,8 +72,16 @@ func trackLabel(kind, lang string) string {
 	return k
 }
 
-// decryptSamples decrypts every sample of an encrypted track into new buffers
-func decryptSamples(tr *mp4Track, ks *keySet, samples []mp4Sample) error {
+// work counters (instrumentation): segments decrypted, HLS renditions built / served from cache
+var wDecrypts, wConversions, wRendHits atomic.Int64
+
+func workStats() map[string]int64 {
+	return map[string]int64{"decrypts": wDecrypts.Load(), "conversions": wConversions.Load(), "rend_hits": wRendHits.Load()}
+}
+
+// decryptInPlace decrypts every sample of an encrypted track in its own bytes (CTR and CBCS keep the length); the key
+// is checked before anything is written
+func decryptInPlace(tr *mp4Track, ks *keySet, samples []mp4Sample) error {
 	if tr.enc == nil {
 		return nil
 	}
@@ -80,6 +89,7 @@ func decryptSamples(tr *mp4Track, ks *keySet, samples []mp4Sample) error {
 	if key == nil {
 		return errNoKey
 	}
+	wDecrypts.Add(1)
 	blk, err := aes.NewCipher(key)
 	if err != nil {
 		return err
@@ -89,7 +99,7 @@ func decryptSamples(tr *mp4Track, ks *keySet, samples []mp4Sample) error {
 		if s.clear {
 			continue
 		}
-		out := append([]byte(nil), s.data...)
+		out := s.data
 		iv := s.iv
 		if len(iv) == 0 {
 			iv = tr.enc.constIV
@@ -100,7 +110,7 @@ func decryptSamples(tr *mp4Track, ks *keySet, samples []mp4Sample) error {
 		default:
 			decryptCTR(blk, iv, out, s.subs)
 		}
-		s.data = out
+		s.clear = true // done: never decrypted twice
 	}
 	return nil
 }

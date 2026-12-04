@@ -20,12 +20,15 @@
     <<"watch_max_items">> => {0, 1000000}, <<"backup_hour">> => {0, 23}, <<"backup_per_day">> => {1, 24}, <<"backup_keep_days">> => {1, 365},
     <<"lb_offline_after_s">> => {10, 300}, <<"lb_heartbeat_s">> => {1, 10}, <<"lb_orphan_conn_ttl_s">> => {30, 3600},
     <<"lb_partition_tolerance_h">> => {0, 720}, <<"restart_warn">> => {1, 100000},
-    <<"online_colour_hours">> => {1, 48}, <<"online_yellow">> => {1, 100000}, <<"online_orange">> => {1, 100000}}).
+    <<"online_colour_hours">> => {1, 48}, <<"online_yellow">> => {1, 100000}, <<"online_orange">> => {1, 100000},
+    <<"stream_mem_limit_mb">> => {0, 1048576}}).
 
 -define(CHOICES, #{<<"split_by">> => [<<"conn">>, <<"maxclients">>, <<"guar_band">>, <<"band">>], <<"mag_container">> => [<<"ts">>, <<"m3u8">>],
                    <<"api_container">> => [<<"ts">>, <<"m3u8">>], <<"channel_order">> => [<<"manual">>, <<"bouquet">>],
                    <<"tv_channel_default_aspect">> => [<<"fit">>, <<"big">>, <<"opt">>, <<"exp">>, <<"cmb">>],
-                   <<"lb_offline_admission">> => [<<"local">>, <<"allow">>, <<"deny">>], <<"restart_window">> => [<<"1h">>, <<"24h">>, <<"7d">>]}).
+                   <<"lb_offline_admission">> => [<<"local">>, <<"allow">>, <<"deny">>], <<"restart_window">> => [<<"1h">>, <<"24h">>, <<"7d">>],
+                   <<"latency_profile">> => [<<"custom">>, <<"stability">>, <<"balanced">>, <<"low">>, <<"auto">>],
+                   <<"dash_buffer_health">> => [<<"observe">>, <<"on">>, <<"off">>]}).
 
 -define(URLS, [<<"reminders_webhook">>, <<"test_download_url">>]).
 -define(IP_LISTS, [<<"allowed_ips_admin">>, <<"flood_ips_exclude">>]).

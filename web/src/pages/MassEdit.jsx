@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, Info, ListChecks, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { api } from "../api";
+import { DatePick } from "../DatePick";
 import { useAuth } from "../App";
 import { can } from "../perms";
 import { DataTable, useLookups } from "../Resource";
@@ -59,7 +60,7 @@ const MODES = {
 function ExpiryEditor({ c, set, lookups, tid }) {
   const pk = (lookups.packages || []).filter((p) => !p.is_trial && p.enabled !== false);
   if (c.mode === "extend") return <div className="flex items-center gap-2"><Input type="number" min="1" className="w-28" value={c.value} onChange={(e) => set({ value: e.target.value })} data-testid={`${tid}-days`} /><span className="text-[11px] text-slate-400">days, from today for expired lines</span></div>;
-  if (c.mode === "date") return <Input type="datetime-local" data-testid={`${tid}-date`} value={c.value ? new Date(new Date(c.value).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : ""} onChange={(e) => set({ value: e.target.value ? new Date(e.target.value).toISOString() : null })} />;
+  if (c.mode === "date") return <div className="max-w-xs"><DatePick testid={`${tid}-date`} value={c.value || null} onChange={(x) => set({ value: x })} quick /></div>;
   if (c.mode === "never") return <p className="text-[11px] text-slate-400">The lines never expire.</p>;
   return (
     <div className="space-y-1.5">

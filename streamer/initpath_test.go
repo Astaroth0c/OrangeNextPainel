@@ -110,6 +110,7 @@ func TestGoodInitsKept(t *testing.T) {
 
 // a request broken on its proxy is asked again by another proxy of the group (base URL failover)
 func TestRetryByAnotherProxy(t *testing.T) {
+	setSwitch(t, true)
 	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("seg")) }))
 	defer src.Close()
 	var ownHits, altHits atomic.Int32

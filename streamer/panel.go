@@ -98,6 +98,7 @@ type AuthResult struct {
 	RedirectTLS string   `json:"redirect_tls"`
 	Close       []string `json:"close"` // older connections of the line replaced by this one (zapping on a full line)
 	Restreamer  bool     `json:"restreamer,omitempty"`
+	Preview     bool     `json:"preview,omitempty"` // the panel's quick preview (a web browser plays it)
 }
 
 type httpErr struct {
@@ -319,6 +320,15 @@ type Settings struct {
 	PrimaryCheck  int   `json:"primary_check_s"`
 	// ClearKey channels: a slow segment is asked a second time on another connection (off by default: twice the bandwidth)
 	HedgeClearKey *bool `json:"dash_hedge_clearkey"`
+	ProxySwitch   bool  `json:"dash_proxy_switch"` // pathhealth.go: late segments / failing proxies may go by the other proxies of the group
+	// DASH buffer health manager: observe (default) | on | off
+	BufferHealth string `json:"dash_buffer_health"`
+	// memory manager (memmgr.go): RAM of the channels at most (0 = no limit, measured only)
+	MemLimitMB int `json:"stream_mem_limit_mb"`
+	// latency.go: "" (dash_live_delay_s / client_prebuffer_s as set), stability, balanced, low, auto
+	LatencyProfile string `json:"latency_profile"`
+	AheadS         int    `json:"-"`            // read-ahead of the profile (0: readAhead)
+	Adaptive       bool   `json:"mem_adaptive"` // memmgr.go: standby of unwatched channels, rings sized to the bitrate
 	// local authorization on load balancers
 	CaseSensitive    bool `json:"case_sensitive_line"`
 	NoEmptyUA        bool `json:"disallow_empty_user_agents"`
@@ -426,6 +436,8 @@ func applySettings(s Settings) {
 			set.OnDemandWait = s.OnDemandWait
 		}
 		set.Prebuffer = max(0, s.Prebuffer)
+		set.LatencyProfile = s.LatencyProfile
+		applyProfile(&set)
 		set.PriorityBackup = s.PriorityBackup
 		set.AutoKickHours = max(0, s.AutoKickHours)
 		set.Cloudflare = s.Cloudflare
@@ -455,7 +467,9 @@ func applySettings(s Settings) {
 		set.SubnetMatch, set.No2ndMax, set.IspLock = s.SubnetMatch, max(0, s.No2ndMax), s.IspLock
 		set.AllowCC, set.BlockHosting, set.BlockVPN = s.AllowCC, s.BlockHosting, s.BlockVPN
 		set.DownRetry = max(0, s.DownRetry)
-		set.FastReconnect, set.HedgeClearKey = s.FastReconnect, s.HedgeClearKey
+		set.FastReconnect, set.HedgeClearKey, set.ProxySwitch = s.FastReconnect, s.HedgeClearKey, s.ProxySwitch
+		set.BufferHealth = s.BufferHealth
+		set.MemLimitMB, set.Adaptive = max(0, s.MemLimitMB), s.Adaptive
 		set.SSLOff, set.LinkPins = s.SSLOff, s.LinkPins
 		set.HeartbeatS, set.OfflineAdmission, set.PartitionHours = s.HeartbeatS, s.OfflineAdmission, max(0, s.PartitionHours)
 		set.PrimaryCheck = 60

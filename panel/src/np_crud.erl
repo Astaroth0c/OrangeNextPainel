@@ -5,16 +5,16 @@
 spec(<<"categories">>) ->
     #{t => "categories", cols => [kind, name, sort, epg_source_id, is_adult], search => [id, name], filters => [kind], order => "t.kind, t.sort, t.name",
       extra => ", (SELECT name FROM epg_sources WHERE id = t.epg_source_id) AS epg_source_name, "
-               "(SELECT count(*) FROM streams WHERE category_id = t.id AND epg_auto = 'review' AND epg_channel_id = '') AS epg_review, (CASE t.kind WHEN 'live' THEN (SELECT count(*) FROM streams WHERE category_id = t.id) "
+               "(SELECT count(*) FROM streams WHERE category_id = t.id AND epg_auto = 'review' AND epg_channel_id = '') AS epg_review, (CASE t.kind WHEN 'live' THEN (SELECT count(*) FROM streams WHERE category_id = t.id OR t.id = ANY(category_ids)) "
                "WHEN 'movie' THEN (SELECT count(*) FROM movies WHERE category_id = t.id OR t.id = ANY(category_ids)) "
                "ELSE (SELECT count(*) FROM series WHERE category_id = t.id OR t.id = ANY(category_ids)) END) AS items"};
 spec(<<"streams">>) ->
     #{t => "streams", cols => [name, category_id, sources, proxy_id, user_agent, headers, epg_channel_id, epg_source_id, epg_lang, logo, always_on, enabled, sort, notes, server_ids,
                          server_tree, tree_fallback, tv_archive, tv_archive_days, archive_server_id, drm_keys, stream_type, playlist, tracks, auto_restart,
-                         sync_name, sync_logo, provider_id, provider_ref],
-      search => [id, name, notes, epg_channel_id, sources], filters => [category_id, enabled, provider_id, stream_type], order => "t.sort, t.id", hide => [<<"drm_keys">>],
+                         sync_name, sync_logo, provider_id, provider_ref, category_ids],
+      search => [id, name, notes, epg_channel_id, sources], filters => [enabled, provider_id, stream_type], order => "t.sort, t.id", hide => [<<"drm_keys">>],
       extra_qs => fun restart_cols/1, sort_extra => [<<"restarts">>, <<"failures">>, <<"category_name">>], sort_fun => fun stream_sort/3,
-      conds => [problem_cond(), {<<"server_id">>, fun(<<"none">>) -> {"cardinality(t.server_ids) = 0", none}; (V) -> {"?::bigint = ANY(t.server_ids)", np_util:int(V)} end},
+      conds => [cat_cond(), problem_cond(), {<<"server_id">>, fun(<<"none">>) -> {"cardinality(t.server_ids) = 0", none}; (V) -> {"?::bigint = ANY(t.server_ids)", np_util:int(V)} end},
                 {<<"state">>, fun(<<"on_demand">>) -> {"NOT t.always_on", none}; (<<"timeshift">>) -> {"t.tv_archive", none};
                                  (<<"looping">>) -> {"t.stream_type = 'created'", none}; (<<"has_epg">>) -> {"t.epg_channel_id <> ''", none};
                                  (<<"no_epg">>) -> {"t.epg_channel_id = ''", none}; (_) -> skip end}],

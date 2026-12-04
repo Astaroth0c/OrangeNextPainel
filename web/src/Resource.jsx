@@ -5,10 +5,10 @@ import { Search, ChevronRight, ArrowUpDown, Plus, Pencil, Trash2, RefreshCw, X, 
 import { FilterControl, Pager } from "./Filters";
 
 import { api } from "./api";
+import { DatePick } from "./DatePick";
 import { ModuleView, useModuleActions } from "./moduleUi";
 import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Select, Tabs, Textarea, Toggle, cx, useToast } from "./ui";
 
-const toLocal = (v) => (v ? new Date(new Date(v).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : "");
 
 export function FormFields({ fields, value, set, lookups }) {
   return (
@@ -54,7 +54,7 @@ export function FormFields({ fields, value, set, lookups }) {
             el = <div className="h-9 flex items-center"><Toggle testid={tid} checked={!!v} onChange={(x) => set(f.key, x)} label={f.toggleLabel} /></div>;
             break;
           case "datetime":
-            el = <Input data-testid={tid} type="datetime-local" value={toLocal(v)} onChange={(e) => set(f.key, e.target.value ? new Date(e.target.value).toISOString() : null)} />;
+            el = <DatePick testid={tid} value={v} onChange={(x) => set(f.key, x)} quick={f.quick} clearLabel={f.required ? undefined : f.clearLabel || "Clear"} placeholder={f.placeholder || (f.required ? "Pick a date" : "None")} />;
             break;
           case "custom":
             el = f.render(value, set, lookups);

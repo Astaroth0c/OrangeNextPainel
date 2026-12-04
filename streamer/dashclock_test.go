@@ -90,7 +90,7 @@ func TestDashReadAheadBounded(t *testing.T) {
 	defer cancel()
 	ds.ctx = ctx
 	p := &dashPull{h: testHub(), ds: ds, slots: []slot{{kind: "video"}}}
-	p.ahead(lead, 0, 120*time.Second)
+	p.ahead(lead, 0, p.window(120*time.Second))
 	ds.mu.Lock()
 	n := 0
 	for k := range ds.cache {

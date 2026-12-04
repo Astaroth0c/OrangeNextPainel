@@ -5,6 +5,8 @@
                       <<"hls_segment_s">>, <<"hls_list_size">>, <<"on_demand_wait_s">>, <<"client_prebuffer_s">>, <<"priority_backup">>,
                       <<"user_auto_kick_hours">>, <<"cloudflare">>, <<"flood_limit">>, <<"flood_seconds">>, <<"flood_ips_exclude">>,
                       <<"timezone">>, <<"archive_stop_disk_pct">>, <<"down_retry_s">>, <<"fast_reconnect">>, <<"primary_check_s">>, <<"dash_hedge_clearkey">>,
+                      %% NexStream phase 2: latency profile, buffer health, memory manager
+                      <<"latency_profile">>, <<"dash_buffer_health">>, <<"stream_mem_limit_mb">>, <<"mem_adaptive">>, <<"dash_proxy_switch">>,
                       %% used by the load balancers' local authorization
                       <<"case_sensitive_line">>, <<"disallow_empty_user_agents">>, <<"disable_ts">>, <<"disable_hls">>, <<"disallow_2nd_ip_con">>,
                       <<"auth_flood_limit">>, <<"auth_flood_seconds">>, <<"ban_minutes">>,

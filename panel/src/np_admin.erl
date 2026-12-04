@@ -486,6 +486,7 @@ handle(<<"POST">>, [<<"preview">>], Req, U) ->
     {B, R} = np_util:body(Req),
     res(R, np_lines:preview_url(maps:get(<<"kind">>, B, <<>>), np_util:int(maps:get(<<"id">>, B, 0), 0), maps:get(<<"id">>, U), np_util:public_base(R)));
 handle(<<"POST">>, [<<"vod_browse">>], Req, _U) -> vod(Req, fun np_vodadd:browse/1);
+handle(<<"POST">>, [<<"playlist_folder">>], Req, _U) -> vod(Req, fun np_vodadd:folder_items/1);
 handle(<<"POST">>, [<<"vod_exists">>], Req, _U) -> vod(Req, fun np_vodadd:exists/1);
 handle(<<"POST">>, [<<"vod_folder_import">>], Req, U) -> vod(Req, fun(B) -> np_vodadd:folder_import(B, U) end);
 handle(<<"POST">>, [<<"vod_folder_preview">>], Req, _U) -> vod(Req, fun np_vodadd:folder_preview/1);
@@ -506,10 +507,10 @@ handle(<<"POST">>, [<<"series">>, Id, <<"episodes">>], Req, U) ->
     try np_util:ok(R, np_vodadd:season_bulk(np_util:int(Id), B, U))
     catch throw:{vod, M} -> np_util:err(R, 400, M)
     end;
-%% bouquets of a movie / series, from its form
-handle(<<"GET">>, [Res, Id, <<"bouquets">>], Req, _U) when Res =:= <<"movies">>; Res =:= <<"series">> ->
+%% bouquets of a channel / movie / series, from its form
+handle(<<"GET">>, [Res, Id, <<"bouquets">>], Req, _U) when Res =:= <<"streams">>; Res =:= <<"movies">>; Res =:= <<"series">> ->
     np_util:ok(Req, np_vodadd:bouquets(Res, np_util:int(Id)));
-handle(<<"PUT">>, [Res, Id, <<"bouquets">>], Req, U) when Res =:= <<"movies">>; Res =:= <<"series">> ->
+handle(<<"PUT">>, [Res, Id, <<"bouquets">>], Req, U) when Res =:= <<"streams">>; Res =:= <<"movies">>; Res =:= <<"series">> ->
     {B, R} = np_util:body(Req),
     case np_perm:has(U, <<"bouquets">>) orelse np_perm:has(U, Res) of
         false -> np_util:err(R, 403, <<"Your group cannot change bouquets">>);
@@ -592,11 +593,11 @@ handle(<<"GET">>, [<<"lookups">>], Req, U) ->
     %% each admin only gets the lists its pages use
     np_util:ok(Req, maps:filter(fun(K, _) -> lists:any(fun(P) -> np_perm:has(U, P) end, lookup_pages(K)) end, json:decode(J)));
 handle(<<"GET">>, [<<"content">>, Kind], Req, _U) ->
-    %% compact id/name list for bouquet editor
+    %% compact id/name list for bouquet editor (more = extra categories: the item is listed under them too)
     Sql = case Kind of
-              <<"live">> -> "SELECT coalesce(json_agg(json_build_object('id', s.id, 'name', s.name, 'category', c.name, 'cat', s.category_id) ORDER BY c.sort, c.name, s.sort, s.id), '[]') FROM streams s LEFT JOIN categories c ON c.id = s.category_id";
-              <<"movie">> -> "SELECT coalesce(json_agg(json_build_object('id', s.id, 'name', s.name, 'category', c.name, 'cat', s.category_id) ORDER BY c.name, s.name), '[]') FROM movies s LEFT JOIN categories c ON c.id = s.category_id";
-              _ -> "SELECT coalesce(json_agg(json_build_object('id', s.id, 'name', s.name, 'category', c.name, 'cat', s.category_id) ORDER BY c.name, s.name), '[]') FROM series s LEFT JOIN categories c ON c.id = s.category_id"
+              <<"live">> -> "SELECT coalesce(json_agg(json_build_object('id', s.id, 'name', s.name, 'category', c.name, 'cat', s.category_id, 'more', CASE WHEN cardinality(s.category_ids) > 0 THEN (SELECT json_agg(json_build_object('id', x.id, 'name', x.name)) FROM categories x WHERE x.id = ANY(s.category_ids) AND x.id IS DISTINCT FROM s.category_id) END) ORDER BY c.sort, c.name, s.sort, s.id), '[]') FROM streams s LEFT JOIN categories c ON c.id = s.category_id";
+              <<"movie">> -> "SELECT coalesce(json_agg(json_build_object('id', s.id, 'name', s.name, 'category', c.name, 'cat', s.category_id, 'more', CASE WHEN cardinality(s.category_ids) > 0 THEN (SELECT json_agg(json_build_object('id', x.id, 'name', x.name)) FROM categories x WHERE x.id = ANY(s.category_ids) AND x.id IS DISTINCT FROM s.category_id) END) ORDER BY c.name, s.name), '[]') FROM movies s LEFT JOIN categories c ON c.id = s.category_id";
+              _ -> "SELECT coalesce(json_agg(json_build_object('id', s.id, 'name', s.name, 'category', c.name, 'cat', s.category_id, 'more', CASE WHEN cardinality(s.category_ids) > 0 THEN (SELECT json_agg(json_build_object('id', x.id, 'name', x.name)) FROM categories x WHERE x.id = ANY(s.category_ids) AND x.id IS DISTINCT FROM s.category_id) END) ORDER BY c.name, s.name), '[]') FROM series s LEFT JOIN categories c ON c.id = s.category_id"
           end,
     {ok, J} = np_db:json(Sql, []),
     np_util:ok(Req, J);
@@ -1007,7 +1008,8 @@ validate(<<"streams">>, B, Id) ->
                     re:run(binary:replace(L, <<"-">>, <<>>, [global]), "^([0-9a-fA-F]{32}:)?[0-9a-fA-F]{32}$") =:= nomatch],
     Kind = G(<<"stream_type">>, <<"live">>),
     Items = case G(<<"playlist">>, []) of Lp when is_list(Lp) -> Lp; _ -> [] end,
-    BadItems = [I || I <- Items, not is_map(I) orelse not lists:member(maps:get(<<"type">>, I, <<>>), [<<"movie">>, <<"episode">>, <<"series">>, <<"file">>])],
+    BadItems = [I || I <- Items, not is_map(I) orelse not lists:member(maps:get(<<"type">>, I, <<>>), [<<"movie">>, <<"episode">>, <<"series">>, <<"file">>, <<"folder">>])
+                         orelse (maps:get(<<"type">>, I) =:= <<"folder">> andalso not abs_path(maps:get(<<"path">>, I, <<>>)))],
     Srcs = [S || S <- case G(<<"sources">>, []) of Sl when is_list(Sl) -> Sl; _ -> [] end, is_binary(S), string:trim(S) =/= <<>>],
     {ArErr, B1} = case maps:find(<<"auto_restart">>, B) of
                       error -> {none, B};
@@ -1016,8 +1018,8 @@ validate(<<"streams">>, B, Id) ->
     if
         ArErr =/= none -> {error, ArErr};
         not (Kind =:= <<"live">> orelse Kind =:= <<"radio">> orelse Kind =:= <<"created">>) -> {error, <<"Unknown channel type">>};
-        Kind =:= <<"created">>, Items =:= [] -> {error, <<"A created channel needs at least one movie, episode, series or file">>};
-        BadItems =/= [] -> {error, <<"The created channel has an item that is not a movie, episode, series or file">>};
+        Kind =:= <<"created">>, Items =:= [] -> {error, <<"A created channel needs at least one movie, episode, series, file or folder">>};
+        BadItems =/= [] -> {error, <<"The created channel has an item that is not a movie, episode, series, file or folder (a folder is a full path, like /home/vod/Series)">>};
         Kind =/= <<"created">>, Srcs =:= [] -> {error, <<"Add at least one source">>};
         BadKeys =/= [] -> {error, <<"ClearKey: write each key as KID:KEY in hexadecimal (32 characters each), one per line">>};
         BadParent =/= [] -> {error, <<"A server can only take the channel from the source or from another server of this channel">>};
@@ -1173,6 +1175,10 @@ genre_map(K) ->
         "'category_name', c.name, 'bouquet_ids', g.bouquet_ids, 'suggest_id', CASE WHEN g.category_id IS NULL THEN np_genre_cat(g.kind, g.names) END) "
         "ORDER BY g.names[1]), '[]') FROM genre_map g LEFT JOIN categories c ON c.id = g.category_id WHERE g.kind = $1", [K]),
     J.
+
+%% a full path on a server (created channel folders)
+abs_path(<<"/", _/binary>>) -> true;
+abs_path(_) -> false.
 
 reaches_source(_, _, 0) -> false;
 reaches_source(K, Tree, N) ->

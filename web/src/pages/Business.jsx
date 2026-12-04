@@ -59,7 +59,7 @@ export function Lines() {
         { key: "owner_id", label: "Reseller", type: "select", optionsFrom: (l) => (l.resellers || []).map((r) => ({ value: r.id, label: r.name })), placeholder: "Admin (no reseller)" },
         { key: "package_id", label: "Package", type: "custom", full: false, hint: "Sets connections and expiry (new line: from today, changed package: added to the time left). You can still change them.",
           render: (v, set, l) => <PackagePick value={v} set={set} packages={l?.packages || []} /> },
-        { key: "expires_at", label: "Expires at", type: "datetime", hint: "Empty = never expires" },
+        { key: "expires_at", label: "Expires at", type: "datetime", quick: true, clearLabel: "Never expires", placeholder: "Never expires", hint: "Pick the day in the calendar, or add months in one click. Empty = never expires" },
         { key: "max_connections", label: "Max connections", type: "number" },
         bqField,
         { key: "allowed_formats", label: "Allowed live formats", type: "multiselect", options: FORMATS },

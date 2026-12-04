@@ -3,6 +3,39 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.146
+
+- **ClearKey / DASH channels stay on their own proxy**: retries and duplicate downloads of a late segment go through the
+  channel's own proxy again, like 1.2.144 (no more switching to another proxy of the group). Settings > Streaming >
+  *Proxy switching inside a proxy group* turns the 1.2.145 behaviour back on.
+- **Streaming engine (NexStream phase 2)**, same defaults as before unless turned on in Settings > Streaming:
+  - A ClearKey segment is decrypted once for the whole server and each HLS rendition is made once per segment, shared by
+    every viewer (about half the work and a third less memory per segment); HLS segments are kept as long as players may
+    still ask for them.
+  - **Buffer health** per DASH channel in the stream stats (media ready ahead, segments in flight or missing, fill rate,
+    Healthy / Good / Warning / Critical). *Measure and act* can pause a full read-ahead and rush the next segments.
+  - **Live delay profiles**: Custom (your current delay and prebuffer, default), Stability 60 s, Balanced 36 s, Low 20 s,
+    Auto per channel.
+  - **Channel memory**: measured per channel and per server; optional RAM limit and smaller buffers for channels nobody
+    watches.
+- **Created channels**:
+  - **Folders**: *Folders on the server* > *Choose folders* opens the servers' folders: tick several folders, on one or
+    more servers. Each folder plays all its videos, sub folders included, in name order (Saison 2 before Saison 10),
+    then the next item. Folders are read again at every loop: new episodes play, removed files are skipped. The form
+    shows how many videos each folder has and their order.
+  - **After an update or a restart** the channel goes on with the item that was playing (from its start), or the next
+    one when it was nearly over, instead of item 1.
+  - **MKV with laced AAC audio**: each audio frame gets its own timestamp (strict players stuttered on the repeated ones).
+  - Length read from MP4 / MKV files, so *next in* shows from the first loop; their own **Created Channels** menu.
+- **Live channels in several categories** (like XUI): the *Categories* field takes several (the first one is the main
+  category); apps list the channel in each of them (player API, M3U, MAG, Enigma2) and bouquets following a category also take the channels that have it as an
+  extra category.
+- **Quick preview**: ClearKey DASH channels play in the browser (when the channel sends only E-AC-3 / AC-3, the preview
+  takes the source's AAC track; apps are unchanged). *Copy link (VLC)* works on panels opened over plain `http://`
+  and the link is shown to select it. On phones the preview opens above the menu.
+- **Dates**: calendar picker with *+1 / +3 / +6 / +12 months* for line expiry and Mass Edit.
+- Stream addresses answer browser players (CORS) on redirects too.
+
 ## 1.2.145
 
 - **ClearKey slow segments, like dash.js / Shaka / ExoPlayer**:

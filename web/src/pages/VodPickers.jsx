@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowUp, CheckCircle2, Download, FileVideo, Folder, FolderInput, FolderOpen, Search, Server, Subtitles, X } from "lucide-react";
+import { ArrowUp, CheckCircle2, CheckSquare, Download, FileVideo, Folder, FolderInput, FolderOpen, FolderPlus, Search, Server, Square, Subtitles, X } from "lucide-react";
 import { api } from "../api";
 import { Button, Input, Modal, Select, Toggle, cx, usePoll, useToast } from "../ui";
 import { TMDB_LANGS } from "./Content";
@@ -14,9 +14,10 @@ const Chip = ({ on, onClick, children, testid }) => (
 
 /* ---- server file browser (XC VM file browser) ---------------------------------------------------------------- */
 
-// mode: "video" (pick a video file), "sub" (a subtitle file), "folder" (pick the folder shown)
+// mode: "video" (pick a video file), "sub" (a subtitle file), "folder" (pick the folder shown), "folders" (tick several
+// folders, on any server: onPickMany gets [{server_id, path}])
 // onFolder (video mode): also offer to add every video of the folder shown (folder import)
-export function FileBrowser({ open, onClose, mode = "video", servers, server: s0, path: p0, onPick, onFolder, folderLabel }) {
+export function FileBrowser({ open, onClose, mode = "video", servers, server: s0, path: p0, onPick, onPickMany, onFolder, folderLabel }) {
   const toast = useToast();
   const [server, setServer] = useState("");
   const [path, setPath] = useState("/");
@@ -24,6 +25,11 @@ export function FileBrowser({ open, onClose, mode = "video", servers, server: s0
   const [ls, setLs] = useState(null);
   const [q, setQ] = useState("");
   const [busy, setBusy] = useState(false);
+  const [picked, setPicked] = useState([]);
+  const many = mode === "folders";
+  const isPicked = (p) => picked.some((x) => x.server_id === Number(server) && x.path === p);
+  const toggle = (p) => setPicked((l) => (isPicked(p) ? l.filter((x) => !(x.server_id === Number(server) && x.path === p)) : [...l, { server_id: Number(server), path: p }]));
+  const srvName = (id) => (servers || []).find((x) => x.id === id)?.name || `#${id}`;
   const go = async (srv, p) => {
     if (!srv) return;
     setBusy(true);
@@ -34,14 +40,15 @@ export function FileBrowser({ open, onClose, mode = "video", servers, server: s0
     if (!open) return;
     const srv = s0 || (servers || []).find((x) => x.role === "main")?.id || (servers || [])[0]?.id || "";
     const p = p0 ? (mode === "folder" ? p0 : p0.replace(/\/[^/]*$/, "") || "/") : "/";
-    setServer(String(srv)); setLs(null); go(srv, p);
+    setServer(String(srv)); setLs(null); setPicked([]); go(srv, p);
   }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   const f = q.trim().toLowerCase();
   const dirs = (ls?.dirs || []).filter((d) => !f || d.name.toLowerCase().includes(f));
   const files = (ls?.files || []).filter((x) => (mode === "sub" ? x.kind === "sub" : x.kind === "video") && (!f || x.name.toLowerCase().includes(f)));
   return (
-    <Modal open={open} onClose={onClose} top wide title={mode === "folder" ? "Choose a folder on a server" : mode === "sub" ? "Choose a subtitle file" : "Choose a video file on a server"} testid="file-browser"
+    <Modal open={open} onClose={onClose} top wide title={many ? "Choose folders on the servers" : mode === "folder" ? "Choose a folder on a server" : mode === "sub" ? "Choose a subtitle file" : "Choose a video file on a server"} testid="file-browser"
       footer={<><Button onClick={onClose} data-testid="file-browser-cancel">Cancel</Button>
+        {many && <Button variant="primary" icon={FolderPlus} disabled={!picked.length} onClick={() => { onPickMany(picked); onClose(); }} data-testid="file-browser-add-folders">{picked.length ? `Add ${picked.length} folder${picked.length > 1 ? "s" : ""}` : "Add folders"}</Button>}
         {mode === "video" && onFolder && <Button icon={FolderInput} disabled={!ls || ls.path === "/"} onClick={() => { onFolder({ server_id: Number(server), path }); onClose(); }} data-testid="file-browser-import-folder">{folderLabel}</Button>}
         {mode === "folder" && <Button variant="primary" disabled={!ls} onClick={() => { onPick({ server_id: Number(server), path }); onClose(); }} data-testid="file-browser-use-folder">Use this folder</Button>}</>}>
       <div className="space-y-2">
@@ -49,23 +56,42 @@ export function FileBrowser({ open, onClose, mode = "video", servers, server: s0
           <div className="w-44"><Select value={server} options={(servers || []).map((x) => ({ value: x.id, label: x.role === "main" ? `${x.name} (main)` : x.name }))} onChange={(e) => { setServer(e.target.value); go(e.target.value, "/"); }} data-testid="file-browser-server" /></div>
           <Input className="flex-1 min-w-[14rem]" value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), go(server, typed))} data-testid="file-browser-path" />
           <Button loading={busy} onClick={() => go(server, typed)} data-testid="file-browser-go">Open</Button>
+          {many && <Button icon={isPicked(path) ? CheckSquare : Square} disabled={!ls || path === "/"} onClick={() => toggle(path)} data-testid="file-browser-select-current">{isPicked(path) ? "Selected" : "Select this folder"}</Button>}
         </div>
         <div className="relative"><Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
           <Input className="pl-8" placeholder="Filter this folder" value={q} onChange={(e) => setQ(e.target.value)} data-testid="file-browser-filter" /></div>
         <div className="max-h-[50vh] overflow-y-auto rounded-md border border-white/10 divide-y divide-white/5 text-xs" data-testid="file-browser-list">
           {ls?.parent ? <button type="button" onClick={() => go(server, ls.parent)} className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/5" data-testid="file-browser-up"><ArrowUp className="w-3.5 h-3.5 text-slate-400" />..</button> : null}
           {dirs.map((d) => (
-            <button type="button" key={d.path} onClick={() => go(server, d.path)} className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/5" data-testid={`file-browser-dir-${d.name}`}>
-              <Folder className="w-3.5 h-3.5 text-amber-300" /><span className="truncate">{d.name}</span></button>))}
-          {mode !== "folder" && files.map((x) => (
+            <div key={d.path} className={cx("flex items-center", many && isPicked(d.path) && "bg-blue-600/15")}>
+              {many && <button type="button" onClick={() => toggle(d.path)} title={isPicked(d.path) ? "Unselect" : "Select this folder"} aria-pressed={isPicked(d.path)}
+                className="pl-3 pr-1 py-2 text-slate-400 hover:text-blue-300 transition-colors" data-testid={`file-browser-check-${d.name}`}>
+                {isPicked(d.path) ? <CheckSquare className="w-4 h-4 text-blue-400" /> : <Square className="w-4 h-4" />}</button>}
+              <button type="button" onClick={() => go(server, d.path)} className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 text-left hover:bg-white/5" data-testid={`file-browser-dir-${d.name}`}>
+                <Folder className="w-3.5 h-3.5 text-amber-300" /><span className="truncate">{d.name}</span></button>
+            </div>))}
+          {many && files.map((x) => (
+            <div key={x.path} className="flex items-center gap-2 px-3 py-1.5 pl-10 text-slate-500" data-testid={`file-browser-info-${x.name}`}>
+              <FileVideo className="w-3.5 h-3.5 text-emerald-300/50" /><span className="truncate flex-1">{x.name}</span><span className="text-[10px] font-mono">{size(x.size)}</span></div>))}
+          {mode !== "folder" && !many && files.map((x) => (
             <button type="button" key={x.path} onClick={() => { onPick({ server_id: Number(server), path: x.path }); onClose(); }} className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/5" data-testid={`file-browser-file-${x.name}`}>
               {x.kind === "sub" ? <Subtitles className="w-3.5 h-3.5 text-sky-300" /> : <FileVideo className="w-3.5 h-3.5 text-emerald-300" />}
               <span className="truncate flex-1">{x.name}</span>
               {x.exists && <span className="text-[10px] text-amber-300" data-testid={`file-browser-exists-${x.name}`}>already added</span>}
               <span className="text-[10px] font-mono text-slate-500">{size(x.size)}</span></button>))}
           {mode === "folder" && <div className="px-3 py-2 text-[11px] text-slate-500">{(ls?.files || []).filter((x) => x.kind === "video").length} video file(s) directly in this folder</div>}
-          {ls && !dirs.length && (mode === "folder" || !files.length) && <div className="px-3 py-3 text-[11px] text-slate-500">{mode === "folder" ? "No sub folder" : "Nothing to pick here"}</div>}
+          {ls && !dirs.length && (mode === "folder" || !files.length) && <div className="px-3 py-3 text-[11px] text-slate-500">{mode === "folder" || many ? "No sub folder" : "Nothing to pick here"}</div>}
         </div>
+        {many && (
+          <div className="rounded-md border border-white/10 p-2 space-y-1" data-testid="file-browser-picked">
+            <div className="text-[10px] uppercase tracking-wider text-slate-500">{picked.length ? `${picked.length} folder(s) selected, played in this order` : "Tick the folders to play (sub folders included), on one or more servers"}</div>
+            {picked.map((x, i) => (
+              <div key={`${x.server_id}${x.path}`} className="flex items-center gap-2 text-[11px]" data-testid={`file-browser-picked-${i}`}>
+                <span className="text-slate-500 w-5 text-right">{i + 1}.</span><Folder className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span className="font-mono truncate flex-1">{x.path}</span><span className="text-[10px] text-slate-500 shrink-0">{srvName(x.server_id)}</span>
+                <button type="button" onClick={() => setPicked((l) => l.filter((_, j) => j !== i))} className="text-slate-500 hover:text-rose-300 transition-colors" title="Remove" data-testid={`file-browser-unpick-${i}`}><X className="w-3.5 h-3.5" /></button>
+              </div>))}
+          </div>)}
         {ls?.truncated && <p className="text-[11px] text-amber-300">Only the first 5000 entries are shown: use the filter.</p>}
       </div>
     </Modal>

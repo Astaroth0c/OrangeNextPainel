@@ -64,7 +64,7 @@ func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string)
 	}
 	c := acquire(res, 3*time.Second)
 	defer c.release()
-	h.viewers.Add(1)
+	h.join()
 	defer h.leave()
 	w.Header().Set("Content-Type", "video/mp2t")
 	w.Header().Set("Cache-Control", "no-store")
@@ -212,7 +212,7 @@ func serveHLSPlaylist(w http.ResponseWriter, r *http.Request, h *Hub, res *AuthR
 		waitHLS(r, h, deadline, func() bool { return h.dash.Load() != nil && time.Now().Unix()-h.lastData.Load() <= 10 })
 	}
 	if ds := h.dash.Load(); ds != nil && len(ds.snapshot()) > 0 && !h.failed() {
-		serveDashMaster(w, s.token, ds)
+		serveDashMaster(w, s.token, ds, res.Preview)
 		return
 	}
 	// like XC_VM: the playlist is answered as soon as the first segment exists

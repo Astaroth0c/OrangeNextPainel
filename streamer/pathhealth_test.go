@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -31,6 +32,14 @@ func fwdProxy(t *testing.T, delay time.Duration, hits *atomic.Int32) string {
 	}))
 	t.Cleanup(srv.Close)
 	return srv.URL
+}
+
+func setSwitch(t *testing.T, on bool) {
+	setMu.Lock()
+	old := set.ProxySwitch
+	set.ProxySwitch = on
+	setMu.Unlock()
+	t.Cleanup(func() { setMu.Lock(); set.ProxySwitch = old; setMu.Unlock() })
 }
 
 func groupSession(src, own string, alts ...string) *dashSession {
@@ -63,6 +72,7 @@ func TestPathExclusion(t *testing.T) {
 // the duplicate of a late segment goes by another proxy of the group; after 3 such segments the slow proxy is set aside
 // and the channel's segments go by the others (no restart, no request to the slow one any more)
 func TestHedgeByAnotherProxy(t *testing.T) {
+	setSwitch(t, true)
 	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("seg")) }))
 	defer src.Close()
 	var slowHits, fastHits atomic.Int32
@@ -93,6 +103,7 @@ func TestHedgeByAnotherProxy(t *testing.T) {
 
 // a source that refuses another exit (address-bound links: 403 by another proxy) keeps its own proxy only
 func TestAltRefused(t *testing.T) {
+	setSwitch(t, true)
 	var own, other atomic.Int32
 	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Via") == "other" {
@@ -138,5 +149,53 @@ func TestHedgeNoGroup(t *testing.T) {
 	d := newDashSession(src.URL+"/live.mpd", Content{ID: 8, Proxy: own})
 	if p := d.hedgePath(d.primaryPath()); p != own {
 		t.Fatalf("hedge path %q, want own %q", p, own)
+	}
+}
+
+// switching off (the default): a channel of a group stays on its own proxy, duplicates included; a slow proxy is never
+// set aside and no "go by the other proxies" event is sent
+func TestProxySwitchOff(t *testing.T) {
+	setSwitch(t, false)
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("seg")) }))
+	defer src.Close()
+	var slowHits, fastHits atomic.Int32
+	slow := fwdProxy(t, 300*time.Millisecond, &slowHits)
+	fast := fwdProxy(t, 0, &fastHits)
+	d := groupSession(src.URL, slow, fast)
+	if ps := d.pathsOf(); len(ps) != 1 || ps[0] != slow {
+		t.Fatalf("paths %v, want its own proxy only", ps)
+	}
+	for i := 0; i < 4; i++ {
+		b, err := d.hedged(context.Background(), src.URL+"/1.m4s", "", 10*time.Second, 50*time.Millisecond, nil)
+		if err != nil || string(b) != "seg" {
+			t.Fatalf("segment %d: %q %v", i, b, err)
+		}
+	}
+	if fastHits.Load() != 0 || slowHits.Load() < 4 || pathOf(slow).excluded() || d.primaryPath() != slow || d.hedgePath(slow) != slow {
+		t.Fatalf("own %d requests, other %d, set aside %v, primary %q", slowHits.Load(), fastHits.Load(), pathOf(slow).excluded(), d.primaryPath())
+	}
+	if p, ok := bestPath(d.pathsOf(), slow); ok {
+		t.Fatalf("a retry after a network failure would go by %q", p)
+	}
+}
+
+// the panel's setting reaches the engine (off when absent)
+func TestProxySwitchSetting(t *testing.T) {
+	setMu.Lock()
+	old := set
+	setMu.Unlock()
+	defer func() { setMu.Lock(); set = old; setMu.Unlock() }()
+	for _, c := range []struct {
+		js   string
+		want bool
+	}{{`{"dash_proxy_switch": true}`, true}, {`{"dash_proxy_switch": false}`, false}, {`{}`, false}} {
+		var s Settings
+		if err := json.Unmarshal([]byte(c.js), &s); err != nil {
+			t.Fatal(err)
+		}
+		applySettings(s)
+		if cfg().ProxySwitch != c.want {
+			t.Fatalf("%s: switching %v", c.js, cfg().ProxySwitch)
+		}
 	}
 }

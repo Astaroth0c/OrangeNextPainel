@@ -1,6 +1,6 @@
 -module(np_vodadd).
 -export([m3u_preview/1, m3u_import/3, files/1, season_bulk/3, bouquets/2, set_bouquets/3, parse/1, container/2, containers/3, detect/1,
-         browse/1, exists/1, folder_import/2, folder_preview/1]).
+         browse/1, exists/1, folder_import/2, folder_preview/1, folder_items/1]).
 
 %% XC VM style ways to add movies and series: an M3U list (URL or pasted), a whole season at once, bouquets from the form
 
@@ -349,6 +349,7 @@ fix_containers(Srcs) ->
 
 %% ---- bouquets of one movie / series (form) ---------------------------------------------------------------------
 
+col(<<"streams">>) -> "live_ids";
 col(<<"movies">>) -> "movie_ids";
 col(<<"series">>) -> "series_ids".
 
@@ -376,6 +377,18 @@ browse(B) ->
             Fs = maps:get(<<"files">>, R, []),
             Have = have([maps:get(<<"path">>, F) || F <- Fs, maps:get(<<"kind">>, F, <<>>) =:= <<"video">>], Srv),
             R#{<<"files">> => [F#{<<"exists">> => sets:is_element(maps:get(<<"path">>, F), Have)} || F <- Fs]};
+        {error, _} -> err(<<"The server did not answer (is it online?)">>);
+        {_, Body} -> err(try maps:get(<<"error">>, json:decode(Body)) catch _:_ -> <<"The folder could not be read">> end)
+    end.
+
+%% created channel folder: what the engine plays from it on that server, in order (sub folders included)
+folder_items(B) ->
+    Srv = np_util:int(maps:get(<<"server_id">>, B, 0), 0),
+    Srv > 0 orelse err(<<"Choose the server">>),
+    Path = string:trim(np_util:bin(maps:get(<<"path">>, B, <<>>))),
+    case Path of <<"/", _/binary>> -> ok; _ -> err(<<"Write the folder's full path, like /home/vod/Series">>) end,
+    case np_cluster:node_call(Srv, "/folder_items", #{<<"path">> => Path}, 60000) of
+        {200, Body} -> json:decode(Body);
         {error, _} -> err(<<"The server did not answer (is it online?)">>);
         {_, Body} -> err(try maps:get(<<"error">>, json:decode(Body)) catch _:_ -> <<"The folder could not be read">> end)
     end.

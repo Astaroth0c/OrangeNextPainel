@@ -9,7 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -134,14 +134,48 @@ func (d *dashSession) slotFor(rid string) (slot, bool) {
 			return s, true
 		}
 	}
+	if s, ok := d.browserSlot(); ok && s.key() == string(b) {
+		return s, true
+	}
 	return slot{}, false
 }
 
-func serveDashMaster(w http.ResponseWriter, tok string, ds *dashSession) {
+// browserSlot: when no audio track of the output plays in a web browser (E-AC-3 / AC-3 only), the first one of the
+// manifest that does: the sound of the panel's preview (apps keep the chosen tracks)
+func (d *dashSession) browserSlot() (slot, bool) {
+	reps := d.refPeriod()
+	for _, s := range d.tsSlots() {
+		if r := d.pick(reps, s); s.kind == "audio" && r != nil && browserAudio(r.codecs) {
+			return slot{}, false
+		}
+	}
+	for _, id := range audioIDs(hlsAudio(reps)) {
+		s := slot{kind: "audio", id: id}
+		if r := d.pick(reps, s); r != nil && browserAudio(r.codecs) {
+			return s, true
+		}
+	}
+	return slot{}, false
+}
+
+// browserAudio: audio a web browser's MediaSource plays (AAC, MP3, Opus); AC-3 / E-AC-3 / AC-4 mostly not
+func browserAudio(codecs string) bool {
+	c := strings.ToLower(codecs)
+	return c == "" || strings.HasPrefix(c, "mp4a") || strings.HasPrefix(c, "mp3") || strings.HasPrefix(c, "opus")
+}
+
+// serveDashMaster: the HLS master of a DASH channel; browser (the panel's preview): only the audio tracks a browser
+// plays (the manifest's first one when the output has none: browserSlot), or none (video only), since one AC-3 /
+// E-AC-3 codec in CODECS makes hls.js refuse every quality
+func serveDashMaster(w http.ResponseWriter, tok string, ds *dashSession, browser bool) {
 	reps := ds.refPeriod()
 	var vids, auds, subs []*dashRep
 	var vs, as, ss []slot
-	for _, s := range ds.hlsSlots() {
+	slots := ds.hlsSlots()
+	if s, ok := ds.browserSlot(); ok && browser {
+		slots = append(slots, s)
+	}
+	for _, s := range slots {
 		r := ds.pick(reps, s)
 		if r == nil {
 			continue
@@ -154,6 +188,16 @@ func serveDashMaster(w http.ResponseWriter, tok string, ds *dashSession) {
 		default:
 			subs, ss = append(subs, r), append(ss, s)
 		}
+	}
+	if browser {
+		var ka []*dashRep
+		var ks []slot
+		for i, a := range auds {
+			if browserAudio(a.codecs) {
+				ka, ks = append(ka, a), append(ks, as[i])
+			}
+		}
+		auds, as = ka, ks
 	}
 	var b strings.Builder
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-INDEPENDENT-SEGMENTS\n")
@@ -423,10 +467,14 @@ func serveDashMedia(w http.ResponseWriter, h *Hub, s slot, ds *dashSession) {
 	if n := max(cfg().HLSList, 6); live && len(list) > n {
 		list = list[len(list)-n:]
 	}
-	maxd := 1.0
+	maxd, win := 1.0, 0.0
 	for _, i := range list {
 		maxd = math.Max(maxd, float64(l[i].end-l[i].start)/90000)
+		win += float64(l[i].end-l[i].start) / 90000
 	}
+	// segments stay while listed, plus what a player may still ask after reading this playlist (keepPlayed)
+	ds.hlsWin.Store(int64((win + 2*maxd + 5) * 1000))
+	ds.hlsAt.Store(time.Now().UnixMilli())
 	ext := ".ts"
 	if s.kind == "text" {
 		ext = ".vtt"
@@ -459,66 +507,126 @@ func serveDashMedia(w http.ResponseWriter, h *Hub, s slot, ds *dashSession) {
 	w.Write([]byte(b.String()))
 }
 
-var (
-	rendMu    sync.Mutex
-	rendCache = map[string]rendEntry{}
-)
-
+// rendEntry: one HLS segment of one rendition, converted once and shared by every viewer of the server; the first
+// request converts it (on the channel's context: a viewer leaving never cancels it for the others), the others wait
 type rendEntry struct {
 	data []byte
-	at   time.Time
+	err  error
+	done chan struct{}
+	at   time.Time // made (or failed) at
+	refs atomic.Int32
 }
 
-// rendition converts one DASH segment to a single-track TS (video or audio) or a WebVTT file; cached 60 s
+// rendFailTTL: a failed conversion answers its error that long, so pollers do not all ask the source again at once
+const rendFailTTL = time.Second
+
+// rendBytes: RAM of this channel's converted HLS segments
+func (d *dashSession) rendBytes() int64 { return d.rendN.Load() }
+
+// rendition converts one DASH segment to a single-track TS (video or audio) or a WebVTT file, once
 func (d *dashSession) rendition(r *http.Request, pc piece) ([]byte, error) {
-	k := d.url + "|" + pc.rep.segURL(pc.seg) + "#" + pc.seg.rng + "|" + strconv.FormatInt(pc.end, 10)
-	rendMu.Lock()
-	if e, ok := rendCache[k]; ok {
-		rendMu.Unlock()
-		return e.data, nil
+	k := pc.rep.segURL(pc.seg) + "#" + pc.seg.rng + "|" + strconv.FormatInt(pc.end, 10)
+	d.mu.Lock()
+	e := d.rend[k]
+	if e != nil {
+		select {
+		case <-e.done:
+			if e.err != nil && time.Since(e.at) > rendFailTTL {
+				delete(d.rend, k) // failed a while ago: try again
+				e = nil
+			}
+		default:
+		}
 	}
-	rendMu.Unlock()
-	tr, ss, err := d.samples(r.Context(), pc.rep, pc.seg)
+	if e == nil {
+		e = &rendEntry{done: make(chan struct{}), at: time.Now()}
+		d.rend[k] = e
+		e.refs.Add(1)
+		d.mu.Unlock()
+		wConversions.Add(1)
+		data, err := d.convert(pc)
+		d.mu.Lock()
+		e.data, e.err, e.at = data, err, time.Now()
+		if d.rend[k] == e && err == nil {
+			d.rendN.Add(int64(len(data)))
+		}
+		d.mu.Unlock()
+		close(e.done)
+		e.refs.Add(-1)
+		return data, err
+	}
+	e.refs.Add(1)
+	d.mu.Unlock()
+	defer e.refs.Add(-1)
+	wRendHits.Add(1)
+	select {
+	case <-e.done:
+		return e.data, e.err
+	case <-r.Context().Done():
+		return nil, r.Context().Err()
+	}
+}
+
+// sweepRendLocked (d.mu held): renditions go once no HLS playlist can list them any more (keep), failed ones after
+// rendFailTTL; one being converted or sent is kept
+func (d *dashSession) sweepRendLocked(now time.Time, keep time.Duration) {
+	hls := now.UnixMilli()-d.hlsAt.Load() < 30000
+	for k, e := range d.rend {
+		select {
+		case <-e.done:
+		default:
+			continue
+		}
+		if e.refs.Load() > 0 {
+			continue
+		}
+		if e.err != nil && now.Sub(e.at) > rendFailTTL || e.err == nil && (!hls || now.Sub(e.at) > keep) {
+			delete(d.rend, k)
+			d.rendN.Add(-int64(len(e.data)))
+		}
+	}
+}
+
+// keepPlayed: how long a played segment stays: usedKeep, or while HLS playlists may still list it and players ask it
+func (d *dashSession) keepPlayed(now time.Time) time.Duration {
+	if now.UnixMilli()-d.hlsAt.Load() < 30000 {
+		return max(usedKeep, time.Duration(d.hlsWin.Load())*time.Millisecond)
+	}
+	return usedKeep
+}
+
+// convert: one piece as a single-track TS, or WebVTT (on the channel's context, not the viewer's)
+func (d *dashSession) convert(pc piece) ([]byte, error) {
+	tr, ss, err := d.samples(d.ctx, pc.rep, pc.seg)
 	if err != nil {
 		return nil, err
 	}
-	var out []byte
 	if pc.rep.kind == "text" {
-		out = buildVTT(tr, ss, pc.start, float64(pc.seg.t)/float64(max(pc.rep.ts, 1)))
-	} else {
-		if !tsSupported(tr.codec) {
-			return nil, fmt.Errorf("codec %s cannot be carried in MPEG-TS", tr.codec)
-		}
-		m := newTSMux([]*mp4Track{tr})
-		m.psi()
-		st := m.streams[0]
-		var b []muxSample
-		toKey := false
-		for i := range ss {
-			s := &ss[i]
-			dts, pts := pc.rep.sample90(tr, s.dts), pc.rep.sample90(tr, s.dts+int64(s.cto))
-			if dts >= pc.end {
-				break // past the period end
-			}
-			if pts < pc.start-900 || toKey && !s.key {
-				toKey = tr.kind == "vide" // before the period start: not shown, nor what depends on it
-				continue
-			}
-			toKey = false
-			b = append(b, muxSample{st: st, pts: pts, dts: dts, data: esData(tr, s), key: s.key})
-		}
-		m.write(b)
-		out = m.take()
+		return buildVTT(tr, ss, pc.start, float64(pc.seg.t)/float64(max(pc.rep.ts, 1))), nil
 	}
-	rendMu.Lock()
-	for kk, e := range rendCache {
-		if time.Since(e.at) > 60*time.Second {
-			delete(rendCache, kk)
-		}
+	if !tsSupported(tr.codec) {
+		return nil, fmt.Errorf("codec %s cannot be carried in MPEG-TS", tr.codec)
 	}
-	rendCache[k] = rendEntry{out, time.Now()}
-	rendMu.Unlock()
-	return out, nil
+	m := newTSMux([]*mp4Track{tr})
+	m.psi()
+	st := m.streams[0]
+	var b []muxSample
+	toKey := false
+	for i := range ss {
+		s := &ss[i]
+		dts, pts := pc.rep.sample90(tr, s.dts), pc.rep.sample90(tr, s.dts+int64(s.cto))
+		if dts >= pc.end {
+			break // past the period end
+		}
+		if pts < pc.start-900 || toKey && !s.key {
+			toKey = tr.kind == "vide" // before the period start: not shown, nor what depends on it
+			continue
+		}
+		toKey = false
+		b = append(b, muxSample{st: st, pts: pts, dts: dts, data: esData(tr, s), key: s.key})
+	}
+	m.write(b)
+	return m.take(), nil
 }
 
 func vttTime(sec float64) string {

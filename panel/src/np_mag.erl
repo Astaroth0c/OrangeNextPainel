@@ -253,12 +253,12 @@ stb(_, _P, _D, Req) -> js(Req, true).
 
 %% ---------- live TV ----------
 cats(Kind, D) ->
-    {Tbl, Col, Extra} = case Kind of
-                            <<"live">> -> {"streams", "live_ids", " AND x.stream_type <> 'radio'"};
-                            <<"movie">> -> {"movies", "movie_ids", ""};
-                            _ -> {"series", "series_ids", ""}
-                        end,
-    np_db:rows(["SELECT c.id, c.name, ", ?ADULT, " AS adult FROM categories c WHERE c.kind = $2 AND EXISTS (SELECT 1 FROM ", Tbl, " x WHERE x.category_id = c.id AND x.enabled",
+    {Tbl, Col, Extra, In} = case Kind of
+                                <<"live">> -> {"streams", "live_ids", " AND x.stream_type <> 'radio'", "c.id = ANY(x.category_id || x.category_ids)"};
+                                <<"movie">> -> {"movies", "movie_ids", "", "x.category_id = c.id"};
+                                _ -> {"series", "series_ids", "", "x.category_id = c.id"}
+                            end,
+    np_db:rows(["SELECT c.id, c.name, ", ?ADULT, " AS adult FROM categories c WHERE c.kind = $2 AND EXISTS (SELECT 1 FROM ", Tbl, " x WHERE ", In, " AND x.enabled",
                 Extra, " AND x.id IN (SELECT unnest(", Col, ") FROM bouquets WHERE id = ANY($1::bigint[]))) ORDER BY c.sort, c.name"], [bq(D), Kind]).
 
 itv(<<"get_genres">>, _P, D, Req) ->
@@ -304,8 +304,8 @@ channels(P, D, Req, Genre, Mode, Fav) ->
     Favs = fav(D, <<"live">>),
     Search = maps:get(<<"search">>, P, <<>>),
     Sort = case maps:get(<<"sortby">>, P, <<>>) of <<"name">> -> "name, num"; _ -> "num" end,
-    Filter = "($2::bigint IS NULL OR category_id = $2) AND (NOT $3 OR id = ANY($4::bigint[])) AND ($5 = '' OR name ILIKE '%' || $5 || '%')",
-    Base = ["WITH a AS (SELECT s.id, s.name, s.logo, s.category_id, s.epg_channel_id, s.epg_source_id, s.epg_lang, s.tv_archive, s.tv_archive_days, ", ?ADULT, " AS adult, "
+    Filter = "($2::bigint IS NULL OR $2 = ANY(cats)) AND (NOT $3 OR id = ANY($4::bigint[])) AND ($5 = '' OR name ILIKE '%' || $5 || '%')",
+    Base = ["WITH a AS (SELECT s.id, s.name, s.logo, s.category_id, s.category_id || s.category_ids AS cats, s.epg_channel_id, s.epg_source_id, s.epg_lang, s.tv_archive, s.tv_archive_days, ", ?ADULT, " AS adult, "
             "row_number() OVER (ORDER BY ", np_xtream:live_order(), ") AS num FROM streams s LEFT JOIN categories c ON c.id = s.category_id "
             "WHERE s.enabled AND s.stream_type <> 'radio' AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[]))) "],
     Args = [bq(D), Genre, Fav, Favs, Search],

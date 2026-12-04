@@ -771,6 +771,9 @@ CREATE TABLE IF NOT EXISTS watch_logs (
 CREATE INDEX IF NOT EXISTS watch_logs_status ON watch_logs(status, updated_at DESC);
 INSERT INTO settings(key, value) VALUES ('watch_max_items', '0') ON CONFLICT (key) DO NOTHING;
 
+-- 1.2.146: live channels in several categories too, like XUI (before the follow trigger below, which reads it)
+ALTER TABLE streams ADD COLUMN IF NOT EXISTS category_ids bigint[] NOT NULL DEFAULT '{}';
+CREATE INDEX IF NOT EXISTS streams_category_ids ON streams USING gin (category_ids);
 -- bouquets follow whole categories: content added later to a followed category joins the bouquet by itself
 ALTER TABLE bouquets ADD COLUMN IF NOT EXISTS live_cats bigint[] NOT NULL DEFAULT '{}';
 ALTER TABLE bouquets ADD COLUMN IF NOT EXISTS movie_cats bigint[] NOT NULL DEFAULT '{}';
@@ -779,13 +782,11 @@ CREATE OR REPLACE FUNCTION np_bouquet_follow() RETURNS trigger LANGUAGE plpgsql 
 DECLARE k text := CASE TG_TABLE_NAME WHEN 'streams' THEN 'live' WHEN 'movies' THEN 'movie' ELSE 'series' END;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM bouquets WHERE cardinality(live_cats) + cardinality(movie_cats) + cardinality(series_cats) > 0) THEN RETURN NULL; END IF;
-  -- movies / series also follow their extra categories (category_ids, 1.2.128)
+  -- extra categories are followed too (category_ids: movies / series 1.2.128, live channels 1.2.146)
   EXECUTE format('UPDATE bouquets b SET %1$I = b.%1$I || x.ids FROM (SELECT b2.id, array_agg(n.id ORDER BY n.id) AS ids FROM bouquets b2 '
-                 'JOIN n ON (n.category_id = ANY(b2.%2$I)%4$s) AND NOT n.id = ANY(b2.%1$I) %3$s GROUP BY b2.id) x WHERE b.id = x.id',
+                 'JOIN n ON (n.category_id = ANY(b2.%2$I) OR n.category_ids && b2.%2$I) AND NOT n.id = ANY(b2.%1$I) %3$s GROUP BY b2.id) x WHERE b.id = x.id',
                  k || '_ids', k || '_cats',
-                 CASE TG_OP WHEN 'UPDATE' THEN 'JOIN o ON o.id = n.id AND (o.category_id IS DISTINCT FROM n.category_id'
-                   || CASE WHEN k = 'live' THEN '' ELSE ' OR o.category_ids IS DISTINCT FROM n.category_ids' END || ')' ELSE '' END,
-                 CASE WHEN k = 'live' THEN '' ELSE ' OR n.category_ids && b2.' || k || '_cats' END);
+                 CASE TG_OP WHEN 'UPDATE' THEN 'JOIN o ON o.id = n.id AND (o.category_id IS DISTINCT FROM n.category_id OR o.category_ids IS DISTINCT FROM n.category_ids)' ELSE '' END);
   RETURN NULL;
 END $$;
 DO $$
@@ -1002,6 +1003,7 @@ CREATE TABLE IF NOT EXISTS seasons (
 -- a deleted category leaves the extra categories of the titles
 CREATE OR REPLACE FUNCTION np_category_gone() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
+  UPDATE streams SET category_ids = array_remove(category_ids, OLD.id) WHERE OLD.id = ANY(category_ids);
   UPDATE movies SET category_ids = array_remove(category_ids, OLD.id) WHERE OLD.id = ANY(category_ids);
   UPDATE series SET category_ids = array_remove(category_ids, OLD.id) WHERE OLD.id = ANY(category_ids);
   RETURN NULL;
@@ -1214,3 +1216,10 @@ CREATE TRIGGER np_sync_u AFTER UPDATE OF username, password, owner_id, expires_a
         IS DISTINCT FROM ROW(NEW.username, NEW.password, NEW.owner_id, NEW.expires_at, NEW.max_connections, NEW.bouquet_ids, NEW.allowed_formats, NEW.enabled,
             NEW.lock_ip, NEW.lock_ua, NEW.is_restreamer, NEW.is_trial, NEW.force_server_id, NEW.isp_lock, NEW.isp_asn, NEW.force_proxy))
   EXECUTE FUNCTION np_sync_row();
+
+-- NexStream phase 2: latency profile ("custom" = dash_live_delay_s / client_prebuffer_s as set), buffer health measured
+-- and shown only, memory manager accounting only (no limit, no standby) until turned on
+INSERT INTO settings(key, value) VALUES ('latency_profile', '"custom"'), ('dash_buffer_health', '"observe"'), ('stream_mem_limit_mb', '0'),
+  ('mem_adaptive', 'false') ON CONFLICT (key) DO NOTHING;
+-- proxy switching inside a proxy group (1.2.145) off: each ClearKey / DASH channel stays on its own proxy, like 1.2.144
+INSERT INTO settings(key, value) VALUES ('dash_proxy_switch', 'false') ON CONFLICT (key) DO NOTHING;

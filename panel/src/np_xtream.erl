@@ -125,11 +125,11 @@ action(<<"get_series_categories">>, _P, L, Req) -> cats(Req, <<"series">>, "seri
 
 action(<<"get_live_streams">>, P, L, Req) ->
     cj(Req, ["live:", bqk(L), ":", catkey(P)], 300, ["SELECT coalesce(json_agg(json_build_object('num', rn, 'name', name, 'stream_type', CASE WHEN stream_type = 'radio' THEN 'radio_streams' ELSE 'live' END, 'stream_id', id, 'stream_icon', logo, "
-           "'epg_channel_id', nullif(epg_channel_id, ''), 'added', extract(epoch FROM created_at)::bigint::text, 'category_id', coalesce(category_id::text, ''), "
-           "'category_ids', CASE WHEN category_id IS NULL THEN '[]'::json ELSE json_build_array(category_id) END, 'custom_sid', '', 'tv_archive', CASE WHEN tv_archive THEN 1 ELSE 0 END, "
+           "'epg_channel_id', nullif(epg_channel_id, ''), 'added', extract(epoch FROM created_at)::bigint::text, 'category_id', coalesce(cat::text, ''), "
+           "'category_ids', to_json(array_remove(category_id || category_ids, NULL)), 'custom_sid', '', 'tv_archive', CASE WHEN tv_archive THEN 1 ELSE 0 END, "
            "'direct_source', '', 'tv_archive_duration', CASE WHEN tv_archive THEN tv_archive_days ELSE 0 END, 'thumbnail', '', 'is_adult', CASE WHEN adult THEN 1 ELSE 0 END) ORDER BY rn), '[]') FROM ("
-           "SELECT s.*, coalesce(c.is_adult, false) AS adult, row_number() OVER (ORDER BY ", live_order(), ") AS rn FROM streams s LEFT JOIN categories c ON c.id = s.category_id "
-           "WHERE s.enabled AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR s.category_id = $2)) x"],
+           "SELECT s.*, k.cat, coalesce(c.is_adult, false) AS adult, row_number() OVER (ORDER BY ", live_order(), ", k.ord) AS rn FROM streams s ", live_cats(),
+           "WHERE s.enabled AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2::bigint IS NULL OR k.cat = $2)) x"],
       [bq(L), cat(P)]);
 
 action(<<"get_vod_streams">>, P, L, Req) ->
@@ -256,6 +256,12 @@ by_year(A, Else) ->
         false -> Else
     end.
 
+%% a live channel is listed once in each of its categories, like XUI (k.cat; the main one first)
+live_cats() ->
+    "CROSS JOIN LATERAL unnest(CASE WHEN s.category_id IS NULL AND cardinality(s.category_ids) = 0 THEN ARRAY[NULL::bigint] "
+    "ELSE ARRAY(SELECT v FROM (SELECT DISTINCT ON (v) v, o FROM unnest(array_remove(s.category_id || s.category_ids, NULL)) WITH ORDINALITY u(v, o) ORDER BY v, o) d ORDER BY o) END) "
+    "WITH ORDINALITY AS k(cat, ord) LEFT JOIN categories c ON c.id = k.cat ".
+
 %% a movie / series is adult content when its category or one of its extra categories is (parental control)
 adult(A) -> ["EXISTS (SELECT 1 FROM categories c WHERE c.id = ANY(", A, ".category_id || ", A, ".category_ids) AND c.is_adult)"].
 vname(T) ->
@@ -266,8 +272,7 @@ vname(T) ->
 
 cats(Req, Kind, Table, Col, L) ->
     cj(Req, ["cats:", Kind, ":", bqk(L)], 300, ["SELECT coalesce(json_agg(json_build_object('category_id', c.id::text, 'category_name', c.name, 'parent_id', 0, 'is_adult', CASE WHEN c.is_adult THEN 1 ELSE 0 END) ORDER BY c.sort, c.name), '[]') "
-            "FROM categories c WHERE c.kind = $2 AND EXISTS (SELECT 1 FROM ", Table, " x WHERE ",
-            case Table of "streams" -> "x.category_id = c.id"; _ -> "c.id = ANY(x.category_id || x.category_ids)" end, " AND x.enabled "
+            "FROM categories c WHERE c.kind = $2 AND EXISTS (SELECT 1 FROM ", Table, " x WHERE c.id = ANY(x.category_id || x.category_ids) AND x.enabled "
             "AND x.id IN (SELECT unnest(", Col, ") FROM bouquets WHERE id = ANY($1::bigint[])))"], [bq(L), Kind]).
 
 epg(Req, P, L, Mode) ->
@@ -354,8 +359,8 @@ m3u(P, L, Req) ->
 %% playlist template: credentials are filled in per request
 m3u_body(B, Ext, Plus, Base) ->
             U = <<"{{U}}">>, Pw = <<"{{P}}">>,
-            Live = np_db:rows(["SELECT s.id, s.name, s.logo, s.epg_channel_id, coalesce(c.name, '') AS cat, CASE WHEN s.tv_archive THEN s.tv_archive_days ELSE 0 END AS arc FROM streams s LEFT JOIN categories c ON c.id = s.category_id "
-                              "WHERE s.enabled AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[])) ORDER BY ", live_order()], [B]),
+            Live = np_db:rows(["SELECT s.id, s.name, s.logo, s.epg_channel_id, coalesce(c.name, '') AS cat, CASE WHEN s.tv_archive THEN s.tv_archive_days ELSE 0 END AS arc FROM streams s ", live_cats(),
+                              "WHERE s.enabled AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[])) ORDER BY ", live_order(), ", k.ord"], [B]),
             Mov = np_db:rows(["SELECT m.id, ", vname("m."), " AS name, m.poster AS logo, '' AS epg_channel_id, coalesce(c.name, '') AS cat, m.container FROM movies m LEFT JOIN categories c ON c.id = m.category_id "
                              "WHERE m.enabled AND m.id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[])) ORDER BY c.sort NULLS LAST, c.name, ", by_year("m.", "m.name")], [B]),
             Eps = np_db:rows(["SELECT e.id, (", vname("se."), ") || ' S' || lpad(e.season::text, 2, '0') || 'E' || lpad(e.episode::text, 2, '0') AS name, se.poster AS logo, "

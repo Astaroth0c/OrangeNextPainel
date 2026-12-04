@@ -1,5 +1,5 @@
 import { LayoutDashboard, Radio, Film, Clapperboard, FolderTree, Layers, CalendarClock, Users, Store, Package, Activity, ScrollText,
-  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, ShieldAlert, CircleArrowUp, Zap, ListChecks, ListVideo, Puzzle } from "lucide-react";
+  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, ShieldAlert, CircleArrowUp, Zap, ListChecks, ListVideo, Puzzle, TvMinimalPlay } from "lucide-react";
 
 export const can = (user, k) => { const p = user?.permissions || []; return p.includes("*") || p.includes(k); };
 export const pageOk = (user, pg) => (pg.any || [pg.key]).some((k) => can(user, k));
@@ -12,6 +12,8 @@ export const ADMIN_PAGES = [
   { key: "dashboard", path: "/", label: "Dashboard", icon: LayoutDashboard, group: "Overview" },
   { key: "connections", path: "/connections", label: "Live Connections", icon: Activity, group: "Overview" },
   { key: "streams", path: "/streams", label: "Live Streams", icon: Radio, group: "Content", sub: [["Add stream", "/streams?new=1"], ["Manage streams", "/streams"], mass("streams", "Mass edit streams")] },
+  // like XUI: created channels have their own menu (same permission as Live Streams, not a separate one)
+  { key: "created_channels", any: ["streams"], noPerm: true, path: "/created-channels", label: "Created Channels", icon: TvMinimalPlay, group: "Content", sub: [["Add created channel", "/created-channels?new=1"], ["Manage created channels", "/created-channels"]] },
   { key: "movies", path: "/movies", label: "Movies", icon: Film, group: "Content", sub: [["Add movie", "/movies?new=1"], ["Import a folder", "/movies?import=folder"], ["Import an M3U list", "/movies?import=m3u"], ["Manage movies", "/movies"], mass("movies", "Mass edit movies")] },
   { key: "series", path: "/series", label: "Series", icon: Clapperboard, group: "Content", sub: [["Add series", "/series?new=1"], ["Manage series", "/series"], ["Add episode", "/episodes?new=1"], ["Manage episodes", "/episodes"], ["Import a folder", "/series?import=folder"], ["Import an M3U list", "/series?import=m3u"], mass("series", "Mass edit series"), mass("episodes", "Mass edit episodes")] },
   { key: "episodes", any: ["series"], path: "/episodes", label: "Episodes", icon: ListVideo, group: "Content", hidden: true },

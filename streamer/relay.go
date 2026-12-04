@@ -39,7 +39,7 @@ func serveRelay(w http.ResponseWriter, r *http.Request, idS, childS, tokS string
 	}
 	h := getHub(id, c)
 	h.lastUse.Store(time.Now().Unix())
-	h.viewers.Add(1)
+	h.join()
 	h.relays.Add(1)
 	defer func() { h.leave(); h.relays.Add(-1) }()
 	w.Header().Set("Content-Type", "video/mp2t")

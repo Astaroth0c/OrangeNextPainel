@@ -389,7 +389,8 @@ tracks(T) when is_map(T) ->
     #{<<"video">> => case maps:get(<<"video">>, T, <<>>) of V when is_binary(V) -> V; _ -> <<>> end, <<"audio">> => Strs(<<"audio">>), <<"subs">> => Strs(<<"subs">>)};
 tracks(_) -> tracks(#{}).
 
-%% the files a created channel plays on this server, in order (series = all their episodes); files kept on another server are skipped
+%% the files a created channel plays on this server, in order (series = all their episodes); files kept on another server are skipped;
+%% a folder goes as "folder:" + its path: the engine reads it (sub folders included) again at every loop
 playlist_sources(P, Node) ->
     Pj = case P of B when is_binary(B) -> B; M -> np_util:enc(M) end,
     Local = "(x.server_id IS NULL OR x.server_id = $2 OR x.source NOT LIKE '/%')",
@@ -401,7 +402,9 @@ playlist_sources(P, Node) ->
          " UNION ALL SELECT it.o, x.season, x.episode, x.source, (SELECT name FROM series WHERE id = x.series_id) || ' S' || lpad(x.season::text, 2, '0') || 'E' || lpad(x.episode::text, 2, '0'), "
          "x.duration_min FROM it JOIN episodes x ON (it.v->>'type' = 'episode' AND x.id = (it.v->>'id')::bigint) "
          "OR (it.v->>'type' = 'series' AND x.series_id = (it.v->>'id')::bigint) WHERE x.enabled AND ", Local,
-         " UNION ALL SELECT it.o, 0, 0, it.v->>'path', regexp_replace(it.v->>'path', '^.*/', ''), NULL FROM it WHERE it.v->>'type' = 'file' AND coalesce(it.v->>'path', '') <> '') q ORDER BY o, s, e"],
+         " UNION ALL SELECT it.o, 0, 0, it.v->>'path', regexp_replace(it.v->>'path', '^.*/', ''), NULL FROM it WHERE it.v->>'type' = 'file' AND coalesce(it.v->>'path', '') <> ''"
+         " UNION ALL SELECT it.o, 0, 0, 'folder:' || (it.v->>'path'), regexp_replace(rtrim(it.v->>'path', '/'), '^.*/', ''), NULL FROM it "
+         "WHERE it.v->>'type' = 'folder' AND coalesce(it.v->>'path', '') LIKE '/%') q ORDER BY o, s, e"],
         [Pj, Node]), S =/= <<>>].
 
 route(L, C, Type, Id, Ip, Ua, Fmt) ->
@@ -563,7 +566,8 @@ connect(L, C, Type, Id, Ip, Ua, Fmt) ->
 %% admin quick preview: not counted as a viewer of any line
 connect_here(#{<<"preview">> := true}, C, Type, Id, Ip, _Ua, _Fmt) ->
     Cid = binary:encode_hex(crypto:hash(sha, [<<"preview|">>, Ip, $|, Type, $|, integer_to_binary(Id)]), lowercase),
-    {ok, #{<<"conn_id">> => <<"pv", Cid/binary>>, <<"line_id">> => 0, <<"close">> => [], <<"restreamer">> => false, <<"content">> => conn_content(C)}};
+    {ok, #{<<"conn_id">> => <<"pv", Cid/binary>>, <<"line_id">> => 0, <<"close">> => [], <<"restreamer">> => false, <<"preview">> => true,
+           <<"content">> => conn_content(C)}};
 connect_here(L, C, Type, Id, Ip, Ua, Fmt) ->
     Lid = maps:get(<<"id">>, L),
     LidB = integer_to_binary(Lid),

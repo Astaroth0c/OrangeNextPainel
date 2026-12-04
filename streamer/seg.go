@@ -282,6 +282,17 @@ func (s *Segmenter) release() {
 	s.segs = nil
 }
 
+// bytes: RAM of the HLS segments kept (and the one being cut)
+func (s *Segmenter) bytes() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := int64(cap(s.cur))
+	for _, g := range s.segs {
+		n += int64(cap(g.buf.b))
+	}
+	return n
+}
+
 func (s *Segmenter) count() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()

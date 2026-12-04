@@ -69,31 +69,40 @@ func (h *Hub) pullPlaylist(ctx context.Context, c *Content, onData func()) error
 			onData()
 		}
 	}
-	learned := map[int]float64{} // length of the items without a known duration, measured on the first loop
+	learned := map[string]float64{} // length of the items without a known duration, measured on the first loop
+	resume := loadPos(h.id)         // after an engine update / restart: on from the item that was playing
 	defer func() { h.mu.Lock(); h.now = nil; h.mu.Unlock() }()
 	for ctx.Err() == nil {
+		items := playItems(c) // folders read again at every loop: new files played, removed ones gone
+		if len(items) == 0 {
+			return errors.New("no TS, MP4 or MKV file in the created channel's folders on this server")
+		}
+		from := resume.from(items)
+		resume = plPos{}
 		played := 0
-		for i, src := range c.Sources {
+		for i := from; i < len(items); i++ {
 			if ctx.Err() != nil {
 				return nil
 			}
-			n := &nowPlaying{index: i + 1, total: len(c.Sources), title: itemTitle(c, i, src), start: time.Now(), dur: learned[i]}
-			if i < len(c.Durations) && c.Durations[i] > 0 {
-				n.dur = float64(c.Durations[i])
+			it := items[i]
+			n := &nowPlaying{index: i + 1, total: len(items), title: it.title, start: time.Now(), dur: learned[it.src], measured: learned[it.src] > 0}
+			if it.dur > 0 {
+				n.dur = it.dur
 			}
 			h.mu.Lock()
 			h.now = n
 			h.mu.Unlock()
-			end, err := h.playItem(ctx, src, c, &prev, &ver, out, pc, started)
+			savePos(h.id, plPos{Src: it.src, Index: i, Start: n.start.Unix(), Dur: n.dur})
+			end, err := h.playItem(ctx, it.src, c, &prev, &ver, out, pc, started)
 			if end > out {
-				learned[i] = float64(end-out) / 90000
+				learned[it.src] = float64(end-out) / 90000
 				out, played = end+18000, played+1
 			}
 			if err != nil && ctx.Err() == nil {
-				streamEvent(h.id, "warning", fmt.Sprintf("item %d: %v", i+1, err))
+				streamEvent(h.id, "warning", fmt.Sprintf("item %d (%s): %v", i+1, it.title, err))
 			}
 		}
-		if played == 0 {
+		if played == 0 && from == 0 {
 			return errors.New("no item of the created channel can be played")
 		}
 	}
@@ -107,12 +116,134 @@ func itemTitle(c *Content, i int, src string) string {
 	return filepath.Base(src)
 }
 
+// a folder of a created channel (panel: "folder:" + path on this server): its files, sub folders included
+const folderSrc = "folder:"
+
+const maxPlayItems = 50000
+
+// files openDemux plays
+var playExt = map[string]bool{".ts": true, ".m2ts": true, ".mts": true, ".mp4": true, ".m4v": true, ".mov": true, ".mkv": true, ".webm": true}
+
+type plItem struct {
+	src, title string
+	dur        float64 // seconds, 0 = unknown
+}
+
+// playItems: the channel's items for this loop, each folder replaced by its files in name order
+func playItems(c *Content) []plItem {
+	var out []plItem
+	for i, src := range c.Sources {
+		if dir, ok := strings.CutPrefix(src, folderSrc); ok {
+			for _, f := range folderFiles(dir, maxPlayItems-len(out)) {
+				out = append(out, plItem{src: f, title: filepath.Base(f)})
+			}
+			continue
+		}
+		if len(out) >= maxPlayItems {
+			break
+		}
+		it := plItem{src: src, title: itemTitle(c, i, src)}
+		if i < len(c.Durations) && c.Durations[i] > 0 {
+			it.dur = float64(c.Durations[i])
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+// folderFiles: the TS / MP4 / MKV files of a folder and its sub folders (links followed), in name order with numbers
+// as numbers (Saison 2 before Saison 10, E9 before E10); hidden files and files still being copied are left out
+func folderFiles(dir string, limit int) []string {
+	var out []string
+	if !filepath.IsAbs(dir) {
+		return nil
+	}
+	seen := map[string]bool{}
+	var walk func(d string, depth int)
+	walk = func(d string, depth int) {
+		real, err := filepath.EvalSymlinks(d)
+		if err != nil || seen[real] || depth > 16 {
+			return
+		}
+		seen[real] = true
+		ents, err := os.ReadDir(d)
+		if err != nil {
+			return
+		}
+		sort.Slice(ents, func(i, j int) bool { return natLess(ents[i].Name(), ents[j].Name()) })
+		for _, e := range ents {
+			if len(out) >= limit {
+				return
+			}
+			if strings.HasPrefix(e.Name(), ".") {
+				continue
+			}
+			p := filepath.Join(d, e.Name())
+			st, err := os.Stat(p)
+			switch {
+			case err != nil:
+			case st.IsDir():
+				walk(p, depth+1)
+			case playExt[strings.ToLower(filepath.Ext(p))] && st.Size() > 0 && time.Since(st.ModTime()) >= fileStable:
+				out = append(out, p)
+			}
+		}
+	}
+	walk(filepath.Clean(dir), 0)
+	return out
+}
+
+// natLess: name order, case ignored, numbers compared as numbers
+func natLess(a, b string) bool {
+	x, y := strings.ToLower(a), strings.ToLower(b)
+	digits := func(s string) int {
+		n := 0
+		for n < len(s) && s[n] >= '0' && s[n] <= '9' {
+			n++
+		}
+		return n
+	}
+	for x != "" && y != "" {
+		if i, j := digits(x), digits(y); i > 0 && j > 0 {
+			nx, ny := strings.TrimLeft(x[:i], "0"), strings.TrimLeft(y[:j], "0")
+			if len(nx) != len(ny) {
+				return len(nx) < len(ny)
+			}
+			if nx != ny {
+				return nx < ny
+			}
+			x, y = x[i:], y[j:]
+			continue
+		}
+		if x[0] != y[0] {
+			return x[0] < y[0]
+		}
+		x, y = x[1:], y[1:]
+	}
+	if len(x) != len(y) {
+		return len(x) < len(y)
+	}
+	return a < b
+}
+
 func (h *Hub) playItem(ctx context.Context, src string, c *Content, prev **tsMuxer, ver *byte, base int64, pc *pacer, started func()) (int64, error) {
 	d, err := openItem(ctx, src, c)
 	if err != nil {
 		return base, err
 	}
 	defer d.close()
+	// length written in the file (MP4 / MKV): "next in 12 min" from the first loop, until the measured one is known
+	if l, ok := d.(interface{ length() float64 }); ok && l.length() > 0 {
+		h.mu.Lock()
+		n := h.now
+		if n != nil && !n.measured {
+			n.dur = l.length()
+		}
+		h.mu.Unlock()
+		if n != nil && src != "" {
+			savePos(h.id, plPos{Src: src, Index: n.index - 1, Start: n.start.Unix(), Dur: l.length()})
+		}
+	}
 	trs := d.tracks()
 	if len(trs) == 0 {
 		return base, errors.New("no video/audio track that MPEG-TS can carry")
@@ -529,10 +660,11 @@ type mp4Table struct {
 }
 
 type mp4File struct {
-	r   io.ReaderAt
-	cl  io.Closer
-	tab []*mp4Table
-	trs []*mp4Track
+	secs float64
+	r    io.ReaderAt
+	cl   io.Closer
+	tab  []*mp4Table
+	trs  []*mp4Track
 }
 
 func newMP4File(r io.ReaderAt, size int64, cl io.Closer) (demuxer, error) {
@@ -575,6 +707,15 @@ func newMP4File(r io.ReaderAt, size int64, cl io.Closer) (demuxer, error) {
 		tr.elst = 0 // its tables apply the edit list themselves
 	}
 	f := &mp4File{r: r, cl: cl}
+	if mv := child(moov, "moov", "mvhd"); len(mv) >= 32 {
+		if mv[0] == 1 {
+			if ts := u32(mv, 20); ts > 0 {
+				f.secs = float64(binary.BigEndian.Uint64(mv[24:])) / float64(ts)
+			}
+		} else if ts := u32(mv, 12); ts > 0 && u32(mv, 16) != 0xFFFFFFFF {
+			f.secs = float64(u32(mv, 16)) / float64(ts)
+		}
+	}
 	boxes(child(moov, "moov"), func(t string, p []byte, _ int) error {
 		if t != "trak" {
 			return nil
@@ -707,6 +848,9 @@ func mp4Tables(tr *mp4Track, stbl, elst []byte) *mp4Table {
 }
 
 func (f *mp4File) tracks() []*mp4Track { return f.trs }
+func (f *mp4File) length() float64     { return f.secs }
+func (m *mkvFile) length() float64     { return m.secs }
+
 func (f *mp4File) close() {
 	if f.cl != nil {
 		f.cl.Close()
@@ -746,6 +890,7 @@ type mkvTrack struct {
 }
 
 type mkvFile struct {
+	secs    float64
 	r       *bufio.Reader
 	cl      io.Closer
 	scale   int64
@@ -894,13 +1039,18 @@ func newMKV(r io.Reader, cl io.Closer) (demuxer, error) {
 			if err != nil {
 				return nil, err
 			}
+			var dur float64
 			ebmlKids(b, func(id uint64, p []byte) {
 				if id == 0x2AD7B1 {
 					if v := int64(ebmlUint(p)); v > 0 {
 						m.scale = v
 					}
 				}
+				if id == 0x4489 {
+					dur = ebmlFloat(p)
+				}
 			})
+			m.secs = dur * float64(m.scale) / 1e9
 		case 0x1654AE6B: // Tracks
 			b, err := m.bytes(size)
 			if err != nil {
@@ -1131,7 +1281,8 @@ func (m *mkvFile) block(b []byte, simple bool) {
 	if lace := flags >> 1 & 3; lace != 0 && len(body) > 0 {
 		frames = mkvLaces(body, lace)
 	}
-	for _, f := range frames {
+	var done int64 // samples of the laced audio frames before this one
+	for i, f := range frames {
 		if len(t.strip) > 0 {
 			f = append(append([]byte{}, t.strip...), f...)
 		}
@@ -1139,7 +1290,18 @@ func (m *mkvFile) block(b []byte, simple bool) {
 		if t.tr.kind == "vide" && len(t.strip) == 0 {
 			k = lpKey(t.tr, f)
 		}
-		pk := &avPacket{tr: t.tr, pts: pts, dts: pts, data: f, key: k}
+		fpts := pts
+		if t.tr.kind == "soun" && len(frames) > 1 {
+			// laced audio: the block time is the first frame's, each next one is a frame duration later (strict
+			// players stutter on frames sharing one PTS)
+			if n, rate := audioFrameSamples(t.tr, f); n > 0 && rate > 0 {
+				fpts = pts + done*90000/int64(rate)
+				done += int64(n)
+			} else if t.durNS > 0 {
+				fpts = pts + int64(i)*t.durNS*9/100000
+			}
+		}
+		pk := &avPacket{tr: t.tr, pts: fpts, dts: fpts, data: f, key: k}
 		if t.tr.kind == "vide" {
 			m.vq = append(m.vq, pk)
 			heap.Push(&m.vheap, pts)
@@ -1150,6 +1312,39 @@ func (m *mkvFile) block(b []byte, simple bool) {
 			m.queue = append(m.queue, pk)
 		}
 	}
+}
+
+// audioFrameSamples: samples and rate of one audio frame (0, 0: unknown)
+func audioFrameSamples(tr *mp4Track, f []byte) (int, int) {
+	switch tr.codec {
+	case "aac":
+		if len(tr.asc) >= 2 {
+			if fi := int(tr.asc[0]&7)<<1 | int(tr.asc[1]>>7); fi < len(aacRates) {
+				return 1024, aacRates[fi]
+			} else if fi == 15 && len(tr.asc) >= 5 {
+				return 1024, int(tr.asc[1]&0x7F)<<17 | int(tr.asc[2])<<9 | int(tr.asc[3])<<1 | int(tr.asc[4]>>7)
+			}
+		}
+	case "mp3":
+		if _, n, rate := mpaFrame(f); n > 0 {
+			return n, rate
+		}
+	case "ac3", "eac3":
+		if len(f) < 6 || f[0] != 0x0B || f[1] != 0x77 {
+			return 0, 0
+		}
+		rates := [3]int{48000, 44100, 32000}
+		if fs := f[4] >> 6; tr.codec == "ac3" || f[5]>>3 <= 10 { // AC-3 (bsid <= 10): 6 blocks of 256
+			if fs < 3 {
+				return 1536, rates[fs]
+			}
+		} else if fs == 3 { // E-AC-3 half rates: 6 blocks
+			return 1536, [3]int{24000, 22050, 16000}[min(f[4]>>4&3, 2)]
+		} else {
+			return 256 * [4]int{1, 2, 3, 6}[f[4]>>4&3], rates[fs]
+		}
+	}
+	return 0, 0
 }
 
 // DTS of the oldest waiting video frame = smallest waiting PTS minus a small fixed delay (B-frames)

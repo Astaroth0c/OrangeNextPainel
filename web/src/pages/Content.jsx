@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Clapperboard, Film, Radio, ArrowUpDown, FileText, Layers, RotateCw, Play, Server, SlidersHorizontal, Square, ListVideo, Search, Gauge, Tv } from "lucide-react";
 import { api, fmt } from "../api";
@@ -21,7 +21,8 @@ import { CategoriesPick, EpisodeTmdb, FolderImport, ProviderPick, SeriesFolder, 
 const srcProvider = (r) => (r.source_providers || [])[Math.max(0, (r._st?.source || 1) - 1)] || ((r._st?.source || 1) === 1 ? r.provider_name : "") || "";
 
 const serverOpts = (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.role === "main" ? `${s.name} (main)` : s.name }));
-const catLink = (r) => (r.category_id ? <Go to={`/categories?q=${encodeURIComponent(r.category_name || "")}`} testid={`cat-link-${r.id}`} className="text-slate-400">{r.category_name}</Go> : <span className="text-slate-500">—</span>);
+const catLink = (r) => (r.category_id ? <span className="whitespace-nowrap"><Go to={`/categories?q=${encodeURIComponent(r.category_name || "")}`} testid={`cat-link-${r.id}`} className="text-slate-400">{r.category_name}</Go>
+  {(r.category_ids || []).length > 0 && <span className="ml-1 text-[10px] font-mono text-blue-300" title={`Also listed in ${r.category_ids.length} more categor${r.category_ids.length > 1 ? "ies" : "y"}`} data-testid={`cat-more-${r.id}`}>+{r.category_ids.length}</span>}</span> : <span className="text-slate-500">—</span>);
 
 // every TMDB field of a movie / series (XC VM / XUI movie_properties)
 const TMDB_KEYS = ["name", "plot", "poster", "year", "rating", "genre", "duration_min", "episode_run_time", "tmdb_id", "original_name", "backdrop", "trailer",
@@ -236,9 +237,11 @@ function ProviderSync({ v, set }) {
 function NowPlaying({ n, id }) {
   if (!n) return null;
   const left = n.duration > 0 ? Math.max(0, Math.ceil((n.duration - n.elapsed) / 60)) : null;
+  const span = (m) => (m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : `${m} min`);
+  const txt = left !== null ? `next in ${left < 1 ? "<1 min" : span(left)}` : `playing for ${span(Math.floor(n.elapsed / 60))}`;
   return (
-    <div className="text-[10px] font-mono text-emerald-300/90 truncate max-w-[220px]" title={`${n.index}/${n.total} - ${n.title}`} data-testid={`stream-now-${id}`}>
-      {n.index}/{n.total} · {n.title}<span className="text-slate-500"> · {left !== null ? `next in ${left} min` : `${Math.floor(n.elapsed / 60)} min played`}</span>
+    <div className="text-[10px] font-mono text-emerald-300/90 truncate max-w-[220px]" title={`${n.index}/${n.total} - ${n.title} · ${txt}`} data-testid={`stream-now-${id}`}>
+      {n.index}/{n.total}<span className="text-slate-400" data-testid={`stream-now-left-${id}`}> · {txt}</span> · {n.title}
     </div>
   );
 }
@@ -246,17 +249,18 @@ function NowPlaying({ n, id }) {
 const STREAM_TYPES = [{ value: "live", label: "Live channel" }, { value: "radio", label: "Radio" }, { value: "created", label: "Created channel (movies, series, files in a loop)" }];
 const notCreated = (v) => v.stream_type !== "created";
 const STREAM_TABS = [["details", "Details", FileText], ["sources", "Sources", ArrowUpDown], ["advanced", "Advanced", SlidersHorizontal], ["epg", "EPG", Tv], ["map", "Map", Layers], ["servers", "Servers", Server]];
-const streamFields = [
+const streamFields = (reload) => [
   { key: "name", tab: "details", label: "Name", required: true },
   { key: "stream_type", tab: "details", label: "Type", type: "select", options: STREAM_TYPES, placeholder: undefined, stringValue: true },
-  { key: "category_id", tab: "details", label: "Category", type: "select", optionsFrom: catOpts("live") },
+  catsField("live", reload),
+  { key: "bouquet_ids", label: "Bouquets", type: "custom", full: true, tab: "details", render: (v, set, l) => <BouquetsPick res="streams" id={v.id} value={v.bouquet_ids} set={(x) => set("bouquet_ids", x)} lookups={l} reload={reload} /> },
   { key: "logo", tab: "details", label: "Logo URL" },
   { key: "sort", tab: "details", label: "Sort order", type: "number" },
   { key: "enabled", tab: "details", label: "Enabled", type: "toggle", toggleLabel: "Channel is available" },
   { key: "notes", tab: "details", label: "Notes", type: "textarea" },
   { key: "sources", tab: "sources", label: "Sources (one per line, tried in order)", type: "lines", required: true, show: notCreated, placeholder: "https://example.com/live/playlist.m3u8\nhttp://backup.example.com/stream.ts", hint: "Live: HLS (.m3u8), DASH (.mpd) or MPEG-TS URLs. Radio: Icecast / Shoutcast or HTTP audio (MP3, AAC), or an HLS / TS audio stream. If a source fails, the next one is used automatically." },
   { key: "probe", tab: "sources", label: "Source test", type: "custom", show: notCreated, render: (v) => <ProbeField v={v} />, hint: "Reads the source for a few seconds on the channel's first server and shows its codecs, resolution, frame rate, audio tracks and bitrate." },
-  { key: "playlist", tab: "sources", label: "Created channel content", type: "custom", show: (v) => v.stream_type === "created", render: (v, set) => <PlaylistField value={v.playlist || []} onChange={(x) => set("playlist", x)} />, hint: "Played one after another in a loop at normal speed, without re-encoding: use files with the same video and audio codecs (TS, MP4 or MKV). Files must be on the channel's servers." },
+  { key: "playlist", tab: "sources", label: "Created channel content", type: "custom", show: (v) => v.stream_type === "created", render: (v, set) => <PlaylistField value={v.playlist || []} onChange={(x) => set("playlist", x)} />, hint: "Played one after another in a loop at normal speed, without re-encoding: use files with the same video and audio codecs (TS, MP4 or MKV). Files and folders must be on the channel's servers. After an engine update or a restart the channel goes on with the item that was playing." },
   { key: "proxy_id", tab: "advanced", label: "Source proxy", type: "select", optionsFrom: proxyOpts, placeholder: "Direct (no proxy)", show: notCreated },
   { key: "user_agent", tab: "advanced", label: "User agent", placeholder: "Default from settings", show: notCreated },
   { key: "headers", tab: "advanced", label: "Extra source headers", type: "textarea", show: notCreated, placeholder: "Referer: https://example.com\nOrigin: https://example.com" },
@@ -270,9 +274,13 @@ const streamFields = [
   { key: "tv_archive", tab: "servers", label: "Timeshift", type: "custom", render: (v, set, lk) => <TimeshiftField value={v} set={set} lookups={lk || {}} /> },
 ];
 
-export function Streams() {
+// menu Created Channels (like XUI): the same list, only created channels
+export const CreatedChannels = () => <Streams created />;
+
+export function Streams({ created = false }) {
   const toast = useToast();
-  const [lk] = useLookups();
+  const [lk, reloadLk] = useLookups();
+  const fields = useMemo(() => streamFields(reloadLk), [reloadLk]);
   const [st, setSt] = useState({});
   usePoll(() => api("/admin/stream_status").then(setSt).catch(() => {}), 3000);
   const decorate = useCallback((rows) => rows.map((r) => ({ ...r, _st: st[r.id] })), [st]);
@@ -290,17 +298,21 @@ export function Streams() {
   return (
     <>
     <RestartDetails stream={rs} window={win} onClose={() => setRs(null)} />
-    <ResourcePage testid="streams-page" urlKeys={["provider_id", "problem"]} baseQuery={win ? { restarts_window: win } : undefined} title="Live Streams" sub="Channels are live 24/7 by default. On-demand channels go offline after the idle delay without viewers." endpoint="/admin/streams"
-      lookups={lk} fields={streamFields} formTabs={STREAM_TABS} createLabel="Add stream" modalWide decorate={decorate}
+    <ResourcePage testid={created ? "created-page" : "streams-page"} urlKeys={["provider_id", "problem"]} baseQuery={win || created ? { ...(win ? { restarts_window: win } : {}), ...(created ? { stream_type: "created" } : {}) } : undefined}
+      title={created ? "Created Channels" : "Live Streams"} endpoint="/admin/streams"
+      sub={created ? "Movies, episodes and files played one after the other in a loop, like a live channel. A channel can be in several categories and bouquets." : "Channels are live 24/7 by default. On-demand channels go offline after the idle delay without viewers."}
+      lookups={lk} fields={fields} formTabs={STREAM_TABS} createLabel={created ? "Add created channel" : "Add stream"} modalWide decorate={decorate}
+      onSaved={(saved, edit) => saveBouquets("streams", saved, edit)}
       bulkExtra={(sel, done) => <><AddToBouquet kind="live" ids={sel} done={done} bouquets={lk.bouquets} /><Button icon={Layers} onClick={() => setBulkMap({ ids: sel, done })} data-testid="bulk-map-btn">Map</Button></>}
-      defaults={{ stream_type: "live", playlist: [], enabled: true, on_demand: false, sources: [""], sort: 0, server_ids: [1], server_tree: {}, tree_fallback: false, tv_archive: false, tv_archive_days: 0, archive_server_id: null, tracks: {} }}
+      defaults={{ stream_type: created ? "created" : "live", playlist: [], enabled: true, on_demand: false, sources: [""], sort: 0, server_ids: [1], server_tree: {}, tree_fallback: false, tv_archive: false, tv_archive_days: 0, archive_server_id: null, tracks: {} }}
       toForm={(r) => ({ ...r, on_demand: !r.always_on, keys_shown: r.drm_keys !== undefined })}
       footerExtra={(edit, set) => edit.id ? <Toggle checked={!!edit.form.restart_on_edit} onChange={(v) => set("restart_on_edit", v)} testid="form-restart-on-edit"
         label={<span title="Like XUI: on, the channel restarts when you save. Off, it keeps playing and the changes apply at its next restart">Restart on edit</span>} /> : null}
-      toBody={({ on_demand, drm_key_count, keys_shown, category_name, provider_name, proxy_name, probe: _p, _st, ...f }) => ({ ...f, always_on: !on_demand, sources: f.stream_type === "created" ? [] : cleanList(f.sources), playlist: f.stream_type === "created" ? f.playlist || [] : [] })}
+      toBody={({ on_demand, drm_key_count, keys_shown, category_name, provider_name, proxy_name, probe: _p, _st, bouquet_ids: _b, ...f }) => ({ ...f, always_on: !on_demand,
+        category_ids: (f.category_ids || []).filter((c) => c !== f.category_id), sources: f.stream_type === "created" ? [] : cleanList(f.sources), playlist: f.stream_type === "created" ? f.playlist || [] : [] })}
       filters={[catFilter("live"), serverFilter("No servers"), { key: "state", label: "No filter", options: STREAM_STATES },
         { key: "problem", label: "All channels", options: [{ value: "1", label: "Problem channels (restarts)" }] },
-        { key: "stream_type", label: "All types", options: STREAM_TYPES.map((t) => ({ value: t.value, label: t.value === "created" ? "Created channel" : t.label })) }, enabledFilter,
+        ...(created ? [] : [{ key: "stream_type", label: "All types", options: STREAM_TYPES.map((t) => ({ value: t.value, label: t.value === "created" ? "Created channel" : t.label })) }]), enabledFilter,
         { key: "resolution", type: "text", label: "Resolution", w: "w-24" }, { key: "video", type: "text", label: "Video", w: "w-24" }, { key: "audio", type: "text", label: "Audio", w: "w-24" }]}
       columns={[
         { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
@@ -316,7 +328,7 @@ export function Streams() {
         { key: "uptime", label: "Uptime", sort: true, prio: 90, render: (r) => <span className="font-mono text-slate-400" data-testid={`stream-uptime-${r.id}`}>{r._st?.uptime ? fmt.dur(r._st.uptime) : "—"}</span> },
         { key: "src", label: "Source", sort: true, sortKey: "source", prio: 95, render: (r) => <span className="font-mono text-slate-400" title={r._st?.error || ""} data-testid={`stream-source-${r.id}`}>{r._st ? `${r._st.source}/${r._st.sources}` : `${(r.sources || []).length}`}{r.clearkey ? <span data-testid={`stream-direct-${r.id}`} className="ml-1.5 text-[11px] text-teal-300" title="ClearKey channel">Direct Source</span> : srcProvider(r) ? <Go to="/providers" testid={`stream-provider-${r.id}`} className="ml-1.5 text-[11px] text-amber-300">{srcProvider(r)}</Go> : null}{r.proxy_name ? <Go to={`/proxies?open=${r.proxy_id}`} testid={`stream-proxy-${r.id}`} className="ml-1.5 text-[10px] text-purple-300">via {r.proxy_name}</Go> : null}</span> },
         { key: "epg", label: "EPG", sort: true, sortKey: "epg_channel_id", prio: 100, render: (r) => <span className="font-mono text-[11px] text-slate-500" data-testid={`stream-epg-${r.id}`}>{r.epg_channel_id || "—"}</span> },
-      ]}
+      ].filter((c) => !created || (c.key !== "src" && c.key !== "epg"))}
       expand={(r) => <StreamDetails r={r} lookups={lk} onProbe={() => setProbe(r)} />}
       header={(ctx) => <><RestartWindow value={win} onChange={setWin} /><Button icon={Layers} onClick={() => setBulkMap({ ids: [], done: ctx.reload })} data-testid="bulk-map-category-btn">Map a category</Button>
         <ProbeModal open={!!probe} body={{ stream_id: probe?.id }} title={`Stream information · ${probe?.name || ""}`} onClose={() => setProbe(null)} /></>}
@@ -339,7 +351,7 @@ export function Streams() {
 // like XC VM: Details / Information / Advanced / Servers
 const VOD_TABS = [["details", "Details", FileText], ["info", "Information", Film], ["advanced", "Advanced", SlidersHorizontal], ["servers", "Servers", Server]];
 const catsField = (kind, reload) => ({ key: "category_id", label: "Categories", type: "custom", tab: "details", full: true,
-  render: (v, set, l) => <CategoriesPick kind={kind} v={v} set={set} lookups={l} reload={reload} />, hint: "The first one is the main category; the title is also listed in the others. Type a new name to create it." });
+  render: (v, set, l) => <CategoriesPick kind={kind} v={v} set={set} lookups={l} reload={reload} />, hint: kind === "live" ? "The first one is the main category; apps list the channel in each of them. Type a new name to create it." : "The first one is the main category; the title is also listed in the others. Type a new name to create it." });
 const langField = { key: "tmdb_language", label: "TMDB language", type: "select", options: TMDB_LANGS, stringValue: true, placeholder: "Panel setting", tab: "details", hint: "Language of the TMDB info of this title" };
 const posterFields = [{ key: "poster", label: "Poster URL", full: true, tab: "info" }, { key: "plot", label: "Plot", type: "textarea", full: true, tab: "info" }];
 // subtitles typed or picked on a server ("Movie.fr.srt" -> fr)

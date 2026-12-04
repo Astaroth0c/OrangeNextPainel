@@ -52,7 +52,7 @@ page(<<"get_live_streams">>, P, L, Base, Auth) ->
                       " FROM (SELECT * FROM epg_programmes p WHERE p.channel_id = s.epg_channel_id AND s.epg_channel_id <> '' AND (s.epg_source_id IS NULL OR p.source_id = s.epg_source_id) AND (s.epg_lang = '' OR p.lang IN (s.epg_lang, '') OR NOT EXISTS (SELECT 1 FROM epg_programmes lq WHERE lq.channel_id = p.channel_id AND lq.start_at = p.start_at AND lq.lang = s.epg_lang)) AND p.stop_at > now() ORDER BY p.start_at LIMIT 3) e) AS epg, "
                       "(SELECT p.title FROM epg_programmes p WHERE p.channel_id = s.epg_channel_id AND s.epg_channel_id <> '' AND (s.epg_source_id IS NULL OR p.source_id = s.epg_source_id) AND (s.epg_lang = '' OR p.lang IN (s.epg_lang, '') OR NOT EXISTS (SELECT 1 FROM epg_programmes lq WHERE lq.channel_id = p.channel_id AND lq.start_at = p.start_at AND lq.lang = s.epg_lang)) AND now() BETWEEN p.start_at AND p.stop_at LIMIT 1) AS now "
                       "FROM streams s LEFT JOIN categories c ON c.id = s.category_id WHERE s.enabled "
-                      "AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2 = 0 OR s.category_id = $2) "
+                      "AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[])) AND ($2 = 0 OR $2 = ANY(s.category_id || s.category_ids)) "
                       "ORDER BY c.sort NULLS LAST, c.name, s.sort, s.id", [bq(L), Cat, tz()]),
     xml(<<"Live Streams">>, [item(case N of null -> Name; _ -> <<Name/binary, " ", N/binary>> end, case E of null -> <<>>; _ -> E end, Logo, C, <<"stream_url">>,
                                   iolist_to_binary([Base, "live/", maps:get(<<"username">>, L), "/", maps:get(<<"password">>, L), "/", integer_to_binary(Id), ".ts"]))
@@ -102,7 +102,7 @@ pad(N) -> integer_to_binary(N).
 tz() -> case np_db:setting(<<"timezone">>) of T when is_binary(T), T =/= <<>> -> T; _ -> <<"UTC">> end.
 
 cats(Kind, Table, Col, Next, Title, L, Base, Auth) ->
-    Rows = np_db:rows(["SELECT c.id, c.name FROM categories c WHERE c.kind = $2 AND EXISTS (SELECT 1 FROM ", Table, " x WHERE x.category_id = c.id AND x.enabled "
+    Rows = np_db:rows(["SELECT c.id, c.name FROM categories c WHERE c.kind = $2 AND EXISTS (SELECT 1 FROM ", Table, " x WHERE ", case Table of "streams" -> "c.id = ANY(x.category_id || x.category_ids)"; _ -> "x.category_id = c.id" end, " AND x.enabled "
                        "AND x.id IN (SELECT unnest(", Col, ") FROM bouquets WHERE id = ANY($1::bigint[]))) ORDER BY c.sort, c.name"], [bq(L), Kind]),
     xml(Title, [cat(1, Title), item(<<"All">>, <<>>, <<>>, 0, <<"playlist_url">>, link(Base, Auth, ["type=", Next, "&cat_id=0"]))
                 | [item(N, <<>>, <<>>, Id, <<"playlist_url">>, link(Base, Auth, ["type=", Next, "&cat_id=", integer_to_binary(Id)])) || #{<<"id">> := Id, <<"name">> := N} <- Rows]]).

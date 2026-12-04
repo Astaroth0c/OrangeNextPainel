@@ -39,6 +39,7 @@ type nowPlaying struct {
 	title        string
 	start        time.Time
 	dur          float64
+	measured     bool // dur = length really played on the previous loop
 }
 
 type Hub struct {
@@ -60,12 +61,17 @@ type Hub struct {
 	pinned     atomic.Bool
 	viewers    atomic.Int32
 	relays     atomic.Int32
-	peerRelays atomic.Int32       // the new engine relaying this channel from here (draining engine)
-	peerDone   bool               // the previous engine let this channel go (new engine)
-	relayStop  context.CancelFunc // stops the relay from the previous engine (new engine: it plays the source itself now)
-	ownSrc     atomic.Bool        // the data comes from this engine's own source (not relayed from the previous engine)
-	inheritUp  time.Time          // the channel was online on the previous engine since then (uptime kept, no "online" event)
-	moveGo     chan struct{}      // draining engine: closed when this channel's TS viewers can move to the new engine
+	bh         atomic.Pointer[health]     // DASH buffer health (health.go), kept across reconnects
+	standby    atomic.Bool                // memory manager (memmgr.go): nobody reads it, small ring and read-ahead
+	readAt     atomic.Int64               // last time a ring reader came or went (unix)
+	capMs      atomic.Int64               // read-ahead cap set by the memory manager (0: none)
+	lat        atomic.Pointer[latProfile] // the DASH pull's delay / prebuffer / read-ahead (latency.go)
+	peerRelays atomic.Int32               // the new engine relaying this channel from here (draining engine)
+	peerDone   bool                       // the previous engine let this channel go (new engine)
+	relayStop  context.CancelFunc         // stops the relay from the previous engine (new engine: it plays the source itself now)
+	ownSrc     atomic.Bool                // the data comes from this engine's own source (not relayed from the previous engine)
+	inheritUp  time.Time                  // the channel was online on the previous engine since then (uptime kept, no "online" event)
+	moveGo     chan struct{}              // draining engine: closed when this channel's TS viewers can move to the new engine
 	moveOnce   sync.Once
 	movable    atomic.Int32 // TS viewers here that can move with their socket
 	arc        atomic.Pointer[archiver]
@@ -156,7 +162,7 @@ func hubFor(id int64, c Content, direct bool) *Hub {
 		return h
 	}
 	wakeOnce.Do(func() { go wakeLoop() })
-	h := &Hub{id: id, cfg: c, buf: *(ringPool.Get().(*[]byte)), notify: make(chan struct{}), started: time.Now(), kick: make(chan struct{}, 1),
+	h := &Hub{id: id, cfg: c, buf: getRing(ringSize), notify: make(chan struct{}), started: time.Now(), kick: make(chan struct{}, 1),
 		peerDone: direct, moveGo: make(chan struct{})}
 	h.seg = newSegmenter()
 	h.prober = newProber()
@@ -204,7 +210,10 @@ func (h *Hub) stop() {
 	ring := h.buf
 	h.buf = nil
 	h.rmu.Unlock()
-	ringPool.Put(&ring)
+	putRing(ring)
+	if h.standby.Swap(false) {
+		memStandby.Add(-1)
+	}
 	h.cancel()
 	h.stopArchive()
 	h.seg.release()
@@ -249,16 +258,17 @@ func (h *Hub) setCfg(c Content) bool {
 
 func (h *Hub) write(p []byte) {
 	n := int64(len(p))
-	if n > ringSize {
-		p = p[n-ringSize:]
-		n = ringSize
-	}
 	h.rmu.Lock()
 	if h.stopped {
 		h.rmu.Unlock()
 		return
 	}
-	off := h.w % ringSize
+	size := int64(len(h.buf)) // per channel (memmgr.go: standby, bitrate)
+	if n > size {
+		p = p[n-size:]
+		n = size
+	}
+	off := h.w % size
 	c := copy(h.buf[off:], p)
 	if int64(c) < n {
 		copy(h.buf, p[c:])
@@ -283,9 +293,10 @@ func (h *Hub) read(off int64, p []byte) (int, int64, <-chan struct{}, bool) {
 	if h.stopped {
 		return 0, off, nil, true
 	}
-	if off < h.w-ringSize+188*1000 { // reader too slow: jump near live edge on a packet boundary
+	size := int64(len(h.buf))
+	if off < h.w-size+188*1000 { // reader too slow: jump near live edge on a packet boundary
 		off = h.seg.lastKeyOff()
-		if off < h.w-ringSize+188*1000 {
+		if off < h.w-size+188*1000 {
 			off = h.w - (h.w % 188) - 188*2000
 		}
 	}
@@ -296,7 +307,7 @@ func (h *Hub) read(off int64, p []byte) (int, int64, <-chan struct{}, bool) {
 	if int64(len(p)) > avail {
 		p = p[:avail]
 	}
-	start := off % ringSize
+	start := off % size
 	n := copy(p, h.buf[start:])
 	if n < len(p) {
 		n += copy(p[n:], h.buf)
@@ -308,12 +319,13 @@ func (h *Hub) read(off int64, p []byte) (int, int64, <-chan struct{}, bool) {
 func (h *Hub) startOffset(p int) int64 {
 	h.rmu.RLock()
 	defer h.rmu.RUnlock()
+	size := int64(len(h.buf))
 	if p > 0 {
-		if k := h.seg.keyBefore(p, h.w-ringSize+188*2000); k > 0 {
+		if k := h.seg.keyBefore(p, h.w-size+188*2000); k > 0 {
 			return k
 		}
 	}
-	if k := h.seg.lastKeyOff(); k > 0 && k > h.w-ringSize {
+	if k := h.seg.lastKeyOff(); k > 0 && k > h.w-size {
 		return k
 	}
 	return h.w - (h.w % 188)
@@ -357,8 +369,23 @@ func (h *Hub) stats(hls int) map[string]any {
 		"source": h.srcIdx + 1, "sources": len(h.cfg.srcList()), "error": redact(h.lastErr), "name": h.cfg.Name, "pinned": h.pinned.Load(),
 		"via": via, "relays": int(h.relays.Load()), "recording": h.arc.Load() != nil && !arcPaused.Load(), "tracks": h.tracks.Load(),
 		"info": h.prober.get(), "kind": h.srcKind(), "recordings": h.recCount()}
+	mem := map[string]int64{"ring": int64(cap(h.buf)), "hls": h.seg.bytes()}
 	if ds := h.dash.Load(); ds != nil {
 		m["dash"] = ds.stats()
+		if bhMode() != "off" {
+			m["health"] = h.health().stats()
+		}
+		mem["dash_cache"], mem["rend"] = ds.cacheBytes.Load(), ds.rendBytes()
+	}
+	var total int64
+	for _, v := range mem {
+		total += v
+	}
+	mem["total"] = total
+	m["mem"], m["ts_viewers"], m["hls_viewers"] = mem, int(h.viewers.Load()-h.relays.Load()), hls
+	m["standby"], m["ahead_cap_s"] = h.standby.Load(), h.capMs.Load()/1000
+	if lp := h.lat.Load(); lp != nil {
+		m["latency"] = map[string]any{"profile": lp.Name, "delay_s": lp.Delay, "prebuffer_s": lp.Prebuf, "read_ahead_s": lp.Ahead}
 	}
 	if st != "online" && h.lastErr != "" {
 		m["fail_kind"] = h.lastKind
@@ -373,6 +400,15 @@ func (h *Hub) stats(hls int) map[string]any {
 		m["now"] = map[string]any{"index": n.index, "total": n.total, "title": n.title, "elapsed": int(time.Since(n.start).Seconds()), "duration": int(n.dur)}
 	}
 	return m
+}
+
+// health: the channel's buffer health manager (DASH), made on first use
+func (h *Hub) health() *health {
+	if x := h.bh.Load(); x != nil {
+		return x
+	}
+	h.bh.CompareAndSwap(nil, newHealth())
+	return h.bh.Load()
 }
 
 // failKind: why a source clearly failed, shown to the admin (token refused, link gone, address unreachable, missing key)
@@ -981,7 +1017,7 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 					if mux.stream(tr) == nil {
 						continue
 					}
-					if err := decryptSamples(tr, ks, ss); err != nil {
+					if err := decryptInPlace(tr, ks, ss); err != nil { // its own download: decrypted in place
 						return err
 					}
 					batch = appendSamples(batch, mux, &dashRep{ts: tr.timescale}, tr, ss)
@@ -1143,6 +1179,7 @@ func parseMedia(pl, base string) (int64, []hlsSeg, int) {
 // a viewer left: the on-demand grace counts from now
 func (h *Hub) leave() {
 	h.lastUse.Store(time.Now().Unix())
+	h.readAt.Store(time.Now().Unix())
 	h.viewers.Add(-1)
 }
 
@@ -1170,6 +1207,7 @@ func hubJanitor() {
 		for _, id := range stop {
 			stopHub(id, false)
 		}
+		memGovern(time.Now())
 	}
 }
 

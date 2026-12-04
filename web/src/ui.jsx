@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { X, Loader2, Check, Copy, AlertTriangle, ChevronUp, ChevronDown, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
+import { createPortal } from "react-dom";
 
 /* in-app link used inside tables and cards: jumps to the related item */
 export function Go({ to, children, testid, className }) {
@@ -137,7 +138,8 @@ export function Modal({ open, onClose, title, children, footer, wide, testid, to
     return () => { window.removeEventListener("keydown", k); openModals.splice(openModals.indexOf(me), 1); };
   }, [open]);
   if (!open) return null;
-  return (
+  // drawn on the page itself: inside a table row or an animated card it would be cut off or slide under the top bar (phones)
+  return createPortal(
     <div className={cx("fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center", full ? "p-0 sm:p-6" : "p-3 sm:p-6")} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div data-testid={testid} className={cx("rise w-full bg-surface border-white/15 shadow-2xl flex flex-col", full ? "h-[100dvh] rounded-none border-0 sm:h-auto sm:max-h-[94vh] sm:rounded-xl sm:border" : "max-h-[92vh] rounded-xl border", wide ? (full ? "max-w-6xl" : "max-w-4xl") : "max-w-xl")}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
@@ -148,8 +150,7 @@ export function Modal({ open, onClose, title, children, footer, wide, testid, to
         <div className={cx("overflow-y-auto space-y-4 flex-1", full ? "p-3 sm:p-5" : "p-5", top && "min-h-[50vh]")}>{children}</div>
         {footer && <div className="px-5 py-3 border-t border-white/10 flex justify-end gap-2">{footer}</div>}
       </div>
-    </div>
-  );
+    </div>, document.body);
 }
 
 const ToastCtx = createContext(() => {});
@@ -182,11 +183,19 @@ export function useCopy() {
   const toast = useToast();
   return (text, what = "Copied") => {
     const done = () => toast(what + " to clipboard");
-    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done);
-    else {
+    // http:// panels (no secure context) have no navigator.clipboard: a hidden textarea + execCommand("copy")
+    const legacy = () => {
       const t = document.createElement("textarea");
-      t.value = text; document.body.appendChild(t); t.select(); document.execCommand("copy"); t.remove(); done();
-    }
+      t.value = text; t.readOnly = true;
+      t.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0";
+      document.body.appendChild(t); t.focus(); t.select(); t.setSelectionRange(0, text.length);
+      let ok = false;
+      try { ok = document.execCommand("copy"); } catch { ok = false; }
+      t.remove();
+      if (ok) done(); else toast("Copy blocked by the browser: select the link and copy it", "err");
+    };
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, legacy);
+    else legacy();
   };
 }
 

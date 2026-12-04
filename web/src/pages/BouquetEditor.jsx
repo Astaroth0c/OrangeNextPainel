@@ -17,13 +17,15 @@ function useContent() {
   return items;
 }
 
+// an item with extra categories is listed under each of them too
 function groupByCat(list) {
   const g = new Map();
-  list.forEach((i) => {
-    const key = i.cat ?? "none";
-    if (!g.has(key)) g.set(key, { key, id: i.cat ?? null, name: i.category || "Uncategorized", items: [] });
+  const put = (id, name, i) => {
+    const key = id ?? "none";
+    if (!g.has(key)) g.set(key, { key, id: id ?? null, name: name || "Uncategorized", items: [] });
     g.get(key).items.push(i);
-  });
+  };
+  list.forEach((i) => { put(i.cat, i.category, i); (i.more || []).forEach((c) => put(c.id, c.name, i)); });
   return [...g.values()];
 }
 
@@ -189,7 +191,7 @@ function InBouquet({ kind, list, ids, by, cats, ops }) {
   const canMove = !q.trim();
   const move = (from, to) => { if (to < 0 || to >= all.length) return; const a = [...all]; const [x] = a.splice(from, 1); a.splice(to, 0, x); ops.setIds(a); };
   const sortBy = (fs) => ops.setIds([...all].sort((a, b) => fs.reduce((r, f) => r || f(by[a]).localeCompare(f(by[b])), 0)));
-  const catName = (c) => (list || []).find((i) => i.cat === c)?.category || `#${c}`;
+  const catName = (c) => (list || []).find((i) => i.cat === c)?.category || (list || []).flatMap((i) => i.more || []).find((x) => x.id === c)?.name || `#${c}`;
   return (
     <Pane testid="bouquet-order-list" title={`In this bouquet · ${list ? all.length : "…"}`}
       right={all.length > 1 && <>

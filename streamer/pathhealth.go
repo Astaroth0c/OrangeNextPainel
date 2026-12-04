@@ -11,7 +11,8 @@ import (
 // proxy paths of a source: its proxy and the others of its group (same name, other number, from the panel). Like ExoPlayer and
 // dash.js with several CDNs: a path that keeps failing is set aside pathExclude, its channels go by the others meanwhile (no
 // restart), and the duplicate of a late segment leaves by another path. A source that refuses another exit (401 / 403 by
-// another path) keeps its own proxy only.
+// another path) keeps its own proxy only. Settings > dash_proxy_switch (off by default): off, every channel stays on its
+// own proxy (retries and duplicates included), like 1.2.144.
 const (
 	pathFails   = 3               // late / failed in a row on a path before it is set aside
 	pathExclude = 5 * time.Minute // ExoPlayer's exclusion of a failing base URL
@@ -74,7 +75,7 @@ func (s *pathState) load() float64 {
 // pathsOf: the channel's own proxy then the others of its group (current list: the panel may change it while it plays)
 func (d *dashSession) pathsOf() []string {
 	ps := []string{d.c.Proxy}
-	if d.alts == nil || d.altRefused.Load() || d.c.Proxy == "" {
+	if d.alts == nil || !cfg().ProxySwitch || d.altRefused.Load() || d.c.Proxy == "" {
 		return ps
 	}
 	for _, a := range d.alts() {
@@ -139,7 +140,7 @@ func (d *dashSession) pathResult(p string, err error, took time.Duration) {
 	case p != d.c.Proxy && (httpCode(err) == 401 || httpCode(err) == 403):
 		d.altRefused.Store(true) // the source wants its own exit (address-bound links): no other path for this channel
 	case errors.Is(err, errLate) || httpCode(err) == 0 && !errors.Is(err, context.Canceled) && !errors.Is(err, errNoKey):
-		if pathOf(p).fail() {
+		if len(d.pathsOf()) > 1 && pathOf(p).fail() { // nothing to set aside for when the channel has a single path
 			streamEvent(d.c.ID, "warning", "a source proxy keeps answering late: its channels go by the other proxies of its group for 5 min")
 		}
 	}

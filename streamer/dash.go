@@ -473,6 +473,7 @@ type dashSession struct {
 	onKID    func(kid [16]byte, track string)
 	played   atomic.Bool   // a segment played: refused / missing segments are asked again (late CDN edge, token turn)
 	slots    chan struct{} // downloads in flight for this channel
+	uslots   chan struct{} // 2 more for segments a player waits for, when the buffer health manager steers (bhMode "on")
 	// duplicate downloads (dashtl.go hedged): bytes saved up for them, one in flight
 	hedgeMu    sync.Mutex
 	hedgeBytes int64
@@ -481,13 +482,24 @@ type dashSession struct {
 	alts       func() []string // the other proxies of its group (pathhealth.go), as the panel sends them now
 	altRefused atomic.Bool     // the source refused another exit: own proxy only
 	cacheBytes atomic.Int64    // RAM of the segments kept (sweepLocked)
-	st         dashStats
-	refused    map[float64]time.Time        // ad breaks (period start) the ad server refuses: the programme under them plays
-	fillReal   map[string]map[int64]dashSeg // programme segments under those breaks, on their real time (by init, number)
+	// HLS renditions (dashhls.go): one conversion per segment, shared by every viewer; kept while HLS playlists list them
+	rend     map[string]*rendEntry
+	rendN    atomic.Int64         // their RAM
+	hlsAt    atomic.Int64         // last media playlist served (unix ms)
+	capMs    atomic.Int64         // read-ahead cap of the memory manager (memmgr.go), 0: none
+	failed   map[string]time.Time // segments whose last download failed (buffer health), under mu
+	delayS   atomic.Int32         // the pull's delay (latency.go)
+	hlsWin   atomic.Int64         // what it lists + what players may still ask (ms)
+	st       dashStats
+	refused  map[float64]time.Time        // ad breaks (period start) the ad server refuses: the programme under them plays
+	fillReal map[string]map[int64]dashSeg // programme segments under those breaks, on their real time (by init, number)
 }
 
 // dashStats: how hard the source made us work (shown in the channel stats)
-type dashStats struct{ retried, hedged, skipped, held, filled, silenceMs, periods, evicted atomic.Int64 }
+type dashStats struct {
+	retried, hedged, skipped, held, filled, silenceMs, periods, evicted atomic.Int64
+	segOK, segFailed, bytesIn                                           atomic.Int64 // downloads of media segments (instrumentation)
+}
 
 type initEntry struct {
 	tracks map[uint32]*mp4Track
@@ -507,10 +519,42 @@ type segEntry struct {
 	need     atomic.Int64
 	urgent   chan struct{}
 	wakeOnce sync.Once
+	rushC    chan struct{} // closed by the buffer health manager: the reserved download places, its play time unchanged
+	rushOnce sync.Once
 	// still being asked again: failures so far, since when, and the last error
 	fails     atomic.Int32
 	failSince atomic.Int64
 	lastErr   atomic.Value
+	// its samples, parsed and decrypted once in data itself, shared read-only by the TS pull and the HLS renditions
+	decMu  sync.Mutex
+	decTr  *mp4Track
+	decSS  []mp4Sample
+	decErr error
+}
+
+// decode: the segment's samples; the first reader parses and decrypts them in place (one AES pass for the whole
+// server), the others get the same samples. Without the key nothing is written: asked again once it is known.
+func (e *segEntry) decode(tracks map[uint32]*mp4Track, ks *keySet) (*mp4Track, []mp4Sample, error) {
+	e.decMu.Lock()
+	defer e.decMu.Unlock()
+	if e.decSS != nil || e.decErr != nil {
+		return e.decTr, e.decSS, e.decErr
+	}
+	all, err := parseFragment(e.data, tracks)
+	if err != nil {
+		e.decErr = err
+		return nil, nil, err
+	}
+	for id, ss := range all {
+		tr := tracks[id]
+		if err := decryptInPlace(tr, ks, ss); err != nil {
+			return nil, nil, err
+		}
+		e.decTr, e.decSS = tr, ss
+		return tr, ss, nil
+	}
+	e.decErr = errors.New("empty segment")
+	return nil, nil, e.decErr
 }
 
 // wake: a player waits for this segment now
@@ -521,6 +565,12 @@ func (e *segEntry) wake() {
 		}
 		close(e.urgent)
 	})
+}
+
+func (e *segEntry) rush() {
+	if e.rushC != nil {
+		e.rushOnce.Do(func() { close(e.rushC) })
+	}
 }
 
 func (e *segEntry) needAt() time.Time {
@@ -561,8 +611,8 @@ func (e *segEntry) dead() error {
 }
 
 func newDashSession(u string, c Content) *dashSession {
-	return &dashSession{ctx: context.Background(), url: u, c: c, keys: parseKeys(c.DRMKeys), upd: make(chan struct{}), lines: map[string][]piece{}, slots: make(chan struct{}, 8), hedgeBytes: hedgeStart,
-		inits: map[string]*initEntry{}, cache: map[string]*segEntry{}, sidx: map[string][]dashSeg{}}
+	return &dashSession{ctx: context.Background(), url: u, c: c, keys: parseKeys(c.DRMKeys), upd: make(chan struct{}), lines: map[string][]piece{}, slots: make(chan struct{}, 8), uslots: make(chan struct{}, 2), hedgeBytes: hedgeStart,
+		inits: map[string]*initEntry{}, cache: map[string]*segEntry{}, sidx: map[string][]dashSeg{}, rend: map[string]*rendEntry{}}
 }
 
 func (d *dashSession) get(ctx context.Context, u string, limit int64) ([]byte, string, error) {
@@ -848,8 +898,12 @@ func (d *dashSession) updateEvery() time.Duration {
 		return 2 * time.Second
 	}
 	u := math.Min(math.Max(parseDur(d.doc.MinUpdate), 2), 10)
-	if d.live && dashDelay() >= 20 {
-		u = math.Max(u, 6) // 60 s behind the live edge: what is needed is listed long before, a refresh every 6 s is plenty
+	dl := float64(dashDelay())
+	if x := d.delayS.Load(); x > 0 {
+		dl = float64(x)
+	}
+	if d.live && dl >= 20 {
+		u = math.Max(u, math.Min(6, dl/6)) // 60 s behind the live edge: what is needed is listed long before, a refresh every 6 s is plenty
 	}
 	return time.Duration(u * float64(time.Second))
 }
@@ -972,28 +1026,18 @@ func (d *dashSession) segment(ctx context.Context, r *dashRep, s dashSeg) ([]byt
 	return d.load(ctx, r.segURL(s), s.rng, budget, slow)
 }
 
-// samples returns the decrypted samples of one segment with their track
+// samples returns the decrypted samples of one segment with their track (shared: read-only for the caller)
 func (d *dashSession) samples(ctx context.Context, r *dashRep, s dashSeg) (*mp4Track, []mp4Sample, error) {
 	tracks, err := d.initTracks(ctx, r)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: %w", errInit, err)
 	}
-	raw, err := d.segment(ctx, r, s)
+	budget, slow := segTimes(float64(s.d) / float64(max(r.ts, 1)))
+	e, err := d.entry(ctx, r.segURL(s), s.rng, budget, slow)
 	if err != nil {
 		return nil, nil, err
 	}
-	all, err := parseFragment(raw, tracks)
-	if err != nil {
-		return nil, nil, err
-	}
-	for id, ss := range all {
-		tr := tracks[id]
-		if err := decryptSamples(tr, d.keys, ss); err != nil {
-			return nil, nil, err
-		}
-		return tr, ss, nil
-	}
-	return nil, nil, errors.New("empty segment")
+	return e.decode(tracks, d.keys)
 }
 
 func iso639(l string) string {

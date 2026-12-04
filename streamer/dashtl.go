@@ -438,9 +438,21 @@ func (d *dashSession) edgeMoved() time.Time {
 
 func (d *dashSession) stats() map[string]any {
 	slow, _ := d.lat.p95()
+	p50, _ := d.lat.pct(50)
+	d.mu.Lock()
+	inflight := 0
+	for _, e := range d.cache {
+		select {
+		case <-e.done:
+		default:
+			inflight++
+		}
+	}
+	d.mu.Unlock()
 	return map[string]any{"retried": d.st.retried.Load(), "hedged": d.st.hedged.Load(), "skipped": d.st.skipped.Load(), "held": d.st.held.Load(), "filled": d.st.filled.Load(),
 		"silence_ms": d.st.silenceMs.Load(), "periods": d.st.periods.Load(), "evicted": d.st.evicted.Load(),
-		"cache_mb": d.cacheBytes.Load() >> 20, "p95_ms": slow.Milliseconds()}
+		"cache_mb": d.cacheBytes.Load() >> 20, "p95_ms": slow.Milliseconds(), "p50_ms": p50.Milliseconds(),
+		"seg_ok": d.st.segOK.Load(), "seg_failed": d.st.segFailed.Load(), "bytes_in": d.st.bytesIn.Load(), "inflight": int64(inflight)}
 }
 
 // ---- downloads ----
@@ -465,6 +477,15 @@ func segTimes(dur float64) (budget, slow time.Duration) {
 
 // load: one file of the source, downloaded once (the TS pull, the read-ahead and the HLS viewers share it)
 func (d *dashSession) load(ctx context.Context, u, rng string, budget, slow time.Duration) ([]byte, error) {
+	e, err := d.entry(ctx, u, rng, budget, slow)
+	if err != nil {
+		return nil, err
+	}
+	return e.data, nil
+}
+
+// entry: the downloaded segment (shared; its data is read-only for the caller)
+func (d *dashSession) entry(ctx context.Context, u, rng string, budget, slow time.Duration) (*segEntry, error) {
 	e := d.start(u, rng, budget, slow, 0)
 	select {
 	case <-e.done:
@@ -478,7 +499,10 @@ func (d *dashSession) load(ctx context.Context, u, rng string, budget, slow time
 		d.mu.Lock()
 		e.used = time.Now()
 		d.mu.Unlock()
-		return e.data, e.err
+		if e.err != nil {
+			return nil, e.err
+		}
+		return e, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -495,7 +519,8 @@ func (d *dashSession) start(u, rng string, budget, slow, playIn time.Duration) *
 		}
 		return e
 	}
-	e := &segEntry{done: make(chan struct{}), at: time.Now(), urgent: make(chan struct{})}
+	e := &segEntry{done: make(chan struct{}), at: time.Now(), urgent: make(chan struct{}), rushC: make(chan struct{})}
+	delete(d.failed, k)
 	e.need.Store(e.at.Add(playIn).UnixNano())
 	if playIn <= 0 {
 		e.wake()
@@ -505,10 +530,20 @@ func (d *dashSession) start(u, rng string, budget, slow, playIn time.Duration) *
 	go func() {
 		data, err := d.download(d.ctx, u, rng, time.Now().Add(budget), slow, e)
 		e.data, e.err = data, err
+		if err == nil {
+			d.st.segOK.Add(1)
+			d.st.bytesIn.Add(int64(len(data)))
+		} else if d.ctx.Err() == nil {
+			d.st.segFailed.Add(1)
+		}
 		if err != nil {
 			d.mu.Lock()
 			if d.cache[k] == e {
 				delete(d.cache, k)
+				if d.failed == nil {
+					d.failed = map[string]time.Time{}
+				}
+				d.failed[k] = time.Now() // shown as missing by the buffer health until asked again
 			}
 			d.mu.Unlock()
 		}
@@ -525,6 +560,8 @@ const segCacheMax = 192 << 20
 // A segment still downloading holds no data: not counted, removed only by time (its download ends with its deadline)
 func (d *dashSession) sweepLocked(now time.Time) {
 	keep := readAhead + 45*time.Second
+	played := d.keepPlayed(now)
+	d.sweepRendLocked(now, played)
 	type held struct {
 		k string
 		e *segEntry
@@ -532,13 +569,24 @@ func (d *dashSession) sweepLocked(now time.Time) {
 	}
 	var done []held
 	var total int64
+	ahead := time.Duration(d.capMs.Load()) * time.Millisecond
+	for k, at := range d.failed {
+		if now.Sub(at) > time.Minute {
+			delete(d.failed, k)
+		}
+	}
 	for k, v := range d.cache {
-		if !v.used.IsZero() && now.Sub(v.used) > usedKeep || now.Sub(v.at) > keep {
+		if !v.used.IsZero() && now.Sub(v.used) > played || now.Sub(v.at) > max(keep, played) {
 			delete(d.cache, k)
 			continue
 		}
 		select {
 		case <-v.done:
+			// read-ahead cut by the memory manager: what plays beyond the new window goes, downloaded again in time
+			if ahead > 0 && v.used.IsZero() && v.err == nil && v.needAt().After(now.Add(ahead+4*time.Second)) {
+				delete(d.cache, k)
+				continue
+			}
 			done = append(done, held{k, v, int64(len(v.data))})
 			total += int64(len(v.data))
 		default:
@@ -577,7 +625,9 @@ func (d *dashSession) sweeper(ctx context.Context) {
 		case <-ctx.Done():
 			d.mu.Lock()
 			clear(d.cache)
+			clear(d.rend)
 			d.cacheBytes.Store(0)
+			d.rendN.Store(0)
 			d.mu.Unlock()
 			return
 		case now := <-t.C:
@@ -608,7 +658,10 @@ func (l *latRing) add(t time.Duration) {
 	l.mu.Unlock()
 }
 
-func (l *latRing) p95() (time.Duration, bool) {
+func (l *latRing) p95() (time.Duration, bool) { return l.pct(95) }
+
+// pct: the p-th percentile of the recent download times (false until latMin samples)
+func (l *latRing) pct(p int) (time.Duration, bool) {
 	l.mu.Lock()
 	k := min(l.n, latN)
 	s := append([]time.Duration(nil), l.v[:k]...)
@@ -617,7 +670,7 @@ func (l *latRing) p95() (time.Duration, bool) {
 		return 0, false
 	}
 	slices.Sort(s)
-	return s[(k*95+99)/100-1], true
+	return s[max((k*p+99)/100-1, 0)], true
 }
 
 // slowFor: the channel's usual 95th percentile, between slowFloor and the fixed threshold (0.75 x the segment, which
@@ -658,17 +711,37 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 	defer late.Stop()
 	// first try in order, a few at a time per channel, so the next segment to play is not stuck behind the
 	// read-ahead; a segment asked again does not hold that place while it waits (or it could block the channel)
+	slots, urgent := d.slots, false
 	select {
 	case d.slots <- struct{}{}:
+	case <-e.urgent: // a player waits for it
+		urgent = true
+	case <-e.rushC: // the buffer runs low (health manager)
+		urgent = true
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-late.C:
 		return nil, errQueuedLate
 	}
+	if urgent { // with the buffer health manager on, the 2 reserved places as well
+		lane := d.uslots
+		if bhMode() != "on" {
+			lane = nil
+		}
+		select {
+		case d.slots <- struct{}{}:
+		case lane <- struct{}{}:
+			slots = lane
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-late.C:
+			return nil, errQueuedLate
+		}
+	}
 	held := true
 	defer func() {
 		if held {
-			<-d.slots
+			<-slots
 		}
 	}()
 	var lastPath string
@@ -694,7 +767,7 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 		<-segSlots
 		if held {
 			held = false
-			<-d.slots
+			<-slots
 		}
 		if err == nil {
 			return b, nil
@@ -1118,6 +1191,7 @@ const unset = math.MinInt64
 type dashPull struct {
 	h                  *Hub
 	ds                 *dashSession
+	lat                latProfile // delay, prebuffer, read-ahead of this pull (latency.go)
 	src                string
 	slots              []slot // [0] leads: the video (or the audio of a radio)
 	o                  *dashOut
@@ -1133,6 +1207,9 @@ type dashPull struct {
 	inPeriod           bool
 	errs               errBox
 	deadline           time.Time // the lead piece being sent is given up past this (its audio too)
+	// buffer health (health.go): end of the media ready ahead, read-ahead paused while the buffer is full
+	readyEnd int64
+	pause    bool
 }
 
 func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func()) error {
@@ -1175,8 +1252,12 @@ func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func(
 func (p *dashPull) run(ctx context.Context) error {
 	ds := p.ds
 	stall := time.Duration(cfg().StallTimeout) * time.Second
-	delay := time.Duration(dashDelay()) * time.Second
-	prebuf := min(max(time.Duration(cfg().Prebuffer)*time.Second, 2*time.Second), max(delay-2*time.Second, 2*time.Second))
+	p.lat = latencyFor(p.h.id) // latency.go: the settings, a profile, or auto's level for this channel
+	lp := p.lat
+	p.h.lat.Store(&lp)
+	delay := time.Duration(max(p.lat.Delay, 2)) * time.Second
+	ds.delayS.Store(int32(delay / time.Second))
+	prebuf := min(max(time.Duration(p.lat.Prebuf)*time.Second, 2*time.Second), max(delay-2*time.Second, 2*time.Second))
 	grace := min(max(prebuf/2, 3*time.Second), 8*time.Second)
 	pos := int64(unset)
 	for ctx.Err() == nil {
@@ -1199,8 +1280,11 @@ func (p *dashPull) run(ctx context.Context) error {
 			continue
 		}
 		pc := lead[i]
-		p.ahead(lead, i, delay)
+		win := p.window(delay)
+		p.ahead(lead, i, win)
 		tr, ss, err := p.fetch(ctx, pc, delay, prebuf, grace)
+		// buffer health, measured as the piece leaves (the low point of the cycle): what is ready behind it
+		p.steer(ds.line(p.slots[0]), pc, p.observe(ds.line(p.slots[0]), pc, win, prebuf), win)
 		if err == nil && p.streams == nil {
 			if err := p.setup(ctx, pc, tr); err != nil {
 				return err
@@ -1420,7 +1504,7 @@ func (p *dashPull) startPos(lead []piece) int64 {
 	if !p.ds.isLive() {
 		return lead[0].start - 90
 	}
-	k := nextPiece(lead, lead[len(lead)-1].end-int64(dashDelay())*90000)
+	k := nextPiece(lead, lead[len(lead)-1].end-int64(max(p.lat.Delay, 2))*90000)
 	lo := 0
 	if len(lead) > 4 {
 		lo = 1 // not the oldest segment of the window: it is the first to leave the CDN
@@ -1440,8 +1524,7 @@ func (p *dashPull) startPos(lead []piece) int64 {
 
 // ahead: the gap up to the live edge downloads in the background, in play order (each lead piece, then the
 // audio under it)
-func (p *dashPull) ahead(lead []piece, i int, delay time.Duration) {
-	win := min(delay, readAhead)
+func (p *dashPull) ahead(lead []piece, i int, win time.Duration) {
 	budget := win + 15*time.Second
 	horizon := lead[i].start + int64(win/time.Millisecond)*90
 	lines := make([][]piece, len(p.slots))
@@ -1451,6 +1534,9 @@ func (p *dashPull) ahead(lead []piece, i int, delay time.Duration) {
 		next[k] = nextPiece(lines[k], lead[i].start)
 	}
 	for n := i; n < len(lead) && n < i+aheadMax && lead[n].start < horizon; n++ {
+		if p.pause && lead[n].start >= p.readyEnd {
+			break // buffer full (health manager on): no new download until it goes down a segment
+		}
 		if !lead[n].fill && p.ds.refusing(lead[n]) && p.ds.markRefused(lead[n].rep) {
 			return // an ad break the ad server refuses, seen ahead: the programme under it is downloaded instead
 		}
@@ -1462,6 +1548,20 @@ func (p *dashPull) ahead(lead []piece, i int, delay time.Duration) {
 			}
 		}
 	}
+}
+
+// window: what is downloaded ahead now, the delay's share (readAhead) or less when the memory manager caps it
+func (p *dashPull) window(delay time.Duration) time.Duration {
+	w := min(delay, readAhead)
+	if p.lat.Ahead > 0 {
+		w = min(delay, time.Duration(p.lat.Ahead)*time.Second)
+	}
+	c := p.h.aheadCap()
+	p.ds.capMs.Store(c.Milliseconds())
+	if c > 0 {
+		w = min(w, c)
+	}
+	return w
 }
 
 // failed: a lead piece could not be had in time; skipped, unless the channel is clearly down

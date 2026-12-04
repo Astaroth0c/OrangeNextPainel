@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Copy, MonitorPlay } from "lucide-react";
 import { api } from "../api";
-import { Button, IconBtn, Modal, useToast } from "../ui";
+import { Button, IconBtn, Modal, useCopy } from "../ui";
 
 const NATIVE = ["mp4", "m4v", "webm", "mov", "mkv"];
 
@@ -32,17 +32,19 @@ function Player({ src, format, onError }) {
 function PreviewModal({ kind, id, name, onClose }) {
   const [p, setP] = useState(null);
   const [err, setErr] = useState("");
-  const toast = useToast();
+  const copyText = useCopy();
   useEffect(() => {
     api("/admin/preview", { method: "POST", body: { kind, id } }).then(setP).catch((e) => setErr(e.message));
   }, [kind, id]);
-  const copy = () => navigator.clipboard?.writeText(p.url).then(() => toast("Link copied"));
+  const copy = () => copyText(p.url, "Link copied");
   return (
     <Modal open onClose={onClose} wide testid="preview-modal" title={`Preview · ${p?.name || name || ""}`}
       footer={<>{p && <Button icon={Copy} onClick={copy} data-testid="preview-copy-link">Copy link (VLC)</Button>}<Button onClick={onClose} data-testid="preview-close">Close</Button></>}>
       {p && <Player src={p.url} format={p.format} onError={setErr} />}
       {!p && !err && <div className="aspect-video grid place-items-center text-slate-500 text-sm">Loading…</div>}
       {err && <div className="mt-3 text-sm text-amber-300" data-testid="preview-error">{err}</div>}
+      {p && <input readOnly value={p.url} onFocus={(e) => e.target.select()} aria-label="Preview link"
+        className="w-full mt-1 bg-black/30 border border-white/10 rounded-md px-2.5 py-1.5 font-mono text-[11px] text-slate-300" data-testid="preview-link-input" />}
       <div className="mt-2 text-[11px] text-slate-500">Plays through the panel's streaming address; the link is valid 2 hours and does not count as a line connection.</div>
     </Modal>
   );

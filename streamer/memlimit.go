@@ -99,5 +99,25 @@ func sysMem() (total, avail int64) {
 
 func memStats() map[string]any {
 	used, live := goMem()
-	return map[string]any{"used": used, "live": live, "limit": memLimit.Load(), "auto": memAuto}
+	s := []metrics.Sample{{Name: "/gc/heap/goal:bytes"}, {Name: "/memory/classes/heap/objects:bytes"}, {Name: "/gc/cycles/total:gc-cycles"},
+		{Name: "/sched/goroutines:goroutines"}, {Name: "/cpu/classes/gc/total:cpu-seconds"}, {Name: "/cpu/classes/total:cpu-seconds"}, {Name: "/memory/classes/heap/released:bytes"}}
+	metrics.Read(s)
+	u := func(i int) uint64 {
+		if s[i].Value.Kind() == metrics.KindUint64 {
+			return s[i].Value.Uint64()
+		}
+		return 0
+	}
+	f := func(i int) float64 {
+		if s[i].Value.Kind() == metrics.KindFloat64 {
+			return s[i].Value.Float64()
+		}
+		return 0
+	}
+	gcPct := 0.0
+	if t := f(5); t > 0 {
+		gcPct = math.Round(1000*f(4)/t) / 10
+	}
+	return map[string]any{"used": used, "live": live, "limit": memLimit.Load(), "auto": memAuto, "heap_goal": u(0), "heap_objects": u(1),
+		"gc_cycles": u(2), "goroutines": u(3), "gc_cpu_pct": gcPct, "released": u(6), "work": workStats(), "manager": memInfo()}
 }

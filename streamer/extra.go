@@ -84,6 +84,25 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"files": files, "subtitles": subs})
 }
 
+// handleFolderItems: what a created channel's folder plays on this server, in order (shown in the panel)
+func handleFolderItems(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Path string `json:"path"`
+	}
+	json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
+	dir := filepath.Clean(req.Path)
+	if !filepath.IsAbs(dir) {
+		jsonErr(w, 400, "path must be absolute")
+		return
+	}
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		jsonErr(w, 404, "folder not found or not readable on this server")
+		return
+	}
+	fs := folderFiles(dir, maxPlayItems)
+	json.NewEncoder(w).Encode(map[string]any{"path": dir, "total": len(fs), "files": fs[:min(len(fs), 300)]})
+}
+
 type lsEntry struct {
 	Name string `json:"name"`
 	Path string `json:"path"`

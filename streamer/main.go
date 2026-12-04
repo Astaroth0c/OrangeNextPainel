@@ -75,6 +75,7 @@ func main() {
 	ctrl.HandleFunc("/sniff", localOnly(handleSniff))
 	ctrl.HandleFunc("/titles", localOnly(handleTitles))
 	ctrl.HandleFunc("/ls", localOnly(handleLs))
+	ctrl.HandleFunc("/folder_items", localOnly(handleFolderItems))
 	ctrl.HandleFunc("/fetch", localOnly(handleFetch))
 	ctrl.HandleFunc("/probe", localOnly(handleProbe))
 	ctrl.HandleFunc("/socks_bind", localOnly(handleSocksBind))
@@ -243,6 +244,10 @@ func edge(panel http.Handler) http.Handler {
 		}
 		p := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 		defer wafAfter(w, r, ip, p)
+		// like XUI: web players on another site (the panel's preview on the panel's own domain) may read streams, redirects included
+		if streamPath[p[0]] || p[0] == "hlsd" || (len(p) == 3 && !reserved[p[0]]) {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+		}
 		// SSL turned off for this server, like XC VM: an HTTPS request is sent to the same address over HTTP
 		if r.TLS != nil && !linkConn(r) && p[0] != "internal" && p[0] != "ctrl" && sslOff() {
 			http.Redirect(w, r, httpURL(r), http.StatusFound)
@@ -339,7 +344,7 @@ func handleStats(w http.ResponseWriter, r *http.Request) {
 		streams[strconv.FormatInt(id, 10)] = h.stats(hc[id])
 	}
 	hubsMu.RUnlock()
-	json.NewEncoder(w).Encode(map[string]any{"streams": streams, "out_mbps": outMbps.Load(), "clients": connCount(), "node": nodeID})
+	json.NewEncoder(w).Encode(map[string]any{"streams": streams, "out_mbps": outMbps.Load(), "clients": connCount(), "node": nodeID, "engine_mem": memStats()})
 }
 
 type ctrlReq struct {

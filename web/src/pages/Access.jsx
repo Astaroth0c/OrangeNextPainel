@@ -28,7 +28,7 @@ function PermGrid({ v, set }) {
       <div className="space-y-2" data-testid="perm-grid-admin">
         <Toggle testid="perm-all-toggle" checked={all} onChange={(x) => set("permissions", x ? ["*"] : [])} label="Full access (every page, including future ones)" />
         {!all && <div className="grid sm:grid-cols-3 gap-1.5">
-          {ADMIN_PAGES.filter((pg) => !pg.hidden).map((pg) => <Check key={pg.key} on={p.includes(pg.key)} set={(x) => flip(pg.key, x)} label={pg.label} testid={`perm-${pg.key}`} />)}
+          {ADMIN_PAGES.filter((pg) => !pg.hidden && !pg.noPerm).map((pg) => <Check key={pg.key} on={p.includes(pg.key)} set={(x) => flip(pg.key, x)} label={pg.label} testid={`perm-${pg.key}`} />)}
         </div>}
         <p className="text-[10px] text-slate-500">Groups, Administrators and Access Codes give control over every admin: keep them for trusted people.</p>
       </div>
