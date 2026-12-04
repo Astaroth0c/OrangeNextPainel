@@ -1,14 +1,15 @@
 -module(np_apikeys).
--export([init/0, info/0, save/3, reseller/1, save_reseller/4, new_key/0, keys/0, xc_ips/0, xaapi/0, role_on/1]).
+-export([init/0, info/0, save/3, reseller/1, save_reseller/4, new_key/0, keys/0, xc_ips/0, xaapi/0, o11/0, role_on/1]).
 
 %% API keys (the API page): the XC VM compatible Trial / Line API (one key per account, users.api_key, callers
 %% xc_api_ips) and the XAccel stream API (xaapi_* settings). They lived in /etc/nexpanel/xc_api.json and xaapi.json:
 %% read once at the first start of this version, then kept here. A fresh install gets random keys. A key is never
-%% deleted from the panel: it can be turned off (api_enabled / xaapi_enabled) and turned on again.
+%% deleted from the panel: it can be turned off (api_enabled / xaapi_enabled) and turned on again. The O11 API (np_o11api,
+%% 1.2.151): its own login and password (o11_* settings), random on every install, fresh or updated.
 -define(XC_FILE, "/etc/nexpanel/xc_api.json").
 -define(XA_FILE, "/etc/nexpanel/xaapi.json").
 -define(KEYS, [<<"xc_api_ips">>, <<"api_admin_enabled">>, <<"api_reseller_enabled">>, <<"xaapi_enabled">>, <<"xaapi_token">>, <<"xaapi_ips">>, <<"xaapi_write_enabled">>,
-               <<"xaapi_apply_wait_ms">>, <<"api_keys_ready">>]).
+               <<"xaapi_apply_wait_ms">>, <<"api_keys_ready">>, <<"o11_enabled">>, <<"o11_user">>, <<"o11_password">>, <<"o11_ips">>]).
 
 %% settings kept out of the generic Settings form (their own page)
 keys() -> ?KEYS.
@@ -33,6 +34,17 @@ init() ->
                     "AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin' AND api_key <> '')", [new_key()]),
             set(#{<<"api_keys_ready">> => true}),
             logger:info("API keys in the settings (xc_api.json ~p, xaapi.json ~p)", [Xc =/= #{}, Xa =/= #{}]);
+        _ -> ok
+    end,
+    o11_init().
+
+%% the O11 API's login: random once (no caller IP until one is added)
+o11_init() ->
+    case np_db:val("SELECT 1 FROM settings WHERE key = 'o11_password'", []) of
+        undefined ->
+            set(#{<<"o11_enabled">> => true, <<"o11_user">> => <<"o11_", (string:lowercase(np_util:rand_str(8)))/binary>>,
+                  <<"o11_password">> => new_key(), <<"o11_ips">> => []}),
+            logger:info("O11 API login created");
         _ -> ok
     end.
 
@@ -63,9 +75,16 @@ xaapi() ->
       <<"write_enabled">> => np_db:setting(<<"xaapi_write_enabled">>) =:= true,
       <<"apply_wait_ms">> => np_util:int(np_db:setting(<<"xaapi_apply_wait_ms">>), 2500)}.
 
+o11() ->
+    #{<<"enabled">> => np_db:setting(<<"o11_enabled">>) =/= false,
+      <<"user">> => case np_db:setting(<<"o11_user">>) of Us when is_binary(Us) -> Us; _ -> <<>> end,
+      <<"password">> => case np_db:setting(<<"o11_password">>) of P when is_binary(P) -> P; _ -> <<>> end,
+      <<"ips">> => ips_of(np_db:setting(<<"o11_ips">>))}.
+
 info() ->
     #{<<"xc">> => xc(),
       <<"xaapi">> => xaapi(),
+      <<"o11">> => o11(),
       <<"admins">> => np_db:rows("SELECT id, username, enabled, api_key, api_enabled FROM users WHERE role = 'admin' ORDER BY id", []),
       <<"resellers">> => np_db:rows("SELECT id, username, enabled, api_key, api_enabled FROM users WHERE role = 'reseller' ORDER BY username", [])}.
 
@@ -77,6 +96,11 @@ save(B, Ip, U) ->
         Xa = maps:get(<<"xaapi">>, B, #{}),
         Old = xaapi(),
         OldXc = xc(),
+        O1 = maps:get(<<"o11">>, B, #{}),
+        OldO = o11(),
+        OIps = ips(maps:get(<<"ips">>, O1, maps:get(<<"ips">>, OldO)), <<"O11 API">>),
+        OUser = login_name(maps:get(<<"user">>, O1, maps:get(<<"user">>, OldO))),
+        OPw = key(maps:get(<<"password">>, O1, maps:get(<<"password">>, OldO)), maps:get(<<"password">>, OldO), <<"O11 password">>),
         XcIps = ips(maps:get(<<"ips">>, Xc, xc_ips()), <<"Trial / Line API">>),
         XaIps = ips(maps:get(<<"ips">>, Xa, maps:get(<<"ips">>, Old)), <<"XAccel API">>),
         Tok = key(maps:get(<<"token">>, Xa, maps:get(<<"token">>, Old)), maps:get(<<"token">>, Old), <<"XAccel token">>),
@@ -95,15 +119,18 @@ save(B, Ip, U) ->
               <<"xaapi_enabled">> => bool(maps:get(<<"enabled">>, Xa, maps:get(<<"enabled">>, Old))),
               <<"xaapi_token">> => Tok, <<"xaapi_ips">> => XaIps,
               <<"xaapi_write_enabled">> => bool(maps:get(<<"write_enabled">>, Xa, maps:get(<<"write_enabled">>, Old))),
-              <<"xaapi_apply_wait_ms">> => Wait}),
+              <<"xaapi_apply_wait_ms">> => Wait,
+              <<"o11_enabled">> => bool(maps:get(<<"enabled">>, O1, maps:get(<<"enabled">>, OldO))),
+              <<"o11_user">> => OUser, <<"o11_password">> => OPw, <<"o11_ips">> => OIps}),
         [np_db:q("UPDATE users SET api_key = $1, api_enabled = $2 WHERE id = $3 AND role = 'admin'", [K, On, Id]) || {Id, K, On, _} <- Admins],
         Changed = [<<"administrator ", N/binary>> || {_, _, _, N} <- Admins, N =/= <<>>]
-                  ++ [<<"XAccel token">> || Tok =/= maps:get(<<"token">>, Old)],
+                  ++ [<<"XAccel token">> || Tok =/= maps:get(<<"token">>, Old)]
+                  ++ [<<"O11 login">> || OUser =/= maps:get(<<"user">>, OldO)] ++ [<<"O11 password">> || OPw =/= maps:get(<<"password">>, OldO)],
         New2 = xc(),
         np_log:act(U, Ip, <<"update_api_keys">>, <<"settings">>, null,
                    #{<<"keys_changed">> => Changed, <<"xc_api_ips">> => length(XcIps), <<"xaapi_ips">> => length(XaIps),
                      <<"admin_api">> => maps:get(<<"admin_enabled">>, New2), <<"reseller_api">> => maps:get(<<"reseller_enabled">>, New2),
-                     <<"xaapi">> => maps:get(<<"enabled">>, xaapi())}),
+                     <<"xaapi">> => maps:get(<<"enabled">>, xaapi()), <<"o11">> => maps:get(<<"enabled">>, o11()), <<"o11_ips">> => length(OIps)}),
         {ok, info()}
     catch throw:E -> {error, E}
     end.
@@ -148,6 +175,13 @@ key(K, _, What) when is_binary(K) ->
         _ -> K
     end;
 key(_, _, What) -> throw(<<What/binary, ": invalid">>).
+
+login_name(U) when is_binary(U) ->
+    case re:run(U, "^[A-Za-z0-9_.@-]{3,64}$") of
+        nomatch -> throw(<<"O11 login: 3 to 64 letters, digits, . @ - or _">>);
+        _ -> U
+    end;
+login_name(_) -> throw(<<"O11 login: invalid">>).
 
 unused(K, Id) ->
     np_db:val("SELECT 1 FROM users WHERE api_key = $1 AND id <> $2", [K, Id]) =:= undefined

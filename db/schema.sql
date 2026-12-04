@@ -1241,3 +1241,6 @@ CREATE TABLE IF NOT EXISTS api_codes (
 -- the XC VM API codes that were recreated as sign-in codes at the switch (notes "XC VM admin API code #7") move there
 WITH m AS (DELETE FROM access_codes c WHERE notes ~ '^XC VM (admin|reseller) API code' AND NOT EXISTS (SELECT 1 FROM api_codes a WHERE a.code = c.code) RETURNING code, kind, whitelist, enabled, notes, created_at)
 INSERT INTO api_codes(code, kind, whitelist, enabled, notes, created_at) SELECT code, kind, whitelist, enabled, notes, created_at FROM m ON CONFLICT (code) DO NOTHING;
+
+-- 1.2.151: O11 API: a channel added or edited by an O11 script keeps its O11 id and its other O11 fields (event start / end...)
+ALTER TABLE streams ADD COLUMN IF NOT EXISTS o11 jsonb NOT NULL DEFAULT '{}';

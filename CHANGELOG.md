@@ -3,6 +3,39 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.151
+
+### O11 API (O11 v4 / O11 Pro compatible)
+- Scripts written for O11 now drive NexPanel channels: `POST /api/login {"Username", "Password"}` gives a token, sent
+  as `Authorization: <token>` on `/api/stream/...`, `/api/provider/...` and `/api/server/...` (POST + JSON, as O11).
+- A provider is a live category, a stream a channel of that category; add, list, read, edit (manifest, keys, start /
+  end of an event...), delete, start, stop, restart. A channel added by an O11 script keeps its O11 id and its other
+  O11 fields.
+- Its own login and password (Show / Copy / Regenerate: the tokens given before stop at once), allowed callers and
+  on / off on the **API page**.
+
+### API page
+- The **address of each API** to give to the scripts, with Copy: Trial API and Line API, XAccel (former routes
+  `/xaapi` and Engine API v1 `/api/v1`), O11 (server address and `/api/login`).
+
+### Modules: change the whole panel (module API 3)
+- A module may now change **the whole panel** through `window.NexPanel.ui`: its frame (menu and header), **the menu**
+  (add, hide, rename, reorder groups, pages and sub-menus), any page (replace, wrap, or add new pages), the columns and
+  the form of any list, named places (header, top and bottom of every page, Dashboard), the look (style sheets) and
+  the Live Streams Status cell (module.json `"panel_ui": {"script": "web/panel-ui.js"}`).
+- **Turning a module off (or removing it) brings the panel back as before at once**, without reloading. A change that
+  fails is left out: the panel's own frame, page or column shows.
+- **Safe mode**: `/modules?np_safe=1` opens the panel without any module script in that tab, to turn a module off when
+  the panel cannot be used.
+- The safety check shows a module's panel script as a point to check.
+- Modules stay after panel updates (they live in `/var/lib/nexpanel/modules`, apart from the panel's files).
+- **Market**: **NexPanel Classic UI** (by Voxiatech): a top menu instead of the sidebar with flyout sub-menus, an
+  accordion menu on phones, and the online time in the Live Streams Status column.
+
+### Fixes
+- XAccel API: in the first seconds after a panel restart, `/xaapi/stream/stats` could answer an error instead of
+  "starting" for the channels of a server whose state was not known yet.
+
 ## 1.2.150
 
 ### API page (Access > API)

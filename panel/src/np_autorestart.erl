@@ -17,6 +17,7 @@ arm() -> erlang:send_after(60000 - erlang:system_time(millisecond) rem 60000 + 2
 
 handle_info(tick, Last) ->
     arm(),
+    try np_o11api:schedule() catch C0:E0 -> logger:error("o11 events: ~p:~p", [C0, E0]) end,
     {noreply, try run(Last) catch C:E -> logger:error("auto restart: ~p:~p", [C, E]), Last end};
 handle_info(_, S) -> {noreply, S}.
 

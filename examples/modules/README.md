@@ -7,7 +7,8 @@ else the default branch; the panel checks for a newer version every 6 hours and 
 ## Module market
 
 **System > Modules > Module market** lists community modules, installed from their GitHub repository with the usual
-check. The list is `market/modules.json` in the NexPanel repository, read online by every panel: to be listed, open a pull
+check. A module may also sit in a folder of a repository: `owner/name/folder` (or `github.com/owner/name/tree/main/folder`);
+its version is `version` in that folder's `module.json`. The list is `market/modules.json` in the NexPanel repository, read online by every panel: to be listed, open a pull
 request adding your module (`id`, `name`, `repo`, `author`, `author_url`, `category`, `description`).
 
 **Publishing an update**: raise `version` in `module.json` on your default branch, or publish a GitHub release tagged
@@ -79,7 +80,8 @@ server/              the module's program (any language available on the server)
     "buttons": [{ "on": "lines", "label": "Note", "path": "/line-button", "bulk": true }],
     "tabs":    [{ "on": "lines", "label": "Notes", "path": "/line", "height": 380 }]
   },
-  "reseller_menu": [{ "label": "Notes on my lines", "path": "/reseller" }]   // pages for resellers
+  "reseller_menu": [{ "label": "Notes on my lines", "path": "/reseller" }],  // pages for resellers
+  "panel_ui": { "script": "web/panel-ui.js", "for": ["admin", "reseller"] }  // change the panel itself (API 3, see Panel UI)
 }
 ```
 
@@ -88,9 +90,9 @@ others are points to check), and marked **new** when an update adds it.
 
 ## Kept across updates
 
-Everything on this page is the **module API 2**: panel updates keep it working as it is. A module never needs to change a
+Everything on this page is the **module API 3** (API 2 + `panel_ui`): panel updates keep it working as it is. A module never needs to change a
 file of the panel or of the streaming engine (they are replaced by each update); if something is missing, ask for it to be
-added here. `"requires": {"api": 2}` makes an older panel refuse the module with a clear message;
+added here. `"requires": {"api": 3}` makes an older panel refuse the module with a clear message;
 `GET /api/module_sdk/ID/info` gives the panel's API number and version.
 
 ## The program
@@ -190,6 +192,42 @@ answer lets the viewer in: a slow or stopped module never blocks the service. An
 `"reseller_menu"` gives pages to the resellers (their menu, Modules group). In these pages `NexPanel.api("/x")` reaches the
 program as `/reseller/x` **only**, with `x-np-user` role `reseller`: a reseller never reaches the other paths of the program.
 Show him only what is his: his lines are `owner_id IN (SELECT id FROM np_tree(RESELLER_ID))`.
+
+## Panel UI: change the whole panel (module API 3)
+
+`"panel_ui": {"script": "web/panel-ui.js", "for": ["admin", "reseller"]}` (default `["admin"]`): the panel loads this script in
+its own pages after sign-in, for every admin (and reseller when asked). The script changes the panel through
+`window.NexPanel` — never by editing the panel's files, so the change stays after every panel update:
+
+| `NexPanel.ui.` | changes |
+| --- | --- |
+| `layout(ctx => element)` | the whole frame (menu + header). `ctx.outlet` is the page; `ctx.menu`, `ctx.user`, `ctx.info`, `ctx.logout()`, `ctx.can(perm)`, `ctx.el` (ready parts: `brand`, `tools`, `right`, `banners`, `footer`, `headerLeft`, `headerRight`, `pageTop`, `pageBottom`), `ctx.parts` (the same as components) |
+| `menu((groups, ctx) => groups)` | the menu, for the sidebar and any frame: `[["Content", [["/streams", "Live Streams", Icon, [["Add stream", "/streams?new=1"]]], ...]], ...]`. Add, hide, rename, reorder groups, pages and sub-menus |
+| `page("/path", ctx => element)` | a page: replace one of the panel (`ctx.own` is the panel's page, to wrap it) or add a new one at a new address (add it to the menu with `menu`) |
+| `columns("streams", (cols, ctx) => cols)` | the columns of a list (`streams`, `lines`, `movies`, `series`, `resellers`, `bouquets`, ...): add, remove, reorder, change `render(row)` |
+| `fields("lines", (fields, ctx) => fields)` | the form of a list's edit window |
+| `slot("page.top", ctx => element)` | an addition in a named place: `header.left`, `header.right`, `page.top`, `page.bottom`, `dashboard.top`, `dashboard.bottom` |
+| `css(text, key)` | a style sheet (the look of the whole panel) |
+| `streamStatus(ctx => element)` | the Live Streams Status cell (`ctx.row`, `ctx.value`, `ctx.level`, `ctx.onOpen(row)`, `ctx.own`) |
+
+The script also gets `NexPanel.React`, `NexPanel.jsx` (JSX runtime), `NexPanel.router` (`Link`, `NavLink`, `useLocation`,
+`useNavigate`, ...), `NexPanel.icons` (lucide), `NexPanel.components` (the panel's buttons, cards, inputs, windows),
+`NexPanel.request(path)` (the panel API as the signed-in user), `NexPanel.fmt`. Register the changes when the script
+loads (not later in a timer): the panel knows which module made them that way.
+
+```js
+(function () {
+  var NP = window.NexPanel, h = NP.React.createElement;
+  NP.ui.menu(function (groups) { return groups.filter(function (g) { return g[0] !== "Business"; }); });
+  NP.ui.slot("page.top", function () { return h("div", { className: "text-xs text-amber-300" }, "Maintenance tonight 2:00"); });
+})();
+```
+
+Going back: **turning the module off (or removing it) drops all its changes at once**, the panel is exactly as before, without
+reloading. A change that fails is left out (the panel's own frame, page or column shows). If the panel cannot be used, open
+`/modules?np_safe=1`: the panel opens without any module script in that tab (*Leave safe mode* in the bar on top).
+The safety check marks `panel_ui` as a point to check: the script runs with the rights of the signed-in admin.
+Example: `modules/classic-ui` in the NexPanel repository (top menu, mobile menu, uptime Status column).
 
 ## In the apps
 

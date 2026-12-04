@@ -77,6 +77,10 @@ manifest_risks(Mf, OldMf) ->
          || is_map(maps:get(<<"hooks">>, Mf, #{})), maps:is_key(<<"connect">>, maps:get(<<"hooks">>, Mf, #{}))] ++
         [R(<<"warning">>, <<"reseller_pages">>, <<"Resellers see its pages: ", (join([maps:get(<<"label">>, E, <<"?">>) || E <- RM, is_map(E)]))/binary>>, <<"reseller_menu">>)
          || RM <- [maps:get(<<"reseller_menu">>, Mf, [])], is_list(RM), RM =/= []] ++
+        [R(<<"warning">>, <<"panel_script">>, <<"Runs its own code in the panel's pages (", (join(Who))/binary,
+                "): it sees and can do what they can. Turned off, the panel is back as before">>, <<"panel_ui">>)
+         || Pu <- [maps:get(<<"panel_ui">>, Mf, #{})], is_map(Pu), is_binary(maps:get(<<"script">>, Pu, null)),
+            Who <- [case maps:get(<<"for">>, Pu, [<<"admin">>]) of L when is_list(L) -> [<<X/binary, "s">> || X <- L, is_binary(X)]; _ -> [<<"admins">>] end]] ++
         [R(<<"info">>, <<"panel_ui">>, <<"Adds to the panel: ", (join([K || K <- [<<"widgets">>, <<"buttons">>, <<"tabs">>], is_list(maps:get(K, Ui, null))]))/binary>>, <<"ui">>)
          || Ui <- [maps:get(<<"ui">>, Mf, #{})], is_map(Ui), map_size(Ui) > 0].
 

@@ -8,12 +8,12 @@
 -export([list/0, market/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/5, discard/1, job/1, rollback/3, check_updates/0,
          example/0, example_zip/0, review_example/2, viewer_source/2,
          enable/4, uninstall/3, save_settings/3, logs/1, proxy/3, frame_ticket/1, static/2, sdk/3, event/2,
-         wants/1, connect_ok/1, ui/0, reseller_menu/0, reseller_frame/1, reseller_proxy/3]).
+         wants/1, connect_ok/1, ui/0, panel_ui/1, reseller_menu/0, reseller_frame/1, reseller_proxy/3]).
 
 -define(PORT0, 26100).
 %% module API: what module.json, the SDK, the hooks and the events offer (examples/modules/README.md). Kept working in every
 %% later version; a change that would break modules gets a new number, the old one still served
--define(API, 2).
+-define(API, 3).
 -define(EVENTS, [<<"activity">>, <<"stream">>, <<"viewer">>, <<"line">>, <<"content">>, <<"server">>, <<"security">>]).
 -define(MAX_ZIP, 30000000).
 -define(MAX_FILES, 200000000).
@@ -568,11 +568,25 @@ db_msg(E) -> np_util:bin(io_lib:format("~p", [E])).
 
 %% ---------------------------------------------------------------- GitHub
 
+%% owner/name, or a module in a folder of a repository: owner/name/folder (github.com/owner/name/tree/BRANCH/folder: the
+%% default branch is read)
 repo(Url) ->
     U = string:trim(np_util:bin(Url)),
-    case re:run(U, "^(?:https?://(?:www\\.)?github\\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?/?$", [{capture, all_but_first, binary}]) of
-        {match, [O, R]} -> {ok, <<O/binary, "/", R/binary>>};
+    case re:run(U, "^(?:https?://(?:www\\.)?github\\.com/)?([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\\.git)?(?:/tree/[A-Za-z0-9_.-]+)?((?:/[A-Za-z0-9_.-]+)*)/?$",
+                [{capture, all_but_first, binary}]) of
+        {match, [O, R, P]} ->
+            case lists:member(<<"..">>, binary:split(P, <<"/">>, [global])) of
+                true -> error;
+                false -> {ok, <<O/binary, "/", R/binary, P/binary>>}
+            end;
         _ -> error
+    end.
+
+%% "owner/name/folder" -> {"owner/name", <<"folder">>}
+split_repo(Repo) ->
+    case binary:split(Repo, <<"/">>, [global]) of
+        [O, R | P] -> {binary_to_list(<<O/binary, "/", R/binary>>), iolist_to_binary(lists:join(<<"/">>, P))};
+        _ -> {binary_to_list(Repo), <<>>}
     end.
 
 gh(Path) -> http_get(gh_api() ++ Path).
@@ -588,7 +602,12 @@ http_get(Url) ->
 
 %% latest release (its .zip asset, else its source archive); without releases, the default branch
 fetch(Repo) ->
-    R = binary_to_list(Repo),
+    case split_repo(Repo) of
+        {R, <<>>} -> fetch_repo(R);
+        {R, Path} -> fetch_dir(R, Path)
+    end.
+
+fetch_repo(R) ->
     case gh("/repos/" ++ R ++ "/releases/latest") of
         {ok, J} ->
             Rel = json:decode(J),
@@ -612,7 +631,16 @@ fetch(Repo) ->
     end.
 
 latest(Repo) ->
-    R = binary_to_list(Repo),
+    case split_repo(Repo) of
+        {R, <<>>} -> latest_repo(R);
+        {R, Path} ->
+            case gh("/repos/" ++ R) of
+                {ok, J} -> {ok, branch_version(R, binary_to_list(maps:get(<<"default_branch">>, json:decode(J), <<"main">>)), Path)};
+                E -> E
+            end
+    end.
+
+latest_repo(R) ->
     case gh("/repos/" ++ R ++ "/releases/latest") of
         {ok, J} -> {ok, vtag(maps:get(<<"tag_name">>, json:decode(J), <<>>))};
         {error, not_found} ->
@@ -623,12 +651,51 @@ latest(Repo) ->
         E -> E
     end.
 
-branch_version(R, Br) ->
-    case gh("/repos/" ++ R ++ "/contents/module.json?ref=" ++ Br) of
+branch_version(R, Br) -> branch_version(R, Br, <<>>).
+
+branch_version(R, Br, Path) ->
+    case gh("/repos/" ++ R ++ "/contents/" ++ in_dir(Path, "module.json") ++ "?ref=" ++ Br) of
         {ok, J} ->
             try str(maps:get(<<"version">>, json:decode(base64:decode(binary:replace(maps:get(<<"content">>, json:decode(J)), <<"\n">>, <<>>, [global]))), <<>>))
             catch _:_ -> <<>> end;
         _ -> <<>>
+    end.
+
+in_dir(<<>>, F) -> F;
+in_dir(Path, F) -> binary_to_list(Path) ++ "/" ++ F.
+
+%% a module in a folder of a repository: the files of that folder on the default branch, as a .zip with one top folder
+fetch_dir(R, Path) ->
+    try
+        Br = case gh("/repos/" ++ R) of
+                 {ok, J} -> binary_to_list(maps:get(<<"default_branch">>, json:decode(J), <<"main">>));
+                 {error, not_found} -> throw(<<"Repository not found (it must be public)">>);
+                 {error, E1} -> throw(E1)
+             end,
+        Tree = case gh("/repos/" ++ R ++ "/git/trees/" ++ Br ++ "?recursive=1") of
+                   {ok, T} -> maps:get(<<"tree">>, json:decode(T), []);
+                   {error, E2} -> throw(E2)
+               end,
+        Pre = <<Path/binary, "/">>,
+        N = byte_size(Pre),
+        Fs = [P || #{<<"type">> := <<"blob">>, <<"path">> := P} <- Tree, byte_size(P) > N, binary:part(P, 0, N) =:= Pre],
+        Fs =/= [] orelse throw(<<"No module in this folder of the repository">>),
+        length(Fs) =< 300 orelse throw(<<"Too many files in this folder (more than 300)">>),
+        Files = [{binary_to_list(<<"module/", (binary:part(P, N, byte_size(P) - N))/binary>>), content(R, P, Br)} || P <- Fs],
+        {ok, {_, Zip}} = zip:create("module.zip", Files, [memory]),
+        {ok, Zip, branch_version(R, Br, Path)}
+    catch throw:Msg -> {error, Msg}
+    end.
+
+content(R, P, Br) ->
+    case gh("/repos/" ++ R ++ "/contents/" ++ binary_to_list(P) ++ "?ref=" ++ Br) of
+        {ok, J} ->
+            M = json:decode(J),
+            case maps:get(<<"content">>, M, <<>>) of
+                C when is_binary(C), C =/= <<>> -> base64:decode(binary:replace(C, <<"\n">>, <<>>, [global]));
+                _ -> case http_get(binary_to_list(maps:get(<<"download_url">>, M))) of {ok, B} -> B; {error, E} -> throw(E) end
+            end;
+        {error, E} -> throw(E)
     end.
 
 vtag(<<"v", T/binary>>) -> T;
@@ -718,7 +785,20 @@ static(Rest, Req) ->
         _ -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req)
     end.
 
+%% the module's panel script (module API 3, "panel_ui") loads in the panel's own pages: served without a ticket
 static(Id, Fs, Req) ->
+    F = iolist_to_binary(lists:join(<<"/">>, Fs)),
+    Script = case F =/= <<>> andalso np_db:row("SELECT manifest FROM modules WHERE id = $1 AND enabled", [Id]) of
+                 #{<<"manifest">> := M} -> panel_script(jd(M)) =:= F;
+                 _ -> false
+             end,
+    case Script andalso file:read_file(filename:join([dir(), Id, "web", F])) of
+        {ok, B} -> cowboy_req:reply(200, #{<<"content-type">> => <<"application/javascript; charset=utf-8">>, <<"cache-control">> => <<"no-cache">>,
+                                           <<"x-content-type-options">> => <<"nosniff">>}, B, Req);
+        _ -> static_page(Id, Fs, Req)
+    end.
+
+static_page(Id, Fs, Req) ->
     Cookie = <<"np_mod_", Id/binary>>,
     Qt = try proplists:get_value(<<"np_ticket">>, cowboy_req:parse_qs(Req), <<>>) catch _:_ -> <<>> end,
     Ct = try proplists:get_value(Cookie, cowboy_req:parse_cookies(Req), <<>>) catch _:_ -> <<>> end,
@@ -861,6 +941,31 @@ ui() ->
        <<"tabs">> => ui_items(Mf, <<"tabs">>)}
      || #{<<"id">> := Id, <<"name">> := N, <<"manifest">> := Mf0} <- np_db:rows("SELECT id, name, manifest FROM modules WHERE enabled ORDER BY name", []),
         maps:is_key(Id, Run), Mf <- [jd(Mf0)], maps:is_key(<<"ui">>, Mf)].
+
+%% module API 3, "panel_ui": {"script": "web/panel-ui.js", "for": ["admin", "reseller"]}: a script the panel loads in its own pages
+%% after sign-in, to replace its frame (menu + header) or the Live Streams Status cell (window.NexPanel: web/src/panelHooks.js).
+%% Turned off or removed: the panel's own frame and Status cell are back at once
+panel_script(Mf) ->
+    case maps:get(<<"panel_ui">>, Mf, #{}) of
+        #{<<"script">> := <<"web/", F/binary>>} ->
+            case re:run(F, "^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*\\.js$") of {match, _} -> F; nomatch -> undefined end;
+        _ -> undefined
+    end.
+
+panel_for(Mf) ->
+    case maps:get(<<"panel_ui">>, Mf, #{}) of
+        #{<<"for">> := L} when is_list(L) -> [R || R <- [<<"admin">>, <<"reseller">>], lists:member(R, L)];
+        _ -> [<<"admin">>]
+    end.
+
+panel_ui(Role) ->
+    [#{<<"id">> => Id, <<"module">> => N, <<"src">> => <<"/modules/", Id/binary, "/", F/binary, "?v=", (url_part(V))/binary, "-", (integer_to_binary(erlang:phash2(Up)))/binary>>}
+     || #{<<"id">> := Id, <<"name">> := N, <<"version">> := V, <<"manifest">> := Mf0, <<"up">> := Up}
+            <- np_db:rows("SELECT id, name, version, manifest, updated_at::text AS up FROM modules WHERE enabled ORDER BY name", []),
+        Mf <- [jd(Mf0)], F <- [panel_script(Mf)], F =/= undefined, lists:member(Role, panel_for(Mf)),
+        filelib:is_regular(filename:join([dir(), Id, "web", F]))].
+
+url_part(V) -> re:replace(str(V), "[^A-Za-z0-9._-]", "", [global, {return, binary}]).
 
 %% pages a module gives to resellers ("reseller_menu"), only when the module provides them
 reseller_menu() ->

@@ -9,6 +9,16 @@
       "version": "1.2.0",
       "category": "Channels",
       "description": "Personalised Info Channel with custom TV announcements, Dashboard quick-publish widget, multi-language support (EN/RO/ES/DE/FR), automatic catalog refresh on new content, account expiry card, and live 5x2 poster grids for Latest 10 Movies & Latest 10 Series Episodes."
+    },
+    {
+      "id": "classic_ui",
+      "name": "NexPanel Classic UI",
+      "repo": "Mightyjay396/nexpanel/modules/classic-ui",
+      "author": "Voxiatech",
+      "author_url": "https://github.com/Voxiatech",
+      "version": "1.0.0",
+      "category": "Interface",
+      "description": "XUI-style look: a top menu instead of the sidebar with flyout sub-menus, an accordion menu on phones, and the online time in the Live Streams Status column. Stays after panel updates; turn it off to get the panel's own look back at once."
     }
   ]
 }

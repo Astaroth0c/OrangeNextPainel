@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowUpCircle, CheckCircle2, ExternalLink, ShieldCheck, Store } from "lucide-react";
-import { api } from "../api";
+import { api, ghUrl } from "../api";
 import { Button, Card, useToast } from "../ui";
 import { Creator } from "./ModuleReview";
 
@@ -23,7 +23,7 @@ function MarketItem({ e, full, onInstall, onUpdate }) {
           ? full && <Button variant="primary" icon={ShieldCheck} loading={busy} onClick={() => run(() => onInstall(e))} data-testid={`market-install-${e.id}`}>Install</Button>
           : <span className="text-[11px] text-emerald-300 inline-flex items-center gap-1" data-testid={`market-installed-${e.id}`}><CheckCircle2 className="w-3.5 h-3.5" />Installed v{e.installed}</span>}
         {e.update_available && full && <Button icon={ArrowUpCircle} loading={busy} onClick={() => run(() => onUpdate(e))} data-testid={`market-update-${e.id}`}>Update to v{e.version}</Button>}
-        <a href={`https://github.com/${e.repo}`} target="_blank" rel="noreferrer" className="text-[11px] text-blue-300 hover:underline inline-flex items-center gap-1" data-testid={`market-repo-${e.id}`}>{e.repo}<ExternalLink className="w-3 h-3" /></a>
+        <a href={ghUrl(e.repo)} target="_blank" rel="noreferrer" className="text-[11px] text-blue-300 hover:underline inline-flex items-center gap-1" data-testid={`market-repo-${e.id}`}>{e.repo}<ExternalLink className="w-3 h-3" /></a>
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertOctagon, AlertTriangle, CheckCircle2, Info, Loader2, ShieldAlert, ShieldCheck, ShieldQuestion, User } from "lucide-react";
-import { api, fmt } from "../api";
+import { api, fmt, ghUrl } from "../api";
 import { Button, Field, Input, Modal, cx, useToast } from "../ui";
 
 export const WARNING = "This module gets full access to the database (it can read and change every table) and runs its own program on the main server. You are responsible for any problem it causes.";
@@ -87,7 +87,7 @@ export function Report({ rv }) {
       <div className="text-[12px] text-slate-400 space-y-0.5">
         <div className="text-sm text-slate-100 font-medium">{m.name} <span className="font-mono text-[11px] text-slate-500">{rv.installed ? `v${rv.installed} → ` : ""}v{m.version}</span></div>
         <div data-testid="module-review-creator">{m.author ? <Creator name={m.author} url={m.author_url} /> : <span className="text-[11px] text-slate-500">Creator not given in the module</span>}</div>
-        <div>{m.source === "github" ? <a href={`https://github.com/${m.repo}`} target="_blank" rel="noreferrer" className="text-blue-300">github.com/{m.repo}</a> : "Sent as a .zip"} · {r.files} files{m.description ? ` · ${m.description}` : ""}</div>
+        <div>{m.source === "github" ? <a href={ghUrl(m.repo)} target="_blank" rel="noreferrer" className="text-blue-300">github.com/{m.repo}</a> : "Sent as a .zip"} · {r.files} files{m.description ? ` · ${m.description}` : ""}</div>
       </div>
       <Verdict r={r} />
       {rv.diff && <Changes d={rv.diff} />}

@@ -31,10 +31,11 @@ node_by_key(Key, Ip) ->
 
 %% last heartbeat of a server, decoded once and kept in local memory until "Mark a server offline after"
 %% (Valkey holds a copy for after a panel restart)
-node_stats(Id) -> ets:lookup_element(np_cache, node_key(Id), 3).
+%% undefined (unknown) in the first moments of a panel start, before the cache exists
+node_stats(Id) -> try ets:lookup_element(np_cache, node_key(Id), 3) catch error:badarg -> undefined end.
 
 %% {Clients, OutMbps, #{StreamId => Status}} without copying the whole heartbeat
-node_brief(Id) -> ets:lookup_element(np_cache, node_key(Id), 4).
+node_brief(Id) -> try ets:lookup_element(np_cache, node_key(Id), 4) catch error:badarg -> undefined end.
 
 node_put(Id, St, Exp) ->
     Br = case St of

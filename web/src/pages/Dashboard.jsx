@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ModuleWidgets } from "../moduleUi";
+import { Slot } from "../panelHooks";
 import { Activity, ArrowDownLeft, ArrowUpRight, Cpu, MemoryStick, Radio, Users, Store, Gauge, AlertTriangle, TrendingUp, Server, Building2, CalendarClock, KeyRound } from "lucide-react";
 import { api, fmt } from "../api";
 import { Card, Go, PageHead, Status, cx, usePoll } from "../ui";
@@ -151,6 +152,7 @@ export default function Dashboard() {
       <PageHead title="Dashboard" sub="Live overview — refreshes every 3 seconds">
         <Status value={s.engine_up ? "online" : "down"} label={s.engine_up ? "Streaming engine up" : "Streaming engine down"} testid="engine-status" />
       </PageHead>
+      <Slot name="dashboard.top" ctx={{ data: d, streams: st }} />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Kpi testid="kpi-connections" to={go("connections", "/connections")} label="Active connections" value={s.connections ?? 0} sub={`${d.live_viewers} live viewers`} icon={Activity} tone="blue" />
@@ -281,6 +283,7 @@ export default function Dashboard() {
         )}
       </Card>
       <ModuleWidgets />
+      <Slot name="dashboard.bottom" ctx={{ data: d, streams: st }} />
     </div>
   );
 }

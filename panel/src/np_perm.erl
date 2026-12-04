@@ -63,6 +63,8 @@ need([<<"api_codes">> | _]) -> [<<"api">>];
 %% modules: their pages for the Modules permission; installing, updating, turning on, settings, logs, Go back and uninstall
 %% only for full administrators ("*"), since a module gets the whole database and runs a program on the server
 need([<<"modules">>]) -> [<<"modules">>];
+%% the modules' panel scripts (their frame / Status cell): every admin, the panel looks the same for all
+need([<<"modules">>, <<"panel_ui">>]) -> any;
 need([<<"modules">>, <<"menu">>]) -> [<<"modules">>];
 need([<<"modules">>, <<"market">>]) -> [<<"modules">>];
 need([<<"modules">>, <<"ui">>]) -> [<<"modules">>];

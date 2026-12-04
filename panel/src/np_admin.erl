@@ -530,6 +530,7 @@ handle(<<"GET">>, [<<"modules">>], Req, _U) -> np_util:ok(Req, #{<<"rows">> => n
 handle(<<"GET">>, [<<"modules">>, <<"market">>], Req, _U) -> np_util:ok(Req, #{<<"rows">> => np_modules:market()});
 handle(<<"GET">>, [<<"modules">>, <<"menu">>], Req, _U) -> np_util:ok(Req, np_modules:menu());
 handle(<<"GET">>, [<<"modules">>, <<"ui">>], Req, _U) -> np_util:ok(Req, np_modules:ui());
+handle(<<"GET">>, [<<"modules">>, <<"panel_ui">>], Req, _U) -> np_util:ok(Req, np_modules:panel_ui(<<"admin">>));
 %% the example module shipped with the panel (for developers): its details, its .zip, or checked then installed like any .zip
 handle(<<"GET">>, [<<"modules">>, <<"example">>], Req, _U) -> np_util:ok(Req, np_modules:example());
 handle(<<"GET">>, [<<"modules">>, <<"example">>, <<"zip">>], Req, _U) ->

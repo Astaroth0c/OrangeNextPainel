@@ -29,9 +29,14 @@ import { ResellerHome, ResellerLines, ResellerLogs, SubResellers, ResellerConten
 import { Groups, Admins, AccessCodes, MyAccount } from "./pages/Access";
 import { ApiPage } from "./pages/ApiKeys";
 import { ADMIN_PAGES, can, pageOk } from "./perms";
+import { PageSlot, loadPanelScripts, modulePages, useReg } from "./panelHooks";
 
 const Ctx = createContext(null);
 export const useAuth = () => useContext(Ctx);
+window.NexPanel.useAuth = useAuth;
+
+// the modules' own pages (window.NexPanel.ui.page at an address the panel does not have)
+const extraRoutes = (taken) => modulePages().filter((p) => !taken.includes(p)).map((p) => <Route key={`mod${p}`} path={p.slice(1)} element={<PageSlot path={p} own={null} />} />);
 
 export default function App() {
   const [user, setUser] = useState(null);
@@ -53,27 +58,27 @@ export default function App() {
     return () => { clearInterval(t); document.removeEventListener("visibilitychange", vis); window.removeEventListener("np-logout", out); };
   }, [refresh]);
 
+  // the modules' panel scripts (their frame / Status cell) before the first page, again after a change on the Modules page
+  const [uiReady, setUiReady] = useState(false);
+  const role = user?.role;
+  const uid = user?.id;
+  useEffect(() => {
+    if (!uid) { setUiReady(false); return undefined; }
+    let live = true;
+    loadPanelScripts(role).finally(() => live && setUiReady(true));
+    const again = () => loadPanelScripts(role);
+    window.addEventListener("np-modules", again);
+    return () => { live = false; window.removeEventListener("np-modules", again); };
+  }, [uid, role]);
+
   const logout = () => { api("/auth/logout", { method: "POST" }).catch(() => {}); auth.set(null); setUser(null); };
   if (!ready) return null;
   return (
     <ToastProvider>
       <Ctx.Provider value={{ user, setUser, logout, refresh, info }}>
         <BrowserRouter basename={window.NP_CODE ? `/${window.NP_CODE}` : undefined}>
-          {!user ? <Login /> : user.role === "admin" ? <AdminRoutes user={user} /> : (
-            <Routes>
-              <Route element={<Layout />}>
-                <Route index element={<ResellerHome />} />
-                <Route path="lines" element={<ResellerLines />} />
-                {can(user, "view_connections") && <Route path="connections" element={<Connections />} />}
-                {can(user, "view_content") && <Route path="content" element={<ResellerContent />} />}
-                {(can(user, "create_subresellers") || user.has_children) && <Route path="subresellers" element={<SubResellers />} />}
-                <Route path="logs" element={<ResellerLogs />} />
-                <Route path="devices" element={<Devices />} />
-                <Route path="tickets" element={<Tickets />} />
-                <Route path="m/:id/*" element={<ModuleFrame area="reseller" />} />
-                <Route path="*" element={<ResellerHome />} />
-              </Route>
-            </Routes>
+          {!user ? <Login /> : !uiReady ? null : user.role === "admin" ? <AdminRoutes user={user} /> : (
+<ResellerRoutes user={user} />
           )}
         </BrowserRouter>
       </Ctx.Provider>
@@ -91,16 +96,41 @@ const PAGES = {
 };
 
 // admins only get the pages their group allows (the API checks the same rules)
+// each page may be replaced or wrapped by a module (PageSlot: the panel's own when none, or when the module fails)
 function AdminRoutes({ user }) {
+  useReg();
   const allowed = ADMIN_PAGES.filter((p) => p.path && pageOk(user, p));
-  const home = can(user, "dashboard") ? <Dashboard /> : <Navigate to={allowed[0]?.path || "/account"} replace />;
+  const home = can(user, "dashboard") ? <PageSlot path="/" own={<Dashboard />} /> : <Navigate to={allowed[0]?.path || "/account"} replace />;
+  const taken = ["/", "/account", ...ADMIN_PAGES.filter((p) => p.path).map((p) => p.path)];
   return (
     <Routes>
       <Route element={<Layout />}>
         <Route index element={home} />
-        {allowed.filter((p) => p.path !== "/").map((p) => <Route key={p.key} path={p.path.slice(1)} element={PAGES[p.key]} />)}
+        {allowed.filter((p) => p.path !== "/").map((p) => <Route key={p.key} path={p.path.slice(1)} element={<PageSlot path={p.path} own={PAGES[p.key]} />} />)}
         {can(user, "modules") && <Route path="m/:id/*" element={<ModuleFrame />} />}
-        <Route path="account" element={<MyAccount />} />
+        <Route path="account" element={<PageSlot path="/account" own={<MyAccount />} />} />
+        {extraRoutes(taken)}
+        <Route path="*" element={home} />
+      </Route>
+    </Routes>
+  );
+}
+
+function ResellerRoutes({ user }) {
+  useReg();
+  const pages = [
+    ["/lines", <ResellerLines key="l" />, true], ["/connections", <Connections key="c" />, can(user, "view_connections")],
+    ["/content", <ResellerContent key="ct" />, can(user, "view_content")], ["/subresellers", <SubResellers key="s" />, can(user, "create_subresellers") || user.has_children],
+    ["/logs", <ResellerLogs key="lg" />, true], ["/devices", <Devices key="d" />, true], ["/tickets", <Tickets key="t" />, true],
+  ];
+  const home = <PageSlot path="/" own={<ResellerHome />} />;
+  return (
+    <Routes>
+      <Route element={<Layout />}>
+        <Route index element={home} />
+        {pages.filter((p) => p[2]).map(([p, el]) => <Route key={p} path={p.slice(1)} element={<PageSlot path={p} own={el} />} />)}
+        <Route path="m/:id/*" element={<ModuleFrame area="reseller" />} />
+        {extraRoutes(["/", ...pages.map((p) => p[0])])}
         <Route path="*" element={home} />
       </Route>
     </Routes>

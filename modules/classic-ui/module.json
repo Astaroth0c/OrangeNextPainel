@@ -1,0 +1,9 @@
+{
+  "id": "classic_ui",
+  "name": "NexPanel Classic UI",
+  "version": "1.0.0",
+  "description": "XUI-style look: a top menu instead of the sidebar (sub-menus open as flyouts, Quick Tools and Mass Edit at its right end), an accordion menu with a large menu button on phones, and the online time (02h 31m 42s) in the Live Streams Status column with a ! for restarts. Turn it off and the panel's own look is back at once.",
+  "author": { "nickname": "Voxiatech", "url": "https://github.com/Voxiatech/nexpanel-classic-ui" },
+  "requires": { "api": 3 },
+  "panel_ui": { "script": "web/panel-ui.js", "for": ["admin", "reseller"] }
+}

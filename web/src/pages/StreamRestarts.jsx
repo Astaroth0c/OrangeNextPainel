@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, fmt } from "../api";
 import { Modal, Select, Status, cx } from "../ui";
+import { Run, Safe, useHook } from "../panelHooks";
 
 export const RESTART_WINDOWS = [["1h", "last hour"], ["24h", "last 24 h"], ["7d", "last 7 days"]];
 const KIND = { restart: ["Restart", "bg-rose-500/15 text-rose-300"], fail: ["Failed", "bg-amber-500/15 text-amber-300"], switch: ["Switch", "bg-blue-500/15 text-blue-300"] };
@@ -20,8 +21,17 @@ export const restartLevel = (r) => {
 const TONE = ["", "text-yellow-300", "text-orange-400"];
 const ONLINE = ["online", "online_warn", "online_bad"];
 
-// Live streams > Status: Online in green, yellow or orange with the restarts of the last hours, so problem channels show at a glance
-export function StreamStatus({ r, value, onOpen }) {
+// Live streams > Status: the panel's, or a module's (module API 3, window.NexPanel.ui.streamStatus; the panel's if it fails)
+export function StreamStatus(p) {
+  const h = useHook("streamStatus");
+  const own = <OwnStatus {...p} />;
+  if (!h) return own;
+  const ctx = { row: p.r, value: p.value, onOpen: p.onOpen, level: p.value === "online" ? onlineLevel(p.r) : 0, own };
+  return <Safe id={h.id} what="Status" fallback={own}><Run fn={h.fn} ctx={ctx} /></Safe>;
+}
+
+// Online in green, yellow or orange with the restarts of the last hours, so problem channels show at a glance
+function OwnStatus({ r, value, onOpen }) {
   const online = value === "online";
   const lv = online ? onlineLevel(r) : 0;
   const badge = <Status value={online ? ONLINE[lv] : value} label={online ? "online" : undefined} testid={`stream-status-${r.id}`} />;

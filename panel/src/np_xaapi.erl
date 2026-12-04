@@ -1,5 +1,5 @@
 -module(np_xaapi).
--export([handle/1]).
+-export([handle/1, control/2, stat/2, proxy/1]).
 
 %% XAccel-compatible API, as on XC VM: scripts written for XAccel drive NexPanel channels. Two forms, same channels:
 %% /xaapi/stream/... (XAccel's former routes, the LB scripts) and /api/v1/streams/... (XAccel Engine API v1: PATCH, {status, message, data})

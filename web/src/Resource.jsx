@@ -7,6 +7,7 @@ import { FilterControl, Pager } from "./Filters";
 import { api } from "./api";
 import { DatePick } from "./DatePick";
 import { ModuleView, useModuleActions } from "./moduleUi";
+import { useColumnsHook, useFieldsHook } from "./panelHooks";
 import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Select, Tabs, Textarea, Toggle, cx, useToast } from "./ui";
 
 
@@ -251,10 +252,14 @@ const BULK_LABEL = { enable: "Enable", disable: "Disable", delete: "Delete", ext
 
 /* Config-driven CRUD page used by most admin screens */
 export default function ResourcePage(props) {
-  const { title, sub, endpoint, columns, fields, filters = [], bulk = ["enable", "disable", "delete"], defaults = {}, toForm = (r) => r,
+  const { title, sub, endpoint, filters = [], bulk = ["enable", "disable", "delete"], defaults = {}, toForm = (r) => r,
     toBody = (f) => f, rowActions, header, decorate, canCreate = true, canEdit = true, canDelete = true, lookups, createLabel = "Add",
     testid, perPage = 50, reloadKey, onRowClick, expand, beforeSave, onSaved, onLoad, modalWide, modalFull, baseQuery, compact, urlKeys = [], formTabs, bulkExtra, openNew, footerExtra } = props;
   const toast = useToast();
+  // the modules may change the columns and the form of any list (window.NexPanel.ui.columns / ui.fields): "/admin/streams" -> "streams"
+  const list = String(endpoint || "").split("?")[0].split("/").filter(Boolean).slice(1).join("/");
+  const columns = useColumnsHook(list, props.columns, { list, endpoint });
+  const fields = useFieldsHook(list, props.fields, { list, endpoint });
   const [sp, setSp] = useSearchParams();
   const [data, setData] = useState({ rows: [], total: 0 });
   const [q, setQ] = useState(sp.get("q") || "");

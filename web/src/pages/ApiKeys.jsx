@@ -49,15 +49,34 @@ const H = ({ title, children }) => (
 );
 
 // Trial / Line API (administrators' keys, callers) and XAccel API, saved together
+// an API's address on this panel, to give to the scripts (Copy)
+function Addrs({ rows, testid }) {
+  const { info } = useAuth();
+  const base = String(info.public_url || window.location.origin).replace(/\/+$/, "");
+  return (
+    <div className="rounded-md border border-slate-800 bg-black/20 p-3 space-y-1.5" data-testid={testid}>
+      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">API address</div>
+      {rows.map(([label, path, k]) => (
+        <div key={k} className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="w-40 shrink-0 text-slate-400">{label}</span>
+          <span className="font-mono text-blue-300 break-all" data-testid={`${testid}-${k}`}>{base}{path}</span>
+          <CopyBtn text={`${base}${path}`} what="Address" testid={`${testid}-${k}-copy`} />
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function ApiKeys({ d, setD, reload }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const xa = (k, v) => setD({ ...d, xaapi: { ...d.xaapi, [k]: v } });
+  const o1 = (k, v) => setD({ ...d, o11: { ...d.o11, [k]: v } });
   const adm = (id, k, v) => setD({ ...d, admins: d.admins.map((a) => (a.id === id ? { ...a, [k]: v } : a)) });
   const save = async () => {
     setBusy(true);
     try {
-      await api("/admin/api_keys", { method: "PUT", body: { xc: d.xc, xaapi: d.xaapi, admins: d.admins.map(({ id, api_key, api_enabled }) => ({ id, api_key, api_enabled })) } });
+      await api("/admin/api_keys", { method: "PUT", body: { xc: d.xc, xaapi: d.xaapi, o11: d.o11, admins: d.admins.map(({ id, api_key, api_enabled }) => ({ id, api_key, api_enabled })) } });
       reload();
       toast("API keys saved");
     } catch (e) { toast(e.message, "err"); }
@@ -67,6 +86,7 @@ function ApiKeys({ d, setD, reload }) {
     <>
       <Card className="p-5 space-y-4" data-testid="api-keys-xc">
         <H title="Trial API & Line API (XC VM compatible)">/trial_api and /line_api with <span className="font-mono">api_key=</span>. An administrator's key works on the admin lines; each reseller's key (below) on its own lines.</H>
+        <Addrs testid="api-xc-address" rows={[["Trial API", "/trial_api", "trial"], ["Line API", "/line_api", "line"]]} />
         {d.admins.map((a) => (
           <div key={a.id} className="rounded-md border border-slate-800 p-3 space-y-2" data-testid={`api-admin-${a.id}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -80,6 +100,7 @@ function ApiKeys({ d, setD, reload }) {
       </Card>
       <Card className="p-5 space-y-4" data-testid="api-keys-xaapi">
         <H title="XAccel stream API">XAccel Engine API v1 (<span className="font-mono">/api/v1/streams/…</span>) and its former routes (<span className="font-mono">/xaapi/stream/…</span>) with <span className="font-mono">Authorization: Token …</span>: scripts read the channels, change their sources (dynamic URL, ClearKey, proxy, headers), start, stop and restart them.</H>
+        <Addrs testid="api-xaapi-address" rows={[["XAccel (former routes)", "/xaapi", "old"], ["XAccel Engine API v1", "/api/v1", "v1"]]} />
         <Field label="Token" as="div"><SecretKey value={d.xaapi.token} onChange={(x) => xa("token", x)} testid="api-xaapi-token" /></Field>
         <IpList value={d.xaapi.ips} onChange={(x) => xa("ips", x)} testid="api-xaapi-ips" hint="Only these IPs may call it (none = nobody)." />
         <div className="flex flex-wrap items-end gap-6">
@@ -88,6 +109,15 @@ function ApiKeys({ d, setD, reload }) {
             <Input type="number" min={0} max={60000} value={d.xaapi.apply_wait_ms} onChange={(e) => xa("apply_wait_ms", Number(e.target.value))} data-testid="api-xaapi-wait" />
           </Field>
         </div>
+      </Card>
+      <Card className="p-5 space-y-4" data-testid="api-keys-o11">
+        <H title="O11 API">O11 v4 / O11 Pro routes: <span className="font-mono">POST /api/login</span> with this login gives a token, then <span className="font-mono">Authorization: &lt;token&gt;</span> on <span className="font-mono">/api/stream/…</span> and <span className="font-mono">/api/provider/…</span>. O11 scripts add, edit, delete, start and stop channels: a provider is a live category, a stream is one of its channels.</H>
+        <Addrs testid="api-o11-address" rows={[["O11 server address", "", "base"], ["Login", "/api/login", "login"]]} />
+        <div className="grid gap-4 md:grid-cols-[16rem_1fr]">
+          <Field label="Login"><Input value={d.o11.user} onChange={(e) => o1("user", e.target.value.trim())} data-testid="api-o11-user" /></Field>
+          <Field label="Password" as="div"><SecretKey value={d.o11.password} onChange={(x) => o1("password", x)} testid="api-o11-password" /></Field>
+        </div>
+        <IpList value={d.o11.ips} onChange={(x) => o1("ips", x)} testid="api-o11-ips" hint="Only these IPs may call it (none = nobody). A new password ends the tokens already given." />
       </Card>
       <div className="flex justify-end">
         <Button variant="primary" icon={Save} loading={busy} onClick={save} data-testid="api-keys-save-btn">Save API keys</Button>
@@ -101,17 +131,19 @@ const SWITCHES = [
   ["admin", "Admin API", "Trial / Line API with the administrators' keys", "Every administrator key is refused"],
   ["reseller", "Reseller API", "Trial / Line API with the resellers' keys", "Every reseller key is refused"],
   ["xaapi", "XAccel API", "Channel scripts with the XAccel token", "The XAccel token is refused"],
+  ["o11", "O11 API", "O11 v4 / O11 Pro scripts with the O11 login", "The O11 login and its tokens are refused"],
 ];
+const OWN = ["xaapi", "o11"];
 function ApiSwitches({ d, reload }) {
   const toast = useToast();
   const [ask, setAsk] = useState(null);
   const [busy, setBusy] = useState(false);
-  const on = (k) => (k === "xaapi" ? d.xaapi.enabled : d.xc[`${k}_enabled`]);
+  const on = (k) => (OWN.includes(k) ? d[k].enabled : d.xc[`${k}_enabled`]);
   const flip = async (k) => {
     setBusy(true);
     const v = !on(k);
     try {
-      await api("/admin/api_keys", { method: "PUT", body: k === "xaapi" ? { xaapi: { enabled: v } } : { xc: { [`${k}_enabled`]: v } } });
+      await api("/admin/api_keys", { method: "PUT", body: OWN.includes(k) ? { [k]: { enabled: v } } : { xc: { [`${k}_enabled`]: v } } });
       toast(`${SWITCHES.find((s) => s[0] === k)[1]} turned ${v ? "on" : "off"}`); reload();
     } catch (e) { toast(e.message, "err"); }
     setBusy(false); setAsk(null);
@@ -120,7 +152,7 @@ function ApiSwitches({ d, reload }) {
   return (
     <Card className="p-5 space-y-4" data-testid="api-switches">
       <H title="APIs on / off">Off refuses every call of that API right away. Its keys, token and addresses are kept for when you turn it on again.</H>
-      <div className="grid gap-3 md:grid-cols-3">
+      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         {SWITCHES.map(([k, label, sub]) => (
           <div key={k} className="rounded-md border border-slate-800 p-3 flex items-start justify-between gap-3" data-testid={`api-switch-${k}`}>
             <div><div className="text-sm font-medium">{label}</div><div className="text-[11px] text-slate-500 mt-0.5">{sub}</div></div>

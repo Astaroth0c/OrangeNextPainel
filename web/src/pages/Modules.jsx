@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { GitBranch, Upload, RefreshCw, Settings2, ScrollText, Trash2, Puzzle, ArrowUpCircle, History, ShieldCheck, Download, BookOpen } from "lucide-react";
-import { api, auth, fmt } from "../api";
+import { api, auth, fmt, ghUrl } from "../api";
 import { Button, Card, Field, IconBtn, Input, Modal, PageHead, Status, Toggle, cx, useToast } from "../ui";
 import { useUrlAction } from "../urlAction";
 import { Creator, JobStatus, ReportModal, ReviewModal, ScanBadge, Unlock, useJob } from "./ModuleReview";
@@ -142,7 +142,7 @@ function ModuleRow({ m, act, full }) {
           <Creator name={m.author} url={m.author_url} testid={`module-author-${m.id}`} />
           <ScanBadge m={m} onOpen={act.report} />
           {m.update_available && <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300" data-testid={`module-update-available-${m.id}`}>v{m.latest} available</span>}</div>
-        <div className="text-[11px] text-slate-500 truncate">{m.description || "—"} · {m.source === "github" ? <a href={`https://github.com/${m.repo}`} target="_blank" rel="noreferrer">{m.repo}</a> : ".zip"} · {fmt.dateTime(m.updated_at)}</div>
+        <div className="text-[11px] text-slate-500 truncate">{m.description || "—"} · {m.source === "github" ? <a href={ghUrl(m.repo)} target="_blank" rel="noreferrer">{m.repo}</a> : ".zip"} · {fmt.dateTime(m.updated_at)}</div>
       </div>
       <span className="text-[11px] font-mono text-slate-400 max-w-[260px] truncate" title={m.status} data-testid={`module-status-${m.id}`}>{m.status || (m.enabled ? "—" : "disabled")}</span>
       <Status value={m.enabled ? "enabled" : "disabled"} />
@@ -221,6 +221,10 @@ export default function Modules() {
       <ModuleMarket rows={rows} full={full} onReview={setRv} />
       {full ? <ExampleCard rows={rows} onReview={setRv} />
         : <p className="mt-3 text-[11px] text-slate-500" data-testid="modules-full-admin-only">Only a full administrator can install, update, turn on or remove modules.</p>}
+      <p className="mt-3 text-[11px] text-slate-500" data-testid="modules-safe-mode-hint">
+        A module changed the panel's menu or pages and you want the panel as before: turn the module off (the panel's own menu is back at once).
+        If you cannot reach this page, open <a href={`${window.NP_CODE ? `/${window.NP_CODE}` : ""}/modules?np_safe=1`} className="text-blue-300 hover:underline font-mono" data-testid="modules-safe-mode-link">/modules?np_safe=1</a>: the panel opens without the modules' scripts.
+      </p>
       <EnableModal m={en} onClose={() => setEn(null)} onDone={refresh} />
       <InstallModal open={inst} onClose={() => setInst(false)} onReview={setRv} />
       <ReviewModal rv={rv} onClose={() => setRv(null)} onDone={refresh} />

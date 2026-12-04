@@ -10,6 +10,7 @@ import { TicketBell } from "./TicketBell";
 import { ReloadBar, UpdateBanner } from "./UpdateBanner";
 import { MassEditLink, QuickToolsMenu } from "./QuickTools";
 import { ModuleUpdatesPill } from "./pages/ModuleMarket";
+import { Run, Safe, SafeBar, Slot, useHook, useMenuHook } from "./panelHooks";
 
 // menus only show what the user's group allows
 function adminMenu(user) {
@@ -93,11 +94,25 @@ function useModuleMenu(user) {
   return items;
 }
 
-function Nav({ onNav }) {
-  const { user } = useAuth();
+// the menu the user may see: [group, [[path, label, Icon, [[sub label, link]...]]...]], the modules' pages last
+function useMenu(user) {
   const mods = useModuleMenu(user);
   const groups = user.role === "admin" ? adminMenu(user) : resellerMenu(user);
   if (mods.length) groups.push(["Modules", mods.map((m) => [`/m/${m.id}${m.path === "/" ? "" : m.path}`, m.label, Puzzle])]);
+  // the modules may change it all (window.NexPanel.ui.menu): groups, pages, their order, their sub-menus
+  return menuShape(useMenuHook(groups, { user }));
+}
+
+// a menu changed by a module: only well-formed groups and pages, an icon for each
+const isIcon = (I) => typeof I === "function" || (I && typeof I === "object");
+const menuShape = (gs) => gs.filter((g) => Array.isArray(g) && typeof g[0] === "string" && Array.isArray(g[1]))
+  .map(([n, items]) => [n, items.filter((i) => Array.isArray(i) && typeof i[0] === "string")
+    .map(([p, l, I, sub]) => [p, String(l ?? p), isIcon(I) ? I : Puzzle, Array.isArray(sub) ? sub.filter((x) => Array.isArray(x) && typeof x[1] === "string") : []])])
+  .filter(([, items]) => items.length);
+
+function Nav({ onNav }) {
+  const { user } = useAuth();
+  const groups = useMenu(user);
   return (
     <nav className="space-y-5">
       {groups.map(([g, items]) => (
@@ -124,7 +139,64 @@ function Brand({ name }) {
   );
 }
 
+// header parts, shared with a module's frame (window.NexPanel.ui.layout)
+const Credits = ({ user }) => (
+  <span className="px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-mono" data-testid="topbar-credits">
+    {fmt.credits(user.credits)} credits
+  </span>
+);
+const UserBox = ({ user }) => (
+  <div className="text-right leading-tight min-w-0 hidden sm:block">
+    <div className="text-xs font-semibold text-slate-200 truncate max-w-[140px]" data-testid="topbar-username">{user.username}</div>
+    <div className="text-[10px] uppercase tracking-wider text-slate-500" data-testid="topbar-group">{user.group_name || user.role}</div>
+  </div>
+);
+const LogoutBtn = ({ onClick }) => (
+  <button title="Log out" onClick={onClick} className="p-2 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10" data-testid="logout-btn"><LogOut className="w-4 h-4" /></button>
+);
+const Footer = ({ info }) => (
+  <footer className="px-6 py-3 border-t border-white/5 text-[10px] font-mono text-slate-600 flex justify-between" data-testid="app-footer">
+    <span>{info.service_name || "NexPanel"}</span><span data-testid="footer-version">NexPanel v{info.version || "…"}</span>
+  </footer>
+);
+
+// modules' additions above / under every page
+function PageTop() { const { user, info } = useAuth(); const location = useLocation(); return <Slot name="page.top" ctx={{ user, info, location }} />; }
+function PageBottom() { const { user, info } = useAuth(); const location = useLocation(); return <Slot name="page.bottom" ctx={{ user, info, location }} />; }
+
+// a module's frame (module API 3): what it may place, the page itself is ctx.outlet
+function ModuleLayout({ fn }) {
+  const { user, logout, info } = useAuth();
+  const nav = useNavigate();
+  const loc = useLocation();
+  const menu = useMenu(user);
+  const out = () => { logout(); nav("/"); };
+  const admin = user.role === "admin";
+  const ctx = {
+    user, info, menu, location: loc, navigate: nav, logout: out, can: (k) => can(user, k), outlet: <Outlet />,
+    parts: { Brand, QuickToolsMenu, MassEditLink, ModuleUpdatesPill, TicketBell, ReloadBar, UpdateBanner, SafeBar, Credits, UserBox, LogoutBtn, Footer },
+    el: {
+      brand: <Brand name={info.service_name} />,
+      tools: [admin && can(user, "quick_tools") && <QuickToolsMenu key="qt" />, admin && can(user, "mass_edit") && <MassEditLink key="me" />].filter(Boolean),
+      right: [user.role === "reseller" && <Credits key="cr" user={user} />, admin && can(user, "modules") && <ModuleUpdatesPill key="mu" />,
+        (!admin || can(user, "tickets")) && <TicketBell key="tb" admin={admin} />, <UserBox key="ub" user={user} />, <LogoutBtn key="lo" onClick={out} />].filter(Boolean),
+      banners: [<SafeBar key="sb" />, <ReloadBar key="rb" info={info} />, admin && can(user, "updates") && <UpdateBanner key="ub" />].filter(Boolean),
+      headerLeft: <Slot name="header.left" ctx={{ user, info }} />, headerRight: <Slot name="header.right" ctx={{ user, info }} />,
+      pageTop: <Slot name="page.top" ctx={{ user, info, location: loc }} />, pageBottom: <Slot name="page.bottom" ctx={{ user, info, location: loc }} />,
+      footer: <Footer info={info} />,
+    },
+  };
+  return <Run fn={fn} ctx={ctx} />;
+}
+
+// the panel's frame, or the one of a module (the panel's own if that one fails)
 export default function Layout() {
+  const h = useHook("layout");
+  if (!h) return <PanelLayout />;
+  return <Safe key={h.id} id={h.id} what="menu" fallback={<PanelLayout />}><ModuleLayout fn={h.fn} /></Safe>;
+}
+
+function PanelLayout() {
   const { user, logout, info } = useAuth();
   const [open, setOpen] = useState(false);
   const nav = useNavigate();
@@ -150,29 +222,23 @@ export default function Layout() {
             {user.role === "admin" && can(user, "quick_tools") && <QuickToolsMenu />}
             {user.role === "admin" && can(user, "mass_edit") && <MassEditLink />}
             <span className="text-xs text-slate-500 hidden xl:block font-mono">{user?.public_url || info.public_url}</span>
+            <Slot name="header.left" ctx={{ user, info }} />
           </div>
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
-            {user.role === "reseller" && (
-              <span className="px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-mono" data-testid="topbar-credits">
-                {fmt.credits(user.credits)} credits
-              </span>
-            )}
+            <Slot name="header.right" ctx={{ user, info }} />
+            {user.role === "reseller" && <Credits user={user} />}
             {user.role === "admin" && can(user, "modules") && <ModuleUpdatesPill />}
             {(user.role !== "admin" || can(user, "tickets")) && <TicketBell admin={user.role === "admin"} />}
-            <div className="text-right leading-tight min-w-0 hidden sm:block">
-              <div className="text-xs font-semibold text-slate-200 truncate max-w-[140px]" data-testid="topbar-username">{user.username}</div>
-              <div className="text-[10px] uppercase tracking-wider text-slate-500" data-testid="topbar-group">{user.group_name || user.role}</div>
-            </div>
-            <button title="Log out" onClick={() => { logout(); nav("/"); }} className="p-2 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10" data-testid="logout-btn"><LogOut className="w-4 h-4" /></button>
+            <UserBox user={user} />
+            <LogoutBtn onClick={() => { logout(); nav("/"); }} />
           </div>
         </header>
+        <SafeBar />
         <ReloadBar info={info} />
         {user.role === "admin" && can(user, "updates") && <UpdateBanner />}
         <main className="flex-1 overflow-y-auto">
-          <div className="p-3 sm:p-5 lg:p-6 max-w-[1700px] mx-auto pb-6"><Outlet /></div>
-          <footer className="px-6 py-3 border-t border-white/5 text-[10px] font-mono text-slate-600 flex justify-between" data-testid="app-footer">
-            <span>{info.service_name || "NexPanel"}</span><span data-testid="footer-version">NexPanel v{info.version || "…"}</span>
-          </footer>
+          <div className="p-3 sm:p-5 lg:p-6 max-w-[1700px] mx-auto pb-6"><PageTop /><Outlet /><PageBottom /></div>
+          <Footer info={info} />
         </main>
       </div>
     </div>

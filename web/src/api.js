@@ -65,3 +65,9 @@ export function lineStatus(l) {
   if (l.is_trial) return "trial";
   return "active";
 }
+
+// a GitHub module: owner/name, or owner/name/folder (a module in a folder of a repository)
+export const ghUrl = (repo) => {
+  const [o, r, ...p] = String(repo || "").split("/");
+  return p.length ? `https://github.com/${o}/${r}/tree/HEAD/${p.join("/")}` : `https://github.com/${repo}`;
+};

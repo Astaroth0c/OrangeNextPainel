@@ -27,7 +27,11 @@ xc_path(_) -> none.
 
 %% XAccel Engine API v1 (/api/v1/streams/...): the XAccel-compatible API, never the panel's own API
 route(<<"/api/v1/", _/binary>>, Req) -> np_xaapi:handle(Req);
-route(<<"/api/", _/binary>> = P, Req) -> np_api:handle(cowboy_req:method(Req), split(P), Req);
+route(<<"/api/", R/binary>> = P, Req) ->
+    case np_o11api:is_route(R) of
+        true -> np_o11api:handle(Req);
+        false -> np_api:handle(cowboy_req:method(Req), split(P), Req)
+    end;
 route(<<"/internal/", _/binary>> = P, Req) -> np_internal:handle(split(P), Req);
 route(<<"/player_api.php">>, Req) -> np_xtream:player_api(Req);
 route(<<"/panel_api.php">>, Req) -> np_xtream:player_api(Req);

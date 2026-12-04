@@ -291,6 +291,7 @@ handle(<<"GET">>, [<<"content">>, Kind], Req, U) ->
     end;
 %% pages a module gives to resellers (module.json "reseller_menu"), only those
 handle(<<"GET">>, [<<"modules">>, <<"menu">>], Req, _U) -> res(Req, np_modules:reseller_menu());
+handle(<<"GET">>, [<<"modules">>, <<"panel_ui">>], Req, _U) -> res(Req, np_modules:panel_ui(<<"reseller">>));
 handle(<<"GET">>, [<<"modules">>, Id, <<"frame">>], Req, _U) -> res(Req, np_modules:reseller_frame(Id));
 handle(_, [<<"modules">>, Id, <<"api">> | _], Req, U) -> np_modules:reseller_proxy(Id, Req, U);
 handle(_, _, Req, _) -> np_util:err(Req, 404, <<"Not found">>).
