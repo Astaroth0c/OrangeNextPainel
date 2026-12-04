@@ -482,11 +482,17 @@ handle(<<"POST">>, [<<"vod_container">>], Req, _U) ->
     catch throw:{vod, M} -> np_util:err(R, 400, M)
     end;
 %% XC VM forms: server file browser, sources already added, folder import, provider movies / series
+handle(<<"POST">>, [<<"preview">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    res(R, np_lines:preview_url(maps:get(<<"kind">>, B, <<>>), np_util:int(maps:get(<<"id">>, B, 0), 0), maps:get(<<"id">>, U), np_util:public_base(R)));
 handle(<<"POST">>, [<<"vod_browse">>], Req, _U) -> vod(Req, fun np_vodadd:browse/1);
 handle(<<"POST">>, [<<"vod_exists">>], Req, _U) -> vod(Req, fun np_vodadd:exists/1);
 handle(<<"POST">>, [<<"vod_folder_import">>], Req, U) -> vod(Req, fun(B) -> np_vodadd:folder_import(B, U) end);
 handle(<<"POST">>, [<<"vod_folder_preview">>], Req, _U) -> vod(Req, fun np_vodadd:folder_preview/1);
 handle(<<"POST">>, [<<"vod_provider">>, <<"search">>], Req, _U) -> vod(Req, fun np_providers:search/1);
+%% Live streams > Advanced > Provider sync: the provider's channels (name or id) and Sync now
+handle(<<"POST">>, [<<"stream_provider">>, <<"search">>], Req, _U) -> vod(Req, fun(B) -> np_providers:search(B#{<<"kind">> => <<"live">>}) end);
+handle(<<"POST">>, [<<"streams">>, Id, <<"sync_provider">>], Req, _U) -> vod(Req, fun(_) -> np_providers:sync_stream(np_util:int(Id)) end);
 handle(<<"POST">>, [<<"vod_provider">>, <<"pick">>], Req, _U) -> vod(Req, fun np_providers:pick/1);
 handle(<<"POST">>, [<<"series">>, Id, <<"provider_episodes">>], Req, _U) -> vod(Req, fun(_) -> np_providers:series_episodes(np_util:int(Id)) end);
 %% video files of a server folder (a whole season at once)
@@ -520,6 +526,7 @@ handle(<<"POST">>, [<<"series">>, Id, <<"tmdb">>], Req, U) ->
     end;
 %% ---- Modules (like XC VM, with their own tables): install from a .zip or GitHub, settings, logs, program pages
 handle(<<"GET">>, [<<"modules">>], Req, _U) -> np_util:ok(Req, #{<<"rows">> => np_modules:list()});
+handle(<<"GET">>, [<<"modules">>, <<"market">>], Req, _U) -> np_util:ok(Req, #{<<"rows">> => np_modules:market()});
 handle(<<"GET">>, [<<"modules">>, <<"menu">>], Req, _U) -> np_util:ok(Req, np_modules:menu());
 handle(<<"GET">>, [<<"modules">>, <<"ui">>], Req, _U) -> np_util:ok(Req, np_modules:ui());
 %% the example module shipped with the panel (for developers): its details, its .zip, or checked then installed like any .zip
@@ -1089,17 +1096,39 @@ validate(<<"proxy_regions">>, B, _) ->
         Rl =:= bad -> {error, <<"HTTP(S) relays: choose relays from the list">>};
         true -> {ok, Put(<<"relay_ids">>, Rl, Put(<<"proxy_ids">>, Px, Put(<<"countries">>, Cs, B)))}
     end;
-%% HTTP(S) relay: the root address of a reverse proxy / CDN that forwards every request to one server (main or load balancer)
-validate(<<"proxy_relays">>, B, _) ->
-    Url = case maps:get(<<"url">>, B, null) of U when is_binary(U) -> string:trim(string:trim(U), trailing, "/"); U -> U end,
-    Srv = maps:get(<<"server_id">>, B, null),
-    UrlOk = Url =:= null orelse (is_binary(Url) andalso re:run(Url, "^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?$") =/= nomatch),
-    SrvOk = Srv =:= null orelse np_db:val("SELECT count(*) FROM servers WHERE id = $1 AND role <> 'proxy'", [np_util:int(Srv, 0)]) =:= 1,
-    if
-        not UrlOk -> {error, <<"Address: http:// or https:// then a domain or IP (and a port), without a path, e.g. https://uk.cdn.example.com">>};
-        not SrvOk -> {error, <<"Server: the main server or a load balancer this relay forwards to">>};
-        Url =:= null -> {ok, B};
-        true -> {ok, B#{<<"url">> => Url}}
+%% anti-block relay, no server to choose: a SOCKS5 proxy or an HTTP(S) proxy (IP, port, login), tested from each load balancer
+%% before it is saved (they open it for their viewers, never the main): kept only if it can deliver to viewers (incoming
+%% connections on its port). Nginx / CDN relays added before 1.2.144 keep working, no new ones
+validate(<<"proxy_relays">>, B0, _) ->
+    B = maps:without([<<"server_id">>, <<"check_msg">>, <<"kind">>], B0),
+    Bad = {error, <<"A relay is a VPS (Proxies > Add > Anti-block relay > VPS), an HTTPS proxy http(s)://user:password@host:port or a SOCKS5 proxy socks5://user:password@host:port">>},
+    case maps:get(<<"url">>, B, null) of
+        null -> {ok, B};
+        U0 when is_binary(U0) ->
+            Url = string:trim(string:trim(U0), trailing, "/"),
+            Host = "([^:@/\\s]+(:[^@/\\s]*)?@)?[A-Za-z0-9.-]+:[0-9]{1,5}$",
+            Kind = case {re:run(Url, "^socks5h?://" ++ Host), re:run(Url, "^https?://" ++ Host)} of
+                       {{match, _}, _} -> {<<"socks5">>, <<"SOCKS5">>};
+                       {_, {match, _}} -> {<<"http">>, <<"HTTPS">>};
+                       _ -> bad
+                   end,
+            case Kind of
+                bad -> Bad;
+                {K, Label} ->
+                    Lbs = [I || #{<<"id">> := I, <<"enabled">> := true, <<"role">> := <<"lb">>} <- np_cluster:servers()],
+                    Me = self(),
+                    [spawn(fun() -> Me ! {relay_test, I, catch np_cluster:node_call(I, "/socks_test", #{<<"url">> => Url}, 30000)} end) || I <- Lbs],
+                    Rs = [receive {relay_test, I, R} -> {I, R} after 35000 -> {I, timeout} end || I <- Lbs],
+                    Ok = [I || {I, {200, R}} <- Rs, maps:get(<<"ok">>, json:decode(R), false) =:= true],
+                    Why = case [M || {_, {200, R}} <- Rs, #{<<"msg">> := M} <- [json:decode(R)]] of [M1 | _] -> M1; [] -> <<"no load balancer could test it (engines running and up to date?)">> end,
+                    if
+                        Lbs =:= [] -> {error, <<"A ", Label/binary, " relay is opened by the load balancers: add a load balancer first">>};
+                        Ok =:= [] -> {error, <<"This ", Label/binary, " proxy cannot deliver to viewers: ", Why/binary>>};
+                        true -> {ok, B#{<<"url">> => Url, <<"kind">> => K,
+                                         <<"check_msg">> => iolist_to_binary(["Delivers to viewers from ", integer_to_binary(length(Ok)), "/", integer_to_binary(length(Lbs)), " load balancer(s)"])}}
+                    end
+            end;
+        _ -> Bad
     end;
 validate(<<"epg_sources">>, B, _) ->
     Days = np_util:int(maps:get(<<"days_keep">>, B, 7), -1),
@@ -1220,8 +1249,10 @@ after_write(Res, Op, Obj) ->
     _ = lists:member(Res, ?CATALOG) andalso np_cache:bump() =:= ok,
     after_write1(Res, Op, Obj).
 
-after_write1(<<"streams">>, Op, #{<<"id">> := Id}) ->
+after_write1(<<"streams">>, Op, Obj = #{<<"id">> := Id}) ->
     spawn(fun() -> catch np_epgmatch:match_streams([Id]) end),
+    _ = (maps:get(<<"sync_name">>, Obj, false) =:= true orelse maps:get(<<"sync_logo">>, Obj, false) =:= true) andalso
+        spawn(fun() -> catch np_providers:sync_stream(Id) end) =/= x,
     Mode = case Op of update -> restart_mode(erase(np_restart_on_edit)); _ -> #{} end,
     ctrl_all("/control", Mode#{<<"action">> => <<"reload">>, <<"id">> => Id});
 after_write1(<<"categories">>, _, #{<<"id">> := Id, <<"epg_source_id">> := S}) when is_integer(S) ->
@@ -1239,7 +1270,8 @@ after_write1(<<"providers">>, Op, #{<<"id">> := Id}) ->
     spawn(fun() -> catch np_providers:check(Id) end);
 after_write1(<<"lines">>, _, #{<<"id">> := Id, <<"enabled">> := false}) -> np_lines:kill_line(Id);
 after_write1(<<"access_codes">>, _, _) -> np_access:invalidate();
-after_write1(Res, _, _) when Res =:= <<"proxy_regions">>; Res =:= <<"proxy_relays">> -> np_cluster:push_proxies();
+after_write1(<<"proxy_relays">>, _, _) -> np_cluster:push_proxies(), np_lbwatch:check_now();
+after_write1(<<"proxy_regions">>, _, _) -> np_cluster:push_proxies();
 after_write1(<<"proxies">>, _, _) -> np_cluster:push_proxies(), ctrl_all("/control", #{<<"action">> => <<"reload_all">>, <<"id">> => 0});
 after_write1(_, _, _) -> ok.
 

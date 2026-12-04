@@ -1,5 +1,5 @@
 -module(np_lines).
--export([rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
+-export([preview_url/4, rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
 
 -define(STALE, 45).
 
@@ -140,6 +140,20 @@ authorize(B) ->
         false -> authorize1(B)
     end.
 
+authorize1(#{<<"user">> := <<"np-preview">>} = B) ->
+    Type = maps:get(<<"type">>, B, <<"live">>),
+    Id = np_util:int(maps:get(<<"id">>, B, 0)),
+    Ip = maps:get(<<"ip">>, B, <<>>),
+    put(np_node, np_util:int(maps:get(<<"node">>, B, 1), 1)),
+    put(np_via, np_util:int(maps:get(<<"via">>, B, 0), 0)),
+    put(np_ip, Ip),
+    put(np_cc, maps:get(<<"cc">>, B, <<>>)),
+    case preview_ok(maps:get(<<"pass">>, B, <<>>), Type, Id) of
+        true -> content(#{<<"id">> => 0, <<"username">> => <<"np-preview">>, <<"owner_id">> => null, <<"bouquet_ids">> => null, <<"preview">> => true,
+                          <<"max_connections">> => 1, <<"is_restreamer">> => false, <<"is_trial">> => false, <<"force_proxy">> => false},
+                        Type, Id, Ip, maps:get(<<"ua">>, B, <<>>), maps:get(<<"fmt">>, B, <<"ts">>));
+        false -> auth_fail(Ip, <<"np-preview">>, <<>>), deny(401, <<"preview link expired">>)
+    end;
 authorize1(B) ->
     User = maps:get(<<"user">>, B, <<>>),
     Pass = maps:get(<<"pass">>, B, <<>>),
@@ -191,23 +205,23 @@ authorize2(Row, Type, Cid0, Ip, Ua, Fmt) ->
     end.
 
 content(L, Type, Id, Ip, Ua, Fmt) ->
-    Bq = case maps:get(<<"bouquet_ids">>, L) of null -> []; X -> X end,
+    Bq = case maps:get(<<"bouquet_ids">>, L) of null when not is_map_key(<<"preview">>, L) -> []; X -> X end,
     Sql = case Type of
               T when T =:= <<"live">>; T =:= <<"timeshift">> ->
                   "SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.stopped, s.server_ids, s.server_tree::text AS server_tree, s.tree_fallback, "
                   "s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist::text AS playlist, s.tracks::text AS tracks, coalesce(p.url, '') AS proxy FROM streams s "
                   "LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
-                  "AND EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.live_ids))";
+                  "AND ($2::bigint[] IS NULL OR EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.live_ids)))";
               <<"movie">> ->
                   "SELECT s.id, s.name, ARRAY[s.source] AS sources, s.user_agent, s.headers, s.enabled, s.container, s.server_id, s.server_ids, s.direct_source, "
                   "ARRAY(SELECT x->>'path' FROM jsonb_array_elements(s.subtitles) x) AS subtitles, coalesce(p.url, '') AS proxy FROM movies s "
                   "LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
-                  "AND EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.movie_ids))";
+                  "AND ($2::bigint[] IS NULL OR EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.movie_ids)))";
               _ ->
                   "SELECT e.id, se.name || ' S' || lpad(e.season::text, 2, '0') || 'E' || lpad(e.episode::text, 2, '0') AS name, ARRAY[e.source] AS sources, "
                   "'' AS user_agent, '' AS headers, e.enabled AND se.enabled AS enabled, e.container, e.server_id, e.server_ids, e.direct_source, ARRAY(SELECT x->>'path' FROM jsonb_array_elements(e.subtitles) x) AS subtitles, coalesce(p.url, '') AS proxy FROM episodes e JOIN series se ON se.id = e.series_id "
                   "LEFT JOIN source_proxies p ON p.id = e.proxy_id AND p.enabled WHERE e.id = $1 "
-                  "AND EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND e.series_id = ANY(b.series_ids))"
+                  "AND ($2::bigint[] IS NULL OR EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND e.series_id = ANY(b.series_ids)))"
           end,
     case np_db:row(Sql, [Id, Bq]) of
         undefined -> deny(404, <<"content not available">>);
@@ -220,8 +234,12 @@ content(L, Type, Id, Ip, Ua, Fmt) ->
 
 %% files from watch folders are delivered by the server that holds them
 %% direct source (XC VM / XUI): the player is sent to the source URL itself, no connection through the servers
-vod_route(_L, #{<<"direct_source">> := true, <<"sources">> := [<<"http", _/binary>> = Src | _]}, _Type, _Id, _Ip, _Ua, Fmt) when Fmt =/= <<"sub">> ->
-    {ok, #{<<"conn_id">> => <<>>, <<"direct">> => Src}};
+%% (not for a viewer of an anti-block region: everything he watches goes through its proxies)
+vod_route(L, #{<<"direct_source">> := true, <<"sources">> := [<<"http", _/binary>> = Src | _]} = C, Type, Id, Ip, Ua, Fmt) when Fmt =/= <<"sub">> ->
+    case via() =:= 0 andalso np_cluster:anti_block_on(anti_block(L)) of
+        false -> {ok, #{<<"conn_id">> => <<>>, <<"direct">> => Src}};
+        true -> vod_route(L, C#{<<"direct_source">> => false}, Type, Id, Ip, Ua, Fmt)
+    end;
 vod_route(L, C, Type, Id, Ip, Ua, Fmt) ->
     Node = get(np_node),
     Sids = case maps:get(<<"server_ids">>, C, []) of X when is_list(X) -> X; _ -> [] end,
@@ -292,7 +310,7 @@ sent(_, {error, no_proxy}) -> deny(503, <<"no proxy online for this server">>);
 sent(L, R) -> {ok, R#{<<"conn_id">> => <<>>, <<"line_id">> => maps:get(<<"id">>, L), <<"content">> => #{}}}.
 
 %% anti-block routing: the viewer's country, and whether his line goes through a proxy whatever the country (Force proxy)
-anti_block(L) -> #{cc => cc(), force => maps:get(<<"force_proxy">>, L, false) =:= true, ip => case get(np_ip) of I when is_binary(I) -> I; _ -> <<>> end}.
+anti_block(L) -> #{cc => cc(), force => maps:get(<<"force_proxy">>, L, false) =:= true, line => np_util:int(maps:get(<<"id">>, L, 0), 0), ip => case get(np_ip) of I when is_binary(I) -> I; _ -> <<>> end}.
 
 via() -> case get(np_via) of V when is_integer(V) -> V; _ -> 0 end.
 
@@ -353,7 +371,9 @@ node_content1(C, Node) ->
                             P -> np_cluster:relay(P, maps:get(<<"id">>, C), Node)
                         end,
     C0 = case maps:get(<<"type">>, C, <<"live">>) of
-             <<"created">> -> C#{<<"sources">> => playlist_sources(maps:get(<<"playlist">>, C, <<"[]">>), Node)};
+             <<"created">> ->
+                 Its = playlist_sources(maps:get(<<"playlist">>, C, <<"[]">>), Node),
+                 C#{<<"sources">> => [S || {S, _, _} <- Its], <<"titles">> => [T || {_, T, _} <- Its], <<"durations">> => [D || {_, _, D} <- Its]};
              _ -> C
          end,
     C1 = maps:without([<<"server_tree">>, <<"tree_fallback">>, <<"tv_archive">>, <<"tv_archive_days">>, <<"archive_server_id">>, <<"playlist">>], C0),
@@ -371,13 +391,15 @@ tracks(_) -> tracks(#{}).
 playlist_sources(P, Node) ->
     Pj = case P of B when is_binary(B) -> B; M -> np_util:enc(M) end,
     Local = "(x.server_id IS NULL OR x.server_id = $2 OR x.source NOT LIKE '/%')",
-    [S || #{<<"src">> := S} <- np_db:rows(
+    %% {source, title, seconds (0 = unknown)}: titles and lengths for Now playing
+    [{S, T, D} || #{<<"src">> := S, <<"t">> := T, <<"d">> := D} <- np_db:rows(
         ["WITH it AS (SELECT value AS v, ordinality AS o FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY) "
-         "SELECT src FROM ("
-         "SELECT it.o, 0 AS s, 0 AS e, x.source AS src FROM it JOIN movies x ON it.v->>'type' = 'movie' AND x.id = (it.v->>'id')::bigint WHERE x.enabled AND ", Local,
-         " UNION ALL SELECT it.o, x.season, x.episode, x.source FROM it JOIN episodes x ON (it.v->>'type' = 'episode' AND x.id = (it.v->>'id')::bigint) "
+         "SELECT src, coalesce(t, '') AS t, coalesce(d, 0) * 60 AS d FROM ("
+         "SELECT it.o, 0 AS s, 0 AS e, x.source AS src, x.name AS t, x.duration_min AS d FROM it JOIN movies x ON it.v->>'type' = 'movie' AND x.id = (it.v->>'id')::bigint WHERE x.enabled AND ", Local,
+         " UNION ALL SELECT it.o, x.season, x.episode, x.source, (SELECT name FROM series WHERE id = x.series_id) || ' S' || lpad(x.season::text, 2, '0') || 'E' || lpad(x.episode::text, 2, '0'), "
+         "x.duration_min FROM it JOIN episodes x ON (it.v->>'type' = 'episode' AND x.id = (it.v->>'id')::bigint) "
          "OR (it.v->>'type' = 'series' AND x.series_id = (it.v->>'id')::bigint) WHERE x.enabled AND ", Local,
-         " UNION ALL SELECT it.o, 0, 0, it.v->>'path' FROM it WHERE it.v->>'type' = 'file' AND coalesce(it.v->>'path', '') <> '') q ORDER BY o, s, e"],
+         " UNION ALL SELECT it.o, 0, 0, it.v->>'path', regexp_replace(it.v->>'path', '^.*/', ''), NULL FROM it WHERE it.v->>'type' = 'file' AND coalesce(it.v->>'path', '') <> '') q ORDER BY o, s, e"],
         [Pj, Node]), S =/= <<>>].
 
 route(L, C, Type, Id, Ip, Ua, Fmt) ->
@@ -413,7 +435,7 @@ route_module(L, C, Mod, Path, Type, Id, Ip, Ua, Fmt) ->
     case get(np_node) of
         1 ->
             case np_modules:viewer_source(Mod, Path) of
-                {ok, Url, Key} -> connect_here(L, (node_content(C, 1))#{<<"sources">> => [], <<"viewer">> => Url, <<"viewer_key">> => Key}, Type, Id, Ip, Ua, Fmt);
+                {ok, Url, Key} -> connect(L, (node_content(C, 1))#{<<"sources">> => [], <<"viewer">> => Url, <<"viewer_key">> => Key}, Type, Id, Ip, Ua, Fmt);
                 error -> deny(503, <<"the module making this channel is not running">>)
             end;
         _ ->
@@ -529,12 +551,17 @@ no2nd(L) ->
     np_util:sb(<<"disallow_2nd_ip_con">>) andalso not rs(L, <<"restreamer_multi_ip">>)
         andalso (Max =< 0 orelse np_util:int(maps:get(<<"max_connections">>, L, 0), 0) =< Max).
 
+connect(#{<<"preview">> := true} = L, C, Type, Id, Ip, Ua, Fmt) -> connect_here(L, C, Type, Id, Ip, Ua, Fmt);
 connect(L, C, Type, Id, Ip, Ua, Fmt) ->
     case not rs(L, <<"restreamer_bypass_proxy">>) andalso hidden(L, get(np_node)) of
         {true, R} -> sent(L, R);
         false -> connect_here(L, C, Type, Id, Ip, Ua, Fmt)
     end.
 
+%% admin quick preview: not counted as a viewer of any line
+connect_here(#{<<"preview">> := true}, C, Type, Id, Ip, _Ua, _Fmt) ->
+    Cid = binary:encode_hex(crypto:hash(sha, [<<"preview|">>, Ip, $|, Type, $|, integer_to_binary(Id)]), lowercase),
+    {ok, #{<<"conn_id">> => <<"pv", Cid/binary>>, <<"line_id">> => 0, <<"close">> => [], <<"restreamer">> => false, <<"content">> => conn_content(C)}};
 connect_here(L, C, Type, Id, Ip, Ua, Fmt) ->
     Lid = maps:get(<<"id">>, L),
     LidB = integer_to_binary(Lid),
@@ -601,10 +628,51 @@ connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, _LidB, Cid) ->
             stats(R, L, Ip, Ua, Type, Id, Cid),
             viewer(R, Cid, L, F),
             {ok, #{<<"conn_id">> => Cid, <<"line_id">> => Lid, <<"close">> => Close, <<"restreamer">> => maps:get(<<"is_restreamer">>, L, false) =:= true,
-                   <<"content">> => maps:with([<<"id">>, <<"name">>, <<"sources">>, <<"user_agent">>, <<"headers">>, <<"proxy">>, <<"container">>, <<"server_ids">>, <<"enabled">>,
-                                            <<"always_on">>, <<"stopped">>, <<"relay">>, <<"relay_pin">>, <<"relay_fallback">>, <<"archive_days">>, <<"drm_keys">>, <<"type">>, <<"subtitles">>, <<"tracks">>,
-                                            <<"viewer">>, <<"viewer_key">>], C)}}
+                   <<"content">> => conn_content(C)}}
     end.
+
+conn_content(C) ->
+    maps:with([<<"id">>, <<"name">>, <<"sources">>, <<"user_agent">>, <<"headers">>, <<"proxy">>, <<"container">>, <<"server_ids">>, <<"enabled">>,
+               <<"always_on">>, <<"stopped">>, <<"relay">>, <<"relay_pin">>, <<"relay_fallback">>, <<"archive_days">>, <<"drm_keys">>, <<"type">>, <<"subtitles">>, <<"tracks">>,
+               <<"viewer">>, <<"viewer_key">>, <<"titles">>, <<"durations">>], C).
+
+%% quick preview in the panel (like XUI): a signed link valid 2 hours for one channel / movie / episode
+preview_url(Kind, Id, Admin, Base) ->
+    Q = case Kind of
+            <<"live">> -> {<<"live">>, <<"live">>, "SELECT name, 'm3u8' FROM streams WHERE id = $1"};
+            <<"movie">> -> {<<"movie">>, <<"movie">>, "SELECT name, coalesce(nullif(container, ''), 'mp4') FROM movies WHERE id = $1"};
+            <<"episode">> -> {<<"series">>, <<"series">>, "SELECT se.name || ' S' || lpad(e.season::text, 2, '0') || 'E' || lpad(e.episode::text, 2, '0'), "
+                                                       "coalesce(nullif(e.container, ''), 'mp4') FROM episodes e JOIN series se ON se.id = e.series_id WHERE e.id = $1"};
+            _ -> none
+        end,
+    case Q of
+        none -> {error, <<"unknown kind">>};
+        {Type, Path, Sql} ->
+            case np_db:q(Sql, [Id]) of
+                {ok, _, [{Name, Ext}]} ->
+                    Exp = np_util:now() + 7200,
+                    Tok = <<(integer_to_binary(Exp))/binary, "-", (integer_to_binary(Admin))/binary, "-", (preview_mac(Type, Id, Admin, Exp))/binary>>,
+                    IdB = integer_to_binary(Id),
+                    {ok, #{<<"url">> => <<Base/binary, "/", Path/binary, "/np-preview/", Tok/binary, "/", IdB/binary, ".", Ext/binary>>,
+                           <<"name">> => Name, <<"format">> => Ext, <<"expires">> => Exp}};
+                _ -> {error, <<"not found">>}
+            end
+    end.
+
+preview_mac(Type, Id, Admin, Exp) ->
+    M = crypto:mac(hmac, sha256, list_to_binary(np_util:env("NP_INTERNAL_KEY")), io_lib:format("preview:~s:~b:~b:~b", [Type, Id, Admin, Exp])),
+    binary:part(binary:encode_hex(M, lowercase), 0, 32).
+
+preview_ok(Tok, Type, Id) when is_binary(Tok) ->
+    case binary:split(Tok, <<"-">>, [global]) of
+        [ExpB, AdminB, Mac] ->
+            try {binary_to_integer(ExpB), binary_to_integer(AdminB)} of
+                {Exp, Admin} -> Exp > np_util:now() andalso np_util:same(Mac, preview_mac(Type, Id, Admin, Exp))
+            catch _:_ -> false
+            end;
+        _ -> false
+    end;
+preview_ok(_, _, _) -> false.
 
 fields(L, Type, Id, Name, Ip, Ua, Fmt) ->
     Owner = case maps:get(<<"owner_id">>, L) of null -> <<>>; O -> integer_to_binary(O) end,

@@ -33,9 +33,18 @@ const (
 var ringPool = sync.Pool{New: func() any { b := make([]byte, ringSize); return &b }}
 
 // Hub: one upstream per live stream, shared by every viewer (TS ring + HLS segments)
+// created channel: the item playing now (like XUI: 5/30 - Movie, next in 12 min)
+type nowPlaying struct {
+	index, total int
+	title        string
+	start        time.Time
+	dur          float64
+}
+
 type Hub struct {
 	id         int64
-	mu         sync.Mutex // cfg, source state, counters
+	now        *nowPlaying // under mu
+	mu         sync.Mutex  // cfg, source state, counters
 	cfg        Content
 	rmu        sync.RWMutex // ring: viewers copy in parallel, the source writes alone
 	buf        []byte
@@ -357,6 +366,9 @@ func (h *Hub) stats(hls int) map[string]any {
 	}
 	if d := h.drmLocked(); d != nil {
 		m["drm"] = d
+	}
+	if n := h.now; n != nil && st == "online" {
+		m["now"] = map[string]any{"index": n.index, "total": n.total, "title": n.title, "elapsed": int(time.Since(n.start).Seconds()), "duration": int(n.dur)}
 	}
 	return m
 }

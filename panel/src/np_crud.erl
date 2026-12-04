@@ -10,7 +10,8 @@ spec(<<"categories">>) ->
                "ELSE (SELECT count(*) FROM series WHERE category_id = t.id OR t.id = ANY(category_ids)) END) AS items"};
 spec(<<"streams">>) ->
     #{t => "streams", cols => [name, category_id, sources, proxy_id, user_agent, headers, epg_channel_id, epg_source_id, epg_lang, logo, always_on, enabled, sort, notes, server_ids,
-                         server_tree, tree_fallback, tv_archive, tv_archive_days, archive_server_id, drm_keys, stream_type, playlist, tracks, auto_restart],
+                         server_tree, tree_fallback, tv_archive, tv_archive_days, archive_server_id, drm_keys, stream_type, playlist, tracks, auto_restart,
+                         sync_name, sync_logo, provider_id, provider_ref],
       search => [id, name, notes, epg_channel_id, sources], filters => [category_id, enabled, provider_id, stream_type], order => "t.sort, t.id", hide => [<<"drm_keys">>],
       extra_qs => fun restart_cols/1, sort_extra => [<<"restarts">>, <<"failures">>, <<"category_name">>], sort_fun => fun stream_sort/3,
       conds => [problem_cond(), {<<"server_id">>, fun(<<"none">>) -> {"cardinality(t.server_ids) = 0", none}; (V) -> {"?::bigint = ANY(t.server_ids)", np_util:int(V)} end},
@@ -82,8 +83,7 @@ spec(<<"proxies">>) ->
 spec(<<"proxy_regions">>) ->
     #{t => "proxy_regions", cols => [name, countries, enabled, proxy_ids, relay_ids, notes], search => [id, name, notes], filters => [enabled], order => "t.id", extra => ""};
 spec(<<"proxy_relays">>) ->
-    #{t => "proxy_relays", cols => [name, url, server_id, enabled, notes], search => [id, name, url, notes], filters => [server_id, enabled], order => "t.id",
-      extra => ", (SELECT name FROM servers WHERE id = t.server_id) AS server_name"};
+    #{t => "proxy_relays", cols => [name, url, kind, check_msg, enabled, notes], search => [id, name, url, notes], filters => [kind, enabled], order => "t.id", extra => ""};
 spec(<<"providers">>) ->
     #{t => "providers", hide => [<<"password_hash">>, <<"password">>], cols => [name, url, username, password, proxy_id, user_agent, output, enabled, notes], search => [name, url, username],
       filters => [enabled], order => "t.id",

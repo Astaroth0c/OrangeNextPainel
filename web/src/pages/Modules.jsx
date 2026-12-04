@@ -8,6 +8,7 @@ import { Creator, JobStatus, ReportModal, ReviewModal, ScanBadge, Unlock, useJob
 import { useAuth } from "../App";
 import { can } from "../perms";
 import { ModuleView } from "../moduleUi";
+import { ModuleMarket } from "./ModuleMarket";
 
 async function uploadZip(file) {
   const r = await fetch("/api/admin/modules/upload", { method: "POST", headers: { Authorization: "Bearer " + auth.token, "Content-Type": "application/zip" }, body: file });
@@ -46,7 +47,7 @@ function InstallModal({ open, onClose, onReview }) {
           <input type="file" accept=".zip,application/zip" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="module-zip-input" className="text-xs text-slate-300" />
         </Field>
       ) : (
-        <Field label="GitHub repository" hint="Public repository with module.json. Its latest release is installed (else its main branch); the panel checks for updates every day">
+        <Field label="GitHub repository" hint="Public repository with module.json. Its latest release is installed (else its main branch); the panel checks for updates every 6 hours">
           <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/owner/module" data-testid="module-github-input" />
         </Field>
       )}
@@ -217,6 +218,7 @@ export default function Modules() {
           ? <p className="p-6 text-xs text-slate-500" data-testid="modules-empty">No module yet. Install one from a .zip or a GitHub repository.</p>
           : rows.map((m) => <ModuleRow key={m.id} m={m} act={act} full={full} />)}
       </Card>
+      <ModuleMarket rows={rows} full={full} onReview={setRv} />
       {full ? <ExampleCard rows={rows} onReview={setRv} />
         : <p className="mt-3 text-[11px] text-slate-500" data-testid="modules-full-admin-only">Only a full administrator can install, update, turn on or remove modules.</p>}
       <EnableModal m={en} onClose={() => setEn(null)} onDone={refresh} />

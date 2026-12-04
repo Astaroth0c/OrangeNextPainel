@@ -69,14 +69,24 @@ func (h *Hub) pullPlaylist(ctx context.Context, c *Content, onData func()) error
 			onData()
 		}
 	}
+	learned := map[int]float64{} // length of the items without a known duration, measured on the first loop
+	defer func() { h.mu.Lock(); h.now = nil; h.mu.Unlock() }()
 	for ctx.Err() == nil {
 		played := 0
 		for i, src := range c.Sources {
 			if ctx.Err() != nil {
 				return nil
 			}
+			n := &nowPlaying{index: i + 1, total: len(c.Sources), title: itemTitle(c, i, src), start: time.Now(), dur: learned[i]}
+			if i < len(c.Durations) && c.Durations[i] > 0 {
+				n.dur = float64(c.Durations[i])
+			}
+			h.mu.Lock()
+			h.now = n
+			h.mu.Unlock()
 			end, err := h.playItem(ctx, src, c, &prev, &ver, out, pc, started)
 			if end > out {
+				learned[i] = float64(end-out) / 90000
 				out, played = end+18000, played+1
 			}
 			if err != nil && ctx.Err() == nil {
@@ -88,6 +98,13 @@ func (h *Hub) pullPlaylist(ctx context.Context, c *Content, onData func()) error
 		}
 	}
 	return nil
+}
+
+func itemTitle(c *Content, i int, src string) string {
+	if i < len(c.Titles) && c.Titles[i] != "" {
+		return c.Titles[i]
+	}
+	return filepath.Base(src)
 }
 
 func (h *Hub) playItem(ctx context.Context, src string, c *Content, prev **tsMuxer, ver *byte, base int64, pc *pacer, started func()) (int64, error) {

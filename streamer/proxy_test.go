@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -164,8 +165,8 @@ func TestRelayToken(t *testing.T) {
 		relaySign(strconv.FormatInt(now.Unix()-1, 10) + "|4|81.2.69.1"), // expired
 		relaySign(exp + "|4|not-an-ip"),
 		relaySign(exp + "|0|81.2.69.1"),
-		strings.Replace(good, ".", "x.", 1), // payload changed
-		good[:len(good)-1] + "0",            // signature changed
+		strings.Replace(good, ".", "x.", 1),                                                       // payload changed
+		good[:len(good)-1] + map[bool]string{true: "1", false: "0"}[strings.HasSuffix(good, "0")], // signature changed
 		"garbage",
 	}
 	for i, b := range bad {
@@ -176,16 +177,16 @@ func TestRelayToken(t *testing.T) {
 	r := httptest.NewRequest("GET", "/np-r/"+good+"/live/u/p/1.ts", nil)
 	r.RemoteAddr = "198.51.100.9:4000"
 	w := httptest.NewRecorder()
-	r2, ok := relayIn(w, r)
+	r2, _, ok := relayIn(w, r)
 	if !ok || r2.URL.Path != "/live/u/p/1.ts" || clientIP(r2) != "81.2.69.1" || viaOf(r2) != -4 {
 		t.Fatalf("relayed request: ok=%v path=%s ip=%s via=%d", ok, r2.URL.Path, clientIP(r2), viaOf(r2))
 	}
 	w = httptest.NewRecorder()
-	if _, ok := relayIn(w, httptest.NewRequest("GET", "/np-r/"+bad[0]+"/live/u/p/1.ts", nil)); ok || w.Code != 403 {
+	if _, _, ok := relayIn(w, httptest.NewRequest("GET", "/np-r/"+bad[0]+"/live/u/p/1.ts", nil)); ok || w.Code != 403 {
 		t.Fatalf("expired token: %d", w.Code)
 	}
 	w = httptest.NewRecorder()
-	if _, ok := relayIn(w, httptest.NewRequest("GET", "/np-r/ping", nil)); ok || w.Body.String() != "np-relay-ok" {
+	if _, _, ok := relayIn(w, httptest.NewRequest("GET", "/np-r/ping", nil)); ok || w.Body.String() != fmt.Sprintf("np-relay-ok:%d", nodeID) {
 		t.Fatal("ping")
 	}
 	// a viewer cannot fake the relay context with a header

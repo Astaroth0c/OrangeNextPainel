@@ -12,9 +12,9 @@ import AntiBlock from "./AntiBlock";
 const TYPES = [
   { k: "socks5", label: "SOCKS5 proxy", icon: Network, perm: "proxies", text: "An existing SOCKS5 proxy (host, port, login). Your servers use it to fetch channel sources, and a VPS proxy can go out through it (anti-block)." },
   { k: "http", label: "HTTP proxy", icon: Globe, perm: "proxies", text: "An existing HTTP proxy (host, port, login). Your servers use it to fetch channel sources, and a VPS proxy can go out through it (anti-block)." },
-  { k: "vps", label: "Install on a VPS", icon: Server, perm: "servers", text: "The panel installs a proxy on your VPS over SSH. Viewers connect to it and never see your servers' address (Enable proxy or anti-block regions)." },
+  { k: "vps", label: "Install on a VPS", icon: Server, perm: "servers", text: "The panel installs a proxy on your VPS over SSH, to hide your servers (Enable proxy). For anti-block, use Anti-block relay below." },
   { k: "region", label: "Anti-block region", icon: Globe2, perm: "proxies", text: "Countries (e.g. GB) whose viewers go through chosen proxies, with an on/off switch for match days." },
-  { k: "relay", label: "HTTP(S) relay (Nginx / CDN)", icon: Link2, perm: "proxies", text: "An address of yours that forwards viewers to one server (BunnyCDN, Gcore, Nginx), usable by anti-block regions." },
+  { k: "relay", label: "Anti-block relay (VPS / HTTPS / SOCKS5)", icon: Link2, perm: "proxies", text: "Viewers of a region connect to it and stay on it; it fetches what they watch from the right server. No server to choose. A VPS already installed can be chosen." },
 ];
 
 function TypePicker({ open, onClose, onPick, user }) {
@@ -49,6 +49,7 @@ export default function ProxiesHub() {
   const choose = (k) => {
     setPick(false);
     if (k === "vps") { setTab("servers"); setVpsTick((n) => n + 1); }
+    else if (k === "vps_relay") { setTab("servers"); setVpsTick((t) => ({ relay: true, n: (t?.n || 0) + 1 })); }
     else if (k === "region") { setTab("regions"); setRegTick((t) => ({ k: "region", n: (t?.n || 0) + 1 })); }
     else if (k === "relay") { setTab("regions"); setRegTick((t) => ({ k: "relay", n: (t?.n || 0) + 1 })); }
     else { setTab("sources"); setSrcNew({ form: { type: k, port: k === "socks5" ? 1080 : 8080 } }); }
@@ -59,7 +60,7 @@ export default function ProxiesHub() {
         <Button variant="primary" icon={Plus} onClick={() => setPick(true)} data-testid="add-proxy-btn">Add proxy</Button>
       </PageHead>
       {tabs.length > 1 && <Tabs testid="proxies-tab" value={tab} onChange={setTab} tabs={tabs} />}
-      {tab === "servers" ? <Servers view="proxies" addTick={vpsTick} /> : tab === "regions" ? <AntiBlock addTick={regTick} /> : <SourceProxies openNew={srcNew} />}
+      {tab === "servers" ? <Servers view="proxies" addTick={vpsTick} /> : tab === "regions" ? <AntiBlock addTick={regTick} onAddVps={() => choose("vps_relay")} /> : <SourceProxies openNew={srcNew} />}
       <TypePicker open={pick} onClose={() => setPick(false)} onPick={choose} user={user} />
     </div>
   );

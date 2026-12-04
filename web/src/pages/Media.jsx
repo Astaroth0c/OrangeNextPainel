@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowDown, ArrowUp, AudioLines, Gauge, KeyRound, Plus, Radio, Server, Trash2, Video } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, AudioLines, FolderOpen, Gauge, KeyRound, Plus, Radio, Server, Trash2, Video } from "lucide-react";
+import { FileBrowser } from "./VodPickers";
 import { api, fmt } from "../api";
 import { Button, IconBtn, Input, Modal, Select, Status, useToast } from "../ui";
 
@@ -140,6 +141,20 @@ export function PlaylistField({ value = [], onChange }) {
     return s ? (lists[type] || []).filter((i) => i.name.toLowerCase().includes(s)).slice(0, 30) : [];
   }, [q, type, lists]);
   const add = (it) => { onChange([...value, it]); setQ(""); };
+  const toast = useToast();
+  const [browse, setBrowse] = useState(false);
+  const [servers, setServers] = useState([]);
+  useEffect(() => { if (type === "file" && !servers.length) api("/admin/servers").then((s) => setServers(s.filter((x) => x.role !== "proxy"))).catch(() => {}); }, [type, servers.length]);
+  // XC VM style: every video file of the folder, in name order
+  const addFolder = async ({ server_id, path }) => {
+    try {
+      const r = await api("/admin/vod_browse", { method: "POST", body: { server_id, path } });
+      const vids = (r.files || []).filter((x) => x.kind === "video").map((x) => x.path || `${r.path.replace(/\/$/, "")}/${x.name}`).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+      if (!vids.length) { toast("No video file in this folder", "err"); return; }
+      onChange([...value, ...vids.map((p) => ({ type: "file", path: p }))]);
+      toast(`${vids.length} file(s) added`);
+    } catch (e) { toast(e.message, "err"); }
+  };
   const move = (i, d) => { const a = [...value]; [a[i], a[i + d]] = [a[i + d], a[i]]; onChange(a); };
   return (
     <div className="space-y-2" data-testid="playlist-field">
@@ -161,7 +176,10 @@ export function PlaylistField({ value = [], onChange }) {
           placeholder={type === "file" ? "/home/vod/clip.mkv (TS, MP4 or MKV)" : `Search a ${type === "movie" ? "movie" : "series"} by name`}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (type === "file" && q.trim()) add({ type: "file", path: q.trim() }); } }} />
         {type === "file" && <Button icon={Plus} disabled={!q.trim()} onClick={() => add({ type: "file", path: q.trim() })} data-testid="playlist-add-file-btn">Add</Button>}
+        {type === "file" && <Button icon={FolderOpen} disabled={!servers.length} onClick={() => setBrowse(true)} data-testid="playlist-browse-btn">Browse</Button>}
       </div>
+      <FileBrowser open={browse} onClose={() => setBrowse(false)} servers={servers} onPick={({ path }) => add({ type: "file", path })}
+        onFolder={addFolder} folderLabel="Add every video of this folder" />
       {found.length > 0 && (
         <div className="rounded-md border border-white/10 divide-y divide-white/5 max-h-48 overflow-y-auto" data-testid="playlist-search-results">
           {found.map((i) => (

@@ -68,7 +68,7 @@ func clientIP(r *http.Request) string {
 		return h.ip
 	}
 	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if v := r.Header.Get("X-Np-Viewer"); v != "" && net.ParseIP(v) != nil && proxyVia(ip) > 0 {
+	if v := r.Header.Get("X-Np-Viewer"); v != "" && net.ParseIP(v) != nil && gatewayOf(r) > 0 {
 		return v
 	}
 	if cfg().Cloudflare {

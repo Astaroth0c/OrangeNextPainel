@@ -6,7 +6,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -20,7 +19,6 @@ import (
 	"net/url"
 	"os"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,6 +34,7 @@ var (
 	hideCC      = map[string]bool{} // anti-block regions turned on: their viewers are handed out by the panel
 	ccOf        = viewerCC
 	routes      = map[string]*upstream{}
+	routesByLB  = map[int64]*upstream{}
 	proxyExit   string // SOCKS5 / HTTP proxy this VPS proxy reaches the servers through ("" = straight)
 	proxyActive atomic.Int64
 )
@@ -43,10 +42,12 @@ var (
 type proxyNode struct {
 	ID      int64
 	Parents []int64
+	FP      string // its link certificate: requests from it must come over TLS with it
 }
 
 type upstream struct {
 	base   string
+	plain  string // http:// address of the server when reached over the encrypted link
 	prefix string
 	rp     *httputil.ReverseProxy
 }
@@ -59,30 +60,39 @@ func setProxies(raw json.RawMessage) {
 			ID      int64   `json:"id"`
 			IP      string  `json:"ip"`
 			Parents []int64 `json:"parents"`
+			FP      string  `json:"fp"`
 		} `json:"list"`
 		Hide   bool     `json:"hide"`
 		HideCC []string `json:"hide_cc"`
 		Routes []struct {
 			Seg string `json:"seg"`
 			URL string `json:"url"`
+			ID  int64  `json:"id"`
+			Pin string `json:"pin"`
 		} `json:"routes"`
+		GwPub string   `json:"gw_pub"`
+		Fw    []string `json:"fw"`
 		Ports *struct {
 			HTTP  int `json:"http"`
 			HTTPS int `json:"https"`
 		} `json:"ports"`
-		Panel string `json:"panel"`
-		Exit  string `json:"exit"`
+		Panel string   `json:"panel"`
+		Exit  string   `json:"exit"`
+		Hubs  []hubDef `json:"hubs"`
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return
 	}
 	if v.Ports != nil {
 		go applyPorts(v.Ports.HTTP, v.Ports.HTTPS)
+		go applyEdgeFirewall(v.Fw, []int{v.Ports.HTTP, v.Ports.HTTPS})
 	}
+	setGatewayKey(v.GwPub)
 	movePanel(v.Panel)
+	setHubs(v.Hubs)
 	m := map[string]proxyNode{}
 	for _, p := range v.List {
-		m[p.IP] = proxyNode{p.ID, p.Parents}
+		m[p.IP] = proxyNode{p.ID, p.Parents, p.FP}
 	}
 	proxyMu.Lock()
 	defer proxyMu.Unlock()
@@ -96,17 +106,32 @@ func setProxies(raw json.RawMessage) {
 		return
 	}
 	next := map[string]*upstream{}
+	byLB := map[int64]*upstream{}
 	same := v.Exit == proxyExit
 	proxyExit = v.Exit
 	tr := exitTransport(v.Exit)
 	for _, r := range v.Routes {
-		if u, ok := routes[r.Seg]; ok && u.base == r.URL && same {
+		base, rtr, plain := r.URL, tr, ""
+		// over the encrypted link (TLS 1.3, both certificates pinned) once both sides have one
+		if r.Pin != "" && linkState().cert != nil && strings.HasPrefix(base, "http://") {
+			plain, base = base, "https://"+strings.TrimPrefix(base, "http://")
+			rtr = linkTransport(r.Pin)
+			if v.Exit != "" {
+				rtr = rtr.Clone()
+				rtr.Proxy = exitTransport(v.Exit).Proxy
+			}
+		}
+		if u, ok := routes[r.Seg]; ok && u.base == base && same {
 			next[r.Seg] = u
-		} else if u, err := newUpstream(r.Seg, r.URL, tr); err == nil {
+		} else if u, err := newUpstream(r.Seg, base, rtr); err == nil {
+			u.plain = plain
 			next[r.Seg] = u
 		}
+		if u := next[r.Seg]; u != nil && r.ID > 0 {
+			byLB[r.ID] = u
+		}
 	}
-	routes = next
+	routes, routesByLB = next, byLB
 	log.Printf("proxy routes: %d server(s)%s", len(next), map[bool]string{true: ", through the exit proxy", false: ""}[v.Exit != ""])
 }
 
@@ -133,24 +158,6 @@ type relayKey struct{}
 type relayHit struct {
 	ip string
 	id int64
-}
-
-// /np-r/<token>/<path> from an HTTP(S) relay: the viewer's address comes from the token the panel signed, the request
-// then goes on as /<path>. /np-r/ping answers the panel's health check through the relay
-func relayIn(w http.ResponseWriter, r *http.Request) (*http.Request, bool) {
-	tok, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/np-r/"), "/")
-	if tok == "ping" && rest == "" {
-		w.Write([]byte("np-relay-ok"))
-		return r, false
-	}
-	h, ok := relayToken(tok, time.Now())
-	if !ok || rest == "" {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return r, false
-	}
-	r = r.WithContext(context.WithValue(r.Context(), relayKey{}, h))
-	r.URL.Path, r.URL.RawPath = "/"+rest, ""
-	return r, true
 }
 
 // <base64url(expiry|relay id|viewer ip)>.<hmac>, signed with this server's key
@@ -180,24 +187,12 @@ func relayToken(tok string, now time.Time) (relayHit, bool) {
 	return relayHit{f[2], id}, true
 }
 
-// proxy a request came through (0 = the viewer connected directly)
-func proxyVia(peer string) int64 {
-	proxyMu.RLock()
-	p, ok := proxyByIP[peer]
-	proxyMu.RUnlock()
-	if ok && slices.Contains(p.Parents, nodeID) {
-		return p.ID
-	}
-	return 0
-}
-
 // a relay is told to the panel as -id (a proxy as its id)
 func viaOf(r *http.Request) int64 {
 	if h, ok := r.Context().Value(relayKey{}).(relayHit); ok {
 		return -h.id
 	}
-	peer, _, _ := net.SplitHostPort(r.RemoteAddr)
-	return proxyVia(peer)
+	return gatewayOf(r)
 }
 
 var proxyTransport = &http.Transport{
@@ -253,11 +248,16 @@ func newUpstream(seg, base string, tr *http.Transport) (*upstream, error) {
 
 // keep the viewer on the proxy: redirects and playlist entries that point to the parent get the route prefix
 func (up *upstream) fixResponse(res *http.Response) error {
+	pre := up.prefixFor(res.Request)
 	if loc := res.Header.Get("Location"); loc != "" {
-		res.Header.Set("Location", up.ref(loc))
+		res.Header.Set("Location", up.refP(loc, pre))
+	}
+	for _, h := range []string{"Server", "X-Np-Node", "X-Np-Server"} {
+		res.Header.Del(h)
 	}
 	ct := strings.ToLower(res.Header.Get("Content-Type"))
-	if !strings.Contains(ct, "mpegurl") && !strings.HasSuffix(res.Request.URL.Path, ".m3u8") {
+	dash := strings.Contains(ct, "dash+xml") || strings.HasSuffix(res.Request.URL.Path, ".mpd")
+	if !dash && !strings.Contains(ct, "mpegurl") && !strings.HasSuffix(res.Request.URL.Path, ".m3u8") {
 		return nil
 	}
 	b, err := io.ReadAll(io.LimitReader(res.Body, 16<<20))
@@ -265,21 +265,33 @@ func (up *upstream) fixResponse(res *http.Response) error {
 	if err != nil {
 		return err
 	}
-	b = up.playlist(b)
+	if dash {
+		b = up.mpd(b, pre)
+	} else {
+		b = (&upstream{base: up.base, plain: up.plain, prefix: pre}).playlist(b)
+	}
 	res.Body = io.NopCloser(bytes.NewReader(b))
 	res.ContentLength = int64(len(b))
 	res.Header.Set("Content-Length", strconv.Itoa(len(b)))
 	return nil
 }
 
-func (up *upstream) ref(u string) string {
+func (up *upstream) ref(u string) string { return up.refP(u, up.prefix) }
+
+func (up *upstream) refP(u, prefix string) string {
 	switch {
 	case strings.HasPrefix(u, "//"):
 		return u
 	case strings.HasPrefix(u, "/"):
-		return up.prefix + u
+		return prefix + u
 	case strings.HasPrefix(u, up.base+"/"):
-		return up.prefix + strings.TrimPrefix(u, up.base)
+		return prefix + strings.TrimPrefix(u, up.base)
+	case up.plain != "" && strings.HasPrefix(u, up.plain+"/"):
+		return prefix + strings.TrimPrefix(u, up.plain)
+	case strings.HasPrefix(u, "http://") || strings.HasPrefix(u, "https://"):
+		if o := otherRoute(u); o != "" {
+			return o
+		}
 	}
 	return u
 }
@@ -328,9 +340,24 @@ func (w *proxyWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
 func serveProxy(w http.ResponseWriter, r *http.Request) {
 	seg, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
-	proxyMu.RLock()
-	up := routes[seg]
-	proxyMu.RUnlock()
+	var up *upstream
+	pre := ""
+	if seg == "t" {
+		tok, r2, _ := strings.Cut(rest, "/")
+		if t, ok := gatewayToken(tok, time.Now()); ok {
+			proxyMu.RLock()
+			up = routesByLB[t.lb]
+			proxyMu.RUnlock()
+			pre, rest = "/t/"+tok, r2
+		} else {
+			http.Error(w, "link expired: open the channel again", http.StatusForbidden)
+			return
+		}
+	} else {
+		proxyMu.RLock()
+		up = routes[seg]
+		proxyMu.RUnlock()
+	}
 	if up == nil || rest == "" {
 		http.NotFound(w, r)
 		return
@@ -350,6 +377,9 @@ func serveProxy(w http.ResponseWriter, r *http.Request) {
 	proxyActive.Add(1)
 	defer proxyActive.Add(-1)
 	r.URL.Path, r.URL.RawPath = "/"+rest, ""
+	if pre != "" {
+		r = withPrefix(r, pre)
+	}
 	up.rp.ServeHTTP(&proxyWriter{ResponseWriter: w, rc: http.NewResponseController(w)}, r)
 }
 

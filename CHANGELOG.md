@@ -3,6 +3,62 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.144
+
+- **Provider name / logo sync (like XC VM)**: Edit stream > *Sync with provider*: the channel's name and/or logo follow
+  the provider's channel (exact name, no prefix kept). The provider's channel is found from the stream's source, or chosen
+  by hand. Checked every 15 minutes; each change is in the activity log (old and new value). Live channels only.
+- **Created channels: whole folder**: *Browse* next to the playlist opens the server's files; *Add every video of this
+  folder* adds each video of the folder, in name order (1, 2, 10).
+- **Created channels: Now playing** (like XUI): under the channel's name, `5/30 · Movie name · next in 12 min`. The length
+  comes from the movie / episode information, else from the first time the file played.
+- **Quick preview** (like XUI): a Preview button on live streams, movies and episodes plays them in a small player inside
+  the panel (HLS for live). The link is signed for that one item, valid 2 hours, and is not counted as a line connection.
+  *Copy link* opens it in VLC when the browser cannot play the file (e.g. .ts, .avi).
+- **Anti-block relays: no server to choose, they serve the stream to the viewer** (Proxies > Anti-block regions > *Add
+  relay*: VPS, HTTPS address or SOCKS5 address). The viewer of a region stays connected to the relay, which fetches what he
+  watches from the right server: live, movies, series, catch-up, module channels, and direct-source movies (they go through
+  the servers for these viewers).
+  - **VPS**: the panel installs its relay over SSH (no *Protects* to fill).
+  - **VPS already installed**: *Add relay > VPS* lists the VPS proxies the panel already installed: choose one and its
+    regions, nothing to reinstall (*Install on a new VPS* is still there).
+  - **HTTPS proxy** (IP, port, user, password): tested from each load balancer when you add it, kept only if it can deliver
+    to viewers (its port also takes incoming connections: SOCKS5 BIND with the same login, offered by many providers);
+    a proxy that only opens outgoing connections is refused with what a viewer would get (e.g. 407). Relays added before
+    (Nginx / CDN addresses) keep working: each is checked every 30 s towards every server and takes the viewers of the
+    servers it reaches (a CDN pointed at the main reaches them all).
+  - **SOCKS5**: through **BIND** (the proxy opens a port for each viewer, the stream comes back through it). Tested when you
+    add it (refused with the reason when the proxy does not offer BIND), then every 2 minutes. Best for live .ts.
+  - Existing relays keep working (their Nginx config forwarding everything to one server: they reach that server).
+- **Gateways (phase 1): viewers never reach a load balancer's address.** The main server still authenticates and picks the
+  server; it sends the viewer to a gateway (VPS proxy) with `/t/<token>`: a token **signed by the main only (Ed25519)** for
+  that gateway, that server and that line, valid 6 hours. The gateway checks it (it cannot make one) and relays the stream
+  (TS, HLS, DASH, Range, catch-up) to the server named in its routing table, never one given by the viewer.
+  - **Gateway → load balancer over TLS 1.3, both certificates pinned** (the encrypted link; gateways now get their link
+    certificate at install / update like load balancers). A load balancer only trusts a gateway's viewer address from its
+    IP and, once it has a certificate, over TLS with it.
+  - **Firewall on hidden load balancers**: with *Enable proxy* and a gateway for it, the load balancer's viewer ports accept
+    only the cluster's addresses (main, load balancers, gateways); never on the main server.
+  - **No address leaks**: redirects to another server of the cluster stay on the gateway, HLS playlists and DASH manifests
+    are rewritten, server headers removed.
+  - **Least loaded gateway**: of the next two gateways, the one with fewer viewers / less bandwidth for its limits (even split
+    while equal).
+- **SOCKS5 / HTTPS proxy relays are opened by the load balancer the viewer is sent to, never by the main**: tested from each
+  load balancer when added and every 2 minutes; a load balancer uses them only if its own test passed; not used for the
+  main's content. The viewer's address kept is the one the main saw (his real IP), not the one the proxy reports.
+- A relay that reaches no server any more shows *offline* at once in Anti-block regions.
+- **Live Connections: GeoIP**: the viewer's real IP with a small country badge (country name and internet provider on
+  hover), an *All countries* filter (with *Unknown*), and the search also finds a country by code or name.
+- **ClearKey channels: duplicate download back, safely** (Settings > Streaming > *Duplicate downloads on ClearKey channels*,
+  turned on once by this update): a segment is asked a second time on another connection only when it risks coming too
+  late (it plays soon and the download in progress will not make it, or nothing comes); a slow segment read ahead with
+  time to spare, or a download about to end, is never asked twice. Bounded so it cannot pile up: one duplicate at a time
+  per channel, about 10 % more traffic per channel at most, 32 at once per server, never queued, at most 8 connections to
+  one source through one proxy. Fewer reconnects of ClearKey channels on slow proxies, without the 1.2.123 extra traffic.
+- **Module market**: System > Modules lists community modules (first one: **OK Info Channel** by Mafy87), installed in one
+  click through the usual safety check. When a creator publishes a new version, the panel shows it within 6 hours (was 24):
+  in the module's row, in the market (*Update to vX.Y.Z*) and in the top bar (*1 module update*).
+
 ## 1.2.143
 
 - **Anti-block regions (ISP blocks on match days)**, Proxies > *Anti-block regions*: a region is a list of countries

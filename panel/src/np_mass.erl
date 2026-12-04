@@ -12,7 +12,7 @@ page(R) -> R.
 fields(<<"streams">>) ->
     [{category_id, "bigint"}, {enabled, "boolean"}, {always_on, "boolean"}, {proxy_id, "bigint"}, {user_agent, "text"}, {headers, "text"},
      {tv_archive, "boolean"}, {tv_archive_days, "int"}, {archive_server_id, "bigint"}, {tree_fallback, "boolean"}, {epg_source_id, "bigint"},
-     {epg_lang, "text"}, {notes, "text"}, {auto_restart, "jsonb"}];
+     {epg_lang, "text"}, {notes, "text"}, {auto_restart, "jsonb"}, {sync_name, "boolean"}, {sync_logo, "boolean"}];
 fields(<<"movies">>) ->
     [{category_id, "bigint"}, {enabled, "boolean"}, {proxy_id, "bigint"}, {user_agent, "text"}, {headers, "text"}, {container, "text"},
      {server_id, "bigint"}, {year, "int"}, {genre, "text"}, {direct_source, "boolean"}, {tmdb_language, "text"}];
@@ -321,7 +321,9 @@ after_edit(_, [], _, _) -> ok;
 after_edit(Res, Ids, Cols, Restart) ->
     _ = lists:member(Res, [<<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>]) andalso np_cache:bump() =:= ok,
     case Res of
-        <<"streams">> -> spawn(fun() -> np_admin:ctrl_ids(<<"reload">>, Ids, np_admin:restart_mode(Restart)) end);
+        <<"streams">> ->
+            _ = [x || {C, _, true} <- Cols, C =:= sync_name orelse C =:= sync_logo] =/= [] andalso spawn(fun() -> catch np_providers:sync_all() end) =/= x,
+            spawn(fun() -> np_admin:ctrl_ids(<<"reload">>, Ids, np_admin:restart_mode(Restart)) end);
         <<"lines">> ->
             case lists:keyfind(enabled, 1, Cols) of
                 {enabled, _, false} -> spawn(fun() -> [catch np_lines:kill_line(I) || I <- Ids] end);

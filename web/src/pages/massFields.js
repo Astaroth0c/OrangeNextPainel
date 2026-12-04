@@ -33,7 +33,7 @@ const F = {
 export const KINDS = {
   streams: {
     label: "Live channels", one: "channel", icon: Radio, page: "streams",
-    groups: ["General", "Playback", "Distribution", "Timeshift", "Guide (EPG)"],
+    groups: ["General", "Playback", "Distribution", "Timeshift", "Guide (EPG)", "Provider"],
     cols: [{ key: "name", label: "Channel" }, { key: "category_name", label: "Category" },
       { key: "server_ids", label: "Servers", render: (r, l) => (r.server_ids || []).map((i) => (l.servers || []).find((s) => s.id === i)?.name || `#${i}`).join(", ") || "—" },
       { key: "always_on", label: "Mode", render: (r) => (r.always_on ? "24/7" : "On demand") }, { key: "enabled", label: "Enabled", render: yes }],
@@ -50,6 +50,8 @@ export const KINDS = {
       { key: "archive_server_id", label: "Timeshift server", type: "select", options: (l) => opts(l.servers), none: "None", group: "Timeshift" },
       { key: "epg_source_id", label: "Guide source", type: "select", options: (l) => opts(l.epg_sources), none: "No guide source", group: "Guide (EPG)" },
       { key: "epg_lang", label: "Guide language", type: "text", group: "Guide (EPG)", hint: "e.g. fr, en" },
+      { key: "sync_name", label: "Name follows the provider", type: "bool", group: "Provider", hint: "Checked every 15 minutes. Channels not imported from a provider are linked by their source address (provider link)", on: "Follows", off: "Kept" },
+      { key: "sync_logo", label: "Logo follows the provider", type: "bool", group: "Provider", on: "Follows", off: "Kept" },
     ],
   },
   movies: {

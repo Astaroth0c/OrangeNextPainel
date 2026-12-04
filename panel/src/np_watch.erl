@@ -36,7 +36,13 @@ handle_info(tick, S = #{prov := P}) ->
              true -> spawn(fun() -> catch np_providers:check_all() end), Now;
              false -> P
          end,
-    {noreply, S#{prov := P2}};
+    %% channels following their provider's name / logo: every 15 minutes
+    Ns = maps:get(nsync, S, 0),
+    Ns2 = case Now - Ns >= 900 of
+              true -> spawn(fun() -> catch np_providers:sync_all() end), Now;
+              false -> Ns
+          end,
+    {noreply, S#{prov := P2, nsync => Ns2}};
 handle_info({'DOWN', _, process, Pid, Why}, S = #{running := R}) ->
     Why =/= normal andalso logger:error("watch folder scan crashed: ~p", [Why]),
     {noreply, S#{running := maps:filter(fun(_, P) -> P =/= Pid end, R)}};

@@ -77,6 +77,8 @@ func main() {
 	ctrl.HandleFunc("/ls", localOnly(handleLs))
 	ctrl.HandleFunc("/fetch", localOnly(handleFetch))
 	ctrl.HandleFunc("/probe", localOnly(handleProbe))
+	ctrl.HandleFunc("/socks_bind", localOnly(handleSocksBind))
+	ctrl.HandleFunc("/socks_test", localOnly(handleSocksTest))
 	ctrl.HandleFunc("/tracks", localOnly(handleTracks))
 	ctrl.HandleFunc("/ssl", localOnly(handleSSL))
 	ctrl.HandleFunc("/sec_probe", localOnly(handleSecProbe))
@@ -104,6 +106,7 @@ func main() {
 	handler := edge(rp)
 	edgeH.Store(&handler)
 	initEdge(handler)
+	startBindServer(handler)
 	sslInit()
 	startTLS()
 	serveEdge()
@@ -209,9 +212,10 @@ func edge(panel http.Handler) http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/np-r/") {
 			var ok bool
-			if r, ok = relayIn(rw, r); !ok {
+			if r, rw, ok = relayIn(rw, r); !ok {
 				return
 			}
+			defer rw.(*relayWriter).finish()
 		}
 		ip := clientIP(r)
 		if wafStop(rw, r, ip) {

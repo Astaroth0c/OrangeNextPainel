@@ -9,6 +9,7 @@ import { fmt } from "./api";
 import { TicketBell } from "./TicketBell";
 import { ReloadBar, UpdateBanner } from "./UpdateBanner";
 import { MassEditLink, QuickToolsMenu } from "./QuickTools";
+import { ModuleUpdatesPill } from "./pages/ModuleMarket";
 
 // menus only show what the user's group allows
 function adminMenu(user) {
@@ -156,6 +157,7 @@ export default function Layout() {
                 {fmt.credits(user.credits)} credits
               </span>
             )}
+            {user.role === "admin" && can(user, "modules") && <ModuleUpdatesPill />}
             {(user.role !== "admin" || can(user, "tickets")) && <TicketBell admin={user.role === "admin"} />}
             <div className="text-right leading-tight min-w-0 hidden sm:block">
               <div className="text-xs font-semibold text-slate-200 truncate max-w-[140px]" data-testid="topbar-username">{user.username}</div>

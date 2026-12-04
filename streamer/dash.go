@@ -473,9 +473,13 @@ type dashSession struct {
 	onKID    func(kid [16]byte, track string)
 	played   atomic.Bool   // a segment played: refused / missing segments are asked again (late CDN edge, token turn)
 	slots    chan struct{} // downloads in flight for this channel
-	st       dashStats
-	refused  map[float64]time.Time        // ad breaks (period start) the ad server refuses: the programme under them plays
-	fillReal map[string]map[int64]dashSeg // programme segments under those breaks, on their real time (by init, number)
+	// duplicate downloads (dashtl.go hedged): bytes saved up for them, one in flight
+	hedgeMu    sync.Mutex
+	hedgeBytes int64
+	hedging    atomic.Bool
+	st         dashStats
+	refused    map[float64]time.Time        // ad breaks (period start) the ad server refuses: the programme under them plays
+	fillReal   map[string]map[int64]dashSeg // programme segments under those breaks, on their real time (by init, number)
 }
 
 // dashStats: how hard the source made us work (shown in the channel stats)
@@ -495,10 +499,41 @@ type segEntry struct {
 	done chan struct{}
 	at   time.Time
 	used time.Time // last handed to the TS pull or a viewer
+	// when it must play (downloaded ahead: later), closed when a player waits for it
+	need     atomic.Int64
+	urgent   chan struct{}
+	wakeOnce sync.Once
 	// still being asked again: failures so far, since when, and the last error
 	fails     atomic.Int32
 	failSince atomic.Int64
 	lastErr   atomic.Value
+}
+
+// wake: a player waits for this segment now
+func (e *segEntry) wake() {
+	e.wakeOnce.Do(func() {
+		if now := time.Now().UnixNano(); e.need.Load() > now {
+			e.need.Store(now)
+		}
+		close(e.urgent)
+	})
+}
+
+func (e *segEntry) needAt() time.Time {
+	if e == nil {
+		return time.Now()
+	}
+	return time.Unix(0, e.need.Load())
+}
+
+// hedgeAt: the earliest moment a duplicate may leave: `slow` after the first request, and for a segment downloaded ahead
+// only once its play time is 2 x slow away (one that has time to spare is never asked twice)
+func (e *segEntry) hedgeAt(t0 time.Time, slow time.Duration) time.Time {
+	at := t0.Add(slow)
+	if g := e.needAt().Add(-2 * slow); e != nil && g.After(at) {
+		at = g
+	}
+	return at
 }
 
 // errDead: this segment has been refused for a while (read ahead since well before its time): not waited for
@@ -522,7 +557,7 @@ func (e *segEntry) dead() error {
 }
 
 func newDashSession(u string, c Content) *dashSession {
-	return &dashSession{ctx: context.Background(), url: u, c: c, keys: parseKeys(c.DRMKeys), upd: make(chan struct{}), lines: map[string][]piece{}, slots: make(chan struct{}, 8),
+	return &dashSession{ctx: context.Background(), url: u, c: c, keys: parseKeys(c.DRMKeys), upd: make(chan struct{}), lines: map[string][]piece{}, slots: make(chan struct{}, 8), hedgeBytes: hedgeStart,
 		inits: map[string]*initEntry{}, cache: map[string]*segEntry{}, sidx: map[string][]dashSeg{}}
 }
 

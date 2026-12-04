@@ -5,7 +5,7 @@
 %% Each install / update: the module is checked first (np_modscan), the admin reads the report and confirms, a copy of the
 %% database is made, then it is installed; "Go back" restores that copy and the previous files.
 -export([start_link/0, init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
--export([list/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/5, discard/1, job/1, rollback/3, check_updates/0,
+-export([list/0, market/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/5, discard/1, job/1, rollback/3, check_updates/0,
          example/0, example_zip/0, review_example/2, viewer_source/2,
          enable/4, uninstall/3, save_settings/3, logs/1, proxy/3, frame_ticket/1, static/2, sdk/3, event/2,
          wants/1, connect_ok/1, ui/0, reseller_menu/0, reseller_frame/1, reseller_proxy/3]).
@@ -105,8 +105,70 @@ review_update(Id, U, Ip) ->
         _ -> {error, <<"This module was sent as a .zip: send the new .zip to update it">>}
     end.
 
-%% newest version of the GitHub modules (Modules page and once a day)
+%% module market: a list kept in the NexPanel repository (market/modules.json), read online so a new module or a new
+%% version shows without a panel update; the list shipped with the panel when GitHub cannot be read
+market_url() -> os:getenv("NP_MARKET_URL", "https://raw.githubusercontent.com/Mightyjay396/nexpanel/main/market/modules.json").
+
+market() ->
+    Inst = np_db:rows("SELECT id, version, latest, repo, source FROM modules", []),
+    ById = maps:from_list([{I, M} || M = #{<<"id">> := I} <- Inst]),
+    ByRepo = maps:from_list([{string:lowercase(R), M} || M = #{<<"repo">> := R} <- Inst, R =/= <<>>]),
+    Es = catalog(),
+    Vers = pmap(fun(#{<<"repo">> := R} = E) -> remote_version(R, maps:get(<<"version">>, E, <<>>)) end, Es),
+    [begin
+         M = maps:get(Id, ById, maps:get(string:lowercase(R), ByRepo, undefined)),
+         Cur = case M of undefined -> null; #{<<"version">> := V0} -> V0 end,
+         E#{<<"version">> => V, <<"installed">> => Cur, <<"module_id">> => case M of undefined -> null; #{<<"id">> := Mi} -> Mi end,
+            <<"update_available">> => Cur =/= null andalso newer(V, Cur)}
+     end || {#{<<"id">> := Id, <<"repo">> := R} = E, V} <- lists:zip(Es, Vers)].
+
+catalog() ->
+    Now = erlang:monotonic_time(second),
+    case persistent_term:get(np_market, undefined) of
+        {T, L} when Now - T < 3600 -> L;
+        _ ->
+            L = case read_catalog(market_url()) of {ok, X} -> X; _ -> case shipped_catalog() of {ok, Y} -> Y; _ -> [] end end,
+            persistent_term:put(np_market, {Now, L}),
+            L
+    end.
+
+read_catalog("/" ++ _ = Path) -> case file:read_file(Path) of {ok, B} -> parse_catalog(B); E -> E end;
+read_catalog(Url) -> case http_get(Url) of {ok, B} -> parse_catalog(B); E -> E end.
+
+shipped_catalog() ->
+    case code:priv_dir(nexpanel) of
+        {error, _} -> {error, none};
+        P -> read_catalog(filename:join(P, "market.json"))
+    end.
+
+parse_catalog(B) ->
+    try json:decode(B) of
+        #{<<"modules">> := L} when is_list(L) ->
+            {ok, [maps:with([<<"id">>, <<"name">>, <<"repo">>, <<"author">>, <<"author_url">>, <<"version">>, <<"category">>, <<"description">>], E#{<<"repo">> => Repo})
+                  || #{<<"id">> := Id, <<"name">> := N, <<"repo">> := R0} = E <- L, is_binary(Id), is_binary(N), {ok, Repo} <- [repo(R0)]]};
+        _ -> {error, bad_list}
+    catch _:_ -> {error, bad_list}
+    end.
+
+%% the version the creator published (release tag, else module.json of the main branch), kept 1 hour
+remote_version(Repo, Default) ->
+    Now = erlang:monotonic_time(second),
+    case persistent_term:get({np_market_ver, Repo}, undefined) of
+        {T, V} when Now - T < 3600 -> V;
+        _ ->
+            V = case catch latest(Repo) of {ok, X} when is_binary(X), X =/= <<>> -> X; _ -> str(Default) end,
+            persistent_term:put({np_market_ver, Repo}, {Now, V}),
+            V
+    end.
+
+pmap(F, L) ->
+    Me = self(),
+    Rs = [{spawn(fun() -> Me ! {self(), catch F(X)} end), X} || X <- L],
+    [receive {P, R} -> R after 20000 -> str(maps:get(<<"version">>, X, <<>>)) end || {P, X} <- Rs].
+
+%% newest version of the GitHub modules (Modules page, a few minutes after start, then every 6 hours)
 check_updates() ->
+    [persistent_term:erase(K) || {K, _} <- persistent_term:get(), K =:= np_market orelse (is_tuple(K) andalso tuple_size(K) =:= 2 andalso element(1, K) =:= np_market_ver)],
     lists:foreach(fun(#{<<"id">> := Id, <<"repo">> := Repo}) ->
                       case latest(Repo) of
                           {ok, V} -> np_db:q("UPDATE modules SET latest = $2 WHERE id = $1", [Id, V]);
@@ -980,13 +1042,13 @@ handle_cast({event, Type, Data}, S) -> dispatch(Type, Data, S), {noreply, S};
 handle_cast(_, S) -> {noreply, S}.
 
 handle_info(boot, S) ->
-    erlang:send_after(3600000, self(), daily),
+    erlang:send_after(120000, self(), daily),
     erlang:send_after(10000, self(), listen_check),
     erlang:send_after(2000, self(), pump),
     Ids = try [I || #{<<"id">> := I} <- np_db:rows("SELECT id FROM modules WHERE enabled", [])] catch _:_ -> [] end,
     {noreply, lists:foldl(fun start_mod/2, S, Ids)};
 handle_info(daily, S) ->
-    erlang:send_after(86400000, self(), daily),
+    erlang:send_after(21600000, self(), daily),
     spawn(fun() -> catch check_updates() end),
     {noreply, S};
 handle_info({Port, {data, {_, Line}}}, S) when is_port(Port) ->

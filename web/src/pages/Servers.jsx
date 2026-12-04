@@ -228,7 +228,7 @@ async function followMain(port, toast) {
   toast(`Port ${port} does not answer yet: check the error on the main server card`, "err");
 }
 
-function AddServer({ open, onClose, onCreated, server, kind = "lb", rows = [] }) {
+function AddServer({ open, onClose, onCreated, server, kind = "lb", rows = [], relay = false }) {
   const toast = useToast();
   const blank = { name: "", ip: "", ssh_port: 22, ssh_user: "root", ssh_password: "", http_port: 80, https_port: 443, max_clients: 0, notes: "", role: kind, parent_ids: [] };
   const proxy = (server?.role || kind) === "proxy";
@@ -248,10 +248,11 @@ function AddServer({ open, onClose, onCreated, server, kind = "lb", rows = [] })
     setBusy(false);
   };
   return (
-    <Modal open={open} onClose={onClose} title={server ? `Reinstall ${server.name}` : proxy ? "Add proxy" : "Add load balancer"} testid="add-server-modal"
+    <Modal open={open} onClose={onClose} title={server ? `Reinstall ${server.name}` : relay ? "Add VPS relay (anti-block)" : proxy ? "Add proxy" : "Add load balancer"} testid="add-server-modal"
       footer={<><Button onClick={onClose} data-testid="add-server-cancel-btn">Cancel</Button><Button variant="primary" icon={Download} loading={busy} onClick={save} data-testid="add-server-install-btn">Install</Button></>}>
       <div className="space-y-3">
-        {proxy && !server && <p className="text-[11px] text-slate-300 rounded-md bg-blue-500/10 border border-blue-500/20 p-2.5" data-testid="add-proxy-help">A proxy is a small server placed in front of your main server or load balancers. When "Enable proxy" is on for a server, its viewers are sent to one of its proxies, which forwards the stream: the server's own address is never given to them.</p>}
+        {relay && !server && <p className="text-[11px] text-slate-300 rounded-md bg-blue-500/10 border border-blue-500/20 p-2.5" data-testid="add-relay-vps-help">This VPS serves the stream to the viewers of your anti-block regions: they connect to it and stay on it, and it fetches what they watch (live, movies, series, catch-up) from the right server. Nothing to choose; add it to a region afterwards.</p>}
+        {proxy && !relay && !server && <p className="text-[11px] text-slate-300 rounded-md bg-blue-500/10 border border-blue-500/20 p-2.5" data-testid="add-proxy-help">A proxy is a small server placed in front of your main server or load balancers. When "Enable proxy" is on for a server, its viewers are sent to one of its proxies, which forwards the stream: the server's own address is never given to them.</p>}
         <p className="text-[11px] text-slate-400">The panel connects once over SSH as root, installs the Go streaming engine as a service, tunes the network and adds its own SSH key for future updates. <span className="text-slate-200">The password is used for this installation only and is never saved.</span></p>
         <div className="grid sm:grid-cols-2 gap-3">
           {!server && <>
@@ -259,7 +260,7 @@ function AddServer({ open, onClose, onCreated, server, kind = "lb", rows = [] })
             <Field label="IP address *"><Input data-testid="srv-ip-input" value={f.ip} onChange={s("ip")} placeholder="203.0.113.10" /></Field>
             <PortFields f={f} setF={setF} proxy={proxy} prefix="srv" hint="80 by default. If XC_VM already runs on this server it uses 80: pick another port (e.g. 25461)" />
             {!proxy && <Field label="Max viewers" hint="0 = no limit"><Input data-testid="srv-max-clients-input" type="number" value={f.max_clients} onChange={s("max_clients")} /></Field>}
-            {proxy && <Field label="Protects" className="sm:col-span-2" hint={PROTECTS_HINT}><ParentPicker rows={rows} value={f.parent_ids} onChange={(v) => setF({ ...f, parent_ids: v })} testid="srv-parents" /></Field>}
+            {proxy && !relay && <Field label="Protects" className="sm:col-span-2" hint={PROTECTS_HINT}><ParentPicker rows={rows} value={f.parent_ids} onChange={(v) => setF({ ...f, parent_ids: v })} testid="srv-parents" /></Field>}
           </>}
           <Field label="SSH port"><Input data-testid="srv-ssh-port-input" type="number" value={f.ssh_port} onChange={s("ssh_port")} /></Field>
           <Field label="SSH user"><Input data-testid="srv-ssh-user-input" value={f.ssh_user} onChange={s("ssh_user")} /></Field>
@@ -470,7 +471,7 @@ export default function Servers({ view, addTick }) {
     try { await api(`/admin/servers/${del.id}`, { method: "DELETE", query: force ? { force: 1 } : {} }); toast(`${del.name} removed`); setDel(null); load(); }
     catch (e) { toast(e.message, "err"); setDel({ ...del, failed: true }); }
   };
-  useEffect(() => { if (addTick) setAdd({ kind: "proxy" }); }, [addTick]);
+  useEffect(() => { if (addTick) setAdd({ kind: "proxy", relay: !!addTick.relay }); }, [addTick]);
   return (
     <div className={cx("space-y-4", !px && "rise")} data-testid={px ? "proxy-servers-panel" : "servers-page"}>
       {!px && (
@@ -592,7 +593,7 @@ export default function Servers({ view, addTick }) {
       </div>
       </>}
 
-      <AddServer open={!!add} server={add?.server} kind={add?.kind} rows={rows} onClose={() => setAdd(null)} onCreated={(r) => { setAdd(null); load(); setLog(r.id); }} />
+      <AddServer open={!!add} server={add?.server} kind={add?.kind} relay={!!add?.relay} rows={rows} onClose={() => setAdd(null)} onCreated={(r) => { setAdd(null); load(); setLog(r.id); }} />
       <EditServer server={edit} rows={rows} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} />
       <LogModal id={log} onClose={() => setLog(null)} />
       <ServerTools server={tools} onClose={() => setTools(null)} onReinstall={(s) => setAdd({ server: s })} onLog={setLog} />

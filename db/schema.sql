@@ -926,6 +926,10 @@ UPDATE settings SET value = '10' WHERE key = 'client_prebuffer_s' AND value = '4
 INSERT INTO settings(key, value) VALUES ('dash_live_delay_s', '60') ON CONFLICT (key) DO NOTHING;
 -- 1.2.124: ClearKey channels download each segment once (the duplicate download is an option: twice the bandwidth)
 INSERT INTO settings(key, value) VALUES ('dash_hedge_clearkey', 'false') ON CONFLICT (key) DO NOTHING;
+-- 1.2.144: the duplicate download is back on ClearKey channels, only for a segment at risk of coming too late (about 10 % of
+-- the bytes at most, one at a time per channel); turned on once, Settings can turn it off
+WITH m AS (INSERT INTO settings(key, value) VALUES ('dash_hedge_smart', 'true') ON CONFLICT (key) DO NOTHING RETURNING key)
+UPDATE settings SET value = 'true' WHERE key = 'dash_hedge_clearkey' AND EXISTS (SELECT 1 FROM m);
 
 -- 1.2.118: security center (attack blocking on every public request of every server + security log)
 CREATE TABLE IF NOT EXISTS security_events (
@@ -1168,6 +1172,11 @@ CREATE TRIGGER np_mod_content_i AFTER INSERT ON episodes REFERENCING NEW TABLE A
 -- 1.2.143: anti-block regions (like Xtream Masters). A region = countries + an on/off switch + its proxies: VPS proxies (they
 -- reach every server) and HTTP(S) relays (Nginx / CDN in front of one server). Viewers of a region turned on go through its
 -- proxies, shared out equally; a proxy or relay may belong to several regions. A line can be forced through a proxy (Force proxy)
+-- 1.2.144: a channel can follow the name and / or the logo of its provider channel (XC VM / XUI "Sync Title"), checked
+-- every 15 minutes; provider_id + provider_ref link it (set by an import, found in its source address, or chosen)
+ALTER TABLE streams ADD COLUMN IF NOT EXISTS sync_name boolean NOT NULL DEFAULT false;
+ALTER TABLE streams ADD COLUMN IF NOT EXISTS sync_logo boolean NOT NULL DEFAULT false;
+ALTER TABLE streams ADD COLUMN IF NOT EXISTS synced_at timestamptz;
 ALTER TABLE servers DROP COLUMN IF EXISTS proxy_countries;
 ALTER TABLE servers DROP COLUMN IF EXISTS proxy_paused;
 -- a VPS proxy can reach the servers through one of your SOCKS5 / HTTP proxies (Proxies > Channel sources)
@@ -1181,6 +1190,10 @@ CREATE TABLE IF NOT EXISTS proxy_relays (
   notes text NOT NULL DEFAULT '',
   created_at timestamptz NOT NULL DEFAULT now()
 );
+-- relays without a server to choose (1.2.144): kind https (Nginx / CDN, /np-r/<server>/...) or socks5 (BIND)
+ALTER TABLE proxy_relays ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'https';
+ALTER TABLE proxy_relays ADD COLUMN IF NOT EXISTS check_msg text NOT NULL DEFAULT '';
+ALTER TABLE proxy_relays ALTER COLUMN server_id DROP NOT NULL;
 CREATE TABLE IF NOT EXISTS proxy_regions (
   id bigserial PRIMARY KEY,
   name text NOT NULL,

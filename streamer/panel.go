@@ -21,6 +21,8 @@ type Content struct {
 	ID        int64    `json:"id"`
 	Name      string   `json:"name"`
 	Sources   []string `json:"sources"`
+	Titles    []string `json:"titles"`    // created channel: name of each item (Now playing)
+	Durations []int    `json:"durations"` // created channel: seconds of each item, 0 = unknown
 	UserAgent string   `json:"user_agent"`
 	Headers   string   `json:"headers"`
 	Proxy     string   `json:"proxy"`
@@ -90,6 +92,7 @@ type AuthResult struct {
 	LineID      int64    `json:"line_id"`
 	Content     Content  `json:"content"`
 	Redirect    string   `json:"redirect"`
+	NoCache     bool     `json:"no_cache"`
 	Direct      string   `json:"direct"` // direct source: the player goes to the source URL itself
 	RedirectTLS string   `json:"redirect_tls"`
 	Close       []string `json:"close"` // older connections of the line replaced by this one (zapping on a full line)
@@ -233,6 +236,10 @@ func remoteAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, via 
 	ttl := 20 * time.Second
 	if res.Redirect != "" {
 		ttl = 5 * time.Second
+	}
+	// a SOCKS5 port takes one viewer: every request gets its own
+	if res.NoCache {
+		return &res, nil
 	}
 	authMu.Lock()
 	authCache[k] = authEntry{&res, time.Now().Add(ttl)}
@@ -460,7 +467,8 @@ func applySettings(s Settings) {
 
 func (s Settings) fastReconnect() bool { return s.FastReconnect == nil || *s.FastReconnect }
 
-func (s Settings) hedgeClearKey() bool { return s.HedgeClearKey != nil && *s.HedgeClearKey }
+// on unless Settings turns it off (1.2.144: a duplicate only for a segment at risk, about 10 % of the bytes)
+func (s Settings) hedgeClearKey() bool { return s.HedgeClearKey == nil || *s.HedgeClearKey }
 
 func (s Settings) ispLock() bool { return s.IspLock == nil || *s.IspLock }
 

@@ -1,0 +1,14 @@
+{
+  "modules": [
+    {
+      "id": "info_channel",
+      "name": "OK Info Channel",
+      "repo": "Mafy87/nexpanel-info-channel",
+      "author": "Mafy87",
+      "author_url": "https://github.com/Mafy87",
+      "version": "1.2.0",
+      "category": "Channels",
+      "description": "Personalised Info Channel with custom TV announcements, Dashboard quick-publish widget, multi-language support (EN/RO/ES/DE/FR), automatic catalog refresh on new content, account expiry card, and live 5x2 poster grids for Latest 10 Movies & Latest 10 Series Episodes."
+    }
+  ]
+}

@@ -2,7 +2,18 @@
 
 A module adds features to the panel, like the XC VM modules, and can also create its own tables.
 Install it in **System > Modules**: send its `.zip`, or give its GitHub repository (the latest release is installed,
-else the default branch; the panel checks for a newer version every day and offers **Update**).
+else the default branch; the panel checks for a newer version every 6 hours and offers **Update**).
+
+## Module market
+
+**System > Modules > Module market** lists community modules, installed from their GitHub repository with the usual
+check. The list is `market/modules.json` in the NexPanel repository, read online by every panel: to be listed, open a pull
+request adding your module (`id`, `name`, `repo`, `author`, `author_url`, `category`, `description`).
+
+**Publishing an update**: raise `version` in `module.json` on your default branch, or publish a GitHub release tagged
+`vX.Y.Z` (a release wins over the branch). Panels see it within 6 hours (at once with *Check for updates*): the module's
+row shows *vX.Y.Z available*, the market shows *Update to vX.Y.Z* and the top bar shows *1 module update*. The admin then
+reads the safety check of the new version (with the files changed since his version) and confirms.
 
 > A module has full access to the database and runs its own program on the main server.
 > The admin accepts this at install and is responsible for what the module does.

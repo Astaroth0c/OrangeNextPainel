@@ -1,5 +1,6 @@
 -module(np_providers).
--export([check/1, check_all/0, categories/2, items/3, import/4, relink/2, row/1, search/1, pick/1, series_episodes/1]).
+-export([check/1, check_all/0, categories/2, items/3, import/4, relink/2, row/1, search/1, pick/1, series_episodes/1,
+         sync_all/0, sync_stream/1, link_stream/1]).
 
 %% Xtream accounts of upstream providers: account check, browse, manual import, link rewrite after credential change.
 %% Provider requests go through the local Go engine (/fetch) so the provider proxy / user agent apply.
@@ -205,9 +206,9 @@ catalog(Id, Kind) ->
             element(2, np_cache:lget(K))
     end.
 
-%% #{provider_id (0 = every enabled one), kind: movie | series, q} -> 100 best matches
+%% #{provider_id (0 = every enabled one), kind: movie | series | live, q (name, or the provider's id)} -> 100 best matches
 search(B) ->
-    Kind = case maps:get(<<"kind">>, B, <<"movie">>) of <<"series">> -> <<"series">>; _ -> <<"movie">> end,
+    Kind = case maps:get(<<"kind">>, B, <<"movie">>) of <<"series">> -> <<"series">>; <<"live">> -> <<"live">>; _ -> <<"movie">> end,
     Q = string:lowercase(string:trim(np_util:bin(maps:get(<<"q">>, B, <<>>)))),
     byte_size(Q) >= 2 orelse throw(<<"Type at least 2 letters">>),
     Ps = case np_util:int(maps:get(<<"provider_id">>, B, 0), 0) of
@@ -219,7 +220,7 @@ search(B) ->
     Hits = lists:append([[#{<<"provider_id">> => Pid, <<"provider_name">> => PN, <<"ref">> => np_util:bin(maps:get(Key, R, <<>>)),
                             <<"name">> => N, <<"poster">> => icon(R), <<"year">> => year(R), <<"container">> => nb(maps:get(<<"container_extension">>, R, <<>>))}
                           || R <- (try catalog(Pid, Kind) catch _:_ -> [] end), is_map(R), N <- [nb(maps:get(<<"name">>, R, <<>>))],
-                             binary:match(string:lowercase(N), Q) =/= nomatch]
+                             binary:match(string:lowercase(N), Q) =/= nomatch orelse np_util:bin(maps:get(Key, R, <<>>)) =:= Q]
                          || #{<<"id">> := Pid, <<"name">> := PN} <- Ps]),
     %% names starting with the search first, then the shortest
     Sorted = lists:sort(fun(A, C) -> rank(A, Q) =< rank(C, Q) end, Hits),
@@ -271,4 +272,84 @@ series_episodes(Sid) ->
             np_cache:bump(),
             #{<<"added">> => np_db:val("SELECT count(*) FROM episodes WHERE series_id = $1", [Sid]) - Before};
         _ -> throw(<<"This series does not come from a provider">>)
+    end.
+
+%% ---- Name / logo sync with the provider (XC VM / XUI "Sync Title") -------------------------------------------------
+%% A channel with Sync name / Sync logo follows its provider channel (provider_id + provider_ref), checked every 15 minutes
+%% (np_watch) and right after it is saved. A channel not linked yet is linked from its source address:
+%% .../[live/]USERNAME/PASSWORD/ID[.ext] of one of the provider accounts (same address first).
+
+link_stream(Id) ->
+    case np_db:row("SELECT sources, provider_id, provider_ref FROM streams WHERE id = $1", [Id]) of
+        #{<<"provider_id">> := P, <<"provider_ref">> := R} when is_integer(P), R =/= <<>> -> {P, R};
+        #{<<"sources">> := Ss} when is_list(Ss) ->
+            Ps = np_db:rows("SELECT id, url, username, password FROM providers ORDER BY enabled DESC, id", []),
+            case lists:sort([{Rank, Pid, Ref} || S <- Ss, is_binary(S), P = #{<<"id">> := Pid} <- Ps, {Rank, Ref} <- ref_in(S, P)]) of
+                [{_, Pid, Ref} | _] ->
+                    np_db:q("UPDATE streams SET provider_id = $2, provider_ref = $3 WHERE id = $1", [Id, Pid, Ref]),
+                    {Pid, Ref};
+                [] -> none
+            end;
+        _ -> none
+    end.
+
+ref_in(S, #{<<"url">> := Url, <<"username">> := U, <<"password">> := Pw}) when U =/= <<>>, Pw =/= <<>> ->
+    Re = ["/(?:live/)?\\Q", U, "\\E/\\Q", Pw, "\\E/([0-9]+)(?:\\.[A-Za-z0-9]+)?(?:[?#].*)?$"],
+    case catch re:run(S, iolist_to_binary(Re), [{capture, all_but_first, binary}]) of
+        {match, [R]} -> [{case host(S) =:= host(Url) of true -> 0; false -> 1 end, R}];
+        _ -> []
+    end;
+ref_in(_, _) -> [].
+
+host(U) -> case uri_string:parse(U) of #{host := H} -> {string:lowercase(H), maps:get(port, uri_string:parse(U), 0)}; _ -> U end.
+
+%% every channel to sync, provider by provider (one catalog download each); the number of channels changed
+sync_all() ->
+    [catch link_stream(Id) || #{<<"id">> := Id} <- np_db:rows("SELECT id FROM streams WHERE (sync_name OR sync_logo) AND (provider_id IS NULL OR provider_ref = '')", [])],
+    Ps = np_db:rows("SELECT DISTINCT s.provider_id FROM streams s JOIN providers p ON p.id = s.provider_id AND p.enabled "
+                    "WHERE (s.sync_name OR s.sync_logo) AND s.provider_ref <> ''", []),
+    N = lists:sum([try sync_provider(P, all) catch _:_ -> 0 end || #{<<"provider_id">> := P} <- Ps]),
+    _ = N > 0 andalso np_cache:bump() =:= ok,
+    N.
+
+%% one channel, now (Sync now, or after it is saved): #{linked, provider, ref, name, logo, changed}
+sync_stream(Id) ->
+    case link_stream(Id) of
+        none -> throw(<<"Not linked to a provider channel: its source is not a provider link. Choose the provider channel.">>);
+        {Pid, Ref} ->
+            row(Pid) =:= undefined andalso throw(<<"Provider not found">>),
+            N = sync_provider(Pid, Id),
+            _ = N > 0 andalso np_cache:bump() =:= ok,
+            S = np_db:row("SELECT name, logo FROM streams WHERE id = $1", [Id]),
+            #{<<"linked">> => true, <<"provider_id">> => Pid, <<"provider_name">> => np_db:val("SELECT name FROM providers WHERE id = $1", [Pid]),
+              <<"provider_ref">> => Ref, <<"name">> => maps:get(<<"name">>, S), <<"logo">> => maps:get(<<"logo">>, S), <<"changed">> => N > 0}
+    end.
+
+sync_provider(Pid, Only) ->
+    L = list(api(row(Pid), [{<<"action">>, <<"get_live_streams">>}])),
+    np_cache:lput({np_prov_catalog, Pid, <<"live">>}, {erlang:system_time(second), L}),
+    M = maps:from_list([{np_util:bin(maps:get(<<"stream_id">>, R, <<>>)), R} || R <- L, is_map(R)]),
+    Rows = case Only of
+               all -> np_db:rows("SELECT id, name, logo, sync_name, sync_logo, provider_ref FROM streams WHERE provider_id = $1 AND (sync_name OR sync_logo)", [Pid]);
+               Id -> np_db:rows("SELECT id, name, logo, sync_name, sync_logo, provider_ref FROM streams WHERE id = $1 AND (sync_name OR sync_logo)", [Id])
+           end,
+    length([I || Row = #{<<"id">> := I} <- Rows, apply_sync(Row, M)]).
+
+apply_sync(#{<<"id">> := Id, <<"name">> := Name, <<"logo">> := Logo, <<"sync_name">> := SN, <<"sync_logo">> := SL, <<"provider_ref">> := Ref}, M) ->
+    case maps:get(Ref, M, undefined) of
+        undefined -> false;
+        R ->
+            N = string:trim(nb(maps:get(<<"name">>, R, <<>>))),
+            I = string:trim(icon(R)),
+            Name2 = case SN =:= true andalso N =/= <<>> of true -> N; false -> Name end,
+            Logo2 = case SL =:= true andalso I =/= <<>> of true -> I; false -> Logo end,
+            case Name2 =:= Name andalso Logo2 =:= nb(Logo) of
+                true -> false;
+                false ->
+                    np_db:q("UPDATE streams SET name = $2, logo = $3, synced_at = now() WHERE id = $1", [Id, Name2, Logo2]),
+                    np_log:act(undefined, <<>>, <<"provider_sync">>, <<"stream">>, Id,
+                               maps:merge(case Name2 =/= Name of true -> #{<<"old_name">> => Name, <<"name">> => Name2}; false -> #{} end,
+                                          case Logo2 =/= nb(Logo) of true -> #{<<"logo">> => Logo2}; false -> #{} end)),
+                    true
+            end
     end.
