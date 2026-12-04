@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.152
+
+### Fixes
+- **Black screen after the 1.2.151 update on a panel renamed by replacing "NexPanel" in its files** (for example
+  with `sed` on `/opt/nexpanel/web/assets`): the modules' interface (`window.NexPanel`) became invalid code and the
+  panel did not open at all, not even in safe mode. Renaming the panel's files can no longer break it. The name shown
+  to the users is the **Service name** setting.
+
 ## 1.2.151
 
 ### O11 API (O11 v4 / O11 Pro compatible)

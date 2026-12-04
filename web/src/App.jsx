@@ -29,11 +29,11 @@ import { ResellerHome, ResellerLines, ResellerLogs, SubResellers, ResellerConten
 import { Groups, Admins, AccessCodes, MyAccount } from "./pages/Access";
 import { ApiPage } from "./pages/ApiKeys";
 import { ADMIN_PAGES, can, pageOk } from "./perms";
-import { PageSlot, loadPanelScripts, modulePages, useReg } from "./panelHooks";
+import { PageSlot, loadPanelScripts, modulePages, np, useReg } from "./panelHooks";
 
 const Ctx = createContext(null);
 export const useAuth = () => useContext(Ctx);
-window.NexPanel.useAuth = useAuth;
+np.useAuth = useAuth;
 
 // the modules' own pages (window.NexPanel.ui.page at an address the panel does not have)
 const extraRoutes = (taken) => modulePages().filter((p) => !taken.includes(p)).map((p) => <Route key={`mod${p}`} path={p.slice(1)} element={<PageSlot path={p} own={null} />} />);

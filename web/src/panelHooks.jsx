@@ -32,7 +32,9 @@ function put(kind, key, val, id) {
 }
 const fnOk = (f) => typeof f === "function";
 
-window.NexPanel = {
+// the global's name is built when the panel runs: renaming "NexPanel" in the panel's files (a rebrand) cannot break the code
+const GLOBAL = ["Nex", "Panel"].join("");
+export const np = {
   api: 3, React, jsx: jsxRuntime, router: { Link, NavLink, Navigate, Outlet, useLocation, useNavigate, useParams, useSearchParams }, icons: {}, components: Kit, request: api, fmt,
   ui: {
     layout: (fn, id) => fnOk(fn) && put("layout", "", { fn }, id),
@@ -45,6 +47,7 @@ window.NexPanel = {
     css: (text, key = "main", id) => typeof text === "string" && put("css", String(key), { text }, id),
   },
 };
+window[GLOBAL] = np;
 
 export function safeMode() {
   try {
@@ -127,8 +130,8 @@ export async function loadPanelScripts(role) {
   if (gone) emit();
   const todo = list.filter((m) => !loaded.has(m.id));
   // every lucide icon, for the scripts only (a part of the interface loaded when a module script is there)
-  if (todo.length && !window.NexPanel.icons.Menu) {
-    try { window.NexPanel.icons = { ...(await import("lucide-react")) }; } catch { /* the scripts get no icons */ }
+  if (todo.length && !np.icons.Menu) {
+    try { np.icons = { ...(await import("lucide-react")) }; } catch { /* the scripts get no icons */ }
   }
   await Promise.race([Promise.all(todo.map(inject)), new Promise((r) => setTimeout(r, 3000))]);
 }
