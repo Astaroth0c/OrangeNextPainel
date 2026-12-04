@@ -61,14 +61,14 @@ spec(<<"lines">>) ->
                "(SELECT name FROM packages WHERE id = t.package_id) AS package_name"};
 spec(<<"resellers">>) ->
     #{t => "users", cols => [username, group_id, parent_id, enabled, email, notes, dns, package_prices], search => [id, username, email, notes, dns], filters => [enabled, group_id, parent_id],
-      order => "t.id DESC", scope => [{"t.role = 'reseller'", none}], hide => [<<"password_hash">>],
+      order => "t.id DESC", scope => [{"t.role = 'reseller'", none}], hide => [<<"password_hash">>, <<"api_key">>],
       extra => ", (SELECT count(*) FROM lines WHERE owner_id = t.id) AS line_count, "
                "(SELECT count(*) FROM lines WHERE owner_id = t.id AND enabled AND (expires_at IS NULL OR expires_at > now())) AS active_lines, "
                "(SELECT name FROM member_groups WHERE id = t.group_id) AS group_name, (SELECT username FROM users p WHERE p.id = t.parent_id) AS parent_name, "
                "(SELECT count(*) FROM users c WHERE c.parent_id = t.id) AS sub_count"};
 spec(<<"admins">>) ->
     #{t => "users", cols => [username, group_id, enabled, email, notes], search => [id, username, email, notes], filters => [enabled, group_id],
-      order => "t.id", scope => [{"t.role = 'admin'", none}], hide => [<<"password_hash">>],
+      order => "t.id", scope => [{"t.role = 'admin'", none}], hide => [<<"password_hash">>, <<"api_key">>],
       extra => ", (SELECT name FROM member_groups WHERE id = t.group_id) AS group_name"};
 spec(<<"groups">>) ->
     #{t => "member_groups", cols => [name, is_admin, permissions, package_ids, subgroup_ids, trials_allowed, trials_period, min_trial_credits,
@@ -78,6 +78,9 @@ spec(<<"groups">>) ->
 spec(<<"access_codes">>) ->
     #{t => "access_codes", cols => [code, kind, group_ids, whitelist, enabled, notes], search => [id, code, notes], filters => [kind, enabled],
       order => "t.kind, t.id", extra => ""};
+spec(<<"api_codes">>) ->
+    #{t => "api_codes", cols => [code, kind, whitelist, enabled, notes], search => [id, code, notes], filters => [kind, enabled],
+      order => "t.kind, t.id", hide => [], extra => ""};
 spec(<<"proxies">>) ->
     #{t => "source_proxies", cols => [name, url, enabled, notes], search => [id, name, url, notes], filters => [enabled], order => "t.id", extra => ""};
 spec(<<"proxy_regions">>) ->

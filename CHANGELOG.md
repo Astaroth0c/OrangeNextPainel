@@ -3,6 +3,43 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.150
+
+### API page (Access > API)
+- **Its own page**, apart from Settings and Access Codes: the keys of the XC VM compatible APIs and the IPs allowed
+  to call them, hidden with **Show**, **Copy** and **Regenerate** (asked first: the old key stops working at once).
+  Only full administrators see it.
+- **APIs on / off**: **Admin API**, **Reseller API** and **XAccel API** each have their own switch (asked before
+  turning off). Off refuses every call of that API at once (`API_DISABLED` / `API disabled`); its keys, token and
+  addresses are kept, on again works with the same keys.
+- **Trial API & Line API**: the key of each administrator (with its own on / off), and the allowed callers (the
+  servers of the cluster and the panel itself are always allowed).
+- **Reseller API keys**: one random key per reseller, created with every new reseller (and sub-reseller), with Show /
+  Copy / Regenerate and on / off. Keys are no longer sent in the reseller and administrator lists.
+- **API addresses**: XC VM's Admin API / Reseller API access codes (`/CODE/trial_api`, `/CODE/line_api`) are listed
+  here, no longer in Access Codes. They answer only for the keys of their kind and never open the panel; they can be
+  turned off and on, never deleted.
+- **XAccel stream API**: its token, allowed callers, changes applied or dry run, wait after a change.
+- **XAccel Engine API v1** (`/api/v1/streams/...`, as documented by XAccel), next to the former routes
+  (`/xaapi/stream/...`, unchanged for the current scripts), same token, IPs and on / off:
+  - `GET /api/v1/streams`, `GET /api/v1/streams/stats`, `GET /api/v1/streams/{id}`, `GET /api/v1/streams/{id}/stats`,
+    `GET /api/v1/streams/{id}/details`, `PATCH /api/v1/streams/{id}` (name, input URLs),
+    `PATCH /api/v1/streams/{id}/dynamic-url` (list of URLs), `POST /api/v1/streams/{id}/start|stop|restart`;
+  - answers `{"status": "success" | "error", "message", "data"}`; a stream by its XAccel ID or its name;
+  - in the URLs, `decryption_key=` goes to the channel's ClearKey keys, `http_proxy=` to its source proxy (added
+    once, empty = none) and `headers=` to its headers, on both forms;
+  - the other XAccel endpoints (create, delete, users, servers...) answer "not available on NexPanel".
+- **Fresh install**: a random key for the first administrator and a random XAccel token, different on every
+  install. Nobody may call the XAccel API until its IPs are added.
+- **Servers already installed**: the current keys, token and IPs are kept as they are (read once from
+  `/etc/nexpanel/xc_api.json` and `xaapi.json`, then kept in the panel). Your site and scripts keep working.
+- Keys and token changes go to the activity log without their values.
+
+### Access codes
+- **Access Codes**: an on / off switch in the list turns a code off without deleting it (asked first), and on again.
+
+Engine unchanged (1.2.148).
+
 ## 1.2.149
 
 - **Add created channel**: the content is now on the first tab (Details), right under the type, with a

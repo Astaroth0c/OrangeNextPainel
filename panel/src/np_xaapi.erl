@@ -1,22 +1,35 @@
 -module(np_xaapi).
 -export([handle/1]).
 
-%% XAccel-compatible API (/xaapi/stream/...), as on XC VM: scripts written for XAccel drive NexPanel channels.
-%% /etc/nexpanel/xaapi.json: {"token", "ips": [..], "write_enabled", "apply_wait_ms"}; /etc/nexpanel/xaapi_slots.json: XAccel slot ->
+%% XAccel-compatible API, as on XC VM: scripts written for XAccel drive NexPanel channels. Two forms, same channels:
+%% /xaapi/stream/... (XAccel's former routes, the LB scripts) and /api/v1/streams/... (XAccel Engine API v1: PATCH, {status, message, data})
+%% token, caller IPs, on/off, write_enabled, apply_wait_ms: API page (np_apikeys); /etc/nexpanel/xaapi_slots.json: XAccel slot ->
 %% {"xc_id": channel id} (XC VM ids are NexPanel ids after the import)
--define(CONF, "/etc/nexpanel/xaapi.json").
 -define(SLOTS, "/etc/nexpanel/xaapi_slots.json").
 -define(ACTS, [<<"stats">>, <<"config">>, <<"update">>, <<"start">>, <<"stop">>, <<"restart">>, <<"dynamic-url">>]).
 
-out(Req, Code, M) -> np_xcapi:out(Req, Code, M).
+out(Req, Code, M) ->
+    case cowboy_req:path(Req) of
+        <<"/api/v1/", _/binary>> -> np_xcapi:out(Req, Code, v1(Code, M));
+        _ -> np_xcapi:out(Req, Code, M)
+    end.
+
+%% XAccel v1 answer: {"status": "success" | "error", "message", "data"}
+v1(_, L) when is_list(L) -> #{<<"status">> => <<"success">>, <<"message">> => <<>>, <<"data">> => L};
+v1(Code, M) ->
+    Ok = Code < 300 andalso maps:get(<<"ok">>, M, true) =/= false,
+    #{<<"status">> => case Ok of true -> <<"success">>; false -> <<"error">> end,
+      <<"message">> => maps:get(<<"error">>, M, case Ok of true -> <<"success">>; false -> <<"error">> end),
+      <<"data">> => maps:without([<<"ok">>, <<"error">>], M)}.
 
 handle(Req) ->
-    C = np_xcapi:conf(?CONF),
-    Ips = maps:get(<<"ips">>, C, []),
-    Tok = maps:get(<<"token">>, C, <<>>),
-    case is_list(Ips) andalso lists:member(np_util:ip(Req), Ips) andalso is_binary(Tok) andalso Tok =/= <<>> of
-        false -> out(Req, 403, #{<<"error">> => <<"forbidden ip">>});
-        true ->
+    C = np_apikeys:xaapi(),
+    Ips = maps:get(<<"ips">>, C),
+    Tok = maps:get(<<"token">>, C),
+    case {maps:get(<<"enabled">>, C), lists:member(np_util:ip(Req), Ips) andalso Tok =/= <<>>} of
+        {false, _} -> out(Req, 403, #{<<"error">> => <<"API disabled">>});
+        {true, false} -> out(Req, 403, #{<<"error">> => <<"forbidden ip">>});
+        {true, true} ->
             case re:run(cowboy_req:header(<<"authorization">>, Req, <<>>), "^Token\\s+(\\S+)$", [{capture, [1], binary}]) of
                 {match, [T]} when byte_size(T) =:= byte_size(Tok) ->
                     case crypto:hash_equals(T, Tok) of
@@ -37,32 +50,60 @@ slots() ->
               end, #{}, np_xcapi:conf(?SLOTS)).
 
 route(Req, C) ->
-    <<"/xaapi", Rest/binary>> = cowboy_req:path(Req),
-    Path = iolist_to_binary(string:trim(Rest, both, "/")),
     Slots = slots(),
-    case {cowboy_req:method(Req), binary:split(Path, <<"/">>, [global])} of
-        {<<"GET">>, [<<"stream">>, <<"stats">>]} -> out(Req, 200, rows(lists:usort(maps:values(Slots)), Slots));
-        {M, [<<"stream">>, S, Act]} ->
-            case {re:run(S, "^[0-9]+$") =/= nomatch, lists:member(Act, ?ACTS)} of
-                {true, true} ->
-                    Slot = binary_to_integer(S),
-                    case maps:get(Slot, Slots, undefined) of
-                        undefined -> out(Req, 404, #{<<"error">> => <<"slot not mapped">>, <<"id">> => Slot});
-                        Id -> slot(Req, C, M, Act, Slot, Id, Slots)
-                    end;
-                _ -> out(Req, 404, #{<<"error">> => <<"invalid API request">>, <<"path">> => Path})
+    {Form, Parts} = case cowboy_req:path(Req) of
+                        <<"/xaapi", P/binary>> -> {old, split(P)};
+                        <<"/api/v1", P/binary>> -> {v1, split(P)}
+                    end,
+    case {Form, cowboy_req:method(Req), Parts} of
+        {old, <<"GET">>, [<<"stream">>, <<"stats">>]} -> out(Req, 200, rows(lists:usort(maps:values(Slots)), Slots));
+        {v1, <<"GET">>, [<<"streams">>, <<"stats">>]} -> out(Req, 200, rows(lists:usort(maps:values(Slots)), Slots));
+        {v1, <<"GET">>, [<<"streams">>]} -> out(Req, 200, [config(X) || X <- rows(lists:usort(maps:values(Slots)), Slots)]);
+        {old, M, [<<"stream">>, S, Act]} ->
+            case lists:member(Act, ?ACTS) of
+                false -> out(Req, 404, #{<<"error">> => <<"invalid API request">>});
+                true when M =/= <<"POST">>, Act =/= <<"stats">>, Act =/= <<"config">> -> out(Req, 405, #{<<"error">> => <<"POST required">>});
+                true -> at(Req, C, Act, S, Slots)
             end;
-        _ -> out(Req, 404, #{<<"error">> => <<"invalid API request">>, <<"path">> => Path})
+        {v1, M, [<<"streams">>, S | Act]} ->
+            case {M, Act} of
+                {<<"GET">>, []} -> at(Req, C, <<"config">>, S, Slots);
+                {<<"PATCH">>, []} -> at(Req, C, <<"update">>, S, Slots);
+                {<<"GET">>, [A]} when A =:= <<"stats">>; A =:= <<"details">> -> at(Req, C, <<"stats">>, S, Slots);
+                {<<"PATCH">>, [<<"dynamic-url">>]} -> at(Req, C, <<"dynamic-url">>, S, Slots);
+                {<<"POST">>, [A]} when A =:= <<"start">>; A =:= <<"stop">>; A =:= <<"restart">> -> at(Req, C, A, S, Slots);
+                _ -> out(Req, 404, #{<<"error">> => <<"not available on NexPanel">>})
+            end;
+        _ -> out(Req, 404, #{<<"error">> => <<"invalid API request">>})
     end.
 
-slot(Req, _, _, Act, Slot, Id, Slots) when Act =:= <<"stats">>; Act =:= <<"config">> ->
+split(P) -> binary:split(iolist_to_binary(string:trim(P, both, "/")), <<"/">>, [global, trim_all]).
+
+%% the slot by its number, or by the name of its channel (XAccel: "Stream ID or Name")
+at(Req, C, Act, S, Slots) ->
+    Slot = case re:run(S, "^[0-9]+$") of
+               nomatch ->
+                   Name = iolist_to_binary(uri_string:percent_decode(S)),
+                   case np_db:val("SELECT id FROM streams WHERE name = $1 AND id = ANY($2::bigint[]) ORDER BY id LIMIT 1", [Name, maps:values(Slots)]) of
+                       I when is_integer(I) -> lists:min([Sl || {Sl, X} <- maps:to_list(Slots), X =:= I]);
+                       _ -> S
+                   end;
+               _ -> binary_to_integer(S)
+           end,
+    case maps:get(Slot, Slots, undefined) of
+        undefined -> out(Req, 404, #{<<"error">> => <<"slot not mapped">>, <<"id">> => Slot});
+        Id -> slot(Req, C, Act, Slot, Id, Slots)
+    end.
+
+config(R) -> maps:with([<<"id">>, <<"xc_id">>, <<"name">>, <<"input_urls">>, <<"status">>, <<"server_id">>], R).
+
+slot(Req, _, Act, Slot, Id, Slots) when Act =:= <<"stats">>; Act =:= <<"config">> ->
     case rows([Id], Slots) of
         [] -> out(Req, 404, #{<<"error">> => <<"stream not found">>, <<"id">> => Slot});
         [R | _] when Act =:= <<"stats">> -> out(Req, 200, R#{<<"id">> => Slot});
-        [R | _] -> out(Req, 200, (maps:with([<<"name">>, <<"input_urls">>, <<"status">>], R))#{<<"id">> => Slot, <<"xc_id">> => Id})
+        [R | _] -> out(Req, 200, (config(R))#{<<"id">> => Slot})
     end;
-slot(Req, _, M, _, _, _, _) when M =/= <<"POST">> -> out(Req, 405, #{<<"error">> => <<"POST required">>});
-slot(Req, C, _, <<"dynamic-url">>, Slot, Id, Slots) ->
+slot(Req, C, <<"dynamic-url">>, Slot, Id, Slots) ->
     {B, Req2} = np_util:body(Req),
     case maps:get(<<"_">>, B, undefined) of
         [_ | _] = Urls ->
@@ -83,10 +124,10 @@ slot(Req, C, _, <<"dynamic-url">>, Slot, Id, Slots) ->
             end;
         _ -> out(Req2, 400, #{<<"ok">> => false, <<"error">> => <<"json list of urls required">>})
     end;
-slot(Req, C, _, <<"update">>, Slot, Id, Slots) ->
+slot(Req, C, <<"update">>, Slot, Id, Slots) ->
     {B, Req2} = np_util:body(Req),
     update(Req2, C, Slot, Id, Slots, B, false);
-slot(Req, C, _, Act, Slot, Id, _) ->
+slot(Req, C, Act, Slot, Id, _) ->
     W = writes(C),
     log(Req, io_lib:format("~s slot=~b id=~b", [case W of true -> string:uppercase(Act); false -> <<"DRY ", Act/binary>> end, Slot, Id])),
     case W of
@@ -98,16 +139,21 @@ writes(C) -> maps:get(<<"write_enabled">>, C, false) =:= true.
 
 update(Req, C, Slot, Id, Slots, B, Restart) ->
     %% XAccel carries the ClearKey in the address (?decryption_key=KID:KEY): NexPanel keeps it in drm_keys, like the XC VM import
-    {Urls, Keys} = case maps:get(<<"input_urls">>, B, undefined) of
-                       L when is_list(L) ->
-                           lists:foldr(fun(U, {Us, Ks}) -> {Cl, K} = np_import:strip_drm(np_util:bin(U)), {[local(Cl, Id, Slots) | Us], K ++ Ks} end,
-                                       {[], []}, L);
-                       _ -> {undefined, []}
-                   end,
+    %% and its proxy and headers (?http_proxy=, ?headers=): the channel's proxy and headers in NexPanel
+    {Urls, Keys, Opt} = case maps:get(<<"input_urls">>, B, undefined) of
+                            L when is_list(L) ->
+                                lists:foldr(fun(U, {Us, Ks, Os}) ->
+                                                {Cl, K} = np_import:strip_drm(np_util:bin(U)),
+                                                {Cl2, O} = opts(Cl),
+                                                {[local(Cl2, Id, Slots) | Us], K ++ Ks, maps:merge(Os, O)}
+                                            end, {[], [], #{}}, L);
+                            _ -> {undefined, [], #{}}
+                        end,
     Name = case maps:get(<<"name">>, B, undefined) of N when is_binary(N), N =/= <<>> -> N; _ -> undefined end,
     W = writes(C),
-    Shown = maps:filter(fun(_, V) -> V =/= undefined end, #{<<"input_urls">> => Urls, <<"name">> => Name}),
-    log(Req, io_lib:format("~s slot=~b id=~b ~s keys=~b", [case W of true -> "UPDATE"; false -> "DRY update" end, Slot, Id, np_util:enc(Shown), length(Keys)])),
+    Shown = maps:merge(maps:filter(fun(_, V) -> V =/= undefined end, #{<<"input_urls">> => Urls, <<"name">> => Name}), Opt),
+    log(Req, io_lib:format("~s slot=~b id=~b ~s keys=~b", [case W of true -> "UPDATE"; false -> "DRY update" end, Slot, Id,
+                                                            np_util:enc(maps:without([<<"headers">>], Shown)), length(Keys)])),
     ModRef = is_list(Urls) andalso lists:any(fun np_lines:module_ref/1, Urls),
     case {map_size(Shown), W} of
         _ when ModRef -> out(Req, 200, #{<<"ok">> => false, <<"error">> => <<"a module cannot be set as source through this API">>});
@@ -116,9 +162,11 @@ update(Req, C, Slot, Id, Slots, B, Restart) ->
         {_, true} ->
             %% new addresses = new keys (none when the address has none: placeholder, relay, plain source)
             np_db:q("UPDATE streams SET sources = coalesce($2, sources), name = coalesce($3, name), "
-                    "drm_keys = CASE WHEN $2::text[] IS NULL THEN drm_keys ELSE $4 END WHERE id = $1",
+                    "drm_keys = CASE WHEN $2::text[] IS NULL THEN drm_keys ELSE $4 END, "
+                    "proxy_id = CASE WHEN $5 THEN $6::bigint ELSE proxy_id END, headers = coalesce($7, headers) WHERE id = $1",
                     [Id, case Urls of undefined -> null; _ -> Urls end, case Name of undefined -> null; _ -> Name end,
-                     iolist_to_binary(lists:join(<<"\n">>, lists:usort(Keys)))]),
+                     iolist_to_binary(lists:join(<<"\n">>, lists:usort(Keys))), maps:is_key(<<"http_proxy">>, Opt),
+                     proxy(maps:get(<<"http_proxy">>, Opt, <<>>)), maps:get(<<"headers">>, Opt, null)]),
             np_cache:bump(),
             %% like an edit from another screen: the channel restarts only when its sources changed
             np_admin:stream_reload(Id),
@@ -131,6 +179,36 @@ update(Req, C, Slot, Id, Slots, B, Restart) ->
                                     <<"result">> => #{<<"stop">> => S1, <<"start">> => control(<<"start">>, Id)}});
                 false -> out(Req, 200, #{<<"ok">> => true, <<"id">> => Slot, <<"xc_id">> => Id, <<"updated">> => maps:keys(Shown)})
             end
+    end.
+
+opts(U) ->
+    lists:foldl(fun(K, {A, O}) ->
+                    case re:run(A, <<"([?&])", K/binary, "=([^&#]*)">>, [{capture, all, index}]) of
+                        {match, [{S, L}, {Ls, _}, {Vs, Vl}]} ->
+                            Raw = binary:part(A, Vs, Vl),
+                            V = case uri_string:percent_decode(Raw) of D when is_binary(D) -> D; _ -> Raw end,
+                            Before = binary:part(A, 0, S),
+                            After = binary:part(A, S + L, byte_size(A) - S - L),
+                            Clean = case {binary:part(A, Ls, 1), After} of
+                                        {<<"?">>, <<"&", Rest/binary>>} -> <<Before/binary, "?", Rest/binary>>;
+                                        _ -> <<Before/binary, After/binary>>
+                                    end,
+                            {Clean, O#{K => case K of
+                                                <<"headers">> -> iolist_to_binary(string:replace(string:trim(V), "\r\n", "\n", all));
+                                                _ -> string:trim(V)
+                                            end}};
+                        nomatch -> {A, O}
+                    end
+                end, {U, #{}}, [<<"http_proxy">>, <<"headers">>]).
+
+%% a proxy address -> its source proxy (added once), empty = none
+proxy(<<>>) -> null;
+proxy(Url) ->
+    case np_db:val("SELECT id FROM source_proxies WHERE url = $1 ORDER BY id LIMIT 1", [Url]) of
+        I when is_integer(I) -> I;
+        _ ->
+            Host = case uri_string:parse(Url) of #{host := H} -> H; _ -> Url end,
+            np_db:val("INSERT INTO source_proxies (name, url) VALUES ($1, $2) RETURNING id", [<<"XAccel API ", Host/binary>>, Url])
     end.
 
 %% XAccel's local copy of another slot (http://127.0.0.1/stream/<slot>/channel.ts?...): that channel's signed relay on the server

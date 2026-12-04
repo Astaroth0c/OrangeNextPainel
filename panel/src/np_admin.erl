@@ -8,7 +8,7 @@
 
 -define(RES, [<<"categories">>, <<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>, <<"bouquets">>, <<"packages">>,
               <<"lines">>, <<"resellers">>, <<"proxies">>, <<"epg_sources">>, <<"providers">>, <<"watch_folders">>, <<"watch_logs">>,
-              <<"groups">>, <<"access_codes">>, <<"admins">>, <<"recordings">>, <<"proxy_regions">>, <<"proxy_relays">>]).
+              <<"groups">>, <<"access_codes">>, <<"admins">>, <<"recordings">>, <<"proxy_regions">>, <<"proxy_relays">>, <<"api_codes">>]).
 -define(CATALOG, [<<"categories">>, <<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>, <<"bouquets">>]).
 
 ctrl_all(Path, Body) -> np_cluster:broadcast(Path, Body), np_util:ctrl(Path, Body).
@@ -603,9 +603,20 @@ handle(<<"GET">>, [<<"content">>, Kind], Req, _U) ->
     np_util:ok(Req, J);
 handle(<<"GET">>, [<<"settings">>], Req, _U) ->
     np_util:ok(Req, masked_settings());
+%% API page (full administrators): keys shown to the page, never emptied, turned off instead
+handle(<<"GET">>, [<<"api_keys">>], Req, _U) -> np_util:ok(Req, np_apikeys:info());
+handle(<<"PUT">>, [<<"api_keys">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case np_apikeys:save(B, np_util:ip(R), U) of {ok, M} -> np_util:ok(R, M); {error, E} -> np_util:err(R, 400, E) end;
+handle(<<"GET">>, [<<"resellers">>, Id, <<"api_key">>], Req, _U) ->
+    case np_apikeys:reseller(np_util:int(Id)) of {ok, M} -> np_util:ok(Req, M); {error, E} -> np_util:err(Req, 404, E) end;
+handle(<<"PUT">>, [<<"resellers">>, Id, <<"api_key">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case np_apikeys:save_reseller(np_util:int(Id), B, np_util:ip(R), U) of {ok, M} -> np_util:ok(R, M); {error, E} -> np_util:err(R, 400, E) end;
 handle(<<"PUT">>, [<<"settings">>], Req, U) ->
     {B0, R} = np_util:body(Req),
-    B = maps:filter(fun(K, V) -> not (lists:member(K, ?SECRET_SETTINGS) andalso V =:= <<"********">>) end, maps:remove(<<"status_video_ver">>, B0)),
+    B = maps:filter(fun(K, V) -> not (lists:member(K, ?SECRET_SETTINGS) andalso V =:= <<"********">>) end,
+                    maps:without([<<"status_video_ver">> | np_apikeys:keys()], B0)),
     case np_setcheck:check(B, np_db:settings(), np_util:ip(R)) of
         {error, K, Why} ->
             Msg = case K of null -> Why; _ -> <<K/binary, ": ", Why/binary>> end,
@@ -733,7 +744,7 @@ handle(<<"POST">>, [<<"bouquets">>, <<"items">>], Req, U) ->
             np_util:ok(R, #{<<"affected">> => N})
     end;
 handle(<<"POST">>, [Res, <<"bulk">>], Req, U) ->
-    case lists:member(Res, ?RES) andalso not lists:member(Res, [<<"groups">>, <<"admins">>, <<"access_codes">>]) of
+    case lists:member(Res, ?RES) andalso not lists:member(Res, [<<"groups">>, <<"admins">>, <<"access_codes">>, <<"api_codes">>]) of
         true -> bulk(Res, Req, U);
         false -> np_util:err(Req, 404, <<"Not found">>)
     end;
@@ -770,6 +781,7 @@ handle(<<"POST">>, [<<"videos">>, K], Req, _U) ->
 handle(<<"DELETE">>, [<<"videos">>, K], Req, _U) -> R = np_videos:delete(K), ctrl_all("/reload_settings", #{}), res(Req, R);
 handle(<<"GET">>, [<<"lines">>, Id, <<"refund">>], Req, _U) -> res(Req, np_refund:quote(np_util:int(Id), null));
 handle(<<"POST">>, [<<"lines">>, Id, <<"refund">>], Req, U) -> res(Req, np_refund:refund(np_util:int(Id), null, maps:get(<<"id">>, U)));
+handle(<<"DELETE">>, [<<"api_codes">> | _], Req, _U) -> np_util:err(Req, 400, <<"An API address is turned off, not deleted">>);
 handle(M, [Res | Rest], Req, U) ->
     case lists:member(Res, ?RES) of
         true -> crud(M, Res, Rest, Req, U);
@@ -1050,7 +1062,13 @@ validate(<<"groups">>, B, Id) ->
         true -> {ok, B1}
     end;
 validate(<<"access_codes">>, B, _) ->
-    case np_access:validate(B) of ok -> {ok, B}; E -> E end;
+    case {np_access:validate(B), np_apicodes:used_by_api(maps:get(<<"code">>, B, undefined))} of
+        {ok, false} -> {ok, B};
+        {ok, true} -> {error, <<"This code is an API address (API page)">>};
+        {E, _} -> E
+    end;
+validate(<<"api_codes">>, B, Id) ->
+    case np_apicodes:validate(B, Id) of ok -> {ok, B}; E -> E end;
 validate(<<"admins">>, B, Id) ->
     Pw = maps:get(<<"password">>, B, <<>>),
     G = maps:get(<<"group_id">>, B, undefined),
@@ -1279,6 +1297,10 @@ after_write1(<<"access_codes">>, _, _) -> np_access:invalidate();
 after_write1(<<"proxy_relays">>, _, _) -> np_cluster:push_proxies(), np_lbwatch:check_now();
 after_write1(<<"proxy_regions">>, _, _) -> np_cluster:push_proxies();
 after_write1(<<"proxies">>, _, _) -> np_cluster:push_proxies(), ctrl_all("/control", #{<<"action">> => <<"reload_all">>, <<"id">> => 0});
+%% a new reseller gets its own random API key (shown in its form, turned off there when not wanted)
+after_write1(<<"api_codes">>, _, _) -> np_apicodes:invalidate();
+after_write1(<<"resellers">>, create, #{<<"id">> := Id}) ->
+    np_db:q("UPDATE users SET api_key = $1 WHERE id = $2 AND api_key = ''", [np_apikeys:new_key(), Id]);
 after_write1(_, _, _) -> ok.
 
 before_delete(Res, Ids) ->
@@ -1467,7 +1489,7 @@ save_settings(B, R, U) ->
     np_util:ok(R, masked_settings()).
 
 masked_settings() ->
-    S = np_db:settings(),
+    S = maps:without(np_apikeys:keys(), np_db:settings()),
     maps:merge(S, maps:from_list([{K, <<"********">>} || K <- ?SECRET_SETTINGS, maps:get(K, S, <<>>) =/= <<>>])).
 
 store_settings(B, R, U) ->

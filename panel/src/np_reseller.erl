@@ -320,8 +320,8 @@ create_sub(C, U, G, B) ->
     is_binary(Name) andalso byte_size(Name) >= 4 orelse biz(<<"The username needs at least 4 characters">>),
     is_binary(Pw) andalso byte_size(Pw) >= 6 orelse biz(<<"The password needs at least 6 characters">>),
     lists:member(Gid, maps:get(<<"subgroup_ids">>, G)) orelse biz(<<"Choose one of the groups you can give">>),
-    {ok, 1, _, [{Id}]} = np_db:cq(C, "INSERT INTO users(username, password_hash, role, group_id, parent_id, email, notes) VALUES ($1, $2, 'reseller', $3, $4, $5, $6) RETURNING id",
-                                  [Name, np_util:hash_pw(Pw), Gid, uid(U), maps:get(<<"email">>, B, <<>>), maps:get(<<"notes">>, B, <<>>)]),
+    {ok, 1, _, [{Id}]} = np_db:cq(C, "INSERT INTO users(username, password_hash, role, group_id, parent_id, email, notes, api_key) VALUES ($1, $2, 'reseller', $3, $4, $5, $6, $7) RETURNING id",
+                                  [Name, np_util:hash_pw(Pw), Gid, uid(U), maps:get(<<"email">>, B, <<>>), maps:get(<<"notes">>, B, <<>>), np_apikeys:new_key()]),
     Price = float(maps:get(<<"subreseller_price">>, G)),
     _ = Price > 0 andalso is_tuple(np_db:cq(C, "SELECT np_credit($1, $2::numeric, $3, $1, NULL)", [uid(U), -Price, <<"New sub-reseller ", Name/binary>>])),
     {ok, Id}.

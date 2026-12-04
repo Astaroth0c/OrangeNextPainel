@@ -27,6 +27,7 @@ import MassEdit from "./pages/MassEdit";
 import { Tickets, Blocks, ResaleAlerts, Devices } from "./pages/Support";
 import { ResellerHome, ResellerLines, ResellerLogs, SubResellers, ResellerContent } from "./pages/Reseller";
 import { Groups, Admins, AccessCodes, MyAccount } from "./pages/Access";
+import { ApiPage } from "./pages/ApiKeys";
 import { ADMIN_PAGES, can, pageOk } from "./perms";
 
 const Ctx = createContext(null);
@@ -84,7 +85,7 @@ const PAGES = {
   dashboard: <Dashboard />, connections: <Connections admin />, streams: <Streams />, created_channels: <CreatedChannels />, movies: <Movies />, series: <Series />, episodes: <EpisodesAll />, modules: <Modules />, categories: <Categories />,
   bouquets: <Bouquets />, epg: <Epg />, lines: <Lines />, resellers: <Resellers />, packages: <Packages />, proxies: <ProxiesHub />, logs: <Logs />,
   servers: <Servers />, watch_folders: <WatchFolders />, providers: <Providers />, settings: <SettingsPage />, groups: <Groups />, admins: <Admins />,
-  access_codes: <AccessCodes />, recordings: <Recordings />, import: <Import />, backups: <Backups />, updates: <Updates />,
+  access_codes: <AccessCodes />, api: <ApiPage />, recordings: <Recordings />, import: <Import />, backups: <Backups />, updates: <Updates />,
   tickets: <Tickets admin />, blocks: <Blocks />, alerts: <ResaleAlerts />, devices: <Devices admin />, mass_edit: <MassEdit />,
   telegram: <TelegramBot />, security: <Security />,
 };

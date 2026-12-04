@@ -11,11 +11,12 @@ for XC VM keep working after the move to NexPanel without any change.
 
 ## Trial API and Line API
 
-- Authentication: `api_key` parameter (query string or form body), the API key of an enabled admin or reseller account
-  (column `users.api_key`, empty = no API access):
-  `UPDATE users SET api_key = '<long random value>' WHERE username = '<account>';`
-- Allowed callers: the servers of the cluster, `127.0.0.1`, and the IPs listed in `/etc/nexpanel/xc_api.json`
-  (`{"ips": ["203.0.113.10", "..."]}`, owner `root:nexpanel`, mode `640`). Other IPs get `403 IP_NOT_ALLOWED`.
+- Authentication: `api_key` parameter (query string or form body), the API key of an enabled admin or reseller account.
+  Keys are in **Settings > API keys** (administrators) and in each reseller's form (Resellers > Edit): Show, Copy,
+  Regenerate, and an *API on / off* switch (off refuses the key and keeps it). A fresh install gives the first
+  administrator a random key; every new reseller gets one.
+- Allowed callers: the servers of the cluster, `127.0.0.1`, and the IPs of **Settings > API keys** (until 1.2.149:
+  `/etc/nexpanel/xc_api.json`, read once by 1.2.150). Other IPs get `403 IP_NOT_ALLOWED`.
 - An admin key works on lines without a reseller (created by the API or by an administrator); a reseller key works on
   its lines and those of its sub-resellers, and pays the package credits.
 
@@ -47,8 +48,10 @@ otherwise); its bouquets and formats are given to the line, its credits are take
 
 ## XAccel-compatible stream API
 
-- `Authorization: Token <token>` and a caller IP from `/etc/nexpanel/xaapi.json`:
-  `{"token": "...", "ips": ["..."], "write_enabled": true, "apply_wait_ms": 2500}` (`write_enabled: false` = dry run).
+- `Authorization: Token <token>` and a caller IP listed in **Settings > API keys > XAccel stream API**, with the API
+  on / off switch, *changes applied* or dry run, and the wait after a change (until 1.2.149: `/etc/nexpanel/xaapi.json`,
+  read once by 1.2.150). A fresh install gets a random token and no allowed IP (`403 forbidden ip`); `403 API disabled`
+  while the API is off.
 - Slots: `/etc/nexpanel/xaapi_slots.json` maps each XAccel slot to a channel: `{"101": {"xc_id": 2001}, ...}`.
 - `GET /xaapi/stream/stats` (all slots), `GET /xaapi/stream/<slot>/stats|config`,
   `POST /xaapi/stream/<slot>/update` (`{"input_urls": [...], "name": "..."}`), `start`, `stop`, `restart`,

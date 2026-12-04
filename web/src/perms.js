@@ -1,5 +1,5 @@
 import { LayoutDashboard, Radio, Film, Clapperboard, FolderTree, Layers, CalendarClock, Users, Store, Package, Activity, ScrollText,
-  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, ShieldAlert, CircleArrowUp, Zap, ListChecks, ListVideo, Puzzle, TvMinimalPlay } from "lucide-react";
+  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, ShieldAlert, CircleArrowUp, Zap, ListChecks, ListVideo, Puzzle, TvMinimalPlay, Webhook } from "lucide-react";
 
 export const can = (user, k) => { const p = user?.permissions || []; return p.includes("*") || p.includes(k); };
 export const pageOk = (user, pg) => (pg.any || [pg.key]).some((k) => can(user, k));
@@ -32,6 +32,7 @@ export const ADMIN_PAGES = [
   { key: "groups", path: "/groups", label: "Groups", icon: UsersRound, group: "Access", sub: [["Add group", "/groups?new=1"], ["Manage groups", "/groups"]] },
   { key: "admins", path: "/admins", label: "Administrators", icon: UserCog, group: "Access", sub: [["Add administrator", "/admins?new=1"], ["Manage administrators", "/admins"]] },
   { key: "access_codes", path: "/access-codes", label: "Access Codes", icon: KeyRound, group: "Access", sub: [["Add access code", "/access-codes?new=1"], ["Manage access codes", "/access-codes"]] },
+  { key: "api", path: "/api-access", label: "API", icon: Webhook, group: "Access", sub: [["API keys", "/api-access"], ["Add API address", "/api-access?new=1"]] },
   { key: "servers", path: "/servers", label: "Servers", icon: Server, group: "System", sub: [["Add load balancer", "/servers?new=1"], ["Manage servers", "/servers"]] },
   { key: "proxies", any: ["proxies", "servers"], path: "/proxies", label: "Proxies", icon: ShieldCheck, group: "System", sub: [["Add proxy", "/proxies?new=1"], ["Server protection (VPS)", "/proxies", "servers"], ["Channel sources", "/proxies?tab=sources", "proxies"]] },
   { key: "security", path: "/security", label: "Security Center", icon: ShieldAlert, group: "System" },

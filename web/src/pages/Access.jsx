@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Shuffle, AlertTriangle } from "lucide-react";
+import { AlertTriangle } from "lucide-react";
 import { useAuth } from "../App";
 import ResourcePage, { useLookups } from "../Resource";
-import { Button, CopyBtn, Input, PageHead, Status, Toggle, cx } from "../ui";
+import { CopyBtn, Input, PageHead, Status, Toggle, cx } from "../ui";
 import { ADMIN_PAGES, RESELLER_PERMS } from "../perms";
 import { PasswordCard } from "./Settings";
+import { CodeInput, CodeSwitch, genCode } from "./codes";
 
 const clean = (keys) => (f) => { const b = { ...f }; keys.forEach((k) => delete b[k]); if (b.password === "") delete b.password; return b; };
 const groupOpts = (admin) => (l) => (l.groups || []).filter((g) => !!g.is_admin === admin).map((g) => ({ value: g.id, label: g.name }));
@@ -109,19 +110,11 @@ export function Admins() {
   );
 }
 
-const genCode = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[b % 54]).join("");
 
-function CodeInput({ v, set }) {
-  return (
-    <div className="flex gap-2">
-      <Input data-testid="field-code" value={v.code || ""} onChange={(e) => set("code", e.target.value.replace(/[^A-Za-z0-9]/g, ""))} placeholder="4 to 32 letters or digits" />
-      <Button icon={Shuffle} onClick={() => set("code", genCode())} data-testid="generate-code-btn">Generate</Button>
-    </div>
-  );
-}
 
 export function AccessCodes() {
   const [lk] = useLookups();
+  const [rk, setRk] = useState(0);
   const { info } = useAuth();
   const [rows, setRows] = useState([]);
   const url = (c) => `${info.public_url}/${c}/`;
@@ -134,7 +127,7 @@ export function AccessCodes() {
           {kinds.has("admin") ? "Resellers cannot sign in: add a reseller access code." : "Administrators cannot sign in anymore: add an admin access code."}
         </div>
       )}
-      <ResourcePage testid="access-codes-page" title="Access Codes" sub="Secret panel addresses like XUI. Once a code exists, the panel only opens at its address; the plain address shows 404." endpoint="/admin/access_codes"
+      <ResourcePage testid="access-codes-page" title="Access Codes" sub="Secret panel addresses like XUI. Once a code exists, the panel only opens at its address; the plain address shows 404." endpoint="/admin/access_codes" reloadKey={rk}
         lookups={lk} createLabel="Add access code" bulk={[]} defaults={{ code: genCode(), kind: "admin", group_ids: [], whitelist: "", enabled: true }}
         onLoad={setRows}
         fields={[
@@ -150,7 +143,7 @@ export function AccessCodes() {
           { key: "kind", label: "For", render: (r) => <span className="capitalize">{r.kind === "admin" ? "Administrators" : "Resellers"}</span> },
           { key: "groups", label: "Groups", render: (r) => <span className="text-slate-400">{(r.group_ids || []).length ? (r.group_ids || []).map((g) => (lk.groups || []).find((x) => x.id === g)?.name || g).join(", ") : "All"}</span> },
           { key: "whitelist", label: "IPs", render: (r) => <span className="font-mono text-slate-400">{r.whitelist ? r.whitelist.split(/[\s,;]+/).filter(Boolean).length : "Any"}</span> },
-          { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} testid={`access-state-${r.id}`} /> },
+          { key: "enabled", label: "State", render: (r) => <CodeSwitch r={r} done={() => setRk((x) => x + 1)} /> },
         ]}
       />
     </div>

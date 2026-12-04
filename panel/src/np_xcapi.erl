@@ -1,12 +1,11 @@
 -module(np_xcapi).
--export([trial/1, line/1, conf/1, out/3, node_stat/2]).
+-export([trial/1, trial/2, line/1, line/2, conf/1, out/3, node_stat/2]).
 -include_lib("kernel/include/file.hrl").
 
 %% XC VM compatibility: trial_api.php (trial lines) and line_api.php (paid lines), same requests and answers.
-%% Keyed by a user's API key (users.api_key), from this cluster's servers or the IPs of /etc/nexpanel/xc_api.json {"ips": [..]}.
+%% Keyed by a user's API key (users.api_key, turned off by users.api_enabled), from this cluster's servers or the IPs of
+%% the API page (np_apikeys).
 %% An admin key works on the admin's own lines (no owner), like XC VM's lines of the admin account.
--define(CONF, "/etc/nexpanel/xc_api.json").
-
 %% JSON file of /etc/nexpanel, decoded again only when it changes (#{} when missing or invalid)
 conf(F) ->
     K = {?MODULE, F},
@@ -62,15 +61,10 @@ pint(P, K, D) ->
 
 allowed_ips() ->
     Srv = [Ip || S <- np_cluster:servers(), K <- [<<"ip">>, <<"private_ip">>], Ip <- [maps:get(K, S, null)], is_binary(Ip), Ip =/= <<>>],
-    Extra = case maps:get(<<"ips">>, conf(?CONF), []) of
-                L when is_list(L) -> [I || I <- L, is_binary(I)];
-                B when is_binary(B) -> binary:split(B, [<<",">>, <<" ">>, <<"\n">>], [global, trim_all]);
-                _ -> []
-            end,
-    lists:usort([<<"127.0.0.1">>, <<"::1">> | Srv ++ Extra]).
+    lists:usort([<<"127.0.0.1">>, <<"::1">> | Srv ++ np_apikeys:xc_ips()]).
 
-%% {ok, User} | {ip, Ip, Checked} | {deny, Code, Error}
-auth(Req, P) ->
+%% {ok, User} | {ip, Ip, Checked} | {deny, Code, Error}; Kind: any, or the only role whose keys work (an API address)
+auth(Req, P, Kind) ->
     Ip = np_util:ip(Req),
     Ips = allowed_ips(),
     case lists:member(Ip, Ips) of
@@ -80,13 +74,19 @@ auth(Req, P) ->
                 <<>> -> {deny, 401, <<"API_KEY_REQUIRED">>};
                 Key ->
                     case np_db:row("SELECT u.id, u.username, u.role, coalesce(g.trials_allowed, 0) AS trials FROM users u "
-                                   "LEFT JOIN member_groups g ON g.id = u.group_id WHERE u.api_key = $1 AND u.api_key <> '' AND u.enabled", [Key]) of
+                                   "LEFT JOIN member_groups g ON g.id = u.group_id WHERE u.api_key = $1 AND u.api_key <> '' AND u.enabled AND u.api_enabled", [Key]) of
                         undefined -> {deny, 401, <<"INVALID_API_KEY">>};
-                        #{<<"role">> := R} = U when R =:= <<"admin">>; R =:= <<"reseller">> -> {ok, U#{admin => R =:= <<"admin">>}};
-                        _ -> {deny, 403, <<"NO_PERMISSION">>}
+                        #{<<"role">> := R} when Kind =/= any, R =/= Kind -> {deny, 401, <<"INVALID_API_KEY">>};
+                        #{<<"role">> := R} = U0 -> case np_apikeys:role_on(R) of
+                                                      true -> role_ok(U0);
+                                                      false -> {deny, 403, <<"API_DISABLED">>}
+                                                  end
                     end
             end
     end.
+
+role_ok(#{<<"role">> := R} = U) when R =:= <<"admin">>; R =:= <<"reseller">> -> {ok, U#{admin => R =:= <<"admin">>}};
+role_ok(_) -> {deny, 403, <<"NO_PERMISSION">>}.
 
 %% owner of the lines made with this key: none for an admin (XC VM's admin lines), the reseller otherwise
 owner(#{admin := true}) -> null;
@@ -109,9 +109,11 @@ new_username() ->
 
 %% ---- trial_api -------------------------------------------------------------------------------------------------------
 
-trial(Req0) ->
+trial(Req0) -> trial(Req0, any).
+
+trial(Req0, Kind) ->
     {P, Req} = params(Req0),
-    case auth(Req, P) of
+    case auth(Req, P, Kind) of
         {ip, Ip, N} -> out(Req, 403, #{<<"error">> => <<"IP_NOT_ALLOWED">>, <<"your_ip">> => Ip, <<"checked">> => N});
         {deny, Code, E} -> out(Req, Code, #{<<"error">> => E});
         {ok, U} -> out(Req, 200, trial(p(P, <<"action">>), P, U))
@@ -190,9 +192,11 @@ fmt(Col, N) -> "to_char(" ++ Col ++ " AT TIME ZONE $" ++ integer_to_list(N) ++ "
 
 %% ---- line_api --------------------------------------------------------------------------------------------------------
 
-line(Req0) ->
+line(Req0) -> line(Req0, any).
+
+line(Req0, Kind) ->
     {P, Req} = params(Req0),
-    case auth(Req, P) of
+    case auth(Req, P, Kind) of
         {ip, _, _} -> out(Req, 403, #{<<"result">> => false, <<"error">> => <<"IP_NOT_ALLOWED">>});
         {deny, Code, E} -> out(Req, Code, #{<<"result">> => false, <<"error">> => E});
         {ok, U} -> {Code, M} = line(p(P, <<"action">>), P, U), out(Req, Code, M)

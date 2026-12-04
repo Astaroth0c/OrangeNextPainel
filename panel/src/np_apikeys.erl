@@ -1,0 +1,164 @@
+-module(np_apikeys).
+-export([init/0, info/0, save/3, reseller/1, save_reseller/4, new_key/0, keys/0, xc_ips/0, xaapi/0, role_on/1]).
+
+%% API keys (the API page): the XC VM compatible Trial / Line API (one key per account, users.api_key, callers
+%% xc_api_ips) and the XAccel stream API (xaapi_* settings). They lived in /etc/nexpanel/xc_api.json and xaapi.json:
+%% read once at the first start of this version, then kept here. A fresh install gets random keys. A key is never
+%% deleted from the panel: it can be turned off (api_enabled / xaapi_enabled) and turned on again.
+-define(XC_FILE, "/etc/nexpanel/xc_api.json").
+-define(XA_FILE, "/etc/nexpanel/xaapi.json").
+-define(KEYS, [<<"xc_api_ips">>, <<"api_admin_enabled">>, <<"api_reseller_enabled">>, <<"xaapi_enabled">>, <<"xaapi_token">>, <<"xaapi_ips">>, <<"xaapi_write_enabled">>,
+               <<"xaapi_apply_wait_ms">>, <<"api_keys_ready">>]).
+
+%% settings kept out of the generic Settings form (their own page)
+keys() -> ?KEYS.
+
+new_key() -> np_util:rand_str(40).
+
+init() ->
+    case np_db:val("SELECT 1 FROM settings WHERE key = 'api_keys_ready'", []) of
+        undefined ->
+            Xc = np_xcapi:conf(?XC_FILE),
+            Xa = np_xcapi:conf(?XA_FILE),
+            Tok = case maps:get(<<"token">>, Xa, <<>>) of T when is_binary(T), T =/= <<>> -> T; _ -> new_key() end,
+            set(#{<<"xc_api_ips">> => ips_of(maps:get(<<"ips">>, Xc, [])),
+                  <<"api_admin_enabled">> => true, <<"api_reseller_enabled">> => true,
+                  <<"xaapi_enabled">> => true,
+                  <<"xaapi_token">> => Tok,
+                  <<"xaapi_ips">> => ips_of(maps:get(<<"ips">>, Xa, [])),
+                  %% the file's own choice (absent = dry run, as before); a fresh install writes
+                  <<"xaapi_write_enabled">> => Xa =:= #{} orelse maps:get(<<"write_enabled">>, Xa, false) =:= true,
+                  <<"xaapi_apply_wait_ms">> => np_util:int(maps:get(<<"apply_wait_ms">>, Xa, 2500), 2500)}),
+            np_db:q("UPDATE users SET api_key = $1 WHERE id = (SELECT min(id) FROM users WHERE role = 'admin') "
+                    "AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin' AND api_key <> '')", [new_key()]),
+            set(#{<<"api_keys_ready">> => true}),
+            logger:info("API keys in the settings (xc_api.json ~p, xaapi.json ~p)", [Xc =/= #{}, Xa =/= #{}]);
+        _ -> ok
+    end.
+
+set(M) ->
+    [np_db:q("INSERT INTO settings(key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
+             [K, np_util:enc(V)]) || {K, V} <- maps:to_list(M)],
+    np_cache:ldel(settings).
+
+ips_of(L) when is_list(L) -> [string:trim(I) || I <- L, is_binary(I), string:trim(I) =/= <<>>];
+ips_of(B) when is_binary(B) -> binary:split(B, [<<",">>, <<" ">>, <<"\n">>, <<"\r">>], [global, trim_all]);
+ips_of(_) -> [].
+
+%% extra callers of the Trial / Line API (the cluster's servers and the panel itself always may)
+xc_ips() -> ips_of(np_db:setting(<<"xc_api_ips">>)).
+
+%% the Admin API / Reseller API (Trial / Line API with the keys of that role) is on
+role_on(<<"admin">>) -> np_db:setting(<<"api_admin_enabled">>) =/= false;
+role_on(<<"reseller">>) -> np_db:setting(<<"api_reseller_enabled">>) =/= false;
+role_on(_) -> false.
+
+xc() -> #{<<"ips">> => xc_ips(), <<"admin_enabled">> => role_on(<<"admin">>), <<"reseller_enabled">> => role_on(<<"reseller">>)}.
+
+%% the XAccel API's configuration, as the file had it
+xaapi() ->
+    #{<<"enabled">> => np_db:setting(<<"xaapi_enabled">>) =/= false,
+      <<"token">> => case np_db:setting(<<"xaapi_token">>) of T when is_binary(T) -> T; _ -> <<>> end,
+      <<"ips">> => ips_of(np_db:setting(<<"xaapi_ips">>)),
+      <<"write_enabled">> => np_db:setting(<<"xaapi_write_enabled">>) =:= true,
+      <<"apply_wait_ms">> => np_util:int(np_db:setting(<<"xaapi_apply_wait_ms">>), 2500)}.
+
+info() ->
+    #{<<"xc">> => xc(),
+      <<"xaapi">> => xaapi(),
+      <<"admins">> => np_db:rows("SELECT id, username, enabled, api_key, api_enabled FROM users WHERE role = 'admin' ORDER BY id", []),
+      <<"resellers">> => np_db:rows("SELECT id, username, enabled, api_key, api_enabled FROM users WHERE role = 'reseller' ORDER BY username", [])}.
+
+%% ---- saving ----------------------------------------------------------------------------------------------------------
+
+save(B, Ip, U) ->
+    try
+        Xc = maps:get(<<"xc">>, B, #{}),
+        Xa = maps:get(<<"xaapi">>, B, #{}),
+        Old = xaapi(),
+        OldXc = xc(),
+        XcIps = ips(maps:get(<<"ips">>, Xc, xc_ips()), <<"Trial / Line API">>),
+        XaIps = ips(maps:get(<<"ips">>, Xa, maps:get(<<"ips">>, Old)), <<"XAccel API">>),
+        Tok = key(maps:get(<<"token">>, Xa, maps:get(<<"token">>, Old)), maps:get(<<"token">>, Old), <<"XAccel token">>),
+        Wait = case maps:get(<<"apply_wait_ms">>, Xa, maps:get(<<"apply_wait_ms">>, Old)) of
+                   W when is_integer(W), W >= 0, W =< 60000 -> W;
+                   _ -> throw(<<"XAccel API: the wait after a change is 0 to 60000 ms">>)
+               end,
+        Cur = maps:from_list([{I, R} || R = #{<<"id">> := I} <- maps:get(<<"admins">>, info())]),
+        Admins = [admin_change(A, Cur) || A <- maps:get(<<"admins">>, B, [])],
+        New = [K || {_, K, _, _} <- Admins, K =/= <<>>],
+        length(New) =:= length(lists:usort(New)) orelse throw(<<"Two administrators cannot have the same API key">>),
+        [unused(K, Id) || {Id, K, _, _} <- Admins, K =/= <<>>],
+        set(#{<<"xc_api_ips">> => XcIps,
+              <<"api_admin_enabled">> => bool(maps:get(<<"admin_enabled">>, Xc, maps:get(<<"admin_enabled">>, OldXc))),
+              <<"api_reseller_enabled">> => bool(maps:get(<<"reseller_enabled">>, Xc, maps:get(<<"reseller_enabled">>, OldXc))),
+              <<"xaapi_enabled">> => bool(maps:get(<<"enabled">>, Xa, maps:get(<<"enabled">>, Old))),
+              <<"xaapi_token">> => Tok, <<"xaapi_ips">> => XaIps,
+              <<"xaapi_write_enabled">> => bool(maps:get(<<"write_enabled">>, Xa, maps:get(<<"write_enabled">>, Old))),
+              <<"xaapi_apply_wait_ms">> => Wait}),
+        [np_db:q("UPDATE users SET api_key = $1, api_enabled = $2 WHERE id = $3 AND role = 'admin'", [K, On, Id]) || {Id, K, On, _} <- Admins],
+        Changed = [<<"administrator ", N/binary>> || {_, _, _, N} <- Admins, N =/= <<>>]
+                  ++ [<<"XAccel token">> || Tok =/= maps:get(<<"token">>, Old)],
+        New2 = xc(),
+        np_log:act(U, Ip, <<"update_api_keys">>, <<"settings">>, null,
+                   #{<<"keys_changed">> => Changed, <<"xc_api_ips">> => length(XcIps), <<"xaapi_ips">> => length(XaIps),
+                     <<"admin_api">> => maps:get(<<"admin_enabled">>, New2), <<"reseller_api">> => maps:get(<<"reseller_enabled">>, New2),
+                     <<"xaapi">> => maps:get(<<"enabled">>, xaapi())}),
+        {ok, info()}
+    catch throw:E -> {error, E}
+    end.
+
+%% {Id, Key, On, Name if the key or its state changed else <<>>}
+admin_change(#{<<"id">> := Id} = A, Cur) when is_integer(Id) ->
+    case maps:get(Id, Cur, undefined) of
+        undefined -> throw(<<"Unknown administrator">>);
+        #{<<"api_key">> := K0, <<"api_enabled">> := On0, <<"username">> := N} ->
+            K = key(maps:get(<<"api_key">>, A, K0), K0, <<"API key of ", N/binary>>),
+            On = bool(maps:get(<<"api_enabled">>, A, On0)),
+            {Id, K, On, case {K, On} of {K0, On0} -> <<>>; _ -> N end}
+    end;
+admin_change(_, _) -> throw(<<"Unknown administrator">>).
+
+reseller(Id) ->
+    case np_db:row("SELECT api_key, api_enabled FROM users WHERE id = $1 AND role = 'reseller'", [Id]) of
+        undefined -> {error, <<"Not found">>};
+        R -> {ok, R}
+    end.
+
+save_reseller(Id, B, Ip, U) ->
+    case reseller(Id) of
+        {ok, #{<<"api_key">> := K0, <<"api_enabled">> := On0}} ->
+            try
+                K = key(maps:get(<<"api_key">>, B, K0), K0, <<"API key">>),
+                On = bool(maps:get(<<"api_enabled">>, B, On0)),
+                K =:= <<>> orelse unused(K, Id),
+                np_db:q("UPDATE users SET api_key = $1, api_enabled = $2 WHERE id = $3 AND role = 'reseller'", [K, On, Id]),
+                np_log:act(U, Ip, <<"update_api_key">>, <<"reseller">>, Id, #{<<"key_changed">> => K =/= K0, <<"api_enabled">> => On}),
+                reseller(Id)
+            catch throw:E -> {error, E}
+            end;
+        E -> E
+    end.
+
+%% a key stays as it is or becomes a new valid one; it is never emptied (turn it off instead)
+key(K, K, _) -> K;
+key(K, _, What) when is_binary(K) ->
+    case re:run(K, "^[A-Za-z0-9_-]{24,128}$") of
+        nomatch -> throw(<<What/binary, ": 24 to 128 letters, digits, - or _ (turn the API off instead of emptying it)">>);
+        _ -> K
+    end;
+key(_, _, What) -> throw(<<What/binary, ": invalid">>).
+
+unused(K, Id) ->
+    np_db:val("SELECT 1 FROM users WHERE api_key = $1 AND id <> $2", [K, Id]) =:= undefined
+        orelse throw(<<"This API key is already used by another account">>).
+
+ips(L, What) when is_list(L) ->
+    Ips = lists:usort(ips_of(L)),
+    [throw(<<What/binary, ": ", I/binary, " is not an IP address">>) || I <- Ips, inet:parse_address(binary_to_list(I)) =:= {error, einval}],
+    Ips;
+ips(_, What) -> throw(<<What/binary, ": the IPs are a list">>).
+
+bool(true) -> true;
+bool(false) -> false;
+bool(_) -> throw(<<"On / off is true or false">>).

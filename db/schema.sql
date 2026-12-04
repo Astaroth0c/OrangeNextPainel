@@ -1223,3 +1223,21 @@ INSERT INTO settings(key, value) VALUES ('latency_profile', '"custom"'), ('dash_
   ('mem_adaptive', 'false') ON CONFLICT (key) DO NOTHING;
 -- proxy switching inside a proxy group (1.2.145) off: each ClearKey / DASH channel stays on its own proxy, like 1.2.144
 INSERT INTO settings(key, value) VALUES ('dash_proxy_switch', 'false') ON CONFLICT (key) DO NOTHING;
+
+-- 1.2.150: API keys in Settings > API keys (np_apikeys); an account's API is turned off without losing its key
+ALTER TABLE users ADD COLUMN IF NOT EXISTS api_enabled boolean NOT NULL DEFAULT true;
+
+-- 1.2.150: API addresses (like XC VM's Admin API / Reseller API access codes): the Trial and Line APIs also answer at
+-- /CODE/trial_api and /CODE/line_api for the keys of their kind; their own list (API page), turned off, never deleted
+CREATE TABLE IF NOT EXISTS api_codes (
+  id bigserial PRIMARY KEY,
+  code text NOT NULL UNIQUE CHECK (code ~ '^[A-Za-z0-9]{4,32}$'),
+  kind text NOT NULL CHECK (kind IN ('admin','reseller')),
+  whitelist text NOT NULL DEFAULT '',
+  enabled boolean NOT NULL DEFAULT true,
+  notes text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+-- the XC VM API codes that were recreated as sign-in codes at the switch (notes "XC VM admin API code #7") move there
+WITH m AS (DELETE FROM access_codes c WHERE notes ~ '^XC VM (admin|reseller) API code' AND NOT EXISTS (SELECT 1 FROM api_codes a WHERE a.code = c.code) RETURNING code, kind, whitelist, enabled, notes, created_at)
+INSERT INTO api_codes(code, kind, whitelist, enabled, notes, created_at) SELECT code, kind, whitelist, enabled, notes, created_at FROM m ON CONFLICT (code) DO NOTHING;

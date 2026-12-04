@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { ResellerApiKey } from "./ApiKeys";
 import { Coins, Link2, CalendarPlus, KeyRound, Lock, StickyNote } from "lucide-react";
 import { api, fmt, lineStatus } from "../api";
 import { useAuth } from "../App";
@@ -229,6 +230,7 @@ export function Resellers() {
               for (let grew = true; grew;) { grew = false; rs.forEach((r) => { if (r.parent_id && below.has(r.parent_id) && !below.has(r.id)) { below.add(r.id); grew = true; } }); }
               return rs.filter((r) => !below.has(r.id)).map((r) => ({ value: r.id, label: r.name })); } },
           { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Can sign in" },
+          { key: "api_key_ui", label: "API key (Trial / Line API)", type: "custom", full: true, render: (v) => <ResellerApiKey id={v.id} /> },
           { key: "dns", label: "Their own domain", placeholder: "e.g. tv.example.com or http://tv.example.com:8080", hint: "Written in the M3U links of their lines. Point this domain to the server. Empty = the panel's address." },
           { key: "package_prices", label: "Their package prices", type: "custom", render: (v, set, l) => <PackagePrices value={v.package_prices} onChange={(x) => set("package_prices", x)} packages={l?.packages || []} /> },
           { key: "notes", label: "Notes", type: "textarea" },

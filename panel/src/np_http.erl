@@ -25,6 +25,8 @@ xc_path(<<"/player_api/", _/binary>>) -> player_api;
 xc_path(<<"/epg/", _/binary>>) -> epg;
 xc_path(_) -> none.
 
+%% XAccel Engine API v1 (/api/v1/streams/...): the XAccel-compatible API, never the panel's own API
+route(<<"/api/v1/", _/binary>>, Req) -> np_xaapi:handle(Req);
 route(<<"/api/", _/binary>> = P, Req) -> np_api:handle(cowboy_req:method(Req), split(P), Req);
 route(<<"/internal/", _/binary>> = P, Req) -> np_internal:handle(split(P), Req);
 route(<<"/player_api.php">>, Req) -> np_xtream:player_api(Req);
@@ -52,6 +54,12 @@ route(<<"/modules/", Rest/binary>>, Req) -> np_modules:static(Rest, Req);
 route(<<"/mod/", _/binary>>, Req) -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req);
 route(<<"/favicon.svg">>, Req) -> file(Req, "favicon.svg", <<"image/svg+xml">>);
 route(P, Req) ->
+    case np_apicodes:route(P, Req) of
+        skip -> panel(P, Req);
+        R -> R
+    end.
+
+panel(P, Req) ->
     case np_access:enforced() of
         false -> file(Req, "index.html", <<"text/html; charset=utf-8">>);
         true ->

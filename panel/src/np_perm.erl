@@ -5,7 +5,7 @@
 -define(ADMIN_KEYS, [<<"dashboard">>, <<"connections">>, <<"streams">>, <<"movies">>, <<"series">>, <<"categories">>, <<"bouquets">>, <<"epg">>,
                      <<"watch_folders">>, <<"providers">>, <<"lines">>, <<"resellers">>, <<"packages">>, <<"groups">>, <<"admins">>,
                      <<"access_codes">>, <<"servers">>, <<"proxies">>, <<"logs">>, <<"settings">>, <<"recordings">>, <<"import">>, <<"backups">>,
-                     <<"tickets">>, <<"blocks">>, <<"alerts">>, <<"devices">>, <<"updates">>, <<"quick_tools">>, <<"mass_edit">>, <<"telegram">>, <<"security">>, <<"modules">>]).
+                     <<"tickets">>, <<"blocks">>, <<"alerts">>, <<"devices">>, <<"updates">>, <<"quick_tools">>, <<"mass_edit">>, <<"telegram">>, <<"security">>, <<"modules">>, <<"api">>]).
 -define(RESELLER_KEYS, [<<"create_subresellers">>, <<"delete_lines">>, <<"view_connections">>, <<"view_content">>, <<"change_usernames">>,
                         <<"change_passwords">>, <<"line_restrictions">>, <<"edit_bouquets">>, <<"view_history">>, <<"anti_block">>]).
 
@@ -57,6 +57,9 @@ need([<<"update">> | _]) -> [<<"updates">>];
 need([<<"quick_tools">> | _]) -> [<<"quick_tools">>];
 need([R | _]) when R =:= <<"proxy_regions">>; R =:= <<"proxy_relays">>; R =:= <<"anti_block_status">> -> [<<"proxies">>, <<"servers">>];
 need([<<"mass">> | _]) -> [<<"mass_edit">>];
+%% API page: keys and addresses of the Trial / Line and XAccel APIs
+need([<<"api_keys">> | _]) -> [<<"api">>];
+need([<<"api_codes">> | _]) -> [<<"api">>];
 %% modules: their pages for the Modules permission; installing, updating, turning on, settings, logs, Go back and uninstall
 %% only for full administrators ("*"), since a module gets the whole database and runs a program on the server
 need([<<"modules">>]) -> [<<"modules">>];
