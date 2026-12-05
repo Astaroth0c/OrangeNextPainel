@@ -865,6 +865,9 @@ ALTER TABLE lines ADD COLUMN IF NOT EXISTS force_server_id bigint REFERENCES ser
 ALTER TABLE lines ADD COLUMN IF NOT EXISTS isp_lock boolean NOT NULL DEFAULT false;
 ALTER TABLE lines ADD COLUMN IF NOT EXISTS isp_asn bigint;
 ALTER TABLE lines ADD COLUMN IF NOT EXISTS isp_name text NOT NULL DEFAULT '';
+-- last internet provider seen on this line's connections (display only; recorded on every connection, not just when locked)
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS last_isp text NOT NULL DEFAULT '';
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS last_asn bigint;
 ALTER TABLE lines ADD COLUMN IF NOT EXISTS admin_notes text NOT NULL DEFAULT '';
 ALTER TABLE lines ADD COLUMN IF NOT EXISTS contact text NOT NULL DEFAULT '';
 ALTER TABLE lines ADD COLUMN IF NOT EXISTS admin_locked boolean NOT NULL DEFAULT false;

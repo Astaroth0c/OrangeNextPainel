@@ -13,9 +13,17 @@ export const FORMATS = [{ value: "ts", label: "MPEG-TS" }, { value: "m3u8", labe
 export const dnsBase = (d) => { const x = d.trim().replace(/\/+$/, ""); return /:\/\//.test(x) ? x : `http://${x}`; };
 export const m3uUrl = (base, l) => `${l.owner_dns ? dnsBase(l.owner_dns) : base}/get.php?username=${encodeURIComponent(l.username)}&password=${encodeURIComponent(l.password)}&type=m3u_plus&output=ts`;
 export const LINE_STATUS = [["active", "Active"], ["disabled", "Disabled"], ["expired", "Expired"], ["trial", "Trial"], ["ministra", "Ministra (MAG)"], ["expiring", "Expiring soon"]].map(([value, label]) => ({ value, label }));
-// Lock to internet provider: the provider kept from the first connection, with a reset
+// Lock to internet provider: the provider kept from the first connection, with a reset. "Internet provider" shows the
+// provider detected from the line's connections (recorded on every connection, like XC VM), visible when editing.
 export const ispFields = [
-  { key: "isp_lock", label: "Internet provider", type: "toggle", toggleLabel: "Lock to the provider of its first connection" },
+  { key: "_isp_info", label: "Internet provider", type: "custom", render: (v) => (
+    <div className="text-sm" data-testid="line-last-isp">
+      <span className={v.last_isp || v.last_asn ? "text-slate-200" : "text-slate-500"}>
+        {v.last_isp || (v.last_asn ? "Network" : "Not detected yet")}{v.last_asn ? <span className="text-slate-500"> · AS{v.last_asn}</span> : null}
+      </span>
+      <span className="block text-[10px] text-slate-500">Detected from this line's connections</span>
+    </div>) },
+  { key: "isp_lock", label: "Lock to provider", type: "toggle", toggleLabel: "Only allow the provider of its first connection" },
   { key: "isp_asn", label: "Locked to", type: "custom", show: (v) => v.isp_lock, render: (v, set) => (
     <div className="flex items-center gap-3 text-sm" data-testid="line-isp-locked">
       <span className={v.isp_asn ? "text-slate-200" : "text-slate-500"}>{v.isp_asn ? `${v.isp_name || "Network"} (AS${v.isp_asn})` : "Recorded at the next connection"}</span>
@@ -51,7 +59,7 @@ export function Lines() {
     <ResourcePage testid="lines-page" title="Lines" sub="Subscriber accounts used in TiviMate, IPTV Smarters and other Xtream apps" endpoint="/admin/lines"
       lookups={lk} createLabel="Add line" modalWide bulk={["enable", "disable", "extend", "delete"]}
       defaults={{ enabled: true, is_trial: false, is_restreamer: false, max_connections: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [] }}
-      toBody={(f) => { const b = { ...f }; ["owner_name", "owner_dns", "package_name", "active_cons", "last_seen", "last_ip", "_orig"].forEach((k) => delete b[k]); return b; }}
+      toBody={(f) => { const b = { ...f }; ["owner_name", "owner_dns", "package_name", "active_cons", "last_seen", "last_ip", "last_isp", "last_asn", "_isp_info", "_orig"].forEach((k) => delete b[k]); return b; }}
       filters={[{ key: "status", label: "Any status", options: LINE_STATUS }, { key: "owner_id", label: "All owners", options: (l) => [{ value: "none", label: "Admin" }, ...(l.resellers || []).map((r) => ({ value: r.id, label: r.name }))] },
         { key: "package_id", label: "All packages", options: (l) => (l.packages || []).map((p) => ({ value: p.id, label: p.name })) }]}
       fields={[

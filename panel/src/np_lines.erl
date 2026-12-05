@@ -703,7 +703,10 @@ stats(<<"1">>, L, Ip, Ua, Type, Id, Cid) ->
     rs(L, <<"restreamer_no_resale">>) orelse np_resale:seen(Lid, Ip, cc()),
     _ = Type =:= <<"live">> andalso np_rsdetect:seen(L, Ip, Cid, Ua),
     spawn(fun() ->
-        np_db:q("UPDATE lines SET last_seen = now(), last_ip = $2 WHERE id = $1", [Lid, Ip]),
+        np_db:q("UPDATE lines SET last_seen = now(), last_ip = $2, "
+                "last_isp = CASE WHEN $3 <> '' THEN $3 ELSE last_isp END, "
+                "last_asn = CASE WHEN $4 > 0 THEN $4 ELSE last_asn END WHERE id = $1",
+                [Lid, Ip, isp(), case get(np_asn) of N when is_integer(N) -> N; _ -> 0 end]),
         np_db:q("INSERT INTO watch_stats(kind, content_id) VALUES ($1, $2) ON CONFLICT (kind, content_id, day) "
                 "DO UPDATE SET views = watch_stats.views + 1", [Type, Id])
     end), ok;

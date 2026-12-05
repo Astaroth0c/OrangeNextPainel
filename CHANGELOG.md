@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.159
+
+### Line internet provider (ISP), recorded and shown — like XC VM
+- Every line now records the internet provider (ISP) and network (ASN) detected from its connections, not only when
+  "Lock to provider" is on. When you edit a line, the new **Internet provider** field shows the latest provider seen
+  (e.g. "Bell Canada"), detected from the line's connections. New `lines.last_isp` / `lines.last_asn` columns; the
+  value is refreshed on every connection and respects Settings > Logs > "Log viewers' internet provider".
+- The former "Internet provider" toggle is relabelled **Lock to provider** (its behaviour is unchanged: lock the line
+  to the provider of its first connection).
+
+
 ## 1.2.158
 
 ### Obfuscated core + sealing-seed rotation
