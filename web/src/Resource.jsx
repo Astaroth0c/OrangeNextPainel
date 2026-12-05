@@ -131,7 +131,9 @@ function ColumnPicker({ columns, off, onChange, testid }) {
   useEffect(() => {
     if (!pos) return undefined;
     const close = (e) => { if (!menu.current?.contains(e.target) && !btn.current?.contains(e.target)) setPos(null); };
-    const gone = () => setPos(null);
+    // close when the PAGE scrolls (the menu is position:fixed and would misalign) — but NOT when the user scrolls
+    // inside the menu's own list, which also fires a scroll event in the capture phase.
+    const gone = (e) => { if (e && e.target && menu.current?.contains(e.target)) return; setPos(null); };
     document.addEventListener("mousedown", close);
     window.addEventListener("scroll", gone, true);
     window.addEventListener("resize", gone);

@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.160
+
+### Fix: column picker closed when scrolling inside it
+- The "Columns" menu (show/hide columns, on every list) closed as soon as you scrolled inside it, especially on mobile,
+  because a page-scroll listener also fired for the menu's own scroll. It now stays open while you scroll its list and
+  only closes on an actual page scroll / outside tap. No other filter menu was affected.
+
+
 ## 1.2.159
 
 ### Line internet provider (ISP), recorded and shown — like XC VM
