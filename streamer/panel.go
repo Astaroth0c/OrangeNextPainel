@@ -111,14 +111,14 @@ func (e *httpErr) Error() string { return e.msg }
 func panelPost(path string, body, out any) error {
 	b, _ := json.Marshal(body)
 	req, _ := http.NewRequest("POST", panelLinkAddr()+path, bytes.NewReader(b))
-	req.Header.Set("X-Np-Key", key)
+	req.Header.Set("X-Np-Key", curKey())
 	req.Header.Set("Content-Type", "application/json")
 	return doPanel(req, out)
 }
 
 func panelGet(path string, out any) error {
 	req, _ := http.NewRequest("GET", panelLinkAddr()+path, nil)
-	req.Header.Set("X-Np-Key", key)
+	req.Header.Set("X-Np-Key", curKey())
 	return doPanel(req, out)
 }
 

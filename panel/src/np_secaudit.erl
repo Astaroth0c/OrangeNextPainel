@@ -62,7 +62,7 @@ settings() ->
 
 keys() ->
     Weak = [maps:get(<<"name">>, S) || S = #{<<"role">> := R, <<"api_key">> := K} <- np_cluster:servers(), R =/= <<"main">>, is_binary(K), K =/= <<>>, byte_size(K) < 32],
-    case {length(np_util:env("NP_INTERNAL_KEY")) < 32, Weak} of
+    case {np_core:key_len() < 32, Weak} of
         {false, []} -> [f(<<"ok">>, <<"keys">>, "Server keys are long enough", "")];
         {Main, _} -> [f(<<"high">>, <<"keys">>, "A server key is short", ["A short key can be guessed: ", lists:join(", ", [<<"main server">> || Main] ++ Weak),
                                                                           ". Reinstall the server from Servers to get a new key."])]

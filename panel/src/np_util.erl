@@ -1,6 +1,6 @@
 -module(np_util).
 -export([env/1, reply/3, reply/4, ok/2, err/3, body/1, raw_body/1, ip/1, ua/1, now/0, rand_str/1, int/1, int/2, bin/1,
-         qs/1, qv/2, qv/3, enc/1, hash_pw/1, check_pw/2, legacy_pw/1, sha512_crypt/3, ctrl/2, public_base/1, public_base/2, xml/1, sb/1, si/2, ss/1, ip_in/2, geo_hdr/2, same_ip/2, safe_url/1, same/2]).
+         qs/1, qv/2, qv/3, enc/1, hash_pw/1, check_pw/2, legacy_pw/1, sha512_crypt/3, ctrl/2, internal_key/0, public_base/1, public_base/2, xml/1, sb/1, si/2, ss/1, ip_in/2, geo_hdr/2, same_ip/2, safe_url/1, same/2]).
 
 sb(K) -> np_db:setting(K) =:= true.
 si(K, D) -> int(np_db:setting(K), D).
@@ -181,7 +181,7 @@ crypt_chars(W, N) -> [binary:at(<<"./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg
 %% call the Go streamer control API
 ctrl(Path, Body) ->
     Url = env("NP_CTRL_URL") ++ Path,
-    Hdr = [{"x-np-key", env("NP_INTERNAL_KEY")}],
+    Hdr = [{"x-np-key", binary_to_list(ctrl_key())}],
     R = case Body of
             undefined -> httpc:request(get, {Url, Hdr}, [{timeout, 5000}], [{body_format, binary}]);
             _ -> httpc:request(post, {Url, Hdr, "application/json", enc(Body)}, [{timeout, 5000}], [{body_format, binary}])
@@ -189,6 +189,18 @@ ctrl(Path, Body) ->
     case R of
         {ok, {{_, 200, _}, _, B}} -> {ok, B};
         Other -> {error, Other}
+    end.
+
+%% the internal key for ctrl auth comes from the closed core; the legacy env is only a fallback during migration
+ctrl_key() -> list_to_binary(internal_key()).
+
+%% the internal key, as a string: revealed from the closed core (sealed store), with the legacy env only as a
+%% bootstrap fallback until the core has sealed it. Every panel path that needs the key goes through here, so the
+%% plaintext NP_INTERNAL_KEY can be removed from the env with nothing left reading it there.
+internal_key() ->
+    case catch np_core:reveal() of
+        K when is_binary(K), byte_size(K) > 0 -> binary_to_list(K);
+        _ -> case env("NP_INTERNAL_KEY") of false -> ""; E -> E end
     end.
 
 public_base(Req) -> public_base(Req, auto).

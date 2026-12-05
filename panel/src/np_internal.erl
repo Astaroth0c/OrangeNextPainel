@@ -49,8 +49,7 @@ handle(Path, Req) ->
 engine_node(Req) ->
     {Peer, _} = cowboy_req:peer(Req),
     Key = cowboy_req:header(<<"x-np-key">>, Req),
-    Local = list_to_binary(np_util:env("NP_INTERNAL_KEY")),
-    IsLocal = is_binary(Key) andalso byte_size(Key) =:= byte_size(Local) andalso crypto:hash_equals(Key, Local),
+    IsLocal = np_core:key_equals(Key),
     case {Peer, cowboy_req:header(<<"x-real-ip">>, Req)} of
         {{127, 0, 0, 1}, undefined} when IsLocal -> 1;
         {{127, 0, 0, 1}, Ip} when is_binary(Ip), is_binary(Key), byte_size(Key) >= 20 ->

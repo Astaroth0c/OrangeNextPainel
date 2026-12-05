@@ -3,6 +3,28 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.157
+
+### Closed core — key sealing on the main server, and attribution kept in the core
+- The native closed core (`np_core`) is back, now hardened and aligned with the XC_VM protection model. The panel
+  serves no page and signs no stream without it (no change to the Xtream API, tokens or the wire — token bytes are
+  identical to 1.2.152).
+- **Internal key sealed in the core (main server).** On first boot the core imports `NP_INTERNAL_KEY` from the
+  environment, seals it at rest (AES-256-GCM) in `/var/lib/nexpanel/np_core.sealed`, hands it to the local streaming
+  engine over the loopback control channel, and then the plaintext `NP_INTERNAL_KEY` line is removed from
+  `/etc/nexpanel/nexpanel.env`. The sealed store becomes the only copy of the key on the main server. Every panel
+  path that needs the key (MAG handshake, cluster/relay auth, gateway Ed25519 tokens, control auth) now calls the
+  core instead of reading the key from the environment. Load balancers are unchanged: each keeps its own key.
+- **Attribution kept in the core (AGPL-3.0 §7(b)).** The "Powered by NexPanel" notice — bottom of every page, a link
+  to the repository — is injected and verified by the core. Removing it locks the web interface reversibly (no data
+  touched, streaming never interrupted); restoring it unlocks on the next load. See the new `NOTICE` file for the
+  §7(b) additional term. Everything else — React UI, themes, images, menus, modules — stays open and editable.
+- **Mobile fix:** the attribution line no longer covers buttons. Windows, the date-picker sheet and the side menu now
+  reserve a strip at the bottom of the screen, so Save/Cancel and other controls stay fully tappable on phones.
+- Safe update path: the updater runs an embedded-mode self-test of the core before switching, keeps the previous
+  release for rollback, and restores the key from the sealed store if a core build had removed it from the env.
+
+
 ## 1.2.156
 
 ### Back to the 1.2.152 code — the closed core is removed

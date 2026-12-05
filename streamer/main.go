@@ -23,12 +23,27 @@ import (
 
 var (
 	panelURL = mustEnv("NP_PANEL_URL")
-	key      = mustEnv("NP_INTERNAL_KEY")
+	key      = os.Getenv("NP_INTERNAL_KEY") // startup fallback; the panel's core pushes the live key via /set_internal_key
+	keyV     atomic.Value                   // string: the internal key delivered by the panel's closed core
 	nodeID   = int64(envInt("NP_NODE_ID", 1))
 	isLB     = os.Getenv("NP_ROLE") == "lb"
 	bytesOut atomic.Int64
 	outMbps  atomic.Value
 )
+
+// curKey returns the internal key: the one pushed by the panel core, else the startup env fallback.
+func curKey() string {
+	if v, ok := keyV.Load().(string); ok && v != "" {
+		return v
+	}
+	return key
+}
+
+func setKey(v string) {
+	if v != "" {
+		keyV.Store(v)
+	}
+}
 
 func mustEnv(k string) string {
 	v := os.Getenv(k)
@@ -88,6 +103,17 @@ func main() {
 	ctrl.HandleFunc("/debug/pprof/", localOnly(pprof.Index))
 	ctrl.HandleFunc("/debug/pprof/profile", localOnly(pprof.Profile))
 	ctrl.HandleFunc("/reload_settings", localOnly(func(w http.ResponseWriter, r *http.Request) { loadSettings(); w.Write([]byte(`{"ok":true}`)) }))
+	ctrl.HandleFunc("/set_internal_key", loopbackOnly(func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Key string `json:"key"`
+		}
+		if json.NewDecoder(r.Body).Decode(&b) != nil || b.Key == "" {
+			http.Error(w, "bad key", 400)
+			return
+		}
+		setKey(b.Key)
+		w.Write([]byte(`{"ok":true}`))
+	}))
 	ctrlMux = ctrl
 	cl, err := listenTCP("ctrl", mustEnv("NP_CTRL_ADDR"))
 	if err != nil {
@@ -166,7 +192,20 @@ func envInt(k string, d int) int {
 }
 
 // keyOK compares the internal key in constant time
-func keyOK(v string) bool { return subtle.ConstantTimeCompare([]byte(v), []byte(key)) == 1 }
+func keyOK(v string) bool { return subtle.ConstantTimeCompare([]byte(v), []byte(curKey())) == 1 }
+
+// loopbackOnly gates an endpoint by source address (the ctrl socket binds 127.0.0.1). Used by /set_internal_key,
+// which cannot be key-gated: it is what bootstraps the key, so it must work before the engine has one.
+func loopbackOnly(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+			http.Error(w, "forbidden", 403)
+			return
+		}
+		h(w, r)
+	}
+}
 
 func localOnly(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {

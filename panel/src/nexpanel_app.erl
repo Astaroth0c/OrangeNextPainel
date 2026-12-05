@@ -4,6 +4,17 @@
 
 start(_Type, _Args) ->
     {ok, Sup} = nexpanel_sup:start_link(),
+    %% the prod release runs in embedded mode and np_core (the prebuilt closed core) is not in the .app module list,
+    %% so it is NOT auto-loaded on first call — load it explicitly before any np_core:* use, else every page 500s.
+    _ = code:load_file(np_core),
+    try np_core:boot() of
+        ok -> ok;
+        BErr -> logger:error("np_core: internal key not loaded: ~p", [BErr])
+    catch BC:BR -> logger:error("np_core unavailable (the panel will not serve pages): ~p:~p", [BC, BR])
+    end,
+    %% hand the internal key to the local engine (so it need not read NP_INTERNAL_KEY from .env), now and every 10 s,
+    %% then once it is sealed and pushed, drop the plaintext key from the env (the sealed core store becomes the only copy)
+    spawn(fun key_push_loop/0),
     Web = np_util:env("NP_WEB_DIR"),
     Dispatch = cowboy_router:compile([{'_', [
         {"/assets/[...]", cowboy_static, {dir, Web ++ "/assets", [{mimetypes, cow_mimetypes, all}]}},
@@ -25,3 +36,26 @@ start(_Type, _Args) ->
     {ok, Sup}.
 
 stop(_) -> ok.
+
+key_push_loop() ->
+    case catch np_core:push_engine() of
+        ok -> maybe_drop_env_key(), timer:sleep(10000);
+        _  -> timer:sleep(2000)
+    end,
+    key_push_loop().
+
+%% once the core holds the key (sealed) and the local engine has received it, ask the root helper to remove the
+%% plaintext NP_INTERNAL_KEY from the env — the sealed core store then becomes the only copy on this machine.
+maybe_drop_env_key() ->
+    case (catch np_core:has_key()) =:= true
+         andalso filelib:is_regular("/var/lib/nexpanel/np_core.sealed")
+         andalso env_file_has_key() of
+        true -> catch np_cluster:main_action(<<"drop_internal_key">>), ok;
+        _ -> ok
+    end.
+
+env_file_has_key() ->
+    case file:read_file("/etc/nexpanel/nexpanel.env") of
+        {ok, B} -> re:run(B, <<"(^|\n)NP_INTERNAL_KEY=">>, [{capture, none}]) =:= match;
+        _ -> false
+    end.

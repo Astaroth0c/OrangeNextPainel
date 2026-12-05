@@ -401,20 +401,36 @@ fi
 chown -R nexpanel:nexpanel $ROOT/panel.new
 # vm.args holds the node cookie (it opens the panel's Erlang node): owner only
 chmod 600 $ROOT/panel.new/releases/*/vm.args $ROOT/panel/releases/*/vm.args 2>/dev/null || true
-# coming back from a core build (1.2.153-1.2.155): if NP_INTERNAL_KEY left the env, read it back (same key) from the
-# sealed store with the core still installed, before that panel is replaced
+# ---- NexPanel closed core (np_core): checked on this system BEFORE the switch, the way the panel runs it
+# (embedded mode, no ~/.erlang): a broken core aborts the update and the running panel keeps serving ----
+CORE_ERL=$( { ls "$ROOT"/panel.new/erts-*/bin/erl 2>/dev/null || true; } | head -1)
+CORE_EBIN=$( { ls -d "$ROOT"/panel.new/lib/nexpanel-*/ebin 2>/dev/null || true; } | head -1)
+CORE_CRYPTO=$( { ls -d "$ROOT"/panel.new/lib/crypto-*/ebin 2>/dev/null || true; } | head -1)
+[ -n "$CORE_ERL" ] && [ -n "$CORE_EBIN" ] && [ -n "$CORE_CRYPTO" ] && [ -f "$CORE_EBIN/np_core.beam" ] \
+  || die "the panel release is incomplete (NexPanel core missing) — update aborted, nothing was changed"
+CORE_RUN=("$CORE_ERL" -noshell -boot no_dot_erlang -mode embedded -pa "$CORE_EBIN" -pa "$CORE_CRYPTO" -eval)
+# a core build of 1.2.153-1.2.155 could take NP_INTERNAL_KEY out of the env: read it back (same key) from the sealed store
 if ! grep -q '^NP_INTERNAL_KEY=' "$ENV_FILE" && [ -s /var/lib/nexpanel/np_core.sealed ]; then
-  OERL=$( { ls "$ROOT"/panel/erts-*/bin/erl 2>/dev/null || true; } | head -1)
-  OEBIN=$( { ls -d "$ROOT"/panel/lib/nexpanel-*/ebin 2>/dev/null || true; } | head -1)
-  K=""
-  if [ -n "$OERL" ] && [ -f "$OEBIN/np_core.beam" ]; then
-    K=$("$OERL" -noshell -boot no_dot_erlang -mode embedded -pa "$OEBIN" \
-      -eval 'try {module,np_core}=code:load_file(np_core), ok=np_core:boot(), K=np_core:reveal(), true=is_binary(K), io:put_chars(K), halt(0) catch _:_ -> halt(3) end' 2>/dev/null) || K=""
-  fi
+  K=$(env -u NP_INTERNAL_KEY "${CORE_RUN[@]}" 'try {module,np_core}=code:load_file(np_core), ok=np_core:boot(), K=np_core:reveal(), true=is_binary(K), io:put_chars(K), halt(0) catch _:_ -> halt(3) end' 2>/dev/null) || K=""
   [[ "$K" =~ ^[A-Za-z0-9]{32,128}$ ]] || die "NP_INTERNAL_KEY is missing from $ENV_FILE and could not be read back from the sealed store — update aborted, the running panel keeps serving and nothing was changed"
   printf '\nNP_INTERNAL_KEY=%s\n' "$K" >> "$ENV_FILE"; unset K
   say "restored NP_INTERNAL_KEY in $ENV_FILE"
 fi
+CORE_KEY=$(sed -n 's/^NP_INTERNAL_KEY=//p' "$ENV_FILE" | tail -1 | tr -d "\"'")
+# loads, signs stream tokens byte-identical to the engines (HMAC-SHA256 with the internal key) and stamps the pages
+if ! env NP_INTERNAL_KEY="$CORE_KEY" NP_CORE_SEALED="$T/core.sealed" "${CORE_RUN[@]}" 'try
+    {module,np_core}=code:load_file(np_core), {module,crypto}=code:load_file(crypto), ok=np_core:boot(),
+    K=list_to_binary(os:getenv("NP_INTERNAL_KEY")), M= <<"relay:1:2">>, H=binary:encode_hex(crypto:mac(hmac,sha256,K,M),lowercase),
+    H=np_core:mac_hex(<<>>,M), true=binary:part(H,0,32)=:=np_core:mac_hex32(<<>>,M),
+    true=np_core:mac_hex(<<"k">>,M)=:=binary:encode_hex(crypto:mac(hmac,sha256,<<"k">>,M),lowercase),
+    P=np_core:stamp(<<"<html><head></head><body></body></html>">>,<<"C">>),
+    true=binary:match(P,<<"np-powered-by">>)=/=nomatch, true=binary:match(P,<<"window.NP_CODE">>)=/=nomatch, halt(0)
+  catch C:R:S -> io:format("~p:~p ~p~n",[C,R,S]), halt(3) end' > "$T/core-selftest.log" 2>&1; then
+  die "the NexPanel core self-test failed on this system: $(head -c 300 "$T/core-selftest.log" | tr '\n' ' ') — update aborted, the running panel keeps serving and nothing was changed"
+fi
+unset CORE_KEY
+
+PREV_VERSION=$(cat $ROOT/VERSION 2>/dev/null || echo "?")
 rm -rf $ROOT/panel.old
 [ -d $ROOT/panel ] && mv $ROOT/panel $ROOT/panel.old
 mv $ROOT/panel.new $ROOT/panel
@@ -447,9 +463,29 @@ systemctl daemon-reload
 systemctl enable nexpanel-valkey nexpanel-panel nexpanel-stream nexpanel-cert.timer nexpanel-update.path nexpanel-action.path >/dev/null 2>&1
 if [ "$KV_NEW" = 1 ] || [ "$KV_RESTART" = 1 ] || ! systemctl is-active -q nexpanel-valkey; then systemctl restart nexpanel-valkey; fi
 systemctl start nexpanel-cert.timer nexpanel-update.path nexpanel-action.path
+T0=$(date +%s)
 systemctl restart nexpanel-panel
 for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" && break; sleep 1; done
-curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" || die "the panel did not start: journalctl -u nexpanel-panel -n 50"
+sleep 2
+# a real page (index served through the core, with the "Powered by NexPanel" line), not only /api/info
+np_page_ok() {
+  local c
+  c=$(sudo -u postgres psql -qtAX -d nexpanel -c "SELECT code FROM access_codes WHERE enabled ORDER BY id LIMIT 1" 2>/dev/null | head -1)
+  curl -fs -m 15 "http://127.0.0.1:$NP_HTTP_PORT/${c:+$c/}" 2>/dev/null | grep -q 'np-powered-by'
+}
+if ! curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" || ! np_page_ok \
+   || journalctl -u nexpanel-panel --since "@$T0" --no-pager 2>/dev/null | grep -q 'np_core unavailable\|np_core: internal key not loaded'; then
+  if [ -d $ROOT/panel.old ]; then
+    warn "the panel did not come up correctly — restoring the previous version so your server stays online"
+    rm -rf $ROOT/panel.broken; mv $ROOT/panel $ROOT/panel.broken 2>/dev/null || true; mv $ROOT/panel.old $ROOT/panel
+    echo "$PREV_VERSION" > $ROOT/VERSION
+    systemctl restart nexpanel-panel
+    for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" && break; sleep 1; done
+    curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" \
+      && die "update to $NEW_VERSION failed; the previous version $PREV_VERSION was restored and your panel is back online (journalctl -u nexpanel-panel -n 50)"
+  fi
+  die "the panel did not start: journalctl -u nexpanel-panel -n 50"
+fi
 if [ "$STREAM_CHANGED" = 1 ] && systemctl is-active -q nexpanel-stream && np_can_handover nexpanel-stream; then
   say "Streaming engine: seamless switch (viewers stay connected; the previous engine keeps the others up to 1 h)"
   if ! np_handover nexpanel-stream; then

@@ -71,7 +71,7 @@ token(P, Req) ->
 %% handshake token: 16 random hex + 16 hex of HMAC(box id, random, 10-minute period); kept once get_profile verifies the box
 hs(Id, Rand, Ago) ->
     Period = erlang:system_time(second) div 600 - Ago,
-    D = crypto:mac(hmac, sha256, ["mag handshake|", np_util:env("NP_INTERNAL_KEY")], [integer_to_binary(Id), $|, Rand, $|, integer_to_binary(Period)]),
+    D = np_core:mag_mac([integer_to_binary(Id), $|, Rand, $|, integer_to_binary(Period)]),
     <<Rand/binary, (binary:part(binary:encode_hex(D), 0, 16))/binary>>.
 
 hs_ok(Id, <<Rand:16/binary, _:16/binary>> = T) -> T =:= hs(Id, Rand, 0) orelse T =:= hs(Id, Rand, 1);
