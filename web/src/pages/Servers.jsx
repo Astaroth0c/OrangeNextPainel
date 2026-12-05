@@ -28,7 +28,7 @@ function Load({ s }) {
   const l = s.live || {};
   const [cv, cs] = l.copy ? copyLabel(l.copy) : [];
   return (
-    <div className={cx("grid grid-cols-2 gap-4", l.copy ? "sm:grid-cols-6" : "sm:grid-cols-5")}>
+    <div className={cx("grid grid-cols-2 gap-4", l.copy ? "sm:grid-cols-7" : "sm:grid-cols-6")}>
       <Meter testid={`srv-${s.id}-clients`} label="Viewers" value={l.clients ?? "—"} sub={s.max_clients ? `max ${s.max_clients}` : "no limit"} />
       <Meter testid={`srv-${s.id}-out`} label="Output" value={l.out_mbps != null ? `${Number(l.out_mbps).toFixed(1)} Mb/s` : "—"} />
       <Meter testid={`srv-${s.id}-cpu`} label="CPU" value={l.cpu != null ? `${l.cpu}%` : "—"} sub={l.cores ? `${l.cores} cores` : ""} />
@@ -36,6 +36,8 @@ function Load({ s }) {
       <Meter testid={`srv-${s.id}-engine-ram`} label="Engine RAM" value={l.engine_mem ? fmt.bytes(l.engine_mem.used) : "—"}
         sub={l.engine_mem?.limit ? `limit ${fmt.bytes(l.engine_mem.limit)}${l.engine_mem.auto ? " · auto" : " · fixed"}` : ""} />
       {l.copy && <Meter testid={`srv-${s.id}-copy`} label="Local copy" value={cv} sub={cs} />}
+      <Meter testid={`srv-${s.id}-gpu`} label="GPU (transcode)" value={!l.gpu ? "None" : l.gpu.enc ? { nvenc: "NVIDIA NVENC", vaapi: "Intel Quick Sync" }[l.gpu.enc] || l.gpu.enc : l.gpu.nvdec ? "NVDEC only" : "Not usable"}
+        sub={!l.gpu ? "transcodes use the CPU" : l.gpu.error || (l.gpu.nvdec ? "NVDEC decoding on" : "")} />
     </div>
   );
 }

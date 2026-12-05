@@ -445,6 +445,9 @@ if [ "$STREAM_CHANGED" = 1 ] && [ -f $ROOT/bin/nexstream ]; then
 fi
 if [ "$STREAM_CHANGED" = 1 ]; then install -o nexpanel -g nexpanel -m 755 "$R/bin/nexstream" $ROOT/bin/nexstream.new && mv -f $ROOT/bin/nexstream.new $ROOT/bin/nexstream; fi
 if [ -s "$R/bin/nexstream.build" ] && { [ "$STREAM_CHANGED" = 1 ] || cmp -s "$R/bin/nexstream" $ROOT/bin/nexstream; }; then install -o nexpanel -g nexpanel -m 644 "$R/bin/nexstream.build" $ROOT/bin/nexstream.build; fi
+# GPU transcoder (beta), used by the engine only after its own test on a server with a GPU
+if [ -f "$R/bin/nexstream-gpu" ]; then install -o nexpanel -g nexpanel -m 755 "$R/bin/nexstream-gpu" $ROOT/bin/nexstream-gpu.new && mv -f $ROOT/bin/nexstream-gpu.new $ROOT/bin/nexstream-gpu; fi
+for g in render video; do getent group $g >/dev/null 2>&1 && usermod -aG $g nexpanel 2>/dev/null; done; true
 rm -rf $ROOT/web.new && cp -a "$R/web" $ROOT/web.new && chown -R nexpanel:nexpanel $ROOT/web.new
 rm -rf $ROOT/web.old && mv $ROOT/web $ROOT/web.old && mv $ROOT/web.new $ROOT/web && rm -rf $ROOT/web.old
 for f in profile lang; do

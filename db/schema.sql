@@ -1255,4 +1255,15 @@ ALTER TABLE packages ADD COLUMN IF NOT EXISTS default_bouquet_ids bigint[] NOT N
 -- 1.2.163: logo drawn on a channel's picture by the engine (pure Go, no ffmpeg): {"url", "pos": tl|tr|bl|br, "size": % of
 -- the height, "opacity": %}; empty = off. CPU guards for every server in the settings.
 ALTER TABLE streams ADD COLUMN IF NOT EXISTS overlay jsonb NOT NULL DEFAULT '{}';
+-- 1.2.167: logo library of the transcode (stream editor > Transcode), reused by any channel; streams.overlay->>'logo_id'
+CREATE TABLE IF NOT EXISTS transcode_logos (
+  id         bigserial PRIMARY KEY,
+  name       text NOT NULL,
+  mime       text NOT NULL,
+  data       bytea NOT NULL,
+  sha256     text NOT NULL UNIQUE,
+  width      int NOT NULL,
+  height     int NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
 INSERT INTO settings(key, value) VALUES ('logo_max_cores', '2'), ('logo_max_height', '576'), ('logo_cpu_stop_pct', '85') ON CONFLICT (key) DO NOTHING;

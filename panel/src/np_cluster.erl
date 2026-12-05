@@ -644,6 +644,7 @@ do_install(Id, User, Pass, SshPort) ->
                 ok = put(Conn, "/tmp/np_nexlb.env", lb_env(Id, Key, Port, Tls, Role)),
                 ok = put(Conn, "/tmp/np_nexlb.service", unit()),
                 ok = put(Conn, "/tmp/np_nexlb_guard.service", guard_unit()),
+                gpu_push(Id, Conn),
                 log(Id, "Installing service, tuning network and adding the panel key..."),
                 case run(Conn, binary_to_list(script(Port, Tls, Tmp, Sum)), 120000) of
                     {0, Out} ->
@@ -738,6 +739,7 @@ do_update(Id) ->
                     {Tmp, Sum} = put_engine(Conn, Bin),
                     ok = put(Conn, "/tmp/np_nexlb.service", unit()),
                     ok = put(Conn, "/tmp/np_nexlb_guard.service", guard_unit()),
+                    gpu_push(Id, Conn),
                     case run(Conn, update_cmd(Tmp, Sum), 180000) of
                         {0, Out0} ->
                             O = iolist_to_binary(Out0),
@@ -761,6 +763,28 @@ do_update(Id) ->
     log(Id, case R of ok -> "Update done"; {ok, seamless} -> "Update done without cutting viewers";
                      {ok, same} -> "Same streaming engine as the main server: nothing changed, nothing restarted"; {error, M2} -> ["Update failed, ", M2] end),
     R.
+
+%% GPU transcoder (beta): a server with a GPU device also gets nexstream-gpu (before its engine starts, which tests it),
+%% a server without one does not keep it; never stops an install or update
+-define(GPU_BIN, "/opt/nexlb/bin/nexstream-gpu").
+gpu_push(Id, Conn) ->
+    try
+        {_, Dev} = run(Conn, "ls /dev/nvidia0 /dev/dri/renderD* 2>/dev/null | head -1", 20000),
+        case {string:trim(Dev), file:read_file("/opt/nexpanel/bin/nexstream-gpu")} of
+            {<<>>, _} -> run(Conn, "rm -f " ?GPU_BIN, 20000);
+            {_, {ok, B}} ->
+                {Tmp, Sum} = put_engine(Conn, B),
+                {0, Out} = run(Conn, "if echo '" ++ Sum ++ "  " ++ Tmp ++ "' | sha256sum -c --status; then install -D -m 755 " ++ Tmp ++ " " ?GPU_BIN ".new && "
+                                     "mv -f " ?GPU_BIN ".new " ?GPU_BIN " && echo NP_GPU_OK; fi; rm -f " ++ Tmp ++ "; "
+                                     "for g in render video; do getent group $g >/dev/null 2>&1 && usermod -aG $g nexlb 2>/dev/null; done; true", 60000),
+                case binary:match(iolist_to_binary(Out), <<"NP_GPU_OK">>) of
+                    nomatch -> log(Id, "GPU found, but the GPU transcoder arrived damaged: transcodes use the CPU");
+                    _ -> log(Id, "GPU found: GPU transcoder installed (used once the engine's own test passes)")
+                end;
+            _ -> ok
+        end
+    catch _:_ -> log(Id, "GPU found, but the GPU transcoder could not be installed: transcodes use the CPU")
+    end.
 
 %% the running engine hands its viewers to the new binary when it can (marker = its MainPID), else a restart;
 %% a failed handover puts the previous binary back (the previous engine kept serving); after a plain restart the

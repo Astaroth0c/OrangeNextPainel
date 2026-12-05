@@ -3,6 +3,24 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.167
+
+### Transcode (beta) — logo library and GPU (prepared)
+- **Logo library**: in the Transcode tab, **Add a logo on the picture** > **From the library**: upload a logo once (PNG
+  with transparency, JPEG or GIF, 4 MB at most) and pick it on any other channel; the same file is never stored twice.
+  A logo can be deleted only when no channel uses it (the panel names the channels). **From an address** still works.
+  Every server's engine fetches the library logo from the main server and checks its SHA-256.
+- **GPU (beta, prepared, not yet tried on a real card)**: new **Hardware** choice per channel — Automatic (GPU when the
+  server has one) or CPU only. On a server with an NVIDIA card (NVENC encoding, NVDEC decoding) or an Intel processor
+  with Quick Sync (VA-API encoding), the engine tests each one at start on a short clip and uses only what gave correct
+  pictures; anything else (and a GPU worker that stops) goes on with the CPU. The GPU is called from Go through the
+  driver's own libraries (no ffmpeg) by a new file `bin/nexstream-gpu`, installed on the main server and pushed by the
+  panel only to load balancers that have a GPU device. Output stays H.264.
+- Servers page: new **GPU (transcode)** box per server (none on a server without a GPU). The live transcode state shows
+  what encodes and decodes (CPU, NVIDIA NVENC / NVDEC, Intel Quick Sync).
+- New `transcode_logos` table; `streams.overlay` gains `hw`, `logo_id`, `logo_sha`.
+
+
 ## 1.2.166
 
 ### Transcode in Go (beta) — per channel, from the stream editor

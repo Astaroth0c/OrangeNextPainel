@@ -92,6 +92,22 @@ handle(M, [<<"update">> | Rest], Req, U) -> np_update:handle(M, Rest, Req, U);
 handle(M, [<<"telegram">> | Rest], Req, U) -> np_telegram:handle(M, Rest, Req, U);
 handle(<<"GET">>, [<<"dashboard">>], Req, U) -> np_util:ok(Req, dash_for(U, np_stats:dashboard()));
 handle(<<"GET">>, [<<"stream_status">>], Req, _U) -> np_util:ok(Req, np_stats:streams());
+%% logo library of the transcode (stream editor > Transcode)
+handle(<<"GET">>, [<<"transcode_logos">>], Req, _U) -> np_util:ok(Req, np_logos:list());
+handle(<<"POST">>, [<<"transcode_logos">>], Req0, U) ->
+    {B, Req} = np_util:body(Req0),
+    pcall(Req, fun() ->
+                       R = np_logos:add(maps:get(<<"name">>, B, <<>>), maps:get(<<"data">>, B, undefined)),
+                       np_log:act(U, np_util:ip(Req), <<"upload_logo">>, <<"transcode_logo">>, maps:get(<<"id">>, R), #{<<"name">> => maps:get(<<"name">>, R)}),
+                       R
+               end);
+handle(<<"DELETE">>, [<<"transcode_logos">>, Id], Req, U) ->
+    pcall(Req, fun() ->
+                       I = np_util:int(Id, 0),
+                       np_logos:delete(I),
+                       np_log:act(U, np_util:ip(Req), <<"delete_logo">>, <<"transcode_logo">>, I, #{}),
+                       #{<<"ok">> => true}
+               end);
 handle(<<"GET">>, [<<"connections">>], Req, _U) -> np_util:ok(Req, np_lines:connections(all));
 handle(<<"DELETE">>, [<<"connections">>, Cid], Req, U) ->
     np_lines:kill(Cid),
@@ -1231,7 +1247,7 @@ prep(<<"admins">>, Op, B) ->
 prep(<<"streams">>, Op, B00) ->
     B01 = case B00 of #{<<"tracks">> := T} -> B00#{<<"tracks">> => np_lines:tracks(T)}; _ -> B00 end,
     B0 = case B01 of
-             #{<<"overlay">> := O} -> B01#{<<"overlay">> => case np_lines:overlay(O) of #{<<"on">> := false} -> #{}; N -> N end};
+             #{<<"overlay">> := O} -> B01#{<<"overlay">> => case np_logos:resolve(np_lines:overlay(O)) of #{<<"on">> := false} -> #{}; N -> N end};
              _ -> B01
          end,
     case drm_prep(Op, B0) of

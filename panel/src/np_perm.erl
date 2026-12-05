@@ -71,5 +71,6 @@ need([<<"modules">>, <<"ui">>]) -> [<<"modules">>];
 need([<<"modules">>, _, <<"frame">>]) -> [<<"modules">>];
 need([<<"modules">>, _, <<"api">> | _]) -> [<<"modules">>];
 need([<<"modules">> | _]) -> [<<"*">>];
+need([<<"transcode_logos">> | _]) -> [<<"streams">>];
 need([R | _]) -> [R];
 need(_) -> [].

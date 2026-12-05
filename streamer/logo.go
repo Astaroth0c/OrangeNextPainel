@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -33,13 +34,16 @@ type overlayCfg struct {
 	Pos     string `json:"pos"`
 	Size    int    `json:"size"`
 	Opacity int    `json:"opacity"`
-	On      bool   `json:"on"`      // transcode (beta), with or without a logo
-	Res     string `json:"res"`     // auto (Settings) | source | 1080 | 720 | 576 | 480 | 360
-	Quality string `json:"quality"` // eco | normal | high
-	FPS     int    `json:"fps"`     // most pictures per second, 0 = as the source
+	On      bool   `json:"on"`       // transcode (beta), with or without a logo
+	Res     string `json:"res"`      // auto (Settings) | source | 1080 | 720 | 576 | 480 | 360
+	Quality string `json:"quality"`  // eco | normal | high
+	FPS     int    `json:"fps"`      // most pictures per second, 0 = as the source
+	HW      string `json:"hw"`       // auto (GPU when this server has a tested one) | cpu
+	LogoID  int64  `json:"logo_id"`  // logo from the panel's library (logo_sha), else URL
+	LogoSHA string `json:"logo_sha"` // its SHA-256
 }
 
-func (c overlayCfg) active() bool { return c.On || c.URL != "" }
+func (c overlayCfg) active() bool { return c.On || c.URL != "" || c.LogoSHA != "" }
 
 // maxH: the height a taller picture is made smaller to, 0 = never
 func (c overlayCfg) maxH() int {
@@ -92,6 +96,7 @@ type logoPipe struct {
 	stat  map[string]any
 	pid   int
 	cpu   float64 // cores used by the child
+	noGPU bool    // the GPU worker failed here: CPU from now on
 }
 
 var (
@@ -212,9 +217,14 @@ func (p *logoPipe) run(ctx context.Context) {
 	fails := 0
 	for ctx.Err() == nil {
 		var img []byte
-		if p.cfg.URL != "" {
+		if p.cfg.LogoSHA != "" || p.cfg.URL != "" {
 			var err error
-			if img, err = logoImage(ctx, p.cfg.URL); err != nil {
+			if p.cfg.LogoSHA != "" {
+				img, err = logoLib(ctx, p.cfg.LogoSHA)
+			} else {
+				img, err = logoImage(ctx, p.cfg.URL)
+			}
+			if err != nil {
 				p.set("error", err.Error())
 				streamEvent(p.h.id, "warning", "transcode: "+err.Error())
 				sleepCtx(ctx, time.Minute)
@@ -227,9 +237,17 @@ func (p *logoPipe) run(ctx context.Context) {
 			continue
 		}
 		t0 := time.Now()
-		why, permanent := p.child(ctx, img)
+		why, permanent, gpu := p.child(ctx, img)
 		if ctx.Err() != nil {
 			return
+		}
+		if gpu && !permanent && time.Since(t0) < 30*time.Minute {
+			// the GPU worker failed: this channel goes on with the CPU one
+			p.mu.Lock()
+			p.noGPU = true
+			p.mu.Unlock()
+			streamEvent(p.h.id, "warning", "transcode: GPU worker stopped ("+why+"), the CPU takes over")
+			continue
 		}
 		if time.Since(t0) > 30*time.Minute {
 			fails = 0
@@ -250,11 +268,21 @@ func (p *logoPipe) run(ctx context.Context) {
 	}
 }
 
-// child runs one worker until it ends: why it stopped and whether trying again can help
-func (p *logoPipe) child(ctx context.Context, img []byte) (string, bool) {
+// child runs one worker until it ends: why it stopped, whether trying again can help, whether it was the GPU worker
+func (p *logoPipe) child(ctx context.Context, img []byte) (string, bool, bool) {
 	self, err := os.Executable()
 	if err != nil {
-		return "engine path unknown", true
+		return "engine path unknown", true, false
+	}
+	hwEnc, hwDec := gpuFor(p.cfg.HW)
+	p.mu.Lock()
+	if p.noGPU {
+		hwEnc, hwDec = false, false
+	}
+	p.mu.Unlock()
+	gpu := hwEnc || hwDec
+	if gpu {
+		self = gpuBin()
 	}
 	cctx, stop := context.WithCancel(ctx)
 	defer stop()
@@ -269,10 +297,10 @@ func (p *logoPipe) child(ctx context.Context, img []byte) (string, bool) {
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
 	if err := cmd.Start(); err != nil {
-		return "cannot start: " + err.Error(), true
+		return "cannot start: " + err.Error(), !gpu, gpu
 	}
 	job, _ := json.Marshal(logoJob{Img: img, Pos: p.cfg.Pos, Size: p.cfg.Size, Opacity: p.cfg.Opacity, MaxH: p.cfg.maxH(),
-		Quality: p.cfg.Quality, FPS: p.cfg.FPS})
+		Quality: p.cfg.Quality, FPS: p.cfg.FPS, HWEnc: hwEnc, HWDec: hwDec})
 	hdr := binary.BigEndian.AppendUint32(nil, uint32(len(job)))
 	in := make(chan []byte, logoQueue)
 	p.mu.Lock()
@@ -347,7 +375,7 @@ func (p *logoPipe) child(ctx context.Context, img []byte) (string, bool) {
 			}
 			p.mu.Lock()
 			p.stat = map[string]any{"fps": float64(int(asF(m["fps"])*10)) / 10, "width": m["w"], "height": m["h"],
-				"lag_ms": m["lag_ms"], "kbps": int(asF(m["kbps"]))}
+				"lag_ms": m["lag_ms"], "kbps": int(asF(m["kbps"])), "enc": m["enc"], "dec": m["dec"]}
 			p.mu.Unlock()
 		}
 	}()
@@ -396,13 +424,13 @@ watch:
 	wg.Wait()
 	switch {
 	case ctx.Err() != nil:
-		return "", false
+		return "", false, gpu
 	case fatal != "":
-		return fatal, permanent
+		return fatal, permanent, gpu
 	case why != "":
-		return why, false
+		return why, false, gpu
 	}
-	return "the logo worker stopped", false
+	return "the logo worker stopped", false, gpu
 }
 
 func asF(v any) float64 {
@@ -410,16 +438,35 @@ func asF(v any) float64 {
 	return f
 }
 
+// logoLib: a logo of the panel's library, by its SHA-256 (from the main server, checked)
+func logoLib(ctx context.Context, sha string) ([]byte, error) {
+	if len(sha) != 64 || strings.Trim(sha, "0123456789abcdef") != "" {
+		return nil, errors.New("bad logo reference")
+	}
+	b, err := fetchLogo(ctx, "lib:"+sha, panelLinkAddr()+"/api/logo_lib/"+sha, panelHTTP(panelClient))
+	if err == nil && fmt.Sprintf("%x", sha256.Sum256(b)) != sha {
+		logoImgMu.Lock()
+		delete(logoImgs, "lib:"+sha)
+		logoImgMu.Unlock()
+		return nil, errors.New("the logo from the panel's library arrived damaged")
+	}
+	return b, err
+}
+
 // logoImage: the logo file (kept in memory per address), checked before it reaches a child
 func logoImage(ctx context.Context, url string) ([]byte, error) {
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		return nil, errors.New("the logo address must start with http:// or https://")
+	}
+	return fetchLogo(ctx, url, url, client(""))
+}
+
+func fetchLogo(ctx context.Context, key, url string, c *http.Client) ([]byte, error) {
 	logoImgMu.Lock()
-	b, ok := logoImgs[url]
+	b, ok := logoImgs[key]
 	logoImgMu.Unlock()
 	if ok {
 		return b, nil
-	}
-	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
-		return nil, errors.New("the logo address must start with http:// or https://")
 	}
 	rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
@@ -428,7 +475,7 @@ func logoImage(ctx context.Context, url string) ([]byte, error) {
 		return nil, errors.New("bad logo address")
 	}
 	req.Header.Set("User-Agent", "NexPanel")
-	resp, err := client("").Do(req)
+	resp, err := c.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("logo unreachable (%s)", shortErr(err))
 	}
@@ -448,7 +495,7 @@ func logoImage(ctx context.Context, url string) ([]byte, error) {
 	if len(logoImgs) > 64 {
 		clear(logoImgs)
 	}
-	logoImgs[url] = b
+	logoImgs[key] = b
 	logoImgMu.Unlock()
 	return b, nil
 }

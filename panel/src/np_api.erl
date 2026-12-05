@@ -17,6 +17,8 @@ handle(<<"GET">>, [<<"api">>, <<"ssl_probe">>, Code], Req) ->
     end;
 %% a module's own program (its secret): SQL, cache refresh, activity log, its settings
 handle(_, [<<"api">>, <<"module_sdk">>, Id | Rest], Req) -> np_modules:sdk(Id, Rest, Req);
+%% a logo of the transcode library, by its SHA-256 (thumbnails in the panel, the engines of every server)
+handle(<<"GET">>, [<<"api">>, <<"logo_lib">>, Sha], Req) -> np_logos:image(Sha, Req);
 handle(<<"GET">>, [<<"api">>, <<"info">>], Req) ->
     np_util:ok(Req, #{<<"service_name">> => np_db:setting(<<"service_name">>), <<"public_url">> => np_util:public_base(Req), <<"version">> => version()});
 handle(M, [<<"api">>, Area | Rest], Req) ->

@@ -58,6 +58,10 @@ func main() {
 		logoWorkerMain()
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == gpuProbeArg {
+		gpuProbeMain()
+		return
+	}
 	if filepath.Base(os.Args[0]) == "nexguard" {
 		guardMain()
 		return
@@ -78,6 +82,7 @@ func main() {
 	go syncLoop()
 	go geoLoop()
 	go heartbeatLoop()
+	go gpuInit()
 	go hubJanitor()
 	go rateLoop()
 	go func() { <-ready; startAlwaysOn() }()

@@ -45,6 +45,9 @@ EB=$(cd streamer && cat go.mod go.sum $(ls *.go | grep -v '_test\.go$' | LC_ALL=
 echo "==> streaming engine $EV (build $EB)"
 (cd streamer && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags go264_nohwaccel -trimpath -buildvcs=false -ldflags "-s -w -X main.engineBuild=$EB" -o "$S/bin/nexstream" .)
 echo "$EB" > "$S/bin/nexstream.build"
+# the GPU transcoder (beta): the same engine allowed to load the NVIDIA / Intel driver libraries (dynamic, glibc);
+# only its transcode worker is used, on servers with a GPU
+(cd streamer && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags npgpu -trimpath -buildvcs=false -ldflags "-s -w -X main.engineBuild=$EB" -o "$S/bin/nexstream-gpu" .)
 
 echo "==> web"
 (cd web && yarn install --frozen-lockfile && yarn build)

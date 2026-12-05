@@ -393,7 +393,11 @@ overlay(O) when is_map(O) ->
     In = fun(K, D, L) -> V = maps:get(K, O, D), case lists:member(V, L) of true -> V; false -> D end end,
     Num = fun(K, D, Lo, Hi) -> min(Hi, max(Lo, np_util:int(maps:get(K, O, D), D))) end,
     Fps = case np_util:int(maps:get(<<"fps">>, O, 0), 0) of F when F =:= 25; F =:= 30 -> F; _ -> 0 end,
-    #{<<"on">> => maps:get(<<"on">>, O, false) =:= true orelse Url =/= <<>>, <<"url">> => Url,
+    %% a logo of the library (np_logos): its id, and its SHA-256 for the engines (filled in when the channel is saved)
+    LogoId = max(0, np_util:int(maps:get(<<"logo_id">>, O, 0), 0)),
+    Sha = case maps:get(<<"logo_sha">>, O, <<>>) of S when is_binary(S), byte_size(S) =:= 64, LogoId > 0 -> S; _ -> <<>> end,
+    #{<<"on">> => maps:get(<<"on">>, O, false) =:= true orelse Url =/= <<>> orelse LogoId > 0, <<"url">> => Url,
+      <<"logo_id">> => LogoId, <<"logo_sha">> => Sha, <<"hw">> => In(<<"hw">>, <<"auto">>, [<<"auto">>, <<"cpu">>]),
       <<"pos">> => In(<<"pos">>, <<"tr">>, [<<"tl">>, <<"tr">>, <<"bl">>, <<"br">>]),
       <<"size">> => Num(<<"size">>, 10, 3, 30), <<"opacity">> => Num(<<"opacity">>, 85, 10, 100),
       <<"res">> => In(<<"res">>, <<"auto">>, [<<"auto">>, <<"source">>, <<"1080">>, <<"720">>, <<"576">>, <<"480">>, <<"360">>]),

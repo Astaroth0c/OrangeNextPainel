@@ -17,7 +17,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/gen2brain/h264/avc"
 	go264 "github.com/oops1/go.264"
 )
 
@@ -35,6 +34,8 @@ type logoJob struct {
 	MaxH    int    `json:"max_h"`   // a taller picture is made smaller to this height (CPU)
 	Quality string `json:"quality"` // eco | normal | high
 	FPS     int    `json:"fps"`     // most pictures per second, 0 = as the source
+	HWEnc   bool   `json:"hw_enc"`  // GPU encoder (NVENC / VA-API), tested by the engine on this server
+	HWDec   bool   `json:"hw_dec"`  // GPU decoder (NVDEC), same
 }
 
 // logoFatal: the worker stops; permanent = trying again cannot help (format, size)
@@ -101,7 +102,7 @@ type logoRun struct {
 	wrapLast int64
 	wrapOK   bool
 
-	dec     *avc.Decoder
+	dec     frameDecoder
 	waitKey bool
 	lastIn  int64
 	pend    []logoPend
@@ -182,7 +183,14 @@ func (r *logoRun) report() {
 		if span := float64(r.lastOut-r.tickPTS) / 90000; r.started && r.tickPTS != 0 && span > 0 {
 			fps, kbps = float64(r.frames)/span, float64(r.outBytes)*8/span/1000
 		}
-		r.status(map[string]any{"fps": fps, "w": r.encW, "h": r.encH, "lag_ms": r.lagMax.Milliseconds(), "kbps": kbps, "errors": r.decErrs})
+		m := map[string]any{"fps": fps, "w": r.encW, "h": r.encH, "lag_ms": r.lagMax.Milliseconds(), "kbps": kbps, "errors": r.decErrs}
+		if r.enc != nil {
+			m["enc"] = r.enc.Backend()
+		}
+		if r.dec != nil {
+			m["dec"] = r.dec.name()
+		}
+		r.status(m)
 		r.frames, r.outBytes, r.lagMax, r.tick = 0, 0, 0, time.Now()
 		if r.started {
 			r.tickPTS = r.lastOut
@@ -425,7 +433,10 @@ func hasIDR(au []byte) bool {
 }
 
 func (r *logoRun) resetVideo() {
-	r.dec = &avc.Decoder{}
+	if r.dec != nil {
+		r.dec.close()
+	}
+	r.dec = newFrameDecoder(r.job.HWDec)
 	r.pend, r.waitKey, r.decErrs, r.dur, r.lastIn, r.slot = r.pend[:0], true, 0, 0, 0, 0
 }
 
@@ -442,20 +453,17 @@ func (r *logoRun) video(au []byte, pts int64, key bool, at time.Time) error {
 	}
 	r.waitKey, r.lastIn = false, pts
 	r.pend = append(r.pend, logoPend{pts, key, at})
-	got := false
-	for _, nal := range avc.SplitAnnexB(au) {
-		pics, err := r.dec.DecodeNAL(nal)
-		for _, p := range pics {
-			got = true
-			if err := r.picture(p); err != nil {
-				return err
+	pics, errs := r.dec.decode(au)
+	for i, p := range pics {
+		if err := r.picture(p); err != nil {
+			for _, q := range pics[i+1:] {
+				q.release()
 			}
-		}
-		if err != nil {
-			r.decErrs++
+			return err
 		}
 	}
-	if got {
+	r.decErrs += errs
+	if len(pics) > 0 {
 		r.decErrs = 0
 	} else if r.decErrs > 250 {
 		return &logoFatal{"the video cannot be decoded", false}
@@ -489,16 +497,12 @@ func (r *logoRun) frameDur() int64 {
 	return d
 }
 
-func (r *logoRun) picture(p *avc.Picture) error {
-	defer p.Release()
-	if p.ChromaFormat != 1 || p.BitDepth != 8 {
-		return &logoFatal{fmt.Sprintf("unsupported picture format (%d-bit, chroma %d)", p.BitDepth, p.ChromaFormat), true}
+func (r *logoRun) picture(p *frame) error {
+	defer p.release()
+	if p.chroma != 1 || p.depth != 8 {
+		return &logoFatal{fmt.Sprintf("unsupported picture format (%d-bit, chroma %d)", p.depth, p.chroma), true}
 	}
-	x0, y0, w, h := p.CropX, p.CropY, p.CropW, p.CropH
-	if w <= 0 || h <= 0 {
-		x0, y0, w, h = 0, 0, p.Width, p.Height
-	}
-	x0, y0, w, h = x0&^1, y0&^1, w&^1, h&^1
+	x0, y0, w, h := p.X0, p.Y0, p.W, p.H
 	if len(r.pend) == 0 {
 		return nil
 	}
@@ -585,11 +589,25 @@ func (r *logoRun) openEnc(sw, sh int) error {
 	case "high":
 		crf, maxKbps = 22, maxKbps*3/2
 	}
-	enc, err := go264.NewEncoder(go264.EncoderConfig{Width: w, Height: h, FPSNum: 90000, FPSDen: int(r.odur), GOPSize: int(4 * 90000 / r.odur),
-		RateFactor: crf, VBVMaxrateKbps: maxKbps, VBVBufferKbits: maxKbps, Slices: 1, ForceSoftware: true,
-		MotionSearch: go264.MotionSearchZero, ModeDecision: go264.ModeDecisionFast})
-	if err != nil {
-		return &logoFatal{"encoder: " + err.Error(), true}
+	var enc *go264.Encoder
+	if r.job.HWEnc {
+		// GPU: the encoder keeps its own rate control, at a bitrate for the size and quality
+		if e, err := go264.NewEncoder(go264.EncoderConfig{Width: w, Height: h, FPSNum: 90000, FPSDen: int(r.odur), GOPSize: int(4 * 90000 / r.odur),
+			BitrateKbps: hwKbps(h, r.job.Quality)}); err == nil {
+			if enc = e; e.Backend() == "cpu" {
+				e.Close()
+				enc = nil
+			}
+		}
+	}
+	if enc == nil {
+		var err error
+		enc, err = go264.NewEncoder(go264.EncoderConfig{Width: w, Height: h, FPSNum: 90000, FPSDen: int(r.odur), GOPSize: int(4 * 90000 / r.odur),
+			RateFactor: crf, VBVMaxrateKbps: maxKbps, VBVBufferKbits: maxKbps, Slices: 1, ForceSoftware: true,
+			MotionSearch: go264.MotionSearchZero, ModeDecision: go264.ModeDecisionFast})
+		if err != nil {
+			return &logoFatal{"encoder: " + err.Error(), true}
+		}
 	}
 	r.enc, r.encW, r.encH = enc, w, h
 	r.yuv = make([]byte, 0, w*h*3/2)
@@ -656,11 +674,16 @@ func (r *logoRun) finish() error {
 		}
 	}
 	if r.dec != nil {
-		for _, p := range r.dec.Flush() {
+		pics := r.dec.flush()
+		for i, p := range pics {
 			if err := r.picture(p); err != nil {
+				for _, q := range pics[i+1:] {
+					q.release()
+				}
 				return err
 			}
 		}
+		r.dec.close()
 	}
 	return r.flushEnc()
 }

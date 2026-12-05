@@ -275,7 +275,7 @@ func TestLogoScalesTallPicture(t *testing.T) {
 // the scaler keeps a flat picture flat and a ramp a ramp
 func TestLogoScaler(t *testing.T) {
 	const sw, sh, dw, dh = 1920, 1080, 1024, 576
-	p := &avc.Picture{Width: sw, Height: sh, StrideY: sw, StrideC: sw / 2, Y: make([]byte, sw*sh), Cb: make([]byte, sw*sh/4), Cr: make([]byte, sw*sh/4)}
+	p := &frame{W: sw, H: sh, StrideY: sw, StrideC: sw / 2, Y: make([]byte, sw*sh), Cb: make([]byte, sw*sh/4), Cr: make([]byte, sw*sh/4)}
 	for y := 0; y < sh; y++ {
 		for x := 0; x < sw; x++ {
 			p.Y[y*sw+x] = byte(x * 255 / (sw - 1))

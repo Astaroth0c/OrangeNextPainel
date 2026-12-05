@@ -4,8 +4,6 @@ import (
 	"math"
 	"runtime"
 	"sync"
-
-	"github.com/gen2brain/h264/avc"
 )
 
 // logoScaler: a smaller I420 picture for a channel taller than logo_max_height (CPU), each output pixel a
@@ -65,7 +63,7 @@ func newLogoScaler(sw, sh, dw, dh int) *logoScaler {
 }
 
 // scale: the picture's crop (x0, y0) into dst, I420 of dw x dh
-func (s *logoScaler) scale(dst []byte, p *avc.Picture, x0, y0 int) {
+func (s *logoScaler) scale(dst []byte, p *frame, x0, y0 int) {
 	ys, cs := s.dw*s.dh, (s.dw/2)*(s.dh/2)
 	s.luma.plane(dst[:ys], p.Y, p.StrideY, x0, y0, s.tmp)
 	s.chroma.plane(dst[ys:ys+cs], p.Cb, p.StrideC, x0/2, y0/2, s.tmp)
