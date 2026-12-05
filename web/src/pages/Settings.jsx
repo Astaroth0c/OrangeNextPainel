@@ -106,7 +106,7 @@ const SECTIONS = {
     ]],
     ["Logo on the picture (beta)", [
       N("logo_max_cores", "CPU cores per channel", "A channel with a logo (stream editor > Map) is decoded and encoded again in pure Go on the server playing it, in its own low-priority process limited to this many cores. 1 to 16"),
-      N("logo_max_height", "Tallest picture (lines)", "A channel whose picture is taller plays without its logo (576 = SD). Encoding cost grows with the picture size: about 1 core for 480p, 2 for 720p"),
+      N("logo_max_height", "Logo picture height (lines)", "A taller channel is made smaller to this height while it carries its logo (576 = SD, 720, 1080 = never smaller). Measured on a 1080p 30 fps channel: about 5 cores at 576 or 6 at 720 (raise the cores above), about 1 core for a 360p-480p channel; full 1080p needs 10+ cores"),
       N("logo_cpu_stop_pct", "Stop logos when the server CPU reaches (%)", "Above it the channels play without their logo (never stopped), tried again 5 min later"),
     ]],
     ["Timeshift (catch-up)", [

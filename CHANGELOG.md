@@ -3,6 +3,16 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.165
+
+### Logo on the picture (beta) — HD channels
+- A channel taller than **Logo picture height** (Settings > Streaming > Logo on the picture, 576 by default) is no longer
+  refused: while it carries its logo it is made smaller to that height (1080p becomes 1024×576, or 1280×720 with 720),
+  same frame rate and sound. Measured live on a 1080p 30 fps channel: 30 fps with about 0.5 s of delay, about 5 cores at
+  576 and 6 at 720, so raise **CPU cores per channel** (2 by default) for HD channels; a channel that cannot keep up
+  still plays without its logo. 1080 keeps the full picture (10+ cores).
+
+
 ## 1.2.164
 
 ### Release files

@@ -23,7 +23,7 @@ import (
 
 // Logo on the picture (logoworker.go does the picture work): one child process per channel, shared by all its viewers.
 // CPU guards: the child runs on at most logo_max_cores cores at a low priority (nice 10); a picture above logo_max_height
-// is refused; when the child falls behind the live picture or the server CPU passes logo_cpu_stop_pct the logo is
+// is made smaller to it; when the child falls behind the live picture or the server CPU passes logo_cpu_stop_pct the logo is
 // dropped and the channel plays as it comes (never stopped), then tried again later. A relayed copy (server tree,
 // update handover) already carries the parent's logo and passes as it is.
 

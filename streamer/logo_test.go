@@ -229,12 +229,71 @@ func TestLogoWorker(t *testing.T) {
 	}
 }
 
-func TestLogoRefusesTallPicture(t *testing.T) {
-	src, _, _ := synthTS(t, 10)
-	err := runLogo(logoJob{Img: testLogoImg(t), MaxH: 200}, bytes.NewReader(src), &bytes.Buffer{}, func(map[string]any) {})
-	f, ok := err.(*logoFatal)
-	if !ok || !f.permanent {
-		t.Fatalf("err = %v, want a permanent refusal", err)
+// a picture above the height limit is made smaller (CPU) and still carries the logo
+func TestLogoScalesTallPicture(t *testing.T) {
+	src, _, _ := synthTS(t, 30)
+	var out bytes.Buffer
+	if err := runLogo(logoJob{Img: testLogoImg(t), Pos: "tr", Size: 20, Opacity: 100, MaxH: 120}, bytes.NewReader(src), &out, func(map[string]any) {}); err != nil {
+		t.Fatal(err)
+	}
+	var au []byte
+	for _, p := range splitPES(out.Bytes()) {
+		if p.pid == 0x100 {
+			au = append(au, p.data...)
+		}
+	}
+	var d avc.Decoder
+	n := 0
+	check := func(ps []*avc.Picture) {
+		for _, p := range ps {
+			w, h := p.CropW, p.CropH
+			if w <= 0 {
+				w, h = p.Width, p.Height
+			}
+			if w != 160 || h != 120 {
+				t.Fatalf("picture %dx%d, want 160x120", w, h)
+			}
+			if n == 20 {
+				if l, g := int(p.Y[18*p.StrideY+147]), int(p.Y[100*p.StrideY+20]); l < 220 || g > 210 {
+					t.Fatalf("logo luma %d (want ~235), picture luma %d", l, g)
+				}
+			}
+			n++
+			p.Release()
+		}
+	}
+	for _, nal := range avc.SplitAnnexB(au) {
+		ps, _ := d.DecodeNAL(nal)
+		check(ps)
+	}
+	check(d.Flush())
+	if n < 25 {
+		t.Fatalf("decoded %d pictures from the output", n)
+	}
+}
+
+// the scaler keeps a flat picture flat and a ramp a ramp
+func TestLogoScaler(t *testing.T) {
+	const sw, sh, dw, dh = 1920, 1080, 1024, 576
+	p := &avc.Picture{Width: sw, Height: sh, StrideY: sw, StrideC: sw / 2, Y: make([]byte, sw*sh), Cb: make([]byte, sw*sh/4), Cr: make([]byte, sw*sh/4)}
+	for y := 0; y < sh; y++ {
+		for x := 0; x < sw; x++ {
+			p.Y[y*sw+x] = byte(x * 255 / (sw - 1))
+		}
+	}
+	for i := range p.Cb {
+		p.Cb[i], p.Cr[i] = 90, 200
+	}
+	dst := make([]byte, dw*dh*3/2)
+	newLogoScaler(sw, sh, dw, dh).scale(dst, p, 0, 0)
+	for _, x := range []int{0, 100, 512, 900, 1023} {
+		want := (x*sw/dw + sw/dw/2) * 255 / (sw - 1)
+		if got := int(dst[300*dw+x]); got < want-3 || got > want+3 {
+			t.Fatalf("luma at x=%d: %d, want ~%d", x, got, want)
+		}
+	}
+	if dst[dw*dh+5] != 90 || dst[dw*dh+dw*dh/4+5] != 200 {
+		t.Fatalf("chroma %d %d", dst[dw*dh+5], dst[dw*dh+dw*dh/4+5])
 	}
 }
 
@@ -356,17 +415,12 @@ func TestLogoPipe(t *testing.T) {
 	t.Logf("info %v", h.logo.Load().info())
 }
 
-// a picture above the height limit: the worker refuses it, the logo goes off and the channel keeps playing as it comes
+// an image the worker cannot read: the logo goes off and the channel keeps playing as it comes
 func TestLogoPipeFallsBack(t *testing.T) {
 	setMu.Lock()
-	set.LogoCPUStop, set.LogoMaxHeight = 101, 200
+	set.LogoCPUStop = 101
 	setMu.Unlock()
-	defer func() {
-		setMu.Lock()
-		set.LogoMaxHeight = 0
-		setMu.Unlock()
-	}()
-	img := testLogoImg(t)
+	img := testLogoImg(t)[:45] // the header reads, the picture does not
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/missing.png" {
 			http.NotFound(w, r)
@@ -398,7 +452,7 @@ func TestLogoPipeFallsBack(t *testing.T) {
 		h.feed(src[:188*50])
 		time.Sleep(50 * time.Millisecond)
 	}
-	if m, _ := h.logo.Load().info()["message"].(string); !strings.Contains(m, "limit") {
+	if m, _ := h.logo.Load().info()["message"].(string); !strings.Contains(m, "unreadable") {
 		t.Fatalf("message %q", m)
 	}
 	w := h.w

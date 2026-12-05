@@ -32,7 +32,7 @@ type logoJob struct {
 	Pos     string `json:"pos"`     // tl | tr | bl | br
 	Size    int    `json:"size"`    // logo height, % of the picture height
 	Opacity int    `json:"opacity"` // %
-	MaxH    int    `json:"max_h"`   // a taller picture is refused (CPU)
+	MaxH    int    `json:"max_h"`   // a taller picture is made smaller to this height (CPU)
 }
 
 // logoFatal: the worker stops; permanent = trying again cannot help (format, size)
@@ -108,6 +108,9 @@ type logoRun struct {
 	enc      *go264.Encoder
 	encW     int
 	encH     int
+	srcW     int
+	srcH     int
+	sc       *logoScaler
 	dur      int64
 	yuv      []byte
 	ov       *logoOverlay
@@ -488,33 +491,35 @@ func (r *logoRun) picture(p *avc.Picture) error {
 		x0, y0, w, h = 0, 0, p.Width, p.Height
 	}
 	x0, y0, w, h = x0&^1, y0&^1, w&^1, h&^1
-	if r.job.MaxH > 0 && h > r.job.MaxH {
-		return &logoFatal{fmt.Sprintf("the picture is %dx%d, above the %dp limit for a logo", w, h, r.job.MaxH), true}
-	}
 	if len(r.pend) == 0 {
 		return nil
 	}
 	r.sortPend()
 	in := r.pend[0]
 	r.pend = r.pend[1:]
-	if r.enc == nil || w != r.encW || h != r.encH {
+	if r.enc == nil || w != r.srcW || h != r.srcH {
 		if err := r.openEnc(w, h); err != nil {
 			return err
 		}
 	}
-	y := r.yuv[:0]
-	for j := 0; j < h; j++ {
-		o := (y0+j)*p.StrideY + x0
-		y = append(y, p.Y[o:o+w]...)
-	}
-	for _, pl := range [][]uint8{p.Cb, p.Cr} {
-		for j := 0; j < h/2; j++ {
-			o := (y0/2+j)*p.StrideC + x0/2
-			y = append(y, pl[o:o+w/2]...)
+	if r.sc != nil {
+		r.yuv = r.yuv[:r.encW*r.encH*3/2]
+		r.sc.scale(r.yuv, p, x0, y0)
+	} else {
+		y := r.yuv[:0]
+		for j := 0; j < h; j++ {
+			o := (y0+j)*p.StrideY + x0
+			y = append(y, p.Y[o:o+w]...)
 		}
+		for _, pl := range [][]uint8{p.Cb, p.Cr} {
+			for j := 0; j < h/2; j++ {
+				o := (y0/2+j)*p.StrideC + x0/2
+				y = append(y, pl[o:o+w/2]...)
+			}
+		}
+		r.yuv = y
 	}
-	r.yuv = y
-	r.ov.draw(r.yuv, w, h)
+	r.ov.draw(r.yuv, r.encW, r.encH)
 	if in.key {
 		r.enc.ForceKeyFrame()
 	}
@@ -526,11 +531,18 @@ func (r *logoRun) picture(p *avc.Picture) error {
 	return r.encoded(b)
 }
 
-func (r *logoRun) openEnc(w, h int) error {
+func (r *logoRun) openEnc(sw, sh int) error {
 	if err := r.flushEnc(); err != nil {
 		return err
 	}
 	r.dur = r.frameDur()
+	w, h := sw, sh
+	r.srcW, r.srcH, r.sc = sw, sh, nil
+	if r.job.MaxH >= 64 && sh > r.job.MaxH {
+		h = r.job.MaxH &^ 1
+		w = (sw*h/sh + 1) &^ 1
+		r.sc = newLogoScaler(sw, sh, w, h)
+	}
 	maxKbps := 5000
 	switch {
 	case h <= 360:
@@ -539,6 +551,8 @@ func (r *logoRun) openEnc(w, h int) error {
 		maxKbps = 2500
 	case h <= 576:
 		maxKbps = 3000
+	case h <= 720:
+		maxKbps = 4000
 	}
 	enc, err := go264.NewEncoder(go264.EncoderConfig{Width: w, Height: h, FPSNum: 90000, FPSDen: int(r.dur), GOPSize: int(4 * 90000 / r.dur),
 		RateFactor: 26, VBVMaxrateKbps: maxKbps, VBVBufferKbits: maxKbps, Slices: 1, ForceSoftware: true,
