@@ -21,17 +21,38 @@ import (
 	"time"
 )
 
-// Logo on the picture (logoworker.go does the picture work): one child process per channel, shared by all its viewers.
+// Transcode in Go (beta), with or without a logo on the picture (logoworker.go does the picture work): one child
+// process per channel, shared by all its viewers; the channel's own size / quality / frame rate apply.
 // CPU guards: the child runs on at most logo_max_cores cores at a low priority (nice 10); a picture above logo_max_height
 // is made smaller to it; when the child falls behind the live picture or the server CPU passes logo_cpu_stop_pct the logo is
 // dropped and the channel plays as it comes (never stopped), then tried again later. A relayed copy (server tree,
 // update handover) already carries the parent's logo and passes as it is.
 
 type overlayCfg struct {
-	URL     string `json:"url"`
+	URL     string `json:"url"` // logo, none = the picture is only encoded again
 	Pos     string `json:"pos"`
 	Size    int    `json:"size"`
 	Opacity int    `json:"opacity"`
+	On      bool   `json:"on"`      // transcode (beta), with or without a logo
+	Res     string `json:"res"`     // auto (Settings) | source | 1080 | 720 | 576 | 480 | 360
+	Quality string `json:"quality"` // eco | normal | high
+	FPS     int    `json:"fps"`     // most pictures per second, 0 = as the source
+}
+
+func (c overlayCfg) active() bool { return c.On || c.URL != "" }
+
+// maxH: the height a taller picture is made smaller to, 0 = never
+func (c overlayCfg) maxH() int {
+	switch c.Res {
+	case "source":
+		return 0
+	case "", "auto":
+		return cfg().logoMaxH()
+	}
+	if n, _ := strconv.Atoi(c.Res); n >= 144 {
+		return n
+	}
+	return cfg().logoMaxH()
 }
 
 // UnmarshalJSON: anything but the expected object means no logo (never a channel config refused for it)
@@ -108,7 +129,7 @@ func (h *Hub) setOverlay(c overlayCfg) {
 	if old != nil && old.cfg == c {
 		return
 	}
-	if c.URL == "" {
+	if !c.active() {
 		if old != nil && h.logo.CompareAndSwap(old, nil) {
 			old.close()
 		}
@@ -190,12 +211,15 @@ func (p *logoPipe) run(ctx context.Context) {
 	defer close(p.done)
 	fails := 0
 	for ctx.Err() == nil {
-		img, err := logoImage(ctx, p.cfg.URL)
-		if err != nil {
-			p.set("error", err.Error())
-			streamEvent(p.h.id, "warning", "logo: "+err.Error())
-			sleepCtx(ctx, time.Minute)
-			continue
+		var img []byte
+		if p.cfg.URL != "" {
+			var err error
+			if img, err = logoImage(ctx, p.cfg.URL); err != nil {
+				p.set("error", err.Error())
+				streamEvent(p.h.id, "warning", "transcode: "+err.Error())
+				sleepCtx(ctx, time.Minute)
+				continue
+			}
 		}
 		if c := float64(hostCPU.Load()) / 10; c >= cfg().logoCPUStop() {
 			p.set("paused", fmt.Sprintf("server CPU %.0f%%", c))
@@ -216,12 +240,12 @@ func (p *logoPipe) run(ctx context.Context) {
 		}
 		if permanent {
 			p.set("off", why)
-			streamEvent(p.h.id, "warning", "logo off: "+why)
+			streamEvent(p.h.id, "warning", "transcode off: "+why)
 			<-ctx.Done()
 			return
 		}
 		p.set("paused", why+fmt.Sprintf(" (trying again in %d min)", int(logoRetry.Minutes())))
-		streamEvent(p.h.id, "warning", "logo paused: "+why)
+		streamEvent(p.h.id, "warning", "transcode paused: "+why)
 		sleepCtx(ctx, logoRetry)
 	}
 }
@@ -247,7 +271,8 @@ func (p *logoPipe) child(ctx context.Context, img []byte) (string, bool) {
 	if err := cmd.Start(); err != nil {
 		return "cannot start: " + err.Error(), true
 	}
-	job, _ := json.Marshal(logoJob{Img: img, Pos: p.cfg.Pos, Size: p.cfg.Size, Opacity: p.cfg.Opacity, MaxH: cfg().logoMaxH()})
+	job, _ := json.Marshal(logoJob{Img: img, Pos: p.cfg.Pos, Size: p.cfg.Size, Opacity: p.cfg.Opacity, MaxH: p.cfg.maxH(),
+		Quality: p.cfg.Quality, FPS: p.cfg.FPS})
 	hdr := binary.BigEndian.AppendUint32(nil, uint32(len(job)))
 	in := make(chan []byte, logoQueue)
 	p.mu.Lock()

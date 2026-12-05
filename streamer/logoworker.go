@@ -33,6 +33,8 @@ type logoJob struct {
 	Size    int    `json:"size"`    // logo height, % of the picture height
 	Opacity int    `json:"opacity"` // %
 	MaxH    int    `json:"max_h"`   // a taller picture is made smaller to this height (CPU)
+	Quality string `json:"quality"` // eco | normal | high
+	FPS     int    `json:"fps"`     // most pictures per second, 0 = as the source
 }
 
 // logoFatal: the worker stops; permanent = trying again cannot help (format, size)
@@ -111,6 +113,9 @@ type logoRun struct {
 	srcW     int
 	srcH     int
 	sc       *logoScaler
+	odur     int64 // output picture step: above r.dur when the frame rate is lowered
+	slot     int64 // next picture time kept when lowering the frame rate
+	keyNext  bool  // a source keyframe was left out: the next picture kept is one
 	dur      int64
 	yuv      []byte
 	ov       *logoOverlay
@@ -129,9 +134,12 @@ type logoRun struct {
 }
 
 func runLogo(job logoJob, in io.Reader, out io.Writer, status func(map[string]any)) error {
-	img, _, err := image.Decode(bytes.NewReader(job.Img))
-	if err != nil {
-		return &logoFatal{"logo image unreadable: " + err.Error(), true}
+	var img image.Image
+	if len(job.Img) > 0 {
+		var err error
+		if img, _, err = image.Decode(bytes.NewReader(job.Img)); err != nil {
+			return &logoFatal{"logo image unreadable: " + err.Error(), true}
+		}
 	}
 	r := &logoRun{job: job, img: img, out: out, status: status, pmtPID: -1, waitKey: true, lastOut: -1 << 62, tick: time.Now()}
 	buf := make([]byte, 188*256)
@@ -418,7 +426,7 @@ func hasIDR(au []byte) bool {
 
 func (r *logoRun) resetVideo() {
 	r.dec = &avc.Decoder{}
-	r.pend, r.waitKey, r.decErrs, r.dur, r.lastIn = r.pend[:0], true, 0, 0, 0
+	r.pend, r.waitKey, r.decErrs, r.dur, r.lastIn, r.slot = r.pend[:0], true, 0, 0, 0, 0
 }
 
 func (r *logoRun) video(au []byte, pts int64, key bool, at time.Time) error {
@@ -502,6 +510,18 @@ func (r *logoRun) picture(p *avc.Picture) error {
 			return err
 		}
 	}
+	if r.odur > r.dur {
+		// lower frame rate: a picture is kept once its time reaches the next slot
+		if r.slot != 0 && in.pts < r.slot-r.dur/2 && in.pts > r.slot-2*r.odur {
+			r.keyNext = r.keyNext || in.key
+			return nil
+		}
+		if r.slot == 0 || in.pts >= r.slot+r.odur || in.pts <= r.slot-2*r.odur {
+			r.slot = in.pts // first picture, or the source jumped
+		}
+		r.slot += r.odur
+		in.key, r.keyNext = in.key || r.keyNext, false
+	}
 	if r.sc != nil {
 		r.yuv = r.yuv[:r.encW*r.encH*3/2]
 		r.sc.scale(r.yuv, p, x0, y0)
@@ -536,6 +556,10 @@ func (r *logoRun) openEnc(sw, sh int) error {
 		return err
 	}
 	r.dur = r.frameDur()
+	r.odur, r.slot = r.dur, 0
+	if r.job.FPS > 0 && int64(90000/r.job.FPS) > r.dur*11/10 {
+		r.odur = int64(90000 / r.job.FPS)
+	}
 	w, h := sw, sh
 	r.srcW, r.srcH, r.sc = sw, sh, nil
 	if r.job.MaxH >= 64 && sh > r.job.MaxH {
@@ -554,15 +578,25 @@ func (r *logoRun) openEnc(sw, sh int) error {
 	case h <= 720:
 		maxKbps = 4000
 	}
-	enc, err := go264.NewEncoder(go264.EncoderConfig{Width: w, Height: h, FPSNum: 90000, FPSDen: int(r.dur), GOPSize: int(4 * 90000 / r.dur),
-		RateFactor: 26, VBVMaxrateKbps: maxKbps, VBVBufferKbits: maxKbps, Slices: 1, ForceSoftware: true,
+	crf := 26.0
+	switch r.job.Quality {
+	case "eco":
+		crf, maxKbps = 30, maxKbps*2/3
+	case "high":
+		crf, maxKbps = 22, maxKbps*3/2
+	}
+	enc, err := go264.NewEncoder(go264.EncoderConfig{Width: w, Height: h, FPSNum: 90000, FPSDen: int(r.odur), GOPSize: int(4 * 90000 / r.odur),
+		RateFactor: crf, VBVMaxrateKbps: maxKbps, VBVBufferKbits: maxKbps, Slices: 1, ForceSoftware: true,
 		MotionSearch: go264.MotionSearchZero, ModeDecision: go264.ModeDecisionFast})
 	if err != nil {
 		return &logoFatal{"encoder: " + err.Error(), true}
 	}
 	r.enc, r.encW, r.encH = enc, w, h
 	r.yuv = make([]byte, 0, w*h*3/2)
-	r.ov = newLogoOverlay(r.img, w, h, r.job)
+	r.ov = nil
+	if r.img != nil {
+		r.ov = newLogoOverlay(r.img, w, h, r.job)
+	}
 	return nil
 }
 
@@ -587,7 +621,7 @@ func (r *logoRun) encoded(b []byte) error {
 	r.encQ = r.encQ[1:]
 	pts := in.pts
 	if pts <= r.lastOut {
-		pts = r.lastOut + r.dur
+		pts = r.lastOut + r.odur
 	}
 	r.lastOut = pts
 	ss := []muxSample{{st: r.vst, pts: pts, dts: pts, data: b, key: hasIDR(b)}}

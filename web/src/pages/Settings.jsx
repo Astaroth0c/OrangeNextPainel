@@ -104,10 +104,10 @@ const SECTIONS = {
       N("primary_check_s", "Check source 1 every (seconds)", "How often source 1 is tested while a backup plays (10 minimum)"),
       { key: "default_user_agent", label: "Default source user agent" },
     ]],
-    ["Logo on the picture (beta)", [
-      N("logo_max_cores", "CPU cores per channel", "A channel with a logo (stream editor > Map) is decoded and encoded again in pure Go on the server playing it, in its own low-priority process limited to this many cores. 1 to 16"),
-      N("logo_max_height", "Logo picture height (lines)", "A taller channel is made smaller to this height while it carries its logo (576 = SD, 720, 1080 = never smaller). Measured on a 1080p 30 fps channel: about 5 cores at 576 or 6 at 720 (raise the cores above), about 1 core for a 360p-480p channel; full 1080p needs 10+ cores"),
-      N("logo_cpu_stop_pct", "Stop logos when the server CPU reaches (%)", "Above it the channels play without their logo (never stopped), tried again 5 min later"),
+    ["Transcode in Go (beta)", [
+      N("logo_max_cores", "CPU cores per channel", "A transcoded channel (stream editor > Transcode) is decoded and encoded again in pure Go on the server playing it, in its own low-priority process limited to this many cores. 1 to 16 (6 for an HD channel)"),
+      N("logo_max_height", "Automatic resolution (lines)", "For channels left on Automatic: a taller channel is made smaller to this height while it is transcoded (576 = SD, 720, 1080 = never smaller). Measured on a 1080p 30 fps channel: about 5 cores at 576 or 6 at 720 (raise the cores above), about 1 core for a 360p-480p channel; full 1080p needs 10+ cores"),
+      N("logo_cpu_stop_pct", "Stop transcoding when the server CPU reaches (%)", "Above it the channels play as they come, without transcode or logo (never stopped), tried again 5 min later"),
     ]],
     ["Timeshift (catch-up)", [
       N("archive_stop_disk_pct", "Stop recording when the disk is full at (%)", "Recording stops and you are warned on the dashboard and in the channel logs; it starts again by itself once space is freed. Recordings older than each channel's duration are deleted automatically."),

@@ -382,7 +382,7 @@ node_content1(C, Node) ->
     C1#{<<"relay">> => Relay, <<"relay_pin">> => RelayPin, <<"relay_fallback">> => maps:get(<<"tree_fallback">>, C, false) =:= true, <<"tracks">> => tracks(maps:get(<<"tracks">>, C, #{})),
         <<"archive_days">> => Arc, <<"always_on">> => maps:get(<<"always_on">>, C, false) =:= true orelse Arc > 0, <<"overlay">> => overlay(maps:get(<<"overlay">>, C, #{}))}.
 
-%% logo on the picture, in the shape the engine expects (no address = off)
+%% transcode in Go (beta) with an optional logo, in the shape the engine expects (off = not "on" and no logo address)
 overlay(O) when is_binary(O) -> overlay(try json:decode(O) catch _:_ -> #{} end);
 overlay(O) when is_map(O) ->
     Url = case maps:get(<<"url">>, O, <<>>) of
@@ -390,9 +390,14 @@ overlay(O) when is_map(O) ->
                   case string:trim(U0) of U = <<"http", _/binary>> when byte_size(U) =< 2048 -> U; _ -> <<>> end;
               _ -> <<>>
           end,
-    Pos = case maps:get(<<"pos">>, O, <<"tr">>) of P when P =:= <<"tl">>; P =:= <<"tr">>; P =:= <<"bl">>; P =:= <<"br">> -> P; _ -> <<"tr">> end,
+    In = fun(K, D, L) -> V = maps:get(K, O, D), case lists:member(V, L) of true -> V; false -> D end end,
     Num = fun(K, D, Lo, Hi) -> min(Hi, max(Lo, np_util:int(maps:get(K, O, D), D))) end,
-    #{<<"url">> => Url, <<"pos">> => Pos, <<"size">> => Num(<<"size">>, 10, 3, 30), <<"opacity">> => Num(<<"opacity">>, 85, 10, 100)};
+    Fps = case np_util:int(maps:get(<<"fps">>, O, 0), 0) of F when F =:= 25; F =:= 30 -> F; _ -> 0 end,
+    #{<<"on">> => maps:get(<<"on">>, O, false) =:= true orelse Url =/= <<>>, <<"url">> => Url,
+      <<"pos">> => In(<<"pos">>, <<"tr">>, [<<"tl">>, <<"tr">>, <<"bl">>, <<"br">>]),
+      <<"size">> => Num(<<"size">>, 10, 3, 30), <<"opacity">> => Num(<<"opacity">>, 85, 10, 100),
+      <<"res">> => In(<<"res">>, <<"auto">>, [<<"auto">>, <<"source">>, <<"1080">>, <<"720">>, <<"576">>, <<"480">>, <<"360">>]),
+      <<"quality">> => In(<<"quality">>, <<"normal">>, [<<"eco">>, <<"normal">>, <<"high">>]), <<"fps">> => Fps};
 overlay(_) -> overlay(#{}).
 
 %% quality / audio / subtitles chosen by the admin, always in the shape the engine expects

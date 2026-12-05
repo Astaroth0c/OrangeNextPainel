@@ -1231,7 +1231,7 @@ prep(<<"admins">>, Op, B) ->
 prep(<<"streams">>, Op, B00) ->
     B01 = case B00 of #{<<"tracks">> := T} -> B00#{<<"tracks">> => np_lines:tracks(T)}; _ -> B00 end,
     B0 = case B01 of
-             #{<<"overlay">> := O} -> B01#{<<"overlay">> => case np_lines:overlay(O) of #{<<"url">> := <<>>} -> #{}; N -> N end};
+             #{<<"overlay">> := O} -> B01#{<<"overlay">> => case np_lines:overlay(O) of #{<<"on">> := false} -> #{}; N -> N end};
              _ -> B01
          end,
     case drm_prep(Op, B0) of

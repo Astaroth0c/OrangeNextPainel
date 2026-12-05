@@ -3,6 +3,21 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.166
+
+### Transcode in Go (beta) — per channel, from the stream editor
+- New **Transcode (beta)** tab in the stream editor (live channels): **Transcode this channel in Go** decodes the H.264
+  picture and encodes it again on the server playing the channel, entirely in Go inside the engine (no ffmpeg, no GPU).
+  For each channel: **Resolution** (Automatic = Settings, as the source, or 1080p / 720p / 576p / 480p / 360p at most),
+  **Quality / bitrate** (Economy, Normal, High) and **Frames per second** (as the source, 30 or 25 at most: halves the
+  CPU of a 50/60 fps channel). **Add a logo on the picture** is now an option of the transcode (address, corner, height,
+  opacity); a channel can be transcoded without a logo.
+- Measured live on a 1080p 59.94 fps channel set to 720p / 30 fps at most: 30 fps, about 0.45 s of delay, about 6 cores.
+- The CPU guards of 1.2.163 apply (Settings > Streaming > Transcode in Go: cores per channel, automatic resolution, CPU
+  limit); when a server cannot keep up the channel plays as it comes and the transcode is tried again later.
+- Channels set up with a logo in 1.2.163–1.2.165 keep it (seen as transcode on with a logo).
+
+
 ## 1.2.165
 
 ### Logo on the picture (beta) — HD channels

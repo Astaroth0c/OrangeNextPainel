@@ -297,6 +297,55 @@ func TestLogoScaler(t *testing.T) {
 	}
 }
 
+// transcode without a logo, frame rate lowered (25 -> at most 12 fps), economy quality: no logo drawn, sound kept
+func TestTranscodeNoLogoFPS(t *testing.T) {
+	src, _, apts := synthTS(t, 75)
+	var out bytes.Buffer
+	if err := runLogo(logoJob{FPS: 12, Quality: "eco"}, bytes.NewReader(src), &out, func(map[string]any) {}); err != nil {
+		t.Fatal(err)
+	}
+	var vids []testPES
+	auds := 0
+	for _, p := range splitPES(out.Bytes()) {
+		switch p.pid {
+		case 0x100:
+			vids = append(vids, p)
+		case 0x101:
+			auds++
+		}
+	}
+	if len(vids) < 33 || len(vids) > 38 {
+		t.Fatalf("video frames out = %d, want ~36 of 75 (at most 12 fps)", len(vids))
+	}
+	for i := 1; i < len(vids); i++ {
+		if d := (vids[i].pts - vids[i-1].pts) & (1<<33 - 1); d != 7200 && d != 10800 {
+			t.Fatalf("picture %d: step %d, want 7200 or 10800", i, d)
+		}
+	}
+	if auds < len(apts)-30 {
+		t.Fatalf("sound frames out = %d of %d", auds, len(apts))
+	}
+	var d avc.Decoder
+	var au []byte
+	for _, v := range vids {
+		au = append(au, v.data...)
+	}
+	n, spot := 0, 0
+	for _, nal := range avc.SplitAnnexB(au) {
+		ps, _ := d.DecodeNAL(nal)
+		for _, p := range ps {
+			if n == 10 {
+				spot = int(p.Y[(240*4/100+10)*p.StrideY+320-320*3/100-10])
+			}
+			n++
+			p.Release()
+		}
+	}
+	if n < 30 || spot > 210 {
+		t.Fatalf("decoded %d pictures, luma where a logo would be %d (want the grey picture)", n, spot)
+	}
+}
+
 // a real channel (local check only: NP_LOGO_SAMPLE=/path/file.ts), speed and output checked with ffprobe when present
 func TestLogoRealSample(t *testing.T) {
 	p := os.Getenv("NP_LOGO_SAMPLE")
@@ -469,7 +518,7 @@ func TestLogoPipeFallsBack(t *testing.T) {
 // the panel's overlay object reaches the channel config; anything else means no logo, never a refused config
 func TestOverlayConfig(t *testing.T) {
 	var c Content
-	if err := json.Unmarshal([]byte(`{"id":1,"overlay":{"url":"https://x/l.png","pos":"bl","size":12,"opacity":70}}`), &c); err != nil || c.Overlay != (overlayCfg{"https://x/l.png", "bl", 12, 70}) {
+	if err := json.Unmarshal([]byte(`{"id":1,"overlay":{"url":"https://x/l.png","pos":"bl","size":12,"opacity":70}}`), &c); err != nil || c.Overlay != (overlayCfg{URL: "https://x/l.png", Pos: "bl", Size: 12, Opacity: 70}) {
 		t.Fatalf("%v %+v", err, c.Overlay)
 	}
 	for _, j := range []string{`{"id":1,"overlay":"{}"}`, `{"id":1,"overlay":null}`, `{"id":1}`} {
