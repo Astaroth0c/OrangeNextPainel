@@ -401,13 +401,14 @@ fi
 chown -R nexpanel:nexpanel $ROOT/panel.new
 # vm.args holds the node cookie (it opens the panel's Erlang node): owner only
 chmod 600 $ROOT/panel.new/releases/*/vm.args $ROOT/panel/releases/*/vm.args 2>/dev/null || true
-# closed core self-test: confirm the native core loads on THIS machine before switching the panel over.
-# A wrong CPU/OpenSSL would make every page 500; abort now with the running panel untouched (never leave a server down).
+# closed core self-test: confirm the native core loads AND serves on THIS machine before switching the panel over.
+# Runs in -mode embedded (like the real release) and loads np_core the way the app does, so a core that will not
+# serve (wrong CPU/OpenSSL, or a load problem) aborts the update now with the running panel untouched.
 CORE_ERL=$( { ls "$ROOT"/panel.new/erts-*/bin/erl 2>/dev/null || true; } | head -1)
 CORE_EBIN=$( { ls -d "$ROOT"/panel.new/lib/nexpanel-*/ebin 2>/dev/null || true; } | head -1)
 [ -n "$CORE_ERL" ] && [ -n "$CORE_EBIN" ] || die "the panel release is incomplete (core loader missing) — update aborted, nothing was changed"
-"$CORE_ERL" -noshell -boot no_dot_erlang -pa "$CORE_EBIN" \
-  -eval 'try (is_binary(np_core:stamp(<<"<head></head>">>,<<>>)) andalso is_binary(np_core:mac_hex(<<"k">>,<<"m">>))) of true -> halt(0); _ -> halt(3) catch _:_ -> halt(3) end' >/dev/null 2>&1 \
+"$CORE_ERL" -noshell -mode embedded -pa "$CORE_EBIN" \
+  -eval 'try {module,np_core}=code:load_file(np_core), true=is_binary(np_core:stamp(<<"<head></head>">>,<<>>)), true=is_binary(np_core:mac_hex(<<"k">>,<<"m">>)), halt(0) catch _:_ -> halt(3) end' >/dev/null 2>&1 \
   || die "the NexPanel core did not load on this system (CPU architecture or OpenSSL mismatch) — update aborted, the running panel keeps serving and nothing was changed"
 
 PREV_VERSION=$(cat $ROOT/VERSION 2>/dev/null || echo "?")

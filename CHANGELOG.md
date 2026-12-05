@@ -3,6 +3,16 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.154
+
+### Fix — panel showed "internal_error" (HTTP 500) on every page after updating to 1.2.153
+- The closed core (np_core) ships as a prebuilt module and is not in the app's module list, so in the production
+  release (embedded mode) it was not auto-loaded and `np_core:stamp` was undefined — every page returned 500. The
+  database, the engine and streaming kept running the whole time. The panel now **loads the core explicitly at
+  start-up**, so pages serve normally again. No change to the core binary or its keys; a 1.2.152 panel is unaffected.
+- The updater's core self-test now runs in the **same embedded mode as the real release** (and loads the core the way
+  the app does), so this class of problem is caught and the update is refused before the panel is switched over.
+
 ## 1.2.153
 
 > **Why this exists — anti-rebranding for resale only.** The sole purpose of the closed core is to keep the

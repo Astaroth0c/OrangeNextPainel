@@ -4,6 +4,9 @@
 
 start(_Type, _Args) ->
     {ok, Sup} = nexpanel_sup:start_link(),
+    %% the prod release runs in embedded mode and np_core (the prebuilt closed core) is not in the .app module list,
+    %% so it is NOT auto-loaded on first call — load it explicitly before any np_core:* use, else every page 500s.
+    _ = code:load_file(np_core),
     try np_core:boot() of
         ok -> ok;
         BErr -> logger:error("np_core: internal key not loaded: ~p", [BErr])
