@@ -1,6 +1,6 @@
 # NexPanel Classic UI
 
-**Version 1.0.0** — a NexPanel module (module API 3, NexPanel 1.2.151 or later).
+**Version 1.1.1** — a NexPanel module (module API 3, NexPanel 1.2.151 or later).
 
 An XUI-style look for NexPanel, designed by [Voxiatech](https://github.com/Voxiatech/nexpanel-classic-ui) and rebuilt as a
 regular module: it uses the panel's module API instead of patching the panel's files, so it stays after every NexPanel update.
@@ -14,10 +14,12 @@ regular module: it uses the panel's module API instead of patching the panel's f
   restarts of the last hours). An orange `!` shows when there are restarts or failed connection attempts. A click opens the
   restart history.
 
+- **Themes (1.1.0).** A Theme card on Account > My Account: Default, Midnight Neon, X Classic, Tron, Blade Runner. Kept in the browser, applied instantly, removed with the module.
+
 ## Install
 
 **System > Modules > Module market > NexPanel Classic UI > Install** (or *Install a module* with
-`https://github.com/Mightyjay396/nexpanel/tree/main/modules/classic-ui`).
+`https://github.com/Voxiatech/nexpanel-classic-ui/tree/main/module` for this version with themes).
 
 ## Back to the panel's own look
 

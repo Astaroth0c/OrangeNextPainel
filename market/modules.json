@@ -13,12 +13,12 @@
     {
       "id": "classic_ui",
       "name": "NexPanel Classic UI",
-      "repo": "Mightyjay396/nexpanel/modules/classic-ui",
+      "repo": "Voxiatech/nexpanel-classic-ui/module",
       "author": "Voxiatech",
       "author_url": "https://github.com/Voxiatech",
-      "version": "1.0.0",
+      "version": "1.1.1",
       "category": "Interface",
-      "description": "XUI-style look: a top menu instead of the sidebar with flyout sub-menus, an accordion menu on phones, and the online time in the Live Streams Status column. Stays after panel updates; turn it off to get the panel's own look back at once."
+      "description": "XUI-style look: a top menu instead of the sidebar (sub-menus open as flyouts, Quick Tools and Mass Edit at its right end), an accordion menu with a large menu button on phones, and the online time in the Live Streams Status column with a ! for restarts. A Theme picker on Account > My Account (Default, Midnight Neon, X Classic, Tron, Blade Runner). Stays after panel updates; turn it off to get the panel's own look back at once."
     }
   ]
 }
