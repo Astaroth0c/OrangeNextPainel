@@ -1229,7 +1229,11 @@ prep(<<"admins">>, Op, B) ->
         _ -> {B, []}
     end;
 prep(<<"streams">>, Op, B00) ->
-    B0 = case B00 of #{<<"tracks">> := T} -> B00#{<<"tracks">> => np_lines:tracks(T)}; _ -> B00 end,
+    B01 = case B00 of #{<<"tracks">> := T} -> B00#{<<"tracks">> => np_lines:tracks(T)}; _ -> B00 end,
+    B0 = case B01 of
+             #{<<"overlay">> := O} -> B01#{<<"overlay">> => case np_lines:overlay(O) of #{<<"url">> := <<>>} -> #{}; N -> N end};
+             _ -> B01
+         end,
     case drm_prep(Op, B0) of
         B = #{<<"epg_channel_id">> := E} when is_binary(E) -> {B#{<<"epg_auto">> => case E of <<>> -> <<>>; _ -> <<"manual">> end}, [epg_auto]};
         B -> {B, []}

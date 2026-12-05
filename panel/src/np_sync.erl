@@ -150,7 +150,7 @@ streams(Node, Which) ->
     {Cond, P} = case Which of all -> {"", [Node]}; _ -> {" AND s.id = ANY($2::bigint[])", [Node, Which]} end,
     Rows = np_db:rows(["SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.stopped, s.server_ids, s.server_tree::text AS server_tree, "
                        "s.tree_fallback, s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist::text AS playlist, "
-                       "s.tracks::text AS tracks, coalesce(p.url, '') AS proxy FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled "
+                       "s.tracks::text AS tracks, s.overlay::text AS overlay, coalesce(p.url, '') AS proxy FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled "
                        "WHERE $1::bigint = ANY(s.server_ids)", Cond], P),
     Cs = [np_lines:node_content(R, Node) || R <- Rows],
     Gone = case Which of all -> []; _ -> Which -- [I || #{<<"id">> := I} <- Rows] end,

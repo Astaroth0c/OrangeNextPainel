@@ -42,8 +42,9 @@ type Content struct {
 	Subtitles     []string `json:"subtitles"`
 	Tracks        trackSel `json:"tracks"`
 	// module://ID/path channel: the module's program on this server, one stream per viewer (viewer.go)
-	Viewer    string `json:"viewer"`
-	ViewerKey string `json:"viewer_key"`
+	Viewer    string     `json:"viewer"`
+	ViewerKey string     `json:"viewer_key"`
+	Overlay   overlayCfg `json:"overlay"` // logo on the picture (logo.go)
 }
 
 // halted: a 24/7 channel stopped from the panel stays off until Start (a stopped on-demand channel is just idle)
@@ -297,6 +298,9 @@ func streamEvent(id int64, level, msg string) {
 // settings from the panel
 type Settings struct {
 	IdleTimeout    int    `json:"idle_timeout_s"`
+	LogoMaxCores   int    `json:"logo_max_cores"`    // logo on the picture: cores per channel (2)
+	LogoMaxHeight  int    `json:"logo_max_height"`   // and the tallest picture it takes (576)
+	LogoCPUStop    int    `json:"logo_cpu_stop_pct"` // server CPU at which logos stop (85)
 	ReconnDelay    int    `json:"reconnect_delay_s"`
 	ReconnTries    int    `json:"reconnect_attempts"`
 	StallTimeout   int    `json:"stall_timeout_s"`

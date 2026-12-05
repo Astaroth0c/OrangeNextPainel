@@ -3,6 +3,22 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.163
+
+### Logo on the picture (beta) — pure Go, no ffmpeg
+- A live channel can now carry a logo drawn on its picture (stream editor > **Map** > Logo on the picture): image address
+  (PNG with transparency, or "Use the channel logo"), corner, height and opacity. The server playing the channel decodes
+  the H.264 picture, draws the logo and encodes it again, entirely in Go inside the engine (no ffmpeg, no GPU); the sound
+  passes as it is, with its own timestamps. One process per channel, shared by all its viewers, in TS and HLS.
+- CPU guards (Settings > Streaming > Logo on the picture): at most **2 cores** per channel at a low priority, pictures up
+  to **576 lines** (SD; about 1 core for a 360p–480p channel), and logos stop when the server CPU reaches **85 %**. When
+  a server falls behind or passes the limit, the channel keeps playing without its logo and the logo is tried again
+  5 min later; a crash of the logo process cannot reach the streaming engine. The live state (fps, cores, delay) shows
+  under the field. Relayed copies (server tree, engine update) already carry the logo and are not encoded twice.
+- Applies without restarting the channel. While the logo is on, subtitle and teletext tracks are not sent.
+- New `streams.overlay` column and three settings (`logo_max_cores`, `logo_max_height`, `logo_cpu_stop_pct`).
+
+
 ## 1.2.162
 
 ### Packages: choose which bouquets are pre-checked by default on new lines

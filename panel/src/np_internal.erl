@@ -23,7 +23,9 @@
                       <<"ip_subnet_match">>, <<"disallow_2nd_ip_max">>, <<"enable_isp_lock">>, <<"allow_countries">>,
                       <<"block_streaming_servers">>, <<"block_proxies">>,
                       %% 1.2.100: Settings > Load balancing (XC VM cluster settings)
-                      <<"lb_heartbeat_s">>, <<"lb_offline_admission">>, <<"lb_partition_tolerance_h">>]).
+                      <<"lb_heartbeat_s">>, <<"lb_offline_admission">>, <<"lb_partition_tolerance_h">>,
+                      %% 1.2.163: logo on the picture, CPU guards
+                      <<"logo_max_cores">>, <<"logo_max_height">>, <<"logo_cpu_stop_pct">>]).
 
 engine_keys() -> ?ENGINE_KEYS.
 
@@ -80,7 +82,7 @@ route([<<"internal">>, <<"heartbeat">>], Req, Node) ->
     np_util:ok(R, np_lines:heartbeat(B, Node));
 route([<<"internal">>, <<"stream">>, Id], Req, Node) ->
     {ok, J} = np_db:json("SELECT to_jsonb(x) FROM (SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.stopped, s.server_ids, "
-                         "s.server_tree, s.tree_fallback, s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist, s.tracks, "
+                         "s.server_tree, s.tree_fallback, s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist, s.tracks, s.overlay, "
                          "coalesce(p.url, '') AS proxy, "
                          %% the other proxies of its group (same name, other number): late segments may go by them
                          "coalesce((SELECT array_agg(q.url ORDER BY q.id) FROM source_proxies q WHERE q.enabled AND q.id <> p.id AND p.name ~ '[0-9]+\\s*$' "

@@ -1251,3 +1251,8 @@ ALTER TABLE streams ADD COLUMN IF NOT EXISTS o11 jsonb NOT NULL DEFAULT '{}';
 -- 1.2.162: a package can pre-check a subset of its bouquets by default on new lines (admin + resellers); the rest stay available.
 -- Must be a subset of bouquet_ids; empty = pre-check all of the package's bouquets (previous behaviour).
 ALTER TABLE packages ADD COLUMN IF NOT EXISTS default_bouquet_ids bigint[] NOT NULL DEFAULT '{}';
+
+-- 1.2.163: logo drawn on a channel's picture by the engine (pure Go, no ffmpeg): {"url", "pos": tl|tr|bl|br, "size": % of
+-- the height, "opacity": %}; empty = off. CPU guards for every server in the settings.
+ALTER TABLE streams ADD COLUMN IF NOT EXISTS overlay jsonb NOT NULL DEFAULT '{}';
+INSERT INTO settings(key, value) VALUES ('logo_max_cores', '2'), ('logo_max_height', '576'), ('logo_cpu_stop_pct', '85') ON CONFLICT (key) DO NOTHING;

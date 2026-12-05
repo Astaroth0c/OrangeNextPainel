@@ -54,6 +54,10 @@ func mustEnv(k string) string {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == logoWorkerArg {
+		logoWorkerMain()
+		return
+	}
 	if filepath.Base(os.Args[0]) == "nexguard" {
 		guardMain()
 		return

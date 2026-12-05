@@ -43,7 +43,7 @@ EV=$(sed -n 's/^var engineVersion = "\([0-9.]*\)"$/\1/p' streamer/conns.go)
 [ -n "$EV" ] || { echo "engineVersion not found in streamer/conns.go" >&2; exit 1; }
 EB=$(cd streamer && cat go.mod go.sum $(ls *.go | grep -v '_test\.go$' | LC_ALL=C sort) | sha256sum | cut -c1-16)
 echo "==> streaming engine $EV (build $EB)"
-(cd streamer && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags "-s -w -X main.engineBuild=$EB" -o "$S/bin/nexstream" .)
+(cd streamer && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -tags go264_nohwaccel -trimpath -buildvcs=false -ldflags "-s -w -X main.engineBuild=$EB" -o "$S/bin/nexstream" .)
 echo "$EB" > "$S/bin/nexstream.build"
 
 echo "==> web"

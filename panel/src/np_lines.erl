@@ -1,5 +1,5 @@
 -module(np_lines).
--export([preview_url/4, rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
+-export([preview_url/4, rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, overlay/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
 
 -define(STALE, 45).
 
@@ -209,7 +209,7 @@ content(L, Type, Id, Ip, Ua, Fmt) ->
     Sql = case Type of
               T when T =:= <<"live">>; T =:= <<"timeshift">> ->
                   "SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.stopped, s.server_ids, s.server_tree::text AS server_tree, s.tree_fallback, "
-                  "s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist::text AS playlist, s.tracks::text AS tracks, coalesce(p.url, '') AS proxy, "
+                  "s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist::text AS playlist, s.tracks::text AS tracks, s.overlay::text AS overlay, coalesce(p.url, '') AS proxy, "
                   "coalesce((SELECT array_agg(q.url ORDER BY q.id) FROM source_proxies q WHERE q.enabled AND q.id <> p.id AND p.name ~ '[0-9]+\\s*$' "
                   "AND lower(regexp_replace(q.name, '[\\s_-]*[0-9]+\\s*$', '')) = lower(regexp_replace(p.name, '[\\s_-]*[0-9]+\\s*$', ''))), '{}') AS proxy_alts "
                   "FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
@@ -380,7 +380,20 @@ node_content1(C, Node) ->
          end,
     C1 = maps:without([<<"server_tree">>, <<"tree_fallback">>, <<"tv_archive">>, <<"tv_archive_days">>, <<"archive_server_id">>, <<"playlist">>], C0),
     C1#{<<"relay">> => Relay, <<"relay_pin">> => RelayPin, <<"relay_fallback">> => maps:get(<<"tree_fallback">>, C, false) =:= true, <<"tracks">> => tracks(maps:get(<<"tracks">>, C, #{})),
-        <<"archive_days">> => Arc, <<"always_on">> => maps:get(<<"always_on">>, C, false) =:= true orelse Arc > 0}.
+        <<"archive_days">> => Arc, <<"always_on">> => maps:get(<<"always_on">>, C, false) =:= true orelse Arc > 0, <<"overlay">> => overlay(maps:get(<<"overlay">>, C, #{}))}.
+
+%% logo on the picture, in the shape the engine expects (no address = off)
+overlay(O) when is_binary(O) -> overlay(try json:decode(O) catch _:_ -> #{} end);
+overlay(O) when is_map(O) ->
+    Url = case maps:get(<<"url">>, O, <<>>) of
+              U0 when is_binary(U0) ->
+                  case string:trim(U0) of U = <<"http", _/binary>> when byte_size(U) =< 2048 -> U; _ -> <<>> end;
+              _ -> <<>>
+          end,
+    Pos = case maps:get(<<"pos">>, O, <<"tr">>) of P when P =:= <<"tl">>; P =:= <<"tr">>; P =:= <<"bl">>; P =:= <<"br">> -> P; _ -> <<"tr">> end,
+    Num = fun(K, D, Lo, Hi) -> min(Hi, max(Lo, np_util:int(maps:get(K, O, D), D))) end,
+    #{<<"url">> => Url, <<"pos">> => Pos, <<"size">> => Num(<<"size">>, 10, 3, 30), <<"opacity">> => Num(<<"opacity">>, 85, 10, 100)};
+overlay(_) -> overlay(#{}).
 
 %% quality / audio / subtitles chosen by the admin, always in the shape the engine expects
 tracks(T) when is_binary(T) -> tracks(try json:decode(T) catch _:_ -> #{} end);
@@ -640,7 +653,7 @@ connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, _LidB, Cid) ->
 conn_content(C) ->
     maps:with([<<"id">>, <<"name">>, <<"sources">>, <<"user_agent">>, <<"headers">>, <<"proxy">>, <<"container">>, <<"server_ids">>, <<"enabled">>,
                <<"always_on">>, <<"stopped">>, <<"relay">>, <<"relay_pin">>, <<"relay_fallback">>, <<"archive_days">>, <<"drm_keys">>, <<"type">>, <<"subtitles">>, <<"tracks">>,
-               <<"viewer">>, <<"viewer_key">>, <<"titles">>, <<"durations">>], C).
+               <<"viewer">>, <<"viewer_key">>, <<"titles">>, <<"durations">>, <<"overlay">>], C).
 
 %% quick preview in the panel (like XUI): a signed link valid 2 hours for one channel / movie / episode
 preview_url(Kind, Id, Admin, Base) ->

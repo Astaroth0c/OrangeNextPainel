@@ -106,6 +106,8 @@ type Hub struct {
 	kind       atomic.Value // ts | hls | dash | audio | playlist
 	recMu      sync.Mutex
 	recs       []*recorder
+	logo       atomic.Pointer[logoPipe] // logo on the picture (logo.go)
+	rawIn      atomic.Bool              // relayed copy (server tree, previous engine): already carries the logo
 }
 
 func (h *Hub) srcKind() string {
@@ -181,6 +183,7 @@ func hubFor(id int64, c Content, direct bool) *Hub {
 		h.recSeg(sb.b, t)
 	}
 	h.setArchive(c.ArchiveDays)
+	h.setOverlay(c.Overlay)
 	h.lastUse.Store(time.Now().Unix())
 	hubs[id] = h
 	h.run()
@@ -218,6 +221,9 @@ func (h *Hub) stop() {
 	}
 	h.cancel()
 	h.stopArchive()
+	if p := h.logo.Swap(nil); p != nil {
+		go p.close()
+	}
 	h.seg.release()
 }
 
@@ -249,6 +255,7 @@ func (h *Hub) restart() {
 // setCfg returns true when the upstream must be restarted
 func (h *Hub) setCfg(c Content) bool {
 	h.setArchive(c.ArchiveDays)
+	h.setOverlay(c.Overlay)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	changed := strings.Join(c.Sources, "\n") != strings.Join(h.cfg.Sources, "\n") || c.Proxy != h.cfg.Proxy ||
@@ -371,6 +378,9 @@ func (h *Hub) stats(hls int) map[string]any {
 		"source": h.srcIdx + 1, "sources": len(h.cfg.srcList()), "error": redact(h.lastErr), "name": h.cfg.Name, "pinned": h.pinned.Load(),
 		"via": via, "relays": int(h.relays.Load()), "recording": h.arc.Load() != nil && !arcPaused.Load(), "tracks": h.tracks.Load(),
 		"info": h.prober.get(), "kind": h.srcKind(), "recordings": h.recCount()}
+	if lp := h.logo.Load(); lp != nil {
+		m["logo"] = lp.info()
+	}
 	mem := map[string]int64{"ring": int64(cap(h.buf)), "hls": h.seg.bytes()}
 	if ds := h.dash.Load(); ds != nil {
 		m["dash"] = ds.stats()
@@ -494,7 +504,9 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 				h.mu.Lock()
 				h.relayStop = stop
 				h.mu.Unlock()
+				h.rawIn.Store(true)
 				h.pullPeer(rctx)
+				h.rawIn.Store(false)
 				stop()
 				if ctx.Err() != nil {
 					return
@@ -523,6 +535,7 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		}
 		src := list[idx]
 		sc := c.srcCfg(src)
+		h.rawIn.Store(c.Relay != "" && src == c.Relay)
 		h.seg.reset()
 		pctx, pcancel := context.WithCancel(ctx)
 		var back atomic.Bool
@@ -875,8 +888,16 @@ func (h *Hub) copyTS(ctx context.Context, cancel context.CancelFunc, r io.Reader
 	}
 }
 
-// feed writes packets: segmenter records keyframe offsets relative to the ring
+// feed: the source's packets, through the logo worker when the channel has a logo
 func (h *Hub) feed(p []byte) {
+	if lp := h.logo.Load(); lp != nil && !h.rawIn.Load() && lp.take(p) {
+		return
+	}
+	h.feedOut(p)
+}
+
+// feedOut writes packets for the viewers: segmenter records keyframe offsets relative to the ring
+func (h *Hub) feedOut(p []byte) {
 	h.rmu.RLock()
 	base := h.w
 	h.rmu.RUnlock()
