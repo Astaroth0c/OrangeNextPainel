@@ -10,7 +10,7 @@ LINE=$(head -c 64 "$REQ" | head -1)
 rm -f "$REQ"
 read -r JOB ACT <<<"$LINE" || true
 [[ "${JOB:-}" =~ ^[0-9]{1,12}$ ]] || exit 0
-[[ "${ACT:-}" =~ ^(restart_services|reboot|reinstall|drop_internal_key)$ ]] || ACT=""
+[[ "${ACT:-}" =~ ^(restart_services|reboot|reinstall)$ ]] || ACT=""
 
 status() { printf '{"job":%s,"action":"%s","state":"%s","error":"%s","at":%s}\n' "$JOB" "$ACT" "$1" "${2:-}" "$(date +%s)" > "$DIR/status.tmp" && mv -f "$DIR/status.tmp" "$DIR/status"; }
 
@@ -48,10 +48,6 @@ case "$ACT" in
     RC=$?
     sed -i 's/\x1b\[[0-9;]*m//g' "$DIR/log"
     if [ "$RC" = 0 ]; then status done; else status failed "the installer stopped (code $RC), see the log"; fi
-    ;;
-  drop_internal_key)
-    # disabled since 1.2.155: several panel modules still read NP_INTERNAL_KEY from the env, so it must stay there
-    logger -t nexpanel "drop_internal_key request ignored (the internal key stays in /etc/nexpanel/nexpanel.env)" 2>/dev/null || true
     ;;
   *) status failed "unknown action" ;;
 esac

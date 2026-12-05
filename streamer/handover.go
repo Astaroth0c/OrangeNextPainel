@@ -284,7 +284,7 @@ func peerCall(sock, method, path string, in, out any, timeout time.Duration) err
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, method, "http://peer"+path, body)
-	req.Header.Set("X-Np-Key", curKey())
+	req.Header.Set("X-Np-Key", key)
 	req.Header.Set("X-Np-Peer", "1")
 	resp, err := peerTransport(sock).RoundTrip(req)
 	if err != nil {
@@ -305,7 +305,7 @@ func proxyToPeer(w http.ResponseWriter, r *http.Request) {
 	rp := &httputil.ReverseProxy{
 		Director: func(q *http.Request) {
 			q.URL.Scheme, q.URL.Host = "http", "peer"
-			q.Header.Set("X-Np-Key", curKey())
+			q.Header.Set("X-Np-Key", key)
 			q.Header.Set("X-Np-Peer", "1")
 		},
 		Transport:    peerTransport(peerPath),
@@ -1183,7 +1183,7 @@ func (h *Hub) pullPeer(ctx context.Context) {
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(rctx, "GET", fmt.Sprintf("http://peer/peer/relay/%d", h.id), nil)
-	req.Header.Set("X-Np-Key", curKey())
+	req.Header.Set("X-Np-Key", key)
 	resp, err := peerTransport(peerPath).RoundTrip(req)
 	if err != nil {
 		return

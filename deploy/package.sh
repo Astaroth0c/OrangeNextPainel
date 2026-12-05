@@ -27,16 +27,6 @@ cp -a market/modules.json "$OUT/panel/priv/market.json"
 (cd "$OUT/panel" && rebar3 as default release)
 cp -a "$OUT/panel/_build/default/rel/nexpanel" "$S/panel"
 
-# NexPanel closed core (PROPRIETARY; its source is not in this repo). Ship the prebuilt native core (np_core.so)
-# and its loader (np_core.beam). The panel serves no page and signs no stream without it (np_http -> np_core:stamp,
-# tokens minted by the core). Built against the release OTP; must carry no debug/source chunks.
-APP="$S/panel/lib/nexpanel-$V"
-[ -f panel/core/np_core.so ] && [ -f panel/core/np_core.beam ] || { echo "closed core missing: panel/core/np_core.so + np_core.beam" >&2; exit 1; }
-mkdir -p "$APP/priv"
-install -m 644 panel/core/np_core.so "$APP/priv/np_core.so"
-install -m 644 panel/core/np_core.beam "$APP/ebin/np_core.beam"
-if grep -qa -e Dbgi -e Abst "$APP/ebin/np_core.beam"; then echo "np_core.beam carries source chunks (strip it)" >&2; exit 1; fi
-
 # the engine keeps its own version (streamer/conns.go) and a build id = hash of its sources: an update whose engine
 # sources did not change leaves the running engine alone (channels stay connected to their sources)
 EV=$(sed -n 's/^var engineVersion = "\([0-9.]*\)"$/\1/p' streamer/conns.go)

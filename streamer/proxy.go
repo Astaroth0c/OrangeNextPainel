@@ -166,7 +166,7 @@ func relayToken(tok string, now time.Time) (relayHit, bool) {
 	if !ok {
 		return relayHit{}, false
 	}
-	m := hmac.New(sha256.New, []byte(curKey()))
+	m := hmac.New(sha256.New, []byte(key))
 	m.Write([]byte("np relay:" + p))
 	if !hmac.Equal([]byte(mac), []byte(hex.EncodeToString(m.Sum(nil))[:32])) {
 		return relayHit{}, false

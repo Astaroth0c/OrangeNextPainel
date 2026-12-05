@@ -222,8 +222,8 @@ local(U, Id, Slots) ->
                     Srv = server(Id),
                     case [X || #{<<"id">> := I} = X <- np_cluster:servers(), I =:= Srv] of
                         [Sv | _] ->
-                            Key = case Srv of 1 -> <<>>; _ -> maps:get(<<"api_key">>, Sv) end,
-                            Tok = np_core:mac_hex(Key, iolist_to_binary(io_lib:format("relay:~b:0", [Target]))),
+                            Key = case Srv of 1 -> list_to_binary(np_util:env("NP_INTERNAL_KEY")); _ -> maps:get(<<"api_key">>, Sv) end,
+                            Tok = binary:encode_hex(crypto:mac(hmac, sha256, Key, io_lib:format("relay:~b:0", [Target])), lowercase),
                             iolist_to_binary(io_lib:format("http://127.0.0.1:~b/relay/~b/0/~s.ts", [np_util:int(maps:get(<<"http_port">>, Sv, 80), 80), Target, Tok]));
                         [] -> U
                     end

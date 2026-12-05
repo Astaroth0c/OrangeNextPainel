@@ -4,16 +4,6 @@
 
 start(_Type, _Args) ->
     {ok, Sup} = nexpanel_sup:start_link(),
-    %% the prod release runs in embedded mode and np_core (the prebuilt closed core) is not in the .app module list,
-    %% so it is NOT auto-loaded on first call — load it explicitly before any np_core:* use, else every page 500s.
-    _ = code:load_file(np_core),
-    try np_core:boot() of
-        ok -> ok;
-        BErr -> logger:error("np_core: internal key not loaded: ~p", [BErr])
-    catch BC:BR -> logger:error("np_core unavailable (the panel will not serve pages): ~p:~p", [BC, BR])
-    end,
-    %% hand the internal key to the local engine (so it need not read NP_INTERNAL_KEY from .env), now and every 10 s
-    spawn(fun key_push_loop/0),
     Web = np_util:env("NP_WEB_DIR"),
     Dispatch = cowboy_router:compile([{'_', [
         {"/assets/[...]", cowboy_static, {dir, Web ++ "/assets", [{mimetypes, cow_mimetypes, all}]}},
@@ -35,10 +25,3 @@ start(_Type, _Args) ->
     {ok, Sup}.
 
 stop(_) -> ok.
-
-key_push_loop() ->
-    case catch np_core:push_engine() of
-        ok -> timer:sleep(10000);
-        _  -> timer:sleep(2000)
-    end,
-    key_push_loop().

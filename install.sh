@@ -401,26 +401,20 @@ fi
 chown -R nexpanel:nexpanel $ROOT/panel.new
 # vm.args holds the node cookie (it opens the panel's Erlang node): owner only
 chmod 600 $ROOT/panel.new/releases/*/vm.args $ROOT/panel/releases/*/vm.args 2>/dev/null || true
-# closed core self-test: confirm the native core loads AND serves on THIS machine before switching the panel over.
-# Runs in -mode embedded (like the real release) and loads np_core the way the app does, so a core that will not
-# serve (wrong CPU/OpenSSL, or a load problem) aborts the update now with the running panel untouched.
-CORE_ERL=$( { ls "$ROOT"/panel.new/erts-*/bin/erl 2>/dev/null || true; } | head -1)
-CORE_EBIN=$( { ls -d "$ROOT"/panel.new/lib/nexpanel-*/ebin 2>/dev/null || true; } | head -1)
-[ -n "$CORE_ERL" ] && [ -n "$CORE_EBIN" ] || die "the panel release is incomplete (core loader missing) — update aborted, nothing was changed"
-"$CORE_ERL" -noshell -boot no_dot_erlang -mode embedded -pa "$CORE_EBIN" \
-  -eval 'try {module,np_core}=code:load_file(np_core), true=is_binary(np_core:stamp(<<"<head></head>">>,<<>>)), true=is_binary(np_core:mac_hex(<<"k">>,<<"m">>)), halt(0) catch _:_ -> halt(3) end' >/tmp/np-core-selftest.log 2>&1 \
-  || die "the NexPanel core self-test failed: $(head -c 300 /tmp/np-core-selftest.log | tr '\n' ' ') — update aborted, the running panel keeps serving and nothing was changed"
-# repair: 1.2.154 could remove NP_INTERNAL_KEY from the env, but other panel modules still read it there.
-# Put it back from the sealed core store (same key) before the panel restarts.
+# coming back from a core build (1.2.153-1.2.155): if NP_INTERNAL_KEY left the env, read it back (same key) from the
+# sealed store with the core still installed, before that panel is replaced
 if ! grep -q '^NP_INTERNAL_KEY=' "$ENV_FILE" && [ -s /var/lib/nexpanel/np_core.sealed ]; then
-  K=$("$CORE_ERL" -noshell -boot no_dot_erlang -mode embedded -pa "$CORE_EBIN" \
-    -eval 'try {module,np_core}=code:load_file(np_core), ok=np_core:boot(), K=np_core:reveal(), true=is_binary(K), io:put_chars(K), halt(0) catch _:_ -> halt(3) end' 2>/dev/null) || K=""
-  [[ "$K" =~ ^[A-Za-z0-9]{32,128}$ ]] || die "NP_INTERNAL_KEY is missing from $ENV_FILE and could not be recovered from the sealed core store — update aborted, nothing was changed"
+  OERL=$( { ls "$ROOT"/panel/erts-*/bin/erl 2>/dev/null || true; } | head -1)
+  OEBIN=$( { ls -d "$ROOT"/panel/lib/nexpanel-*/ebin 2>/dev/null || true; } | head -1)
+  K=""
+  if [ -n "$OERL" ] && [ -f "$OEBIN/np_core.beam" ]; then
+    K=$("$OERL" -noshell -boot no_dot_erlang -mode embedded -pa "$OEBIN" \
+      -eval 'try {module,np_core}=code:load_file(np_core), ok=np_core:boot(), K=np_core:reveal(), true=is_binary(K), io:put_chars(K), halt(0) catch _:_ -> halt(3) end' 2>/dev/null) || K=""
+  fi
+  [[ "$K" =~ ^[A-Za-z0-9]{32,128}$ ]] || die "NP_INTERNAL_KEY is missing from $ENV_FILE and could not be read back from the sealed store — update aborted, the running panel keeps serving and nothing was changed"
   printf '\nNP_INTERNAL_KEY=%s\n' "$K" >> "$ENV_FILE"; unset K
-  say "restored NP_INTERNAL_KEY in $ENV_FILE from the sealed core store"
+  say "restored NP_INTERNAL_KEY in $ENV_FILE"
 fi
-
-PREV_VERSION=$(cat $ROOT/VERSION 2>/dev/null || echo "?")
 rm -rf $ROOT/panel.old
 [ -d $ROOT/panel ] && mv $ROOT/panel $ROOT/panel.old
 mv $ROOT/panel.new $ROOT/panel
@@ -453,24 +447,9 @@ systemctl daemon-reload
 systemctl enable nexpanel-valkey nexpanel-panel nexpanel-stream nexpanel-cert.timer nexpanel-update.path nexpanel-action.path >/dev/null 2>&1
 if [ "$KV_NEW" = 1 ] || [ "$KV_RESTART" = 1 ] || ! systemctl is-active -q nexpanel-valkey; then systemctl restart nexpanel-valkey; fi
 systemctl start nexpanel-cert.timer nexpanel-update.path nexpanel-action.path
-T0=$(date +%s)
 systemctl restart nexpanel-panel
 for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" && break; sleep 1; done
-sleep 2
-# /api/info does not use the core: also treat a core that failed to start (pages would all be 500) as a failed update
-if ! curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" \
-   || journalctl -u nexpanel-panel --since "@$T0" --no-pager 2>/dev/null | grep -q 'np_core unavailable'; then
-  if [ -d $ROOT/panel.old ]; then
-    warn "the panel did not come up — restoring the previous version so your server stays online"
-    rm -rf $ROOT/panel.broken; mv $ROOT/panel $ROOT/panel.broken 2>/dev/null || true; mv $ROOT/panel.old $ROOT/panel
-    echo "$PREV_VERSION" > $ROOT/VERSION
-    systemctl restart nexpanel-panel
-    for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" && break; sleep 1; done
-    curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" \
-      && die "update to $NEW_VERSION failed; the previous version $PREV_VERSION was restored and your panel is back online (journalctl -u nexpanel-panel -n 50)"
-  fi
-  die "the panel did not start: journalctl -u nexpanel-panel -n 50"
-fi
+curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" || die "the panel did not start: journalctl -u nexpanel-panel -n 50"
 if [ "$STREAM_CHANGED" = 1 ] && systemctl is-active -q nexpanel-stream && np_can_handover nexpanel-stream; then
   say "Streaming engine: seamless switch (viewers stay connected; the previous engine keeps the others up to 1 h)"
   if ! np_handover nexpanel-stream; then

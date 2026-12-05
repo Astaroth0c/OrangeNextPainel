@@ -3,59 +3,16 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
-## 1.2.155
+## 1.2.156
 
-### Fix — the internal key now always stays in the env file
-- 1.2.153/1.2.154 removed `NP_INTERNAL_KEY` from `/etc/nexpanel/nexpanel.env` automatically. Several panel parts (the
-  internal API used by the load balancers, gateway tokens, MAG, security audit) still read it there, so after the next
-  panel restart the cluster could stop working. **The automatic removal is disabled**; the key stays in the env.
-- Servers that already ran 1.2.154: the updater **puts the key back** from the sealed core store (same key) before
-  restarting the panel. Nothing to do by hand.
-- **1.2.154 refused to install** ("the NexPanel core did not load on this system"): its self-test started `erl` without the
-  boot file shipped in the release, so it failed before even testing the core — not a CPU or OpenSSL problem. Fixed; the
-  error now shows the real reason.
-- After the restart, the updater also checks the panel log: if the core did not start, it restores the previous version.
-- Includes the 1.2.154 fix (core loaded at start-up). Recommended over 1.2.153 and 1.2.154.
-
-## 1.2.154
-
-### Fix — panel showed "internal_error" (HTTP 500) on every page after updating to 1.2.153
-- The closed core (np_core) ships as a prebuilt module and is not in the app's module list, so in the production
-  release (embedded mode) it was not auto-loaded and `np_core:stamp` was undefined — every page returned 500. The
-  database, the engine and streaming kept running the whole time. The panel now **loads the core explicitly at
-  start-up**, so pages serve normally again. No change to the core binary or its keys; a 1.2.152 panel is unaffected.
-- The updater's core self-test now runs in the **same embedded mode as the real release** (and loads the core the way
-  the app does), so this class of problem is caught and the update is refused before the panel is switched over.
-
-## 1.2.153
-
-> **Why this exists — anti-rebranding for resale only.** The sole purpose of the closed core is to keep the
-> "Powered by NexPanel vX.Y.Z" line visible so the panel cannot be rebranded and resold as something else. You stay
-> completely free to change everything else: edit the code, redesign the interface, menus, themes, images, colours and
-> build your own modules. Nothing else is locked or restricted.
-
-### Closed native core (np_core) — like XC_VM's xcvm_core
-- A single **compiled native core** (`priv/np_core.so`, source not published) now **holds the panel's internal signing key**
-  (`NP_INTERNAL_KEY`), **sealed at rest** (AES-256-GCM) in `/var/lib/nexpanel/np_core.sealed`, and **mints every stream /
-  relay token**. Token bytes are unchanged, so players and engines keep working.
-- The panel **serves no page and signs no stream without the core** (it stamps "Powered by NexPanel" into every page and
-  is required to run).
-- **The streaming engine no longer needs `NP_INTERNAL_KEY` in its environment**: the panel's core hands the key to the local
-  engine over the loopback control channel (at start, then every few seconds). The engine keeps the env value only as a fallback,
-  so nothing breaks during the upgrade.
-- **The plaintext key is then removed from the env automatically** (main server): once the core has sealed the key and the local
-  engine has received it, the panel asks its root helper to delete the `NP_INTERNAL_KEY` line from `/etc/nexpanel/nexpanel.env`
-  (idempotent, logged to the journal). From then on the key exists only sealed inside the core. Remote cluster nodes keep their
-  own env key (the loopback push cannot reach them).
-- Recompiling the panel from the open-source tree yields a panel with no core: it cannot obtain the key (the sealed store
-  needs the core) and so cannot sign streams or serve pages.
-
-### Safe update (the core can never take a server offline)
-- The updater now runs a **core self-test on the server before switching the panel over**: it loads the new `np_core.so`
-  on that exact machine and, if it cannot load (wrong CPU or OpenSSL), **aborts the update with the running panel
-  untouched** — the server stays online. Needed because the panel's liveness probe (`/api/info`) does not use the core.
-- If the new panel still fails to answer after the restart, the installer **automatically restores the previous version**
-  and brings it back online, then reports the failure. A broken release can no longer leave a panel down.
+### Back to the 1.2.152 code — the closed core is removed
+- NexPanel 1.2.156 is the **1.2.152 panel and engine, without the native core** added in 1.2.153. 1.2.153, 1.2.154
+  and 1.2.155 are withdrawn. Panel pages, stream and relay tokens and the engine work exactly as in 1.2.152.
+- Fix for servers on 1.2.153: every page answered `{"error":"internal_error"}` (HTTP 500); updating to 1.2.156 brings
+  the panel back.
+- `NP_INTERNAL_KEY` stays in `/etc/nexpanel/nexpanel.env`. If a core build had taken it out, the updater reads it back
+  (same key) before replacing the panel; if it cannot, the update stops and the running panel keeps serving.
+- Includes the NexPanel Classic UI 1.1.1 market entry. Engine unchanged (1.2.148).
 
 ## 1.2.152
 

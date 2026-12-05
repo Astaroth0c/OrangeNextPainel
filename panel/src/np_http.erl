@@ -65,7 +65,7 @@ route(P, Req) ->
 
 panel(P, Req) ->
     case np_access:enforced() of
-        false -> index(Req, <<>>);
+        false -> file(Req, "index.html", <<"text/html; charset=utf-8">>);
         true ->
             %% like XC_VM: without a valid access code the panel does not exist
             case split(P) of
@@ -80,13 +80,13 @@ panel(P, Req) ->
 
 not_found(Req) -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req).
 
-%% the SPA learns its base path (and the code sent at login) from the tag added by np_core:stamp/2, which also
-%% keeps "Powered by NexPanel" on the page. np_core is the native closed core: the panel serves no page without it.
+%% the SPA learns its base path (and the code sent at login) from this tag
 index(Req, Code) ->
     case file:read_file(filename:join(np_util:env("NP_WEB_DIR"), "index.html")) of
         {ok, B} ->
+            Tag = <<"<head><script>window.NP_CODE=\"", Code/binary, "\"</script>">>,
             cowboy_req:reply(200, #{<<"content-type">> => <<"text/html; charset=utf-8">>, <<"cache-control">> => <<"no-store">>},
-                             np_core:stamp(B, Code), Req);
+                             binary:replace(B, <<"<head>">>, Tag), Req);
         _ -> not_found(Req)
     end.
 

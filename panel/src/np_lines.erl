@@ -666,7 +666,8 @@ preview_url(Kind, Id, Admin, Base) ->
     end.
 
 preview_mac(Type, Id, Admin, Exp) ->
-    np_core:mac_hex32(<<>>, iolist_to_binary(io_lib:format("preview:~s:~b:~b:~b", [Type, Id, Admin, Exp]))).
+    M = crypto:mac(hmac, sha256, list_to_binary(np_util:env("NP_INTERNAL_KEY")), io_lib:format("preview:~s:~b:~b:~b", [Type, Id, Admin, Exp])),
+    binary:part(binary:encode_hex(M, lowercase), 0, 32).
 
 preview_ok(Tok, Type, Id) when is_binary(Tok) ->
     case binary:split(Tok, <<"-">>, [global]) of
