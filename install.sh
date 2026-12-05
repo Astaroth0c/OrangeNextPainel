@@ -407,13 +407,13 @@ chmod 600 $ROOT/panel.new/releases/*/vm.args $ROOT/panel/releases/*/vm.args 2>/d
 CORE_ERL=$( { ls "$ROOT"/panel.new/erts-*/bin/erl 2>/dev/null || true; } | head -1)
 CORE_EBIN=$( { ls -d "$ROOT"/panel.new/lib/nexpanel-*/ebin 2>/dev/null || true; } | head -1)
 [ -n "$CORE_ERL" ] && [ -n "$CORE_EBIN" ] || die "the panel release is incomplete (core loader missing) — update aborted, nothing was changed"
-"$CORE_ERL" -noshell -mode embedded -pa "$CORE_EBIN" \
-  -eval 'try {module,np_core}=code:load_file(np_core), true=is_binary(np_core:stamp(<<"<head></head>">>,<<>>)), true=is_binary(np_core:mac_hex(<<"k">>,<<"m">>)), halt(0) catch _:_ -> halt(3) end' >/dev/null 2>&1 \
-  || die "the NexPanel core did not load on this system (CPU architecture or OpenSSL mismatch) — update aborted, the running panel keeps serving and nothing was changed"
+"$CORE_ERL" -noshell -boot no_dot_erlang -mode embedded -pa "$CORE_EBIN" \
+  -eval 'try {module,np_core}=code:load_file(np_core), true=is_binary(np_core:stamp(<<"<head></head>">>,<<>>)), true=is_binary(np_core:mac_hex(<<"k">>,<<"m">>)), halt(0) catch _:_ -> halt(3) end' >/tmp/np-core-selftest.log 2>&1 \
+  || die "the NexPanel core self-test failed: $(head -c 300 /tmp/np-core-selftest.log | tr '\n' ' ') — update aborted, the running panel keeps serving and nothing was changed"
 # repair: 1.2.154 could remove NP_INTERNAL_KEY from the env, but other panel modules still read it there.
 # Put it back from the sealed core store (same key) before the panel restarts.
 if ! grep -q '^NP_INTERNAL_KEY=' "$ENV_FILE" && [ -s /var/lib/nexpanel/np_core.sealed ]; then
-  K=$("$CORE_ERL" -noshell -mode embedded -pa "$CORE_EBIN" \
+  K=$("$CORE_ERL" -noshell -boot no_dot_erlang -mode embedded -pa "$CORE_EBIN" \
     -eval 'try {module,np_core}=code:load_file(np_core), ok=np_core:boot(), K=np_core:reveal(), true=is_binary(K), io:put_chars(K), halt(0) catch _:_ -> halt(3) end' 2>/dev/null) || K=""
   [[ "$K" =~ ^[A-Za-z0-9]{32,128}$ ]] || die "NP_INTERNAL_KEY is missing from $ENV_FILE and could not be recovered from the sealed core store — update aborted, nothing was changed"
   printf '\nNP_INTERNAL_KEY=%s\n' "$K" >> "$ENV_FILE"; unset K
@@ -453,9 +453,13 @@ systemctl daemon-reload
 systemctl enable nexpanel-valkey nexpanel-panel nexpanel-stream nexpanel-cert.timer nexpanel-update.path nexpanel-action.path >/dev/null 2>&1
 if [ "$KV_NEW" = 1 ] || [ "$KV_RESTART" = 1 ] || ! systemctl is-active -q nexpanel-valkey; then systemctl restart nexpanel-valkey; fi
 systemctl start nexpanel-cert.timer nexpanel-update.path nexpanel-action.path
+T0=$(date +%s)
 systemctl restart nexpanel-panel
 for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" && break; sleep 1; done
-if ! curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info"; then
+sleep 2
+# /api/info does not use the core: also treat a core that failed to start (pages would all be 500) as a failed update
+if ! curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" \
+   || journalctl -u nexpanel-panel --since "@$T0" --no-pager 2>/dev/null | grep -q 'np_core unavailable'; then
   if [ -d $ROOT/panel.old ]; then
     warn "the panel did not come up — restoring the previous version so your server stays online"
     rm -rf $ROOT/panel.broken; mv $ROOT/panel $ROOT/panel.broken 2>/dev/null || true; mv $ROOT/panel.old $ROOT/panel

@@ -11,7 +11,11 @@ version from its section below.
   panel restart the cluster could stop working. **The automatic removal is disabled**; the key stays in the env.
 - Servers that already ran 1.2.154: the updater **puts the key back** from the sealed core store (same key) before
   restarting the panel. Nothing to do by hand.
-- Includes the 1.2.154 fix (core loaded at start-up, embedded-mode self-test). Recommended over 1.2.153 and 1.2.154.
+- **1.2.154 refused to install** ("the NexPanel core did not load on this system"): its self-test started `erl` without the
+  boot file shipped in the release, so it failed before even testing the core — not a CPU or OpenSSL problem. Fixed; the
+  error now shows the real reason.
+- After the restart, the updater also checks the panel log: if the core did not start, it restores the previous version.
+- Includes the 1.2.154 fix (core loaded at start-up). Recommended over 1.2.153 and 1.2.154.
 
 ## 1.2.154
 
