@@ -1247,3 +1247,7 @@ INSERT INTO api_codes(code, kind, whitelist, enabled, notes, created_at) SELECT 
 
 -- 1.2.151: O11 API: a channel added or edited by an O11 script keeps its O11 id and its other O11 fields (event start / end...)
 ALTER TABLE streams ADD COLUMN IF NOT EXISTS o11 jsonb NOT NULL DEFAULT '{}';
+
+-- 1.2.162: a package can pre-check a subset of its bouquets by default on new lines (admin + resellers); the rest stay available.
+-- Must be a subset of bouquet_ids; empty = pre-check all of the package's bouquets (previous behaviour).
+ALTER TABLE packages ADD COLUMN IF NOT EXISTS default_bouquet_ids bigint[] NOT NULL DEFAULT '{}';

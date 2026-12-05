@@ -154,14 +154,17 @@ export const packageExpiry = (p, base) => {
 function PackagePick({ value, set, packages }) {
   const pick = (raw) => {
     const id = raw === "" ? null : Number(raw);
-    const o = value._orig ?? { package_id: value.package_id ?? null, max_connections: value.max_connections, expires_at: value.expires_at ?? null };
+    const o = value._orig ?? { package_id: value.package_id ?? null, max_connections: value.max_connections, expires_at: value.expires_at ?? null, bouquet_ids: value.bouquet_ids ?? [] };
     const p = packages.find((x) => x.id === id);
     set("_orig", o);
     set("package_id", id);
     if (!p) return;
     const back = value.id && id === o.package_id;
     set("max_connections", back ? o.max_connections : p.max_connections);
-    set("expires_at", back ? o.expires_at : packageExpiry(p, value.id ? o.expires_at : null));
+    // a package always implies an expiry: never restore/leave a line with a package but no expiry (unlimited access)
+    set("expires_at", (back ? o.expires_at : packageExpiry(p, value.id ? o.expires_at : null)) || packageExpiry(p, null));
+    // pre-check the package's default bouquets (admin can still add/remove); none set -> all of the package's bouquets
+    set("bouquet_ids", back ? o.bouquet_ids : (p.default_bouquet_ids?.length ? p.default_bouquet_ids : (p.bouquet_ids || [])));
   };
   return <Select data-testid="field-package_id" value={value.package_id ?? ""} placeholder="— None —" onChange={(e) => pick(e.target.value)}
     options={packages.map((p) => ({ value: p.id, label: `${p.name} · ${p.is_trial ? `${p.trial_hours} h` : `${p.duration_days} days`} · ${p.max_connections} conn.` }))} />;
@@ -264,7 +267,7 @@ export function Packages() {
   const [lk] = useLookups();
   return (
     <ResourcePage testid="packages-page" title="Packages" sub="What resellers can sell: duration, connections, bouquets and credit price" endpoint="/admin/packages" lookups={lk} createLabel="Add package"
-      defaults={{ enabled: true, is_trial: false, duration_days: 30, trial_hours: 24, max_connections: 1, credit_cost: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [] }}
+      defaults={{ enabled: true, is_trial: false, duration_days: 30, trial_hours: 24, max_connections: 1, credit_cost: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [], default_bouquet_ids: [] }}
       fields={[
         { key: "name", label: "Name", required: true },
         { key: "is_trial", label: "Trial package", type: "toggle", toggleLabel: "Free trial (no credits)" },
@@ -273,6 +276,9 @@ export function Packages() {
         { key: "credit_cost", label: "Credit cost", type: "number", step: "0.01", show: (v) => !v.is_trial },
         { key: "max_connections", label: "Max connections", type: "number" },
         bqField,
+        { key: "default_bouquet_ids", label: "Pre-checked by default on new lines", type: "custom", full: true,
+          hint: "When a line uses this package, these bouquets start checked for you and your resellers; the package's other bouquets stay available to add. Leave empty = all of them.",
+          render: (v, set, l) => <BouquetOrder options={(l?.bouquets || []).filter((b) => (v.bouquet_ids || []).includes(b.id))} value={(v.default_bouquet_ids || []).filter((id) => (v.bouquet_ids || []).includes(id))} onChange={(x) => set("default_bouquet_ids", x)} testid="field-default_bouquet_ids" /> },
         { key: "allowed_formats", label: "Allowed live formats", type: "multiselect", options: FORMATS },
         { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Visible to resellers" },
       ]}

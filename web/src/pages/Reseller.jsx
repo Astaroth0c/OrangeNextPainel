@@ -72,7 +72,7 @@ function NewLineForm({ onCreated, compact }) {
       </div>
       {pkg && can(user, "edit_bouquets") && (
         <Field label="Bouquets (in order)" hint="Keep only what the customer needs, in the order they will see it">
-          <BouquetOrder options={pkg.bouquets || []} value={f.bouquet_ids ?? (pkg.bouquets || []).map((b) => b.id)} onChange={(x) => setF({ ...f, bouquet_ids: x })} testid="new-line-bouquets" />
+          <BouquetOrder options={pkg.bouquets || []} value={f.bouquet_ids ?? (pkg.default_bouquet_ids?.length ? pkg.default_bouquet_ids : (pkg.bouquets || []).map((b) => b.id))} onChange={(x) => setF({ ...f, bouquet_ids: x })} testid="new-line-bouquets" />
         </Field>
       )}
       {can(user, "line_restrictions") && !compact && (

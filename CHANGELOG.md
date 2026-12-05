@@ -3,6 +3,25 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.162
+
+### Packages: choose which bouquets are pre-checked by default on new lines
+- A package now has two bouquet lists: the bouquets it includes (as before) and, among them, the ones **pre-checked by
+  default** when a line uses the package. On a new line — created by you or by a reseller — those default bouquets start
+  checked; the package's other bouquets stay visible and can still be added. Leaving the default list empty keeps the
+  previous behaviour (all of the package's bouquets are pre-checked). New `packages.default_bouquet_ids` column.
+
+
+## 1.2.161
+
+### Fix: a package could leave a line with no expiry (unlimited access)
+- When editing a line, selecting the line's own package again (after trying another one) restored the line's stored
+  expiry — and if that was empty, the line ended up with a package but "Never expires", i.e. unlimited access. A
+  package now always implies an expiry: picking any package can no longer leave the expiry empty (it falls back to the
+  package's duration from today). Creating a line was never affected; only one existing line was in this state and can
+  be corrected by re-saving it with its package.
+
+
 ## 1.2.160
 
 ### Fix: column picker closed when scrolling inside it
