@@ -3,6 +3,23 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.158
+
+### Obfuscated core + sealing-seed rotation
+- The closed core (`np_core.so`) is now **obfuscated**: the sealing seed no longer appears anywhere in the binary.
+  It is reconstructed only at run time from a hashed table, so a static dump of the binary (`strings`/objdump) yields
+  nothing usable. The binary is also hardened (hidden symbol visibility — only the NIF entry point is exported —,
+  full strip, no unwind tables). This hardens **only** the compiled core; the Erlang/Go/React source stays open and
+  editable exactly as before.
+- **Sealing-seed rotation.** The at-rest seal of `NP_INTERNAL_KEY` (`/var/lib/nexpanel/np_core.sealed`) now uses a new
+  seed. On first boot the core transparently reads a store sealed by an older core (<=1.2.157) and **re-seals it with
+  the new seed** — no action needed, nothing is lost, and a server whose key is not in the env never loses it. Stream
+  and relay tokens are unaffected (they depend on the internal key, not the seed): token bytes are unchanged.
+- Fix: `np_util:internal_key/0` no longer raised `missing_env` during the brief startup window before the core has
+  loaded the key (harmless but noisy crash reports from the stats collector on key-sealed servers).
+- The previous non-obfuscated core (1.2.157) is withdrawn.
+
+
 ## 1.2.157
 
 ### Closed core — key sealing on the main server, and attribution kept in the core

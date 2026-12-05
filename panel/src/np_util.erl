@@ -200,7 +200,7 @@ ctrl_key() -> list_to_binary(internal_key()).
 internal_key() ->
     case catch np_core:reveal() of
         K when is_binary(K), byte_size(K) > 0 -> binary_to_list(K);
-        _ -> case env("NP_INTERNAL_KEY") of false -> ""; E -> E end
+        _ -> case os:getenv("NP_INTERNAL_KEY") of false -> ""; E -> E end
     end.
 
 public_base(Req) -> public_base(Req, auto).
