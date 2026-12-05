@@ -20,7 +20,7 @@ func serveRelay(w http.ResponseWriter, r *http.Request, idS, childS, tokS string
 		http.NotFound(w, r)
 		return
 	}
-	mac := hmac.New(sha256.New, []byte(key))
+	mac := hmac.New(sha256.New, []byte(curKey()))
 	fmt.Fprintf(mac, "relay:%d:%d", id, child)
 	if !hmac.Equal([]byte(hex.EncodeToString(mac.Sum(nil))), []byte(strings.TrimSuffix(tokS, ".ts"))) {
 		http.Error(w, "forbidden", http.StatusForbidden)

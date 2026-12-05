@@ -3,6 +3,36 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.153
+
+> **Why this exists — anti-rebranding for resale only.** The sole purpose of the closed core is to keep the
+> "Powered by NexPanel vX.Y.Z" line visible so the panel cannot be rebranded and resold as something else. You stay
+> completely free to change everything else: edit the code, redesign the interface, menus, themes, images, colours and
+> build your own modules. Nothing else is locked or restricted.
+
+### Closed native core (np_core) — like XC_VM's xcvm_core
+- A single **compiled native core** (`priv/np_core.so`, source not published) now **holds the panel's internal signing key**
+  (`NP_INTERNAL_KEY`), **sealed at rest** (AES-256-GCM) in `/var/lib/nexpanel/np_core.sealed`, and **mints every stream /
+  relay token**. Token bytes are unchanged, so players and engines keep working.
+- The panel **serves no page and signs no stream without the core** (it stamps "Powered by NexPanel" into every page and
+  is required to run).
+- **The streaming engine no longer needs `NP_INTERNAL_KEY` in its environment**: the panel's core hands the key to the local
+  engine over the loopback control channel (at start, then every few seconds). The engine keeps the env value only as a fallback,
+  so nothing breaks during the upgrade.
+- **The plaintext key is then removed from the env automatically** (main server): once the core has sealed the key and the local
+  engine has received it, the panel asks its root helper to delete the `NP_INTERNAL_KEY` line from `/etc/nexpanel/nexpanel.env`
+  (idempotent, logged to the journal). From then on the key exists only sealed inside the core. Remote cluster nodes keep their
+  own env key (the loopback push cannot reach them).
+- Recompiling the panel from the open-source tree yields a panel with no core: it cannot obtain the key (the sealed store
+  needs the core) and so cannot sign streams or serve pages.
+
+### Safe update (the core can never take a server offline)
+- The updater now runs a **core self-test on the server before switching the panel over**: it loads the new `np_core.so`
+  on that exact machine and, if it cannot load (wrong CPU or OpenSSL), **aborts the update with the running panel
+  untouched** — the server stays online. Needed because the panel's liveness probe (`/api/info`) does not use the core.
+- If the new panel still fails to answer after the restart, the installer **automatically restores the previous version**
+  and brings it back online, then reports the failure. A broken release can no longer leave a panel down.
+
 ## 1.2.152
 
 ### Fixes

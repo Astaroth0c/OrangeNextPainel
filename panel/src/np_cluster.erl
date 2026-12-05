@@ -135,8 +135,8 @@ relay(Parent, Id, Child) ->
     Srv = servers(),
     case [S || S = #{<<"id">> := I, <<"enabled">> := true} <- Srv, I =:= Parent] of
         [S] ->
-            Key = case Parent of 1 -> list_to_binary(np_util:env("NP_INTERNAL_KEY")); _ -> maps:get(<<"api_key">>, S) end,
-            Tok = binary:encode_hex(crypto:mac(hmac, sha256, Key, io_lib:format("relay:~b:~b", [Id, Child])), lowercase),
+            Key = case Parent of 1 -> <<>>; _ -> maps:get(<<"api_key">>, S) end,
+            Tok = np_core:mac_hex(Key, iolist_to_binary(io_lib:format("relay:~b:~b", [Id, Child]))),
             Priv = [C || C = #{<<"id">> := I, <<"private_ip">> := P} <- Srv, I =:= Child, P =/= <<>>] =/= [],
             Base = case S of
                        #{<<"private_ip">> := P} when Priv, P =/= <<>> -> url(S#{<<"ip">> := P});
@@ -316,8 +316,8 @@ rr(Key, N) ->
 %% /np-r/<base64url(expiry|relay|viewer ip)>.<hmac>: signed with the key of the server behind the relay, valid a day
 relay_token(#{<<"id">> := Sid} = S, Rid, Ip) ->
     P = base64:encode(iolist_to_binary(io_lib:format("~b|~b|~s", [erlang:system_time(second) + 86400, Rid, Ip])), #{mode => urlsafe, padding => false}),
-    K = case Sid of 1 -> list_to_binary(np_util:env("NP_INTERNAL_KEY")); _ -> np_util:bin(maps:get(<<"api_key">>, S, <<>>)) end,
-    Mac = binary:part(binary:encode_hex(crypto:mac(hmac, sha256, K, <<"np relay:", P/binary>>), lowercase), 0, 32),
+    K = case Sid of 1 -> <<>>; _ -> np_util:bin(maps:get(<<"api_key">>, S, <<>>)) end,
+    Mac = np_core:mac_hex32(K, <<"np relay:", P/binary>>),
     <<P/binary, ".", Mac/binary>>.
 
 regions() -> cached(np_regions, "SELECT id, name, countries, enabled, proxy_ids, relay_ids FROM proxy_regions ORDER BY id").
@@ -342,8 +342,7 @@ anti_block_status() ->
                        || #{<<"id">> := I, <<"kind">> := K} <- relays()]}.
 
 segment(Proxy, Parent) ->
-    Mac = crypto:mac(hmac, sha256, list_to_binary(np_util:env("NP_INTERNAL_KEY")), io_lib:format("proxy route:~b:~b", [Proxy, Parent])),
-    binary:part(binary:encode_hex(Mac, lowercase), 0, 32).
+    np_core:mac_hex32(<<>>, iolist_to_binary(io_lib:format("proxy route:~b:~b", [Proxy, Parent]))).
 
 role(Id) ->
     case [R || #{<<"id">> := I, <<"role">> := R} <- servers(), I =:= Id] of

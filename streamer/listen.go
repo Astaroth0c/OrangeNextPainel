@@ -258,7 +258,7 @@ func movePanel(u string) {
 		}
 		for i := 0; i < 36; i++ {
 			req, _ := http.NewRequest("GET", probe+"/internal/settings", nil)
-			req.Header.Set("X-Np-Key", key)
+			req.Header.Set("X-Np-Key", curKey())
 			if resp, err := c.Do(req); err == nil {
 				resp.Body.Close()
 				if resp.StatusCode == 200 {

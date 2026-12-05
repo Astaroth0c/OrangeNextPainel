@@ -181,7 +181,7 @@ crypt_chars(W, N) -> [binary:at(<<"./0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg
 %% call the Go streamer control API
 ctrl(Path, Body) ->
     Url = env("NP_CTRL_URL") ++ Path,
-    Hdr = [{"x-np-key", env("NP_INTERNAL_KEY")}],
+    Hdr = [{"x-np-key", binary_to_list(ctrl_key())}],
     R = case Body of
             undefined -> httpc:request(get, {Url, Hdr}, [{timeout, 5000}], [{body_format, binary}]);
             _ -> httpc:request(post, {Url, Hdr, "application/json", enc(Body)}, [{timeout, 5000}], [{body_format, binary}])
@@ -189,6 +189,13 @@ ctrl(Path, Body) ->
     case R of
         {ok, {{_, 200, _}, _, B}} -> {ok, B};
         Other -> {error, Other}
+    end.
+
+%% the internal key for ctrl auth comes from the closed core; the legacy env is only a fallback during migration
+ctrl_key() ->
+    case catch np_core:reveal() of
+        K when is_binary(K), byte_size(K) > 0 -> K;
+        _ -> case env("NP_INTERNAL_KEY") of false -> <<>>; E -> list_to_binary(E) end
     end.
 
 public_base(Req) -> public_base(Req, auto).

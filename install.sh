@@ -401,6 +401,16 @@ fi
 chown -R nexpanel:nexpanel $ROOT/panel.new
 # vm.args holds the node cookie (it opens the panel's Erlang node): owner only
 chmod 600 $ROOT/panel.new/releases/*/vm.args $ROOT/panel/releases/*/vm.args 2>/dev/null || true
+# closed core self-test: confirm the native core loads on THIS machine before switching the panel over.
+# A wrong CPU/OpenSSL would make every page 500; abort now with the running panel untouched (never leave a server down).
+CORE_ERL=$( { ls "$ROOT"/panel.new/erts-*/bin/erl 2>/dev/null || true; } | head -1)
+CORE_EBIN=$( { ls -d "$ROOT"/panel.new/lib/nexpanel-*/ebin 2>/dev/null || true; } | head -1)
+[ -n "$CORE_ERL" ] && [ -n "$CORE_EBIN" ] || die "the panel release is incomplete (core loader missing) — update aborted, nothing was changed"
+"$CORE_ERL" -noshell -boot no_dot_erlang -pa "$CORE_EBIN" \
+  -eval 'try (is_binary(np_core:stamp(<<"<head></head>">>,<<>>)) andalso is_binary(np_core:mac_hex(<<"k">>,<<"m">>))) of true -> halt(0); _ -> halt(3) catch _:_ -> halt(3) end' >/dev/null 2>&1 \
+  || die "the NexPanel core did not load on this system (CPU architecture or OpenSSL mismatch) — update aborted, the running panel keeps serving and nothing was changed"
+
+PREV_VERSION=$(cat $ROOT/VERSION 2>/dev/null || echo "?")
 rm -rf $ROOT/panel.old
 [ -d $ROOT/panel ] && mv $ROOT/panel $ROOT/panel.old
 mv $ROOT/panel.new $ROOT/panel
@@ -435,7 +445,18 @@ if [ "$KV_NEW" = 1 ] || [ "$KV_RESTART" = 1 ] || ! systemctl is-active -q nexpan
 systemctl start nexpanel-cert.timer nexpanel-update.path nexpanel-action.path
 systemctl restart nexpanel-panel
 for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" && break; sleep 1; done
-curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" || die "the panel did not start: journalctl -u nexpanel-panel -n 50"
+if ! curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info"; then
+  if [ -d $ROOT/panel.old ]; then
+    warn "the panel did not come up — restoring the previous version so your server stays online"
+    rm -rf $ROOT/panel.broken; mv $ROOT/panel $ROOT/panel.broken 2>/dev/null || true; mv $ROOT/panel.old $ROOT/panel
+    echo "$PREV_VERSION" > $ROOT/VERSION
+    systemctl restart nexpanel-panel
+    for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" && break; sleep 1; done
+    curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" \
+      && die "update to $NEW_VERSION failed; the previous version $PREV_VERSION was restored and your panel is back online (journalctl -u nexpanel-panel -n 50)"
+  fi
+  die "the panel did not start: journalctl -u nexpanel-panel -n 50"
+fi
 if [ "$STREAM_CHANGED" = 1 ] && systemctl is-active -q nexpanel-stream && np_can_handover nexpanel-stream; then
   say "Streaming engine: seamless switch (viewers stay connected; the previous engine keeps the others up to 1 h)"
   if ! np_handover nexpanel-stream; then
