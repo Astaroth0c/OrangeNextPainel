@@ -3,6 +3,16 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.155
+
+### Fix — the internal key now always stays in the env file
+- 1.2.153/1.2.154 removed `NP_INTERNAL_KEY` from `/etc/nexpanel/nexpanel.env` automatically. Several panel parts (the
+  internal API used by the load balancers, gateway tokens, MAG, security audit) still read it there, so after the next
+  panel restart the cluster could stop working. **The automatic removal is disabled**; the key stays in the env.
+- Servers that already ran 1.2.154: the updater **puts the key back** from the sealed core store (same key) before
+  restarting the panel. Nothing to do by hand.
+- Includes the 1.2.154 fix (core loaded at start-up, embedded-mode self-test). Recommended over 1.2.153 and 1.2.154.
+
 ## 1.2.154
 
 ### Fix — panel showed "internal_error" (HTTP 500) on every page after updating to 1.2.153

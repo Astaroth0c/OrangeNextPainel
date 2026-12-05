@@ -410,6 +410,15 @@ CORE_EBIN=$( { ls -d "$ROOT"/panel.new/lib/nexpanel-*/ebin 2>/dev/null || true; 
 "$CORE_ERL" -noshell -mode embedded -pa "$CORE_EBIN" \
   -eval 'try {module,np_core}=code:load_file(np_core), true=is_binary(np_core:stamp(<<"<head></head>">>,<<>>)), true=is_binary(np_core:mac_hex(<<"k">>,<<"m">>)), halt(0) catch _:_ -> halt(3) end' >/dev/null 2>&1 \
   || die "the NexPanel core did not load on this system (CPU architecture or OpenSSL mismatch) — update aborted, the running panel keeps serving and nothing was changed"
+# repair: 1.2.154 could remove NP_INTERNAL_KEY from the env, but other panel modules still read it there.
+# Put it back from the sealed core store (same key) before the panel restarts.
+if ! grep -q '^NP_INTERNAL_KEY=' "$ENV_FILE" && [ -s /var/lib/nexpanel/np_core.sealed ]; then
+  K=$("$CORE_ERL" -noshell -mode embedded -pa "$CORE_EBIN" \
+    -eval 'try {module,np_core}=code:load_file(np_core), ok=np_core:boot(), K=np_core:reveal(), true=is_binary(K), io:put_chars(K), halt(0) catch _:_ -> halt(3) end' 2>/dev/null) || K=""
+  [[ "$K" =~ ^[A-Za-z0-9]{32,128}$ ]] || die "NP_INTERNAL_KEY is missing from $ENV_FILE and could not be recovered from the sealed core store — update aborted, nothing was changed"
+  printf '\nNP_INTERNAL_KEY=%s\n' "$K" >> "$ENV_FILE"; unset K
+  say "restored NP_INTERNAL_KEY in $ENV_FILE from the sealed core store"
+fi
 
 PREV_VERSION=$(cat $ROOT/VERSION 2>/dev/null || echo "?")
 rm -rf $ROOT/panel.old

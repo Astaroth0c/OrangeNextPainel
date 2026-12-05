@@ -50,18 +50,8 @@ case "$ACT" in
     if [ "$RC" = 0 ]; then status done; else status failed "the installer stopped (code $RC), see the log"; fi
     ;;
   drop_internal_key)
-    # auto-migration (main server only): the panel has sealed the internal key inside the native core and handed it
-    # to the local engine over the loopback control channel, so the plaintext NP_INTERNAL_KEY is no longer needed in
-    # the shared env file. Remove it, but only once the sealed core key exists. No panel-facing status is written —
-    # this is internal, not an admin tool — so the Server tools status keeps showing the last real admin action.
-    EF=/etc/nexpanel/nexpanel.env
-    if [ -s /var/lib/nexpanel/np_core.sealed ] && grep -q '^NP_INTERNAL_KEY=' "$EF"; then
-      tmp=$(mktemp)
-      if grep -v '^NP_INTERNAL_KEY=' "$EF" > "$tmp" && cat "$tmp" > "$EF"; then
-        logger -t nexpanel "NP_INTERNAL_KEY removed from $EF (held sealed in the native core; the engine receives it over the loopback control channel)" 2>/dev/null || true
-      fi
-      rm -f "$tmp"
-    fi
+    # disabled since 1.2.155: several panel modules still read NP_INTERNAL_KEY from the env, so it must stay there
+    logger -t nexpanel "drop_internal_key request ignored (the internal key stays in /etc/nexpanel/nexpanel.env)" 2>/dev/null || true
     ;;
   *) status failed "unknown action" ;;
 esac

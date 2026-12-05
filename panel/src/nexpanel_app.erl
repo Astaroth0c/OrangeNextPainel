@@ -38,36 +38,7 @@ stop(_) -> ok.
 
 key_push_loop() ->
     case catch np_core:push_engine() of
-        ok -> maybe_drop_env_key(), timer:sleep(10000);
+        ok -> timer:sleep(10000);
         _  -> timer:sleep(2000)
     end,
     key_push_loop().
-
-%% Once the core holds the internal key (sealed at rest) AND the local engine has received it over the loopback
-%% control channel, the plaintext NP_INTERNAL_KEY in the shared env file is no longer needed on this (main) server:
-%% ask the root helper (nexpanel-action) to remove the line. Idempotent and self-stopping (it checks the line is
-%% still there). Remote cluster nodes are never touched here — the loopback push cannot reach them, so they keep
-%% reading NP_INTERNAL_KEY from their own env.
-maybe_drop_env_key() ->
-    Sealed = os:getenv("NP_CORE_SEALED", "/var/lib/nexpanel/np_core.sealed"),
-    case (catch np_core:has_key()) =:= true andalso filelib:is_regular(Sealed) andalso env_key_present() of
-        true -> request_drop_env_key();
-        false -> ok
-    end.
-
-env_key_present() ->
-    case file:read_file("/etc/nexpanel/nexpanel.env") of
-        {ok, B} -> re:run(B, <<"(^|\n)NP_INTERNAL_KEY=">>, [{capture, none}]) =:= match;
-        _ -> false
-    end.
-
-request_drop_env_key() ->
-    Dir = "/var/lib/nexpanel/action",
-    case filelib:is_dir(Dir) andalso not filelib:is_regular(Dir ++ "/request") of
-        true ->
-            Tmp = Dir ++ "/request.tmp",
-            _ = file:write_file(Tmp, [integer_to_binary(erlang:system_time(second)), " drop_internal_key\n"]),
-            _ = file:rename(Tmp, Dir ++ "/request"),
-            ok;
-        false -> ok
-    end.
