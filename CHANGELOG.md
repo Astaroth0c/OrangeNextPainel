@@ -3,6 +3,13 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.164
+
+### Release files
+- The release archive now carries `LICENSE` and `NOTICE` (with the licences of the H.264 libraries compiled into the
+  engine for the logo on the picture). The engine reports its version as 1.2.164 (it changed in 1.2.163).
+
+
 ## 1.2.163
 
 ### Logo on the picture (beta) — pure Go, no ffmpeg

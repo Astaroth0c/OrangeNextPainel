@@ -55,6 +55,8 @@ cp db/schema.sql "$S/db/"
 cp deploy/np-cert.sh deploy/importdb.sh deploy/nexpanel-update.sh deploy/nexpanel-action.sh deploy/ministra_profile.json deploy/ministra_lang.json "$S/deploy/"
 chmod 755 "$S/deploy/"*.sh
 echo "$V" > "$S/VERSION"
+# licence and attribution terms, with the licences of the third-party code compiled into the engine
+cp LICENSE NOTICE "$S/" 2>/dev/null || cp NOTICE "$S/"
 
 tar czf "$OUT/nexpanel-linux-amd64.tar.gz" -C "$OUT/stage" nexpanel
 install -m 755 install.sh "$OUT/install.sh"
