@@ -281,13 +281,15 @@ func authFail(w http.ResponseWriter, r *http.Request, err error, fmtx string) {
 	http.Error(w, "error", 500)
 }
 
+var errNoStream = errors.New("stream not found")
+
 func streamCfg(id int64) (Content, error) {
 	var c Content
 	if err := panelGet(fmt.Sprintf("/internal/stream/%d", id), &c); err != nil {
 		return c, err
 	}
 	if c.ID == 0 {
-		return c, errors.New("stream not found")
+		return c, errNoStream
 	}
 	return c, nil
 }

@@ -43,7 +43,7 @@ export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers
       {r.admin_locked && !r.enabled && <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] font-medium text-rose-300" title="Disabled by an administrator: only an administrator can enable it again" data-testid={`line-admin-lock-${r.id}`}><Lock size={10} />Admin lock</span>}</span>) },
   ...(showOwner ? [{ key: "owner_name", label: "Owner", render: (r) => <Go to={ownerLink(r)} testid={`line-owner-${r.id}`} className="text-slate-400">{r.owner_name || "Admin"}</Go> }] : []),
   { key: "package_name", label: "Package", render: (r) => <Go to={showOwner === true && r.package_id ? `/packages?open=${r.package_id}` : null} testid={`line-package-${r.id}`} className="text-slate-400">{r.package_name || "—"}</Go> },
-  { key: "expires_at", label: "Expires", sort: true, render: (r) => <span className="font-mono">{r.expires_at ? fmt.date(r.expires_at) : "Never"}</span> },
+  { key: "expires_at", label: "Expires", sort: true, render: (r) => <span className="font-mono" data-testid={`line-expires-${r.id}`}>{r.expires_at ? fmt.expiry(r.expires_at) : "Never"}</span> },
   { key: "conns", label: "Conn.", render: (r) => <span className="font-mono"><span className={r.active_cons ? "text-emerald-300" : "text-slate-500"}>{r.active_cons ?? 0}</span><span className="text-slate-600">/{r.max_connections}</span></span> },
   { key: "last_seen", label: "Last seen", render: (r) => <span className="font-mono text-slate-500">{fmt.dateTime(r.last_seen)}</span> },
 ];

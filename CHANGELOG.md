@@ -3,6 +3,28 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.178
+
+### Load balancers
+- **A channel edited while a load balancer could not be reached is updated on it without restarting its engine**:
+  the panel tells each server once to reload an edited channel; a load balancer that was reconnecting (or paused)
+  missed it and kept playing the old settings until its engine restarted. It now compares what it plays with its
+  local copy of the channels (updated live, and in full after a reconnect): 15 s after a change, a channel that still
+  plays old settings is reloaded from the panel. It restarts only if its source settings changed (sources, proxy,
+  user agent, headers, server tree, keys, tracks), is stopped if it was disabled, removed from this server or deleted,
+  and the channel log says "settings changed while this server could not be reached". An edit saved with "Restart on
+  edit" off that reached the server is not restarted by this check.
+
+### Live streams
+- **"backup" badge**: a channel playing one of its backup sources shows "backup · 12m 5s" next to its source, with
+  the servers concerned when it plays on several (hover: source and time on each server). Its details show "On a
+  backup for" and, in Servers, "backup 2 · 12m" on each server playing a backup. The badge goes away when the
+  channel is back on source 1.
+
+### Lines
+- **The expiry shows the hour too** (like XC VM / XUI): "Mar 15, 2027 14:30" in Lines, MAG / Enigma2 devices, Mass
+  edit and the renewal window, in the browser's time. The line editor already set the hour.
+
 ## 1.2.177
 
 ### Live connections

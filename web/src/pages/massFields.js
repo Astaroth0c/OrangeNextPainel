@@ -88,7 +88,7 @@ export const KINDS = {
     label: "Lines", one: "line", icon: Users, page: "lines",
     groups: ["Subscription", "Account", "Access"],
     cols: [{ key: "username", label: "Username" }, { key: "owner_name", label: "Owner", render: (r) => r.owner_name || "Admin" }, { key: "package_name", label: "Package", render: (r) => r.package_name || "—" },
-      { key: "max_connections", label: "Conn." }, { key: "expires_at", label: "Expires", render: (r) => (r.expires_at ? fmt.date(r.expires_at) : "Never") }],
+      { key: "max_connections", label: "Conn." }, { key: "expires_at", label: "Expires", render: (r) => (r.expires_at ? fmt.expiry(r.expires_at) : "Never") }],
     filters: (l) => [["status", "Any status", LINE_STATUS], ["owner_id", "All owners", [{ value: "none", label: "Admin" }, ...opts(l.resellers)]], ["package_id", "All packages", opts(l.packages)]],
     fields: [
       { key: "expiry", label: "Expiry / renewal", type: "expiry", group: "Subscription", hint: "Set a date, never expire, add days or renew with a package" },
@@ -191,7 +191,7 @@ export function show(k, v, l) {
   if (k === "bouquet_ids" || k === "server_ids" || k === "category_ids")
     return v.map((i) => (l[{ bouquet_ids: "bouquets", server_ids: "servers", category_ids: "categories" }[k]] || []).find((x) => x.id === i)?.name || `#${i}`).join(", ") || "none";
   if (k === "allowed_formats") return v.map((x) => FORMATS.find((o) => o.value === x)?.label || x).join(", ");
-  if (k === "expires_at") return `${fmt.date(v)} ${new Date(v).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}`;
+  if (k === "expires_at") return fmt.expiry(v);
   const s = String(v).replace(/\n/g, " ⏎ ");
   return s.length > 44 ? `${s.slice(0, 43)}…` : s;
 }

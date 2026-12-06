@@ -7,7 +7,7 @@ import { LookupSelect } from "../Filters";
 import { useUrlAction } from "../urlAction";
 import { ServerTree, TimeshiftField } from "./StreamServers";
 import { Button, Card, Go, IconBtn, Input, Modal, PageHead, Status, Tabs, Textarea, Toggle, usePoll, useToast } from "../ui";
-import { DrmKids, DrmWarning, PlaylistField, ProbeModal, SourceList, StreamDetails, SubtitlesField, cleanSubs, infoLine } from "./Media";
+import { BackupBadge, DrmKids, DrmWarning, PlaylistField, ProbeModal, SourceList, StreamDetails, SubtitlesField, cleanSubs, infoLine } from "./Media";
 import { BulkMap, TracksField } from "./Tracks";
 import { TranscodeField } from "./Overlay";
 import { AddToBouquet } from "./BouquetEditor";
@@ -352,6 +352,7 @@ export function Streams({ created = false }) {
   const toast = useToast();
   const [lk, reloadLk] = useLookups();
   const fields = useMemo(() => streamFields(reloadLk), [reloadLk]);
+  const srvName = (id) => (lk.servers || []).find((x) => x.id === id)?.name || `Server ${id}`;
   const [st, setSt] = useState({});
   usePoll(() => api("/admin/stream_status").then(setSt).catch(() => {}), 3000);
   const decorate = useCallback((rows) => rows.map((r) => ({ ...r, _st: st[r.id] })), [st]);
@@ -398,7 +399,7 @@ export function Streams({ created = false }) {
         { key: "speed", label: "Speed", sort: true, prio: 62, render: (r) => <StreamSpeed r={r} servers={lk.servers} /> },
         { key: "restarts", label: "Restarts", sort: true, prio: 65, render: (r) => <RestartCount r={r} onOpen={setRs} /> },
         { key: "uptime", label: "Uptime", sort: true, prio: 90, render: (r) => <span className="font-mono text-slate-400" data-testid={`stream-uptime-${r.id}`}>{r._st?.uptime ? fmt.dur(r._st.uptime) : "—"}</span> },
-        { key: "src", label: "Source", sort: true, sortKey: "source", prio: 95, render: (r) => <span className="font-mono text-slate-400" title={r._st?.error || ""} data-testid={`stream-source-${r.id}`}>{r._st ? `${r._st.source}/${r._st.sources}` : `${(r.sources || []).length}`}{r.clearkey ? <span data-testid={`stream-direct-${r.id}`} className="ml-1.5 text-[11px] text-teal-300" title="ClearKey channel">Direct Source</span> : srcProvider(r) ? <Go to="/providers" testid={`stream-provider-${r.id}`} className="ml-1.5 text-[11px] text-amber-300">{srcProvider(r)}</Go> : null}{r.proxy_name ? <Go to={`/proxies?open=${r.proxy_id}`} testid={`stream-proxy-${r.id}`} className="ml-1.5 text-[10px] text-purple-300">via {r.proxy_name}</Go> : null}</span> },
+        { key: "src", label: "Source", sort: true, sortKey: "source", prio: 95, render: (r) => <span className="font-mono text-slate-400" title={r._st?.error || ""} data-testid={`stream-source-${r.id}`}>{r._st ? `${r._st.source}/${r._st.sources}` : `${(r.sources || []).length}`}<BackupBadge st={r._st} id={r.id} srv={srvName} />{r.clearkey ? <span data-testid={`stream-direct-${r.id}`} className="ml-1.5 text-[11px] text-teal-300" title="ClearKey channel">Direct Source</span> : srcProvider(r) ? <Go to="/providers" testid={`stream-provider-${r.id}`} className="ml-1.5 text-[11px] text-amber-300">{srcProvider(r)}</Go> : null}{r.proxy_name ? <Go to={`/proxies?open=${r.proxy_id}`} testid={`stream-proxy-${r.id}`} className="ml-1.5 text-[10px] text-purple-300">via {r.proxy_name}</Go> : null}</span> },
         { key: "epg", label: "EPG", sort: true, sortKey: "epg_channel_id", prio: 100, render: (r) => <span className="font-mono text-[11px] text-slate-500" data-testid={`stream-epg-${r.id}`}>{r.epg_channel_id || "—"}</span> },
       ].filter((c) => !created || (c.key !== "src" && c.key !== "epg"))}
       expand={(r) => <StreamDetails r={r} lookups={lk} onProbe={() => setProbe(r)} />}

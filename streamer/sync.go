@@ -6,11 +6,14 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -236,8 +239,10 @@ func handleMsg(data []byte) {
 		if staging != nil {
 			staging.reindex()
 			repMu.Lock()
+			old := rep
 			rep, repDirty = staging, true
 			repMu.Unlock()
+			cfgCheckLater(copyChanged(old, staging))
 			log.Printf("local copy received: %d lines, %d channels, %d movies, %d episodes (seq %d)", len(staging.Lines), len(staging.Streams), len(staging.Movies), len(staging.Episodes), staging.Seq)
 			staging = nil
 			copyState.Lock()
@@ -252,12 +257,16 @@ func handleMsg(data []byte) {
 		}
 		repMu.Lock()
 		var revoke []int64
-		if rep != nil {
+		live := rep != nil
+		if live {
 			revoke = applyMsg(rep, m, true)
 			repDirty = true
 		}
 		repMu.Unlock()
 		closeLines(revoke)
+		if live && m.K == "streams" {
+			cfgCheckLater(msgIDs(m))
+		}
 	case "check":
 		checkCopy(m.D)
 	case "seq":
@@ -360,4 +369,142 @@ func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, 
 	closeConns(victims)
 	wsSend(o)
 	return nil
+}
+
+// a channel edited while this server could not be told (the panel sends its reload once: a server reconnecting
+// misses it) still applies: 15 s after its local copy changed, a running channel whose copy differs from what it
+// plays is reloaded from the panel, like a reload without "Restart on edit" (restarts only if its source changed)
+var cfgDue = struct {
+	sync.Mutex
+	at  map[int64]time.Time
+	run bool
+}{at: map[int64]time.Time{}}
+
+var cfgCheckDelay = 15 * time.Second
+
+func cfgCheckLater(ids []int64) {
+	if len(ids) == 0 {
+		return
+	}
+	due := time.Now().Add(cfgCheckDelay)
+	cfgDue.Lock()
+	defer cfgDue.Unlock()
+	for _, id := range ids {
+		if findHub(id) != nil {
+			cfgDue.at[id] = due
+		}
+	}
+	if !cfgDue.run && len(cfgDue.at) > 0 {
+		cfgDue.run = true
+		go cfgCheckLoop()
+	}
+}
+
+func cfgCheckLoop() {
+	for {
+		time.Sleep(time.Second)
+		now := time.Now()
+		var ids []int64
+		cfgDue.Lock()
+		for id, at := range cfgDue.at {
+			if !now.Before(at) {
+				ids = append(ids, id)
+				delete(cfgDue.at, id)
+			}
+		}
+		if len(ids) == 0 && len(cfgDue.at) == 0 {
+			cfgDue.run = false
+			cfgDue.Unlock()
+			return
+		}
+		cfgDue.Unlock()
+		var retry []int64
+		for _, id := range ids {
+			if !cfgCheck(id) {
+				retry = append(retry, id)
+			}
+		}
+		cfgCheckLater(retry)
+	}
+}
+
+// cfgCheck: false when the panel did not answer (asked again later)
+func cfgCheck(id int64) bool {
+	h := findHub(id)
+	if h == nil {
+		return true
+	}
+	repMu.RLock()
+	var rc *Content
+	if rep != nil {
+		rc = rep.Streams[id]
+	}
+	repMu.RUnlock()
+	h.mu.Lock()
+	cur := h.cfg
+	h.mu.Unlock()
+	if rc != nil && rc.Enabled && onNode(*rc) && !rc.halted() && !cfgDiffers(*rc, cur) {
+		return true // what it plays is the copy: the reload came, or nothing that matters changed
+	}
+	c, err := streamCfg(id)
+	if err != nil && !errors.Is(err, errNoStream) {
+		return false
+	}
+	if err != nil || !c.Enabled || !onNode(c) || c.halted() {
+		stopHub(id, true)
+		log.Printf("stream %d: changed while this server could not be told: stopped", id)
+		return true
+	}
+	if h.setCfg(c) {
+		h.restart()
+		log.Printf("stream %d: changed while this server could not be told: restarted with its new settings", id)
+		streamEvent(id, "info", "settings changed while this server could not be reached: restarted with them")
+	}
+	return true
+}
+
+// cfgDiffers: what makes a playing channel restart (Hub.setCfg) differs between two configs
+func cfgDiffers(a, b Content) bool {
+	return strings.Join(a.Sources, "\n") != strings.Join(b.Sources, "\n") || a.Proxy != b.Proxy || a.UserAgent != b.UserAgent ||
+		a.Headers != b.Headers || a.Relay != b.Relay || a.RelayFallback != b.RelayFallback || a.Type != b.Type ||
+		a.DRMKeys != b.DRMKeys || !a.Tracks.same(b.Tracks)
+}
+
+// copyChanged: channels whose copy differs between two local copies (a new full copy after a reconnect)
+func copyChanged(old, cur *replica) []int64 {
+	var ids []int64
+	for id, c := range cur.Streams {
+		var o *Content
+		if old != nil {
+			o = old.Streams[id]
+		}
+		if o == nil || o.Enabled != c.Enabled || o.Stopped != c.Stopped || !slices.Equal(o.ServerIDs, c.ServerIDs) || cfgDiffers(*o, *c) {
+			ids = append(ids, id)
+		}
+	}
+	if old != nil {
+		for id := range old.Streams {
+			if cur.Streams[id] == nil {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
+}
+
+func msgIDs(m syncMsg) []int64 {
+	var ids []int64
+	switch m.T {
+	case "rows":
+		var rs []struct {
+			ID int64 `json:"id"`
+		}
+		json.Unmarshal(m.Rows, &rs)
+		for _, r := range rs {
+			ids = append(ids, r.ID)
+		}
+	case "del":
+		json.Unmarshal(m.IDs, &ids)
+	}
+	return ids
 }

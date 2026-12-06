@@ -31,18 +31,18 @@ function Result({ q, cost }) {
     <div className="space-y-2" data-testid="extend-result">
       <div className="rounded-md border border-white/10 bg-side p-3 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
         <div><div className="text-[10px] uppercase tracking-wider text-slate-500">Now</div>
-          <div className="font-mono text-xs text-slate-200" data-testid="extend-current">{q.current_expires_at ? fmt.date(q.current_expires_at) : "Never"}</div>
+          <div className="font-mono text-xs text-slate-200" data-testid="extend-current">{q.current_expires_at ? fmt.expiry(q.current_expires_at) : "Never"}</div>
           <div className="text-[11px] text-slate-500">{conn(q.conn_from)} · {left(q)}</div></div>
         <ArrowRight className="w-4 h-4 text-slate-500" />
         <div><div className="text-[10px] uppercase tracking-wider text-slate-500">After renewal</div>
-          <div className="font-mono text-xs text-emerald-300" data-testid="extend-new-expiry">{fmt.date(q.new_expires_at)}</div>
+          <div className="font-mono text-xs text-emerald-300" data-testid="extend-new-expiry">{fmt.expiry(q.new_expires_at)}</div>
           <div className="text-[11px] text-slate-500">{conn(q.conn_to)} · +{q.days} days</div></div>
       </div>
       {!q.current_expires_at && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 flex gap-2 text-xs text-amber-100" data-testid="extend-never-warning">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
           <div><div className="font-semibold">This line never expires today</div>
-            <div>After this renewal it gets a fixed expiry date: <b>{fmt.date(q.new_expires_at)}</b>. To keep it without an end date, cancel and leave it as it is.</div></div>
+            <div>After this renewal it gets a fixed expiry date: <b>{fmt.expiry(q.new_expires_at)}</b>. To keep it without an end date, cancel and leave it as it is.</div></div>
         </div>
       )}
       {q.carried && q.days_left > 0 && (
@@ -53,7 +53,7 @@ function Result({ q, cost }) {
           <AlertTriangle className={cx("w-4 h-4 shrink-0 mt-0.5", lost ? "text-amber-300" : "text-slate-400")} />
           <div>
             <div className="font-semibold">Connections change from {q.conn_from} to {q.conn_to}</div>
-            {lost ? <div>The <b>{q.days_left} days left</b> on the current plan are <b>not carried over</b>: the new period starts today and ends on {fmt.date(q.new_expires_at)}.</div>
+            {lost ? <div>The <b>{q.days_left} days left</b> on the current plan are <b>not carried over</b>: the new period starts today and ends on {fmt.expiry(q.new_expires_at)}.</div>
               : <div>The new period starts today.</div>}
           </div>
         </div>
@@ -83,7 +83,7 @@ export function ExtendModal({ line, base, packages, cost, onClose, onDone, toast
   }, [line, pid, base]);
   const go = async () => {
     setBusy(true);
-    try { await api(`${base}/lines/${line.id}/extend`, { method: "POST", body: { package_id: pid } }); toast(`${line.username} renewed until ${fmt.date(q.new_expires_at)}`); onDone(); } catch (e) { toast(e.message, "err"); }
+    try { await api(`${base}/lines/${line.id}/extend`, { method: "POST", body: { package_id: pid } }); toast(`${line.username} renewed until ${fmt.expiry(q.new_expires_at)}`); onDone(); } catch (e) { toast(e.message, "err"); }
     setBusy(false);
   };
   const lost = q && !q.error && !q.carried && q.days_left > 0;

@@ -51,6 +51,8 @@ export async function api(path, { method = "GET", body, query } = {}) {
 
 export const fmt = {
   date(v) { if (!v) return "—"; const d = new Date(v); return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "2-digit" }); },
+  // line expiry: the day and the hour it ends (like XC VM / XUI), in the browser's time
+  expiry(v) { if (!v) return "—"; const d = new Date(v), p = (n) => String(n).padStart(2, "0"); return `${fmt.date(v)} ${p(d.getHours())}:${p(d.getMinutes())}`; },
   dateTime(v) { if (!v) return "—"; return new Date(v).toLocaleString(undefined, { month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" }); },
   dur(s) { s = Math.max(0, Math.floor(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}h ${m}m` : m ? `${m}m ${s % 60}s` : `${s}s`; },
   bytes(b) { if (!b) return "0 B"; const u = ["B", "KB", "MB", "GB", "TB"]; const i = Math.min(4, Math.floor(Math.log(b) / Math.log(1024))); return (b / 1024 ** i).toFixed(i > 1 ? 1 : 0) + " " + u[i]; },

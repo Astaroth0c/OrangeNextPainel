@@ -227,7 +227,7 @@ export function Devices({ admin }) {
     { key: "username", label: "Line", render: (r) => <span className="font-mono text-blue-300">{r.username}</span> },
     ...(admin ? [{ key: "owner_name", label: "Reseller", render: (r) => <span className="font-mono">{r.owner_name || "—"}</span> }] : []),
     ...(kind === "mag" ? [{ key: "stb_type", label: "Model", render: (r) => <span className="text-slate-400">{r.stb_type || "—"}</span> }] : []),
-    { key: "expires_at", label: "Expires", render: (r) => <span className="font-mono text-slate-400">{r.expires_at ? fmt.date(r.expires_at) : "Never"}</span> },
+    { key: "expires_at", label: "Expires", render: (r) => <span className="font-mono text-slate-400" data-testid={`device-expires-${r.id}`}>{r.expires_at ? fmt.expiry(r.expires_at) : "Never"}</span> },
     { key: "last_seen", label: "Last seen", render: (r) => <span className="font-mono text-slate-400">{fmt.dateTime(r.last_seen)}</span> },
     { key: "enabled", label: "Status", render: (r) => <Status value={r.enabled ? (r.expires_at && new Date(r.expires_at) < new Date() ? "expired" : "active") : "disabled"} testid={`device-status-${r.id}`} /> },
   ];

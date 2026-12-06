@@ -360,6 +360,27 @@ const KV = ({ k, v, testid, tone = "text-slate-200" }) => (
 
 // RAM and CPU of the channel, like XC VM per stream; DASH / ClearKey: what the engine holds to read the source, then
 // the MPEG-TS and HLS sent to viewers
+// the servers where the channel plays a backup source (not its source 1), and since when
+export const backupNodes = (st) => {
+  if (!st) return [];
+  const on = (n) => typeof n.backup_s === "number" && n.status === "online";
+  if (st.nodes?.length) return st.nodes.filter(on);
+  return on(st) ? [{ id: 1, ...st }] : [];
+};
+
+export function BackupBadge({ st, id, srv }) {
+  const b = backupNodes(st);
+  if (!b.length) return null;
+  const longest = Math.max(...b.map((n) => n.backup_s));
+  const title = b.map((n) => `${srv ? srv(n.id) : `Server ${n.id}`}: source ${n.source}${n.sources ? ` of ${n.sources}` : ""} for ${fmt.dur(n.backup_s)}`).join("\n");
+  return (
+    <span className="ml-1.5 inline-flex items-center gap-1 rounded-full border border-amber-400/30 bg-amber-500/15 px-1.5 py-px text-[10px] font-medium text-amber-300 whitespace-nowrap"
+      title={`Playing a backup source\n${title}`} data-testid={`stream-backup-badge-${id}`}>
+      backup · {fmt.dur(longest)}{b.length > 1 ? ` · ${b.length} servers` : ""}
+    </span>
+  );
+}
+
 // a server not updated yet does not measure the CPU of its channels: "—", not 0 %
 const pct = (v) => (typeof v === "number" ? `${v.toFixed(v < 1 ? 2 : 1)} %` : "—");
 function ChannelUsage({ st, id }) {
@@ -400,6 +421,7 @@ export function StreamDetails({ r, lookups = {}, onProbe }) {
           <KV k="Bitrate" v={on ? fmt.kbps(st.bps) : "—"} testid={`stream-details-bitrate-${r.id}`} />
           <KV k="Input" v={KIND[st?.kind] || (r.stream_type === "created" ? KIND.playlist : "—")} testid={`stream-details-kind-${r.id}`} />
           {r.stream_type !== "created" && <KV k="Source in use" v={st ? `${st.source} of ${st.sources}` : `${(r.sources || []).length} configured`} testid={`stream-details-source-${r.id}`} />}
+          {backupNodes(st).length ? <KV k="On a backup for" v={fmt.dur(Math.max(...backupNodes(st).map((n) => n.backup_s)))} tone="text-amber-300" testid={`stream-details-backup-${r.id}`} /> : null}
           <KV k="Taken from" v={st ? (st.via === "parent" ? "Parent server (loopback)" : "Source") : "—"} testid={`stream-details-via-${r.id}`} />
           {st?.error ? <KV k="Last error" v={hideUrls(st.error)} tone="text-rose-300" testid={`stream-details-error-${r.id}`} /> : null}
           <ChannelUsage st={st} id={r.id} />
@@ -426,7 +448,7 @@ export function StreamDetails({ r, lookups = {}, onProbe }) {
             return (
               <div key={id} className="flex items-center justify-between gap-2 py-0.5 text-[11px]" data-testid={`stream-details-node-${r.id}-${id}`}>
                 <span className="truncate">{srv(id)}{tree[String(id)] ? <span className="text-slate-500"> ← {srv(tree[String(id)])}</span> : null}</span>
-                <span className="flex items-center gap-2 shrink-0">{n?.mem ? <span className="font-mono text-slate-400" data-testid={`stream-details-node-usage-${r.id}-${id}`}>{fmt.bytes(n.mem.total)} · {pct(n.cpu?.total)}</span> : null}{n ? <><span className="font-mono text-blue-300">{n.viewers || 0}</span><Status value={n.status || "idle"} /></> : <Status value="idle" />}</span>
+                <span className="flex items-center gap-2 shrink-0">{typeof n?.backup_s === "number" && n.status === "online" ? <span className="text-[10px] text-amber-300" title={`Plays source ${n.source} (a backup) for ${fmt.dur(n.backup_s)}`} data-testid={`stream-details-node-backup-${r.id}-${id}`}>backup {n.source} · {fmt.dur(n.backup_s)}</span> : null}{n?.mem ? <span className="font-mono text-slate-400" data-testid={`stream-details-node-usage-${r.id}-${id}`}>{fmt.bytes(n.mem.total)} · {pct(n.cpu?.total)}</span> : null}{n ? <><span className="font-mono text-blue-300">{n.viewers || 0}</span><Status value={n.status || "idle"} /></> : <Status value="idle" />}</span>
               </div>
             );
           })}

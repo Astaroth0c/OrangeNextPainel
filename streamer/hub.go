@@ -93,6 +93,7 @@ type Hub struct {
 	bytesIn    atomic.Int64
 	started    time.Time
 	srcIdx     int
+	backupAt   time.Time // since when it plays a backup source (zero on source 1), for the Live streams badge
 	tries      int
 	lastErr    string
 	lastHard   bool                // the last failure was a clear refusal (401, 403, 404, 410, refused, unknown domain)
@@ -270,9 +271,7 @@ func (h *Hub) setCfg(c Content) bool {
 	h.setOverlay(c.Overlay)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	changed := strings.Join(c.Sources, "\n") != strings.Join(h.cfg.Sources, "\n") || c.Proxy != h.cfg.Proxy ||
-		c.UserAgent != h.cfg.UserAgent || c.Headers != h.cfg.Headers || c.Relay != h.cfg.Relay || c.RelayFallback != h.cfg.RelayFallback || c.Type != h.cfg.Type ||
-		c.DRMKeys != h.cfg.DRMKeys || !c.Tracks.same(h.cfg.Tracks)
+	changed := cfgDiffers(c, h.cfg)
 	h.cfg = c
 	return changed
 }
@@ -393,6 +392,9 @@ func (h *Hub) stats(hls int) map[string]any {
 		"source": h.srcIdx + 1, "sources": len(h.cfg.srcList()), "error": redact(h.lastErr), "name": h.cfg.Name, "pinned": h.pinned.Load(),
 		"via": via, "relays": int(h.relays.Load()), "recording": h.arc.Load() != nil && !arcPaused.Load(), "tracks": h.tracks.Load(),
 		"info": h.prober.get(), "kind": h.srcKind(), "recordings": h.recCount()}
+	if h.srcIdx > 0 && !h.backupAt.IsZero() {
+		m["backup_s"] = int(time.Since(h.backupAt).Seconds())
+	}
 	if lp := h.logo.Load(); lp != nil {
 		m["logo"] = lp.info()
 	}
@@ -547,6 +549,11 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 			h.srcIdx = 0
 		}
 		idx := h.srcIdx
+		if idx == 0 {
+			h.backupAt = time.Time{}
+		} else if h.backupAt.IsZero() {
+			h.backupAt = time.Now()
+		}
 		h.mu.Unlock()
 		if len(list) == 0 {
 			h.fail("no source configured")
