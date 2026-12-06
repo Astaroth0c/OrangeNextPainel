@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.171
+
+### Channel editor > Sources
+- **One box per source, like XC VM**: each source has its own box, numbered in the order the engine tries them. Drag a
+  source by its handle, or use its up / down arrows (handy on a phone), to change the order; add or remove a source in
+  one click.
+- **Test results stay under each source**: "Test all" reads every source for a few seconds (3 at a time) and shows the
+  result under its box: works / fails, type, video, audio, bitrate, first data, or the error; the full details on a
+  click. For a saved channel the last test of each source is kept and shown again (with when it was tested) the next
+  time the editor opens; a result follows its source when it moves and is hidden when its address is changed.
+
 ## 1.2.170
 
 ### Live channels

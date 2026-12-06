@@ -1267,3 +1267,12 @@ CREATE TABLE IF NOT EXISTS transcode_logos (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 INSERT INTO settings(key, value) VALUES ('logo_max_cores', '2'), ('logo_max_height', '576'), ('logo_cpu_stop_pct', '85') ON CONFLICT (key) DO NOTHING;
+
+-- 1.2.171: the last test of each source of a channel (stream editor > Sources), shown under the source at the next opening
+CREATE TABLE IF NOT EXISTS stream_source_tests (
+  stream_id bigint NOT NULL REFERENCES streams(id) ON DELETE CASCADE,
+  source    text NOT NULL,
+  at        timestamptz NOT NULL DEFAULT now(),
+  result    jsonb NOT NULL,
+  PRIMARY KEY (stream_id, source)
+);

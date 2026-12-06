@@ -31,6 +31,7 @@ need([<<"dashboard">>]) -> [<<"dashboard">>];
 need([<<"stream_status">>]) -> [<<"streams">>, <<"dashboard">>];
 need([<<"epg">> | _]) -> [<<"epg">>, <<"streams">>, <<"recordings">>];
 need([<<"probe">>]) -> [<<"streams">>];
+need([<<"source_tests">> | _]) -> [<<"streams">>];
 need([<<"preview">>]) -> [<<"streams">>, <<"movies">>, <<"series">>];
 need([<<"tracks">>]) -> [<<"streams">>];
 need([<<"epg_sources">> | _]) -> [<<"epg">>];

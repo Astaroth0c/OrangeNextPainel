@@ -7,7 +7,7 @@ import { LookupSelect } from "../Filters";
 import { useUrlAction } from "../urlAction";
 import { ServerTree, TimeshiftField } from "./StreamServers";
 import { Button, Card, Go, IconBtn, Input, Modal, PageHead, Status, Tabs, Textarea, Toggle, usePoll, useToast } from "../ui";
-import { DrmKids, DrmWarning, PlaylistField, ProbeField, ProbeModal, StreamDetails, SubtitlesField, cleanSubs, infoLine } from "./Media";
+import { DrmKids, DrmWarning, PlaylistField, ProbeModal, SourceList, StreamDetails, SubtitlesField, cleanSubs, infoLine } from "./Media";
 import { BulkMap, TracksField } from "./Tracks";
 import { TranscodeField } from "./Overlay";
 import { AddToBouquet } from "./BouquetEditor";
@@ -317,9 +317,8 @@ const streamFields = (reload) => [
   { key: "sort", tab: "details", label: "Sort order", type: "number" },
   { key: "enabled", tab: "details", label: "Enabled", type: "toggle", toggleLabel: "Channel is available" },
   { key: "notes", tab: "details", label: "Notes", type: "textarea" },
-  { key: "sources", tab: "sources", label: "Sources (one per line, tried in order)", type: "lines", required: true, show: notCreated, placeholder: "https://example.com/live/playlist.m3u8\nhttp://backup.example.com/stream.ts", hint: "Live: HLS (.m3u8), DASH (.mpd) or MPEG-TS URLs. Radio: Icecast / Shoutcast or HTTP audio (MP3, AAC), or an HLS / TS audio stream. If a source fails, the next one is used automatically." },
+  { key: "sources", tab: "sources", label: "Sources (tried in order)", type: "custom", full: true, required: true, show: notCreated, render: (v, set) => <SourceList v={v} set={set} />, hint: "Live: HLS (.m3u8), DASH (.mpd) or MPEG-TS URLs. Radio: Icecast / Shoutcast or HTTP audio (MP3, AAC), or an HLS / TS audio stream. If a source fails, the next one is used automatically: drag a source by its handle (or use the arrows) to change the order. Test reads each source for a few seconds on the channel's first server; the result stays under each source." },
   { key: "provider_backup", tab: "sources", label: "Add a backup source from your providers", type: "custom", full: true, show: notCreated, render: (v, set, l) => <ProviderBackup v={v} set={set} lookups={l} />, hint: "Search the channel at your providers (name or ID) and add it to the sources above: when the sources before it fail, the engine goes on with it." },
-  { key: "probe", tab: "sources", label: "Source test", type: "custom", show: notCreated, render: (v) => <ProbeField v={v} />, hint: "Reads each source for a few seconds on the channel's first server and shows, for each one, whether it works, its codecs, resolution, frame rate, audio tracks and bitrate." },
   { key: "proxy_id", tab: "advanced", label: "Source proxy", type: "select", optionsFrom: proxyOpts, placeholder: "Direct (no proxy)", show: notCreated },
   { key: "user_agent", tab: "advanced", label: "User agent", placeholder: "Default from settings", show: notCreated },
   { key: "headers", tab: "advanced", label: "Extra source headers", type: "textarea", show: notCreated, placeholder: "Referer: https://example.com\nOrigin: https://example.com" },

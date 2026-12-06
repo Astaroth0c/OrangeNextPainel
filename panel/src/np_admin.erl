@@ -416,6 +416,11 @@ handle(<<"GET">>, [<<"import">>, <<"jobs">>, Id], Req, _U) ->
         {ok, <<"null">>} -> np_util:err(Req, 404, <<"not found">>);
         {ok, J} -> np_util:ok(Req, J)
     end;
+%% the last test of each source of a saved channel, shown under it in the editor (Sources tab)
+handle(<<"GET">>, [<<"source_tests">>, Id], Req, _U) ->
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(json_build_object('source', source, 'at', extract(epoch FROM at)::bigint, 'result', result)), '[]') "
+                         "FROM stream_source_tests WHERE stream_id = $1", [np_util:int(Id, 0)]),
+    np_util:ok(Req, J);
 handle(<<"POST">>, [What], Req, U) when What =:= <<"probe">>; What =:= <<"tracks">> ->
     {B, R} = np_util:body(Req),
     Sid = np_util:int(maps:get(<<"stream_id">>, B, 0), 0),
@@ -444,7 +449,7 @@ handle(<<"POST">>, [What], Req, U) when What =:= <<"probe">>; What =:= <<"tracks
             Body = #{<<"sources">> => Srcs, <<"proxy">> => Proxy, <<"user_agent">> => Pick(<<"user_agent">>, <<>>), <<"headers">> => Pick(<<"headers">>, <<>>),
                      <<"drm_keys">> => Keys, <<"tracks">> => np_lines:tracks(Pick(<<"tracks">>, #{})), <<"seconds">> => 12},
             case np_cluster:node_call(Srv, "/" ++ binary_to_list(What), Body, 45000) of
-                {200, J} -> np_util:ok(R, J);
+                {200, J} -> save_test(What, Sid, maps:get(<<"source">>, B, <<>>), J), np_util:ok(R, J);
                 {error, _} -> np_util:err(R, 502, <<"The server is not reachable">>);
                 {_, J} -> np_util:err(R, 502, J)
             end
@@ -1532,3 +1537,14 @@ store_settings(B, R, U) ->
 mod_reply(R, ok) -> np_util:ok(R, #{<<"ok">> => true});
 mod_reply(R, {ok, M}) -> np_util:ok(R, M);
 mod_reply(R, {error, E}) -> np_util:err(R, 400, E).
+
+%% a source of a saved channel tested alone: its result is kept (the next opening of the editor shows it under the
+%% source); tests of addresses that left the channel go after a week
+save_test(<<"probe">>, Sid, Src, J) when Sid > 0, is_binary(Src), Src =/= <<>> ->
+    Js = case J of B when is_binary(B) -> B; _ -> np_util:enc(J) end,
+    np_db:q("INSERT INTO stream_source_tests(stream_id, source, result) SELECT id, $2, $3::jsonb FROM streams WHERE id = $1 "
+            "ON CONFLICT (stream_id, source) DO UPDATE SET result = EXCLUDED.result, at = now()", [Sid, Src, Js]),
+    np_db:q("DELETE FROM stream_source_tests t USING streams s WHERE t.stream_id = $1 AND s.id = $1 AND t.source <> ALL(s.sources) "
+            "AND t.at < now() - interval '7 days'", [Sid]),
+    ok;
+save_test(_, _, _, _) -> ok.
