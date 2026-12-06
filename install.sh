@@ -29,9 +29,24 @@ YES=0
 ENV_FILE=/etc/nexpanel/nexpanel.env
 ROOT=/opt/nexpanel
 
-say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
+STEP="starting"
+say() { STEP="$*"; printf '\033[1;36m==>\033[0m %s\n' "$*"; }
 warn() { printf '\033[1;33mWarning:\033[0m %s\n' "$*" >&2; }
-die() { printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+die() { DIED=1; printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
+# never a silent stop: the installer says where it stopped and what to do
+T=""
+trap 'rc=$?; [ -n "${DIED:-}" ] || { DIED=1; UNEXPECTED=1; printf "\033[1;31mError:\033[0m the installer stopped during \"%s\" (line %s, exit %s): %s\n" "$STEP" "$LINENO" "$rc" "$BASH_COMMAND" >&2; }' ERR
+np_exit() {
+  local rc=$?
+  [ -n "$T" ] && rm -rf "$T"
+  [ "$rc" != 0 ] || return 0
+  if [ -z "${DIED:-}" ]; then
+    UNEXPECTED=1
+    printf '\033[1;31mError:\033[0m the installer stopped during "%s" (exit %s).\n' "$STEP" "$rc" >&2
+  fi
+  [ -z "${UNEXPECTED:-}" ] || printf 'Run the installer again: it continues where it stopped and keeps what is done. If it stops at the same place,\nsend the lines above to NexPanel support.\n' >&2
+}
+trap np_exit EXIT
 # seamless engine switch: the running engine (its MainPID wrote the marker) hands its viewers to the new binary
 np_can_handover() { local mp; mp=$(systemctl show -p MainPID --value "$1"); [ -n "$mp" ] && [ "$mp" != 0 ] && [ "$(cat "/run/$1/handover.pid" 2>/dev/null)" = "$mp" ]; }
 np_handover() {
@@ -94,12 +109,11 @@ if [ "$MODE" = install ]; then
   [ "$HTTP_PORT" != "$HTTPS_PORT" ] || die "the HTTP and HTTPS ports must be different"
   if [ "$YES" = 0 ] && [ -t 0 ]; then
     printf 'Install NexPanel (HTTP port %s, HTTPS port %s, admin "%s")? [Y/n] ' "$HTTP_PORT" "$HTTPS_PORT" "$ADMIN_USER"
-    read -r a; case "$a" in n|N|no|NO) exit 1 ;; esac
+    read -r a; case "$a" in n|N|no|NO) DIED=1; exit 1 ;; esac
   fi
 fi
 
 T=$(mktemp -d)
-trap 'rm -rf "$T"' EXIT
 
 # ---- release ----
 if [ -n "$FILE" ]; then
@@ -447,7 +461,7 @@ if [ "$STREAM_CHANGED" = 1 ]; then install -o nexpanel -g nexpanel -m 755 "$R/bi
 if [ -s "$R/bin/nexstream.build" ] && { [ "$STREAM_CHANGED" = 1 ] || cmp -s "$R/bin/nexstream" $ROOT/bin/nexstream; }; then install -o nexpanel -g nexpanel -m 644 "$R/bin/nexstream.build" $ROOT/bin/nexstream.build; fi
 # GPU transcoder (beta), used by the engine only after its own test on a server with a GPU
 if [ -f "$R/bin/nexstream-gpu" ]; then install -o nexpanel -g nexpanel -m 755 "$R/bin/nexstream-gpu" $ROOT/bin/nexstream-gpu.new && mv -f $ROOT/bin/nexstream-gpu.new $ROOT/bin/nexstream-gpu; fi
-for g in render video; do getent group $g >/dev/null 2>&1 && usermod -aG $g nexpanel 2>/dev/null; done; true
+for g in render video; do getent group $g >/dev/null 2>&1 && { usermod -aG $g nexpanel 2>/dev/null || warn "could not add nexpanel to the $g group (GPU transcoding only)"; }; done
 rm -rf $ROOT/web.new && cp -a "$R/web" $ROOT/web.new && chown -R nexpanel:nexpanel $ROOT/web.new
 rm -rf $ROOT/web.old && mv $ROOT/web $ROOT/web.old && mv $ROOT/web.new $ROOT/web && rm -rf $ROOT/web.old
 for f in profile lang; do
@@ -463,7 +477,8 @@ fi
 
 # ---- start ----
 systemctl daemon-reload
-systemctl enable nexpanel-valkey nexpanel-panel nexpanel-stream nexpanel-cert.timer nexpanel-update.path nexpanel-action.path >/dev/null 2>&1
+OUT=$(systemctl enable nexpanel-valkey nexpanel-panel nexpanel-stream nexpanel-cert.timer nexpanel-update.path nexpanel-action.path 2>&1) \
+  || die "the NexPanel services could not be enabled: $(printf '%s' "$OUT" | tail -3 | tr '\n' ' ')"
 if [ "$KV_NEW" = 1 ] || [ "$KV_RESTART" = 1 ] || ! systemctl is-active -q nexpanel-valkey; then systemctl restart nexpanel-valkey; fi
 systemctl start nexpanel-cert.timer nexpanel-update.path nexpanel-action.path
 T0=$(date +%s)
@@ -523,7 +538,7 @@ PrivateTmp=yes
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable nexpanel-sshguard >/dev/null 2>&1
+systemctl enable nexpanel-sshguard >/dev/null 2>&1 || warn "SSH guard not enabled at boot: systemctl enable nexpanel-sshguard"
 if systemctl restart nexpanel-sshguard; then say "SSH guard: running (SSH brute force is blocked on every server, see the Security center)"; else warn "SSH guard did not start: journalctl -u nexpanel-sshguard -n 30"; fi
 sleep 2
 systemctl is-active -q nexpanel-stream || die "the streaming engine did not start: journalctl -u nexpanel-stream -n 50"
@@ -534,12 +549,17 @@ if [ "$BACKUP_READER" = 1 ]; then
 fi
 
 PORT_SUFFIX=":$NP_EDGE_PORT"; [ "$NP_EDGE_PORT" = 80 ] && PORT_SUFFIX=""
+# the login is shown until someone signs in (also when an installation that stopped is run again)
+NOBODY_IN=$(PGPASSWORD=$NP_DB_PASS psql -qtAX -h 127.0.0.1 -U nexpanel -d nexpanel -c "SELECT count(*) = 0 FROM users WHERE last_login IS NOT NULL" 2>/dev/null || echo f)
+LAN_IP=$( { hostname -I 2>/dev/null || true; } | awk '{print $1}')
 echo
 say "NexPanel $NEW_VERSION is running"
 echo "   Panel:     http://${NP_PUBLIC_IP:-<server-ip>}$PORT_SUFFIX/"
-if [ "$MODE" = install ]; then
-  echo "   Login:     $NP_ADMIN_USER"
-  echo "   Password:  $NP_ADMIN_PASS   (change it in My Account; also in $ENV_FILE)"
+# a VM or a server behind a router: its own address on the local network
+[ -n "$LAN_IP" ] && [ "$LAN_IP" != "${NP_PUBLIC_IP:-}" ] && echo "              http://$LAN_IP$PORT_SUFFIX/   (from the local network)"
+if [ "$MODE" = install ] || [ "$NOBODY_IN" = t ]; then
+  echo "   Login:     ${NP_ADMIN_USER:-admin}"
+  echo "   Password:  ${NP_ADMIN_PASS:-see NP_ADMIN_PASS in $ENV_FILE}   (change it in My Account; also in $ENV_FILE)"
 fi
 echo "   Ports:     HTTP $NP_EDGE_PORT, HTTPS ${NP_TLS_PORT:-443} (change them in Servers > Edit server)"
 echo "   Updates:   Updates page in the panel (or run this installer again)"

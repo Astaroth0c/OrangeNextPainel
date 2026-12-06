@@ -1,6 +1,10 @@
 # NexPanel
 
 [![Telegram](https://img.shields.io/badge/Telegram-Join%20the%20NexPanel%20group-26A5E4?logo=telegram&logoColor=white)](https://t.me/+Ir1CPMzRmSkwNTVh)
+[![Donate](https://img.shields.io/badge/Donate-Support%20NexPanel-F7931A?logo=bitcoin&logoColor=white)](https://nowpayments.io/donation/Nexpanel)
+
+> **NexPanel is free.** If it saves you time or money, please **[support its development with a donation](https://nowpayments.io/donation/Nexpanel)**
+> (Bitcoin, USDT and 300+ cryptocurrencies, via NOWPayments). Every donation helps ship new versions faster.
 
 NexPanel is a self-hosted IPTV panel and streaming server: live channels, movies, series, lines, resellers
 and load balancers in one web console. It speaks the **Xtream Codes API** (player_api.php, get.php,
@@ -162,6 +166,15 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
   is used once; the panel then uses its own SSH key.
 - The updater runs as root only through a systemd path unit, only installs a newer official release of the repository
   written in the env file, and verifies the archive checksum.
+
+## Support NexPanel
+
+NexPanel is built and maintained for free. If you use it, a donation keeps the updates coming:
+
+[![Donate with crypto](https://img.shields.io/badge/Donate%20with%20crypto-nowpayments.io%2Fdonation%2FNexpanel-F7931A?style=for-the-badge&logo=bitcoin&logoColor=white)](https://nowpayments.io/donation/Nexpanel)
+
+**https://nowpayments.io/donation/Nexpanel** — Bitcoin, Ethereum, USDT, Litecoin and 300+ other cryptocurrencies.
+The **Sponsor** button at the top of this page opens the same donation page.
 
 ## Community
 

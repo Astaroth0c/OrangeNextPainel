@@ -3,6 +3,23 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.175
+
+### Installer
+- **The installer never stops silently any more**: if a step fails, it says which step, the line and the command,
+  and that running it again continues where it stopped (keeps what is done). Two steps that could end it without
+  a word are fixed (adding the engine to the video / render groups for GPU transcoding, enabling the services).
+- **The login is shown until someone signs in**: running the installer again after an installation that stopped
+  now prints the panel address, the login and the password too.
+- **On a VM or behind a router** the installer also prints the panel's address on the local network.
+- **Backup reader 60x faster to install**: MariaDB (used to open XC_VM / XUI backup files) comes from MariaDB's fast
+  mirrors (about 20 s instead of up to 20 minutes from archive.mariadb.org), checked against its SHA-256.
+- New `install-test` workflow: a fresh install on clean Ubuntu 22.04 and 24.04 VMs (Actions tab).
+
+### Support NexPanel
+- Donations: [nowpayments.io/donation/Nexpanel](https://nowpayments.io/donation/Nexpanel) (crypto), also from the
+  repository's **Sponsor** button and at the bottom of every release.
+
 ## 1.2.174
 
 ### Watch folders (checked on a real 108 000 file Sonarr / Radarr library)
