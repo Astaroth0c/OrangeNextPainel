@@ -445,6 +445,9 @@ func failKind(err error) string {
 	if errors.Is(err, errNoKey) {
 		return "no_key"
 	}
+	if errors.Is(err, errEmpty) {
+		return "gone"
+	}
 	switch httpCode(err) {
 	case 401, 403:
 		return "refused"
@@ -624,15 +627,25 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 			h.srcIdx = (idx + 1) % len(list)
 			if hard && firstRound {
 				streamEvent(h.id, "warning", fmt.Sprintf("switching to %s (%s answered %s)", c.srcName(h.srcIdx), c.srcName(idx), msg))
-			} else if !hard {
+			} else if !hard && firstRound {
 				streamEvent(h.id, "warning", fmt.Sprintf("switching to %s after %d failed attempts (%s)", c.srcName(h.srcIdx), rt, msg))
 			}
 		case h.tries == 1 || hard && h.tries == rt:
 			streamEvent(h.id, "error", fmt.Sprintf("%s failed: %s", c.srcName(idx), msg))
 		}
+		if h.tries == rt*len(list) {
+			// once, not at every new round (a dead channel logged its switches every 10 s: 30 000 alerts a day)
+			streamEvent(h.id, "error", fmt.Sprintf("every source failed (last: %s): trying again less and less often, a viewer arriving tries at once", msg))
+		}
 		delay := time.Duration(s.ReconnDelay) * time.Second
-		if s.DownRetry > 0 && !firstRound {
+		switch {
+		case firstRound:
+		case s.DownRetry > 0:
 			delay = time.Duration(s.DownRetry) * time.Second // every source failed: the admin's pace for a down channel
+		default:
+			// every source failed: asked again less and less often (up to 2 min) instead of every few seconds for
+			// ever, like the open source restreamers; a viewer arriving still makes a new attempt at once
+			delay = min(2*time.Minute, max(delay, time.Second)<<min(h.tries/(rt*len(list)), 7))
 		}
 		switch {
 		case hard && h.tries < rt*len(list):
@@ -948,12 +961,19 @@ func (h *Hub) copyTS(ctx context.Context, cancel context.CancelFunc, r io.Reader
 				return errors.New("no data (stalled)")
 			}
 			if err == io.EOF {
+				if first {
+					return errEmpty
+				}
 				return nil
 			}
 			return shortErr(err)
 		}
 	}
 }
+
+// an XC provider answers a channel it no longer has (or an account it refuses) with an empty page: a refusal, not a
+// stream that ended
+var errEmpty = errors.New("answered without any video (channel offline at the provider)")
 
 // feed: the source's packets, through the logo worker when the channel has a logo
 func (h *Hub) feed(p []byte) {

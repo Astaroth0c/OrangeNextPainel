@@ -3,6 +3,20 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.176
+
+### Channels whose sources are dead
+- Checked on LB10: about ten 24/7 "FR :" channels (TRACE, RMC STORY, L'EQUIPE, BFM BUSINESS...) have only dead
+  sources: one provider answers HTTP 404, the other an empty page (HTTP 200, no video). The engine asked them again
+  every few seconds for ever and logged each switch: about 30 000 alerts a day.
+- **An empty answer is now a refusal** ("answered without any video (channel offline at the provider)"), like a 404:
+  the next source is tried at once instead of 3 times the same one, and the channel shows as gone at the provider.
+- **A down channel is asked less and less often**: once every source failed, 2 s, 4 s, 8 s... up to every 2 minutes
+  (unless "Retry a down channel every" is set in Settings). A viewer arriving still makes a new attempt at once, so
+  the channel plays as soon as a source works again.
+- **One alert instead of thousands**: "every source failed (last: ...)" is logged once; the switches of the next
+  rounds are no longer logged.
+
 ## 1.2.175
 
 ### Installer
