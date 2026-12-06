@@ -18,6 +18,7 @@ jobs:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -38,6 +39,16 @@ jobs:
           grep -q "Password:" install.log
           curl -fsS -o /dev/null http://127.0.0.1/api/info
           systemctl is-active nexpanel-panel nexpanel-stream nexpanel-valkey
+
+      - name: "Run again before anyone signed in (an installation that stopped): the login is shown again"
+        if: inputs.installer == 'main'
+        run: |
+          set -o pipefail
+          sudo bash install.sh --version "${{ inputs.version }}" -y 2>&1 \
+            | sed -E 's/(Password: +)[^ ]+/\1***/; s/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g' | tee install2.log
+          grep -q "already installed" install2.log
+          grep -q "Password:" install2.log
+          curl -fsS -o /dev/null http://127.0.0.1/api/info
 
       - name: Logs
         if: always()
