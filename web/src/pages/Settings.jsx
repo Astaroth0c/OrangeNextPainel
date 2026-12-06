@@ -102,6 +102,7 @@ const SECTIONS = {
       T("fast_reconnect", "Instant reconnect after a drop", "A source that played and dropped is asked again at once (viewers keep their connection). Off: the normal delay applies."),
       T("priority_backup", "Return to source 1", "While a backup source plays, source 1 is checked regularly and used again once it works"),
       N("primary_check_s", "Check source 1 every (seconds)", "How often source 1 is tested while a backup plays (10 minimum)"),
+      T("backup_stay_watched", "Stay on the backup while viewers watch", "With Return to source 1: a source 1 that works again is used only once nobody watches the channel (no switch under the viewers). A channel nobody watches goes back to source 1 at once. Off: back to source 1 as soon as it works"),
       { key: "default_user_agent", label: "Default source user agent" },
     ]],
     ["Transcode in Go (beta)", [

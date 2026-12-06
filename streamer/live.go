@@ -297,6 +297,17 @@ func hlsCounts() map[int64]int {
 	return m
 }
 
+func hlsWatching(id int64) bool {
+	hlsMu.Lock()
+	defer hlsMu.Unlock()
+	for _, s := range hlsByTok {
+		if s.hub == id && !s.moved && time.Since(s.last) < 30*time.Second {
+			return true
+		}
+	}
+	return false
+}
+
 func hlsDropKilled() {
 	hlsMu.Lock()
 	defer hlsMu.Unlock()

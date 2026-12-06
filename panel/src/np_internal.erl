@@ -4,7 +4,7 @@
 -define(ENGINE_KEYS, [<<"idle_timeout_s">>, <<"reconnect_delay_s">>, <<"reconnect_attempts">>, <<"stall_timeout_s">>, <<"default_user_agent">>, <<"dash_live_delay_s">>,
                       <<"hls_segment_s">>, <<"hls_list_size">>, <<"on_demand_wait_s">>, <<"client_prebuffer_s">>, <<"priority_backup">>,
                       <<"user_auto_kick_hours">>, <<"cloudflare">>, <<"flood_limit">>, <<"flood_seconds">>, <<"flood_ips_exclude">>,
-                      <<"timezone">>, <<"archive_stop_disk_pct">>, <<"down_retry_s">>, <<"fast_reconnect">>, <<"primary_check_s">>, <<"dash_hedge_clearkey">>,
+                      <<"timezone">>, <<"archive_stop_disk_pct">>, <<"down_retry_s">>, <<"fast_reconnect">>, <<"primary_check_s">>, <<"backup_stay_watched">>, <<"dash_hedge_clearkey">>,
                       %% NexStream phase 2: latency profile, buffer health, memory manager
                       <<"latency_profile">>, <<"dash_buffer_health">>, <<"stream_mem_limit_mb">>, <<"mem_adaptive">>, <<"dash_proxy_switch">>,
                       %% used by the load balancers' local authorization

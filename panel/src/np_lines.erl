@@ -766,7 +766,7 @@ opened(M, Node) ->
 started(F, M) ->
     Now = np_util:now(),
     case np_util:int(maps:get(<<"started">>, M, 0), 0) of
-        S when S > Now - 30 * 86400, S =< Now + 60 -> F#{<<"started">> => integer_to_binary(min(S, Now))};
+        S when S > Now - 30 * 86400, S =< Now + 60 -> F#{<<"started">> => integer_to_binary(min(S, Now)), told => true};
         _ -> F
     end.
 

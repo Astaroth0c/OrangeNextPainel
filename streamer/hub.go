@@ -104,13 +104,17 @@ type Hub struct {
 	kick       chan struct{}       // a viewer arrived on a dead channel: try again now
 	bps        float64
 	speed      float64 // speedMeter (meter), under mu
-	upSince    time.Time
-	prober     *tsProber
-	kind       atomic.Value // ts | hls | dash | audio | playlist
-	recMu      sync.Mutex
-	recs       []*recorder
-	logo       atomic.Pointer[logoPipe] // logo on the picture (logo.go)
-	rawIn      atomic.Bool              // relayed copy (server tree, previous engine): already carries the logo
+	// CPU of the channel (XC VM shows its ffmpeg's): time spent reading the source (DASH: decrypt + remux) and making
+	// what viewers get (TS ring, HLS segments, logo), as % of one core over the last 5 s (meter), under mu
+	cpuIn, cpuOut   atomic.Int64
+	cpuInP, cpuOutP float64
+	upSince         time.Time
+	prober          *tsProber
+	kind            atomic.Value // ts | hls | dash | audio | playlist
+	recMu           sync.Mutex
+	recs            []*recorder
+	logo            atomic.Pointer[logoPipe] // logo on the picture (logo.go)
+	rawIn           atomic.Bool              // relayed copy (server tree, previous engine): already carries the logo
 }
 
 func (h *Hub) srcKind() string {
@@ -405,6 +409,8 @@ func (h *Hub) stats(hls int) map[string]any {
 		total += v
 	}
 	mem["total"] = total
+	r2 := func(v float64) float64 { return math.Round(v*100) / 100 } // a passthrough channel is a few hundredths of a core
+	m["cpu"] = map[string]float64{"in": r2(h.cpuInP), "out": r2(h.cpuOutP), "total": r2(h.cpuInP + h.cpuOutP)}
 	m["mem"], m["ts_viewers"], m["hls_viewers"] = mem, int(h.viewers.Load()-h.relays.Load()), hls
 	m["standby"], m["ahead_cap_s"] = h.standby.Load(), h.capMs.Load()/1000
 	if lp := h.lat.Load(); lp != nil {
@@ -555,6 +561,10 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		var back atomic.Bool
 		if idx > 0 && (cfg().PriorityBackup || c.Relay != "") {
 			go h.probePrimary(pctx, c, pcancel, &back)
+		}
+		if c.Relay != "" && src == c.Relay {
+			bc := sc
+			go h.relayBeacon(pctx, src, &bc)
 		}
 		err := h.pull(pctx, src, &sc, func() {
 			upAt = time.Now()
@@ -721,24 +731,50 @@ func (h *Hub) hardDown() bool {
 	return h.lastHard
 }
 
-// probePrimary checks source 1 every minute while a backup source is playing
+// probePrimary checks source 1 every minute while a backup source is playing. With "stay on the backup while viewers
+// watch" (on by default), a source 1 that works again is used only once nobody watches (no switch under the viewers)
 func (h *Hub) probePrimary(ctx context.Context, c Content, cancel context.CancelFunc, back *atomic.Bool) {
-	t := time.NewTicker(time.Duration(max(10, cfg().PrimaryCheck)) * time.Second)
+	every := time.Duration(max(10, cfg().PrimaryCheck)) * time.Second
+	t := time.NewTicker(min(every, 5*time.Second))
 	defer t.Stop()
+	next, told := time.Now().Add(every), false
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			first := c.srcList()[0]
-			fc := c.srcCfg(first)
-			if sourceAlive(ctx, first, &fc) {
-				back.Store(true)
-				cancel()
-				return
-			}
 		}
+		stay := c.Relay == "" && cfg().backupStay()
+		if told {
+			if stay && h.watched() {
+				continue // source 1 known back: waiting for the last viewer, without asking the provider
+			}
+		} else if time.Now().Before(next) {
+			continue
+		}
+		next = time.Now().Add(every)
+		first := c.srcList()[0]
+		fc := c.srcCfg(first)
+		if !sourceAlive(ctx, first, &fc) {
+			told = false
+			continue
+		}
+		if stay && h.watched() {
+			if !told {
+				told = true
+				streamEvent(h.id, "info", fmt.Sprintf("%s works again, staying on the backup while viewers watch", c.srcName(0)))
+			}
+			continue
+		}
+		back.Store(true)
+		cancel()
+		return
 	}
+}
+
+// watched: someone plays the channel here (MPEG-TS, HLS), or on a server relaying it (relay.go: what it tells)
+func (h *Hub) watched() bool {
+	return h.viewers.Load()-h.relays.Load() > 0 || hlsWatching(h.id) || h.relayWatched()
 }
 
 func sourceAlive(ctx context.Context, src string, c *Content) bool {
@@ -784,6 +820,8 @@ func (h *Hub) meter(ctx context.Context) {
 	defer t.Stop()
 	var sp speedMeter
 	var rm rateMeter
+	var lastIn, lastOut int64
+	last := time.Now()
 	for {
 		select {
 		case <-ctx.Done():
@@ -794,6 +832,14 @@ func (h *Hub) meter(ctx context.Context) {
 			h.mu.Lock()
 			h.bps = rm.tick(now, cur, pts)
 			h.speed = sp.tick(now, pts, online, h.upSince)
+			in, out := h.cpuIn.Load(), h.cpuOut.Load()
+			if ds := h.dash.Load(); ds != nil {
+				in += ds.cpu.Load()
+			}
+			if wall := float64(now.Sub(last)); wall > 0 {
+				h.cpuInP, h.cpuOutP = max(0, float64(in-lastIn))/wall*100, max(0, float64(out-lastOut))/wall*100
+			}
+			lastIn, lastOut, last = in, out, now
 			h.mu.Unlock()
 		}
 	}
@@ -985,6 +1031,8 @@ func (h *Hub) feed(p []byte) {
 
 // feedOut writes packets for the viewers: segmenter records keyframe offsets relative to the ring
 func (h *Hub) feedOut(p []byte) {
+	t0 := time.Now()
+	defer func() { h.cpuOut.Add(int64(time.Since(t0))) }()
 	h.rmu.RLock()
 	base := h.w
 	h.rmu.RUnlock()

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -32,6 +34,11 @@ func serveRelay(w http.ResponseWriter, r *http.Request, idS, childS, tokS string
 		http.Error(w, "forbidden", http.StatusForbidden)
 		return
 	}
+	if v := r.URL.Query().Get("watch"); v != "" { // the child tells whether anyone watches the channel there
+		beaconSet(id, child, v == "1")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	c, err := streamCfg(id)
 	if err != nil || !c.Enabled || !onNode(c) || c.halted() {
 		http.Error(w, "channel not on this server", http.StatusNotFound)
@@ -54,4 +61,103 @@ func serveRelay(w http.ResponseWriter, r *http.Request, idS, childS, tokS string
 	}
 	w.WriteHeader(200)
 	pumpTS(w, r, h, nil, &tsHand{relay: true})
+}
+
+// beacons: what each child server relaying a channel last told (anyone watching there), for "stay on the backup while
+// viewers watch": a 24/7 relay nobody watches on the child does not hold the channel on its backup
+type beaconKey struct{ hub, child int64 }
+
+type beacon struct {
+	watched bool
+	at      time.Time
+}
+
+var (
+	beaconMu    sync.Mutex
+	beacons     = map[beaconKey]beacon{}
+	beaconPurge time.Time
+)
+
+func beaconSet(hub, child int64, watched bool) {
+	beaconMu.Lock()
+	defer beaconMu.Unlock()
+	now := time.Now()
+	beacons[beaconKey{hub, child}] = beacon{watched, now}
+	if now.Sub(beaconPurge) > time.Minute {
+		beaconPurge = now
+		for k, b := range beacons {
+			if now.Sub(b.at) > 2*time.Minute {
+				delete(beacons, k)
+			}
+		}
+	}
+}
+
+// relayWatched: a child relaying the channel counts as watching unless it told it has nobody (its last word, < 25 s);
+// a child that never told (older engine, or just connected) counts as watching
+func (h *Hub) relayWatched() bool {
+	n := int(h.relays.Load())
+	if n <= 0 {
+		return false
+	}
+	beaconMu.Lock()
+	defer beaconMu.Unlock()
+	told := 0
+	for k, b := range beacons {
+		if k.hub == h.id && time.Since(b.at) < 25*time.Second {
+			if b.watched {
+				return true
+			}
+			told++
+		}
+	}
+	return told < n
+}
+
+// relayBeacon: a child pulling the channel from its parent tells it whether anyone watches here, at once when it
+// changes and every 10 s; an older parent (no 204) is not asked again for this connection
+func (h *Hub) relayBeacon(ctx context.Context, src string, c *Content) {
+	sep := "?"
+	if strings.Contains(src, "?") {
+		sep = "&"
+	}
+	t := time.NewTicker(2 * time.Second)
+	defer t.Stop()
+	last, at := -1, time.Time{}
+	for {
+		v := 0
+		if h.watched() {
+			v = 1
+		}
+		if v != last || time.Since(at) >= 10*time.Second {
+			at = time.Now()
+			switch beaconSend(ctx, src+sep+"watch="+strconv.Itoa(v), c) {
+			case http.StatusNoContent:
+				last = v
+			case 0: // not reached: told again at the next round
+			default:
+				return
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func beaconSend(ctx context.Context, u string, c *Content) int {
+	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	req, err := newUpstreamReq("GET", u, c)
+	if err != nil {
+		return 0
+	}
+	resp, err := chanClient(c.Proxy, c.ID).Do(req.WithContext(rctx))
+	if err != nil {
+		return 0
+	}
+	resp.Body.Close()
+	return resp.StatusCode
 }

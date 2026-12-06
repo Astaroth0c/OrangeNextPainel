@@ -358,6 +358,25 @@ const KV = ({ k, v, testid, tone = "text-slate-200" }) => (
   <div className="flex justify-between gap-3 py-0.5 text-[11px]"><span className="text-slate-500 shrink-0">{k}</span><span className={`font-mono text-right break-words min-w-0 ${tone}`} data-testid={testid}>{v ?? "—"}</span></div>
 );
 
+// RAM and CPU of the channel, like XC VM per stream; DASH / ClearKey: what the engine holds to read the source, then
+// the MPEG-TS and HLS sent to viewers
+// a server not updated yet does not measure the CPU of its channels: "—", not 0 %
+const pct = (v) => (typeof v === "number" ? `${v.toFixed(v < 1 ? 2 : 1)} %` : "—");
+function ChannelUsage({ st, id }) {
+  if (!st?.mem) return null;
+  const m = st.mem, c = st.cpu || {};
+  const dash = m.dash_cache != null;
+  return (
+    <>
+      <KV k="RAM" v={fmt.bytes(m.total)} testid={`stream-details-ram-${id}`} tone="text-violet-300" />
+      {dash && <KV k="· DASH engine" v={fmt.bytes((m.dash_cache || 0) + (m.rend || 0))} testid={`stream-details-ram-dash-${id}`} />}
+      <KV k={dash ? "· MPEG-TS / HLS out" : "· MPEG-TS / HLS"} v={`${fmt.bytes(m.ring || 0)} / ${fmt.bytes(m.hls || 0)}`} testid={`stream-details-ram-out-${id}`} />
+      <KV k="CPU (of one core)" v={pct(c.total)} testid={`stream-details-cpu-${id}`} tone="text-violet-300" />
+      <KV k={dash ? "· DASH decrypt + remux / out" : "· source / out"} v={st.cpu ? `${pct(c.in)} / ${pct(c.out)}` : "—"} testid={`stream-details-cpu-split-${id}`} />
+    </>
+  );
+}
+
 export function StreamDetails({ r, lookups = {}, onProbe }) {
   const st = r._st;
   const i = st?.info || {};
@@ -383,6 +402,7 @@ export function StreamDetails({ r, lookups = {}, onProbe }) {
           {r.stream_type !== "created" && <KV k="Source in use" v={st ? `${st.source} of ${st.sources}` : `${(r.sources || []).length} configured`} testid={`stream-details-source-${r.id}`} />}
           <KV k="Taken from" v={st ? (st.via === "parent" ? "Parent server (loopback)" : "Source") : "—"} testid={`stream-details-via-${r.id}`} />
           {st?.error ? <KV k="Last error" v={hideUrls(st.error)} tone="text-rose-300" testid={`stream-details-error-${r.id}`} /> : null}
+          <ChannelUsage st={st} id={r.id} />
         </Box>
         <Box icon={Video} title="Video" testid={`stream-details-video-${r.id}`}>
           {i.video ? (
@@ -406,7 +426,7 @@ export function StreamDetails({ r, lookups = {}, onProbe }) {
             return (
               <div key={id} className="flex items-center justify-between gap-2 py-0.5 text-[11px]" data-testid={`stream-details-node-${r.id}-${id}`}>
                 <span className="truncate">{srv(id)}{tree[String(id)] ? <span className="text-slate-500"> ← {srv(tree[String(id)])}</span> : null}</span>
-                <span className="flex items-center gap-2 shrink-0">{n ? <><span className="font-mono text-blue-300">{n.viewers || 0}</span><Status value={n.status || "idle"} /></> : <Status value="idle" />}</span>
+                <span className="flex items-center gap-2 shrink-0">{n?.mem ? <span className="font-mono text-slate-400" data-testid={`stream-details-node-usage-${r.id}-${id}`}>{fmt.bytes(n.mem.total)} · {pct(n.cpu?.total)}</span> : null}{n ? <><span className="font-mono text-blue-300">{n.viewers || 0}</span><Status value={n.status || "idle"} /></> : <Status value="idle" />}</span>
               </div>
             );
           })}

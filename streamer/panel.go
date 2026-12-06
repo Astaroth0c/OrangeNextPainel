@@ -323,6 +323,7 @@ type Settings struct {
 	DownRetry     int   `json:"down_retry_s"`
 	FastReconnect *bool `json:"fast_reconnect"`
 	PrimaryCheck  int   `json:"primary_check_s"`
+	BackupStay    *bool `json:"backup_stay_watched"` // source 1 back: switch only once nobody watches (nil = on)
 	// ClearKey channels: a slow segment is asked a second time on another connection (off by default: twice the bandwidth)
 	HedgeClearKey *bool `json:"dash_hedge_clearkey"`
 	ProxySwitch   bool  `json:"dash_proxy_switch"` // pathhealth.go: late segments / failing proxies may go by the other proxies of the group
@@ -473,6 +474,7 @@ func applySettings(s Settings) {
 		set.AllowCC, set.BlockHosting, set.BlockVPN = s.AllowCC, s.BlockHosting, s.BlockVPN
 		set.DownRetry = max(0, s.DownRetry)
 		set.FastReconnect, set.HedgeClearKey, set.ProxySwitch = s.FastReconnect, s.HedgeClearKey, s.ProxySwitch
+		set.BackupStay = s.BackupStay
 		set.BufferHealth = s.BufferHealth
 		set.MemLimitMB, set.Adaptive = max(0, s.MemLimitMB), s.Adaptive
 		set.SSLOff, set.LinkPins = s.SSLOff, s.LinkPins
@@ -486,6 +488,7 @@ func applySettings(s Settings) {
 }
 
 func (s Settings) fastReconnect() bool { return s.FastReconnect == nil || *s.FastReconnect }
+func (s Settings) backupStay() bool    { return s.BackupStay == nil || *s.BackupStay }
 
 // on unless Settings turns it off (1.2.145: a duplicate only for a segment at risk, by another proxy of its group, half the bytes at most)
 func (s Settings) hedgeClearKey() bool { return s.HedgeClearKey == nil || *s.HedgeClearKey }

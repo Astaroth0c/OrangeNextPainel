@@ -1505,7 +1505,9 @@ func (p *dashPull) run(ctx context.Context) error {
 func (p *dashPull) emit(pc piece, batch []muxSample) {
 	p.deadline = time.Time{}
 	p.o.pos, p.o.src = pc.end, p.src
+	t0 := time.Now()
 	p.o.mux.write(batch)
+	p.h.cpuIn.Add(int64(time.Since(t0)))
 	if out := p.o.mux.take(); len(out) > 0 {
 		p.h.feed(out)
 		p.o.mux.recycle(out)

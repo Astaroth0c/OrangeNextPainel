@@ -1276,3 +1276,6 @@ CREATE TABLE IF NOT EXISTS stream_source_tests (
   result    jsonb NOT NULL,
   PRIMARY KEY (stream_id, source)
 );
+
+-- 1.2.177: source 1 back while a backup plays: switch only once nobody watches (Settings > Streaming)
+INSERT INTO settings(key, value) VALUES ('backup_stay_watched', 'true') ON CONFLICT (key) DO NOTHING;

@@ -115,7 +115,9 @@ merge_nodes(Local) ->
     end, L0, Lbs).
 
 node_state(I, V) ->
-    N = #{<<"id">> => I, <<"status">> => maps:get(<<"status">>, V, <<>>), <<"viewers">> => maps:get(<<"viewers">>, V, 0)},
+    N0 = #{<<"id">> => I, <<"status">> => maps:get(<<"status">>, V, <<>>), <<"viewers">> => maps:get(<<"viewers">>, V, 0)},
+    %% RAM and CPU of the channel on that server (like XC VM per stream)
+    N = maps:merge(N0, maps:with([<<"mem">>, <<"cpu">>], V)),
     case maps:get(<<"speed">>, V, undefined) of S when is_number(S) -> N#{<<"speed">> => S}; _ -> N end.
 
 %% a channel on several servers shows its slowest speed (XC VM's ffmpeg speed, per server in "nodes")

@@ -61,3 +61,37 @@ func TestDeadSourcesBackOff(t *testing.T) {
 	}
 	t.Logf("viewer playing %s after the source came back", d.Round(10*time.Millisecond))
 }
+
+// a dead first source (empty page) with a working backup: the backup plays at once and the channel stays on it (the
+// empty page is never taken for the first source being back)
+func TestDeadSourceSwitchesToBackup(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(st *Settings) { st.ReconnTries, st.ReconnDelay, st.DownRetry, st.PrimaryCheck = 3, 1, 0, 10 })
+	var hitsA atomic.Int32
+	a := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hitsA.Add(1)
+		w.Header().Set("Content-Type", "text/html; charset=UTF-8")
+	}))
+	defer a.Close()
+	bk := httptest.NewServer(http.HandlerFunc(tsSource(t)))
+	defer bk.Close()
+	h := getHub(990402, Content{Sources: []string{a.URL + "/live/u/p/1.ts", bk.URL + "/backup/2.ts"}, Enabled: true, AlwaysOn: true})
+	defer stopHub(990402, true)
+	edge := liveEdge(h)
+	defer edge.Close()
+	resp, d := edgeFirst(t, edge.URL)
+	resp.Body.Close()
+	if resp.Header.Get("X-Live") != "live" || d > 5*time.Second {
+		t.Fatalf("the backup must play at once: %q after %s", resp.Header.Get("X-Live"), d)
+	}
+	time.Sleep(25 * time.Second)
+	h.mu.Lock()
+	idx := h.srcIdx
+	h.mu.Unlock()
+	if idx != 1 {
+		t.Fatalf("the channel left the working backup for the dead first source (source %d)", idx+1)
+	}
+	t.Logf("backup playing %s after start, still on it 25 s later; dead source asked %d times", d.Round(10*time.Millisecond), hitsA.Load())
+}

@@ -461,6 +461,7 @@ func firstNonEmpty(a ...string) string {
 
 type dashSession struct {
 	mu       sync.Mutex
+	cpu      atomic.Int64    // ns spent decrypting / parsing its segments (the channel's CPU, Hub.meter)
 	ctx      context.Context // the pull: downloads started ahead or by HLS viewers stop with it
 	url      string
 	c        Content
@@ -1070,6 +1071,8 @@ func (d *dashSession) samples(ctx context.Context, r *dashRep, s dashSeg) (*mp4T
 	if err != nil {
 		return nil, nil, err
 	}
+	t0 := time.Now()
+	defer func() { d.cpu.Add(int64(time.Since(t0))) }()
 	return e.decode(tracks, d.keys)
 }
 

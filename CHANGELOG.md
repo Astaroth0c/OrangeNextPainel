@@ -3,6 +3,28 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.177
+
+### Live connections
+- **A viewer kicked after "Disconnect viewers after (hours)" starts again at 0**: the engine did close the
+  connections after 8 h (restreamers excepted, like XC VM / XUI), but the app reconnected at once with the same
+  connection and Live connections kept its old start (9-10 h shown). The start the server tells is now used.
+
+### Live streams
+- **RAM and CPU of each channel** in its details (like XC VM per stream), and per server in the Servers box:
+  - RAM: total, and for DASH / ClearKey channels what the engine holds to read the source (segments, decrypt) then
+    the MPEG-TS and HLS sent to the viewers;
+  - CPU in % of one core over the last 5 s: reading the source (DASH: decrypt + remux) / making what viewers get.
+
+### Backup sources
+- **Stay on the backup while viewers watch** (Settings > Streaming, on by default): when source 1 works again while
+  a backup plays, the channel stays on the backup as long as someone watches it (MPEG-TS, HLS, or a server relaying
+  it), so the viewers get no switch; once nobody watches, it goes back to source 1 within a few seconds. A dead
+  source 1 is never taken as back (an empty page or an error is not video). Off: back to source 1 as soon as it works.
+- **A load balancer relaying the channel counts only if someone watches there**: the LB tells the server it pulls
+  the channel from whether it has viewers (at once when it changes, then every 10 s). A 24/7 relay nobody watches no
+  longer holds the channel on its backup; an LB with viewers does. An LB on an older version counts as watching.
+
 ## 1.2.176
 
 ### Channels whose sources are dead
