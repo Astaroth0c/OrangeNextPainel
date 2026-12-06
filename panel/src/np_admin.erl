@@ -733,6 +733,28 @@ handle(<<"GET">>, [<<"epg">>, <<"langs">>], Req, _U) ->
     np_util:ok(Req, np_epgmatch:langs(np_util:int(np_util:qv(Req, <<"source">>, <<"0">>), 0), np_util:qv(Req, <<"channel">>, <<>>)));
 handle(<<"GET">>, [<<"epg">>, <<"channels">>], Req, _U) ->
     np_util:ok(Req, np_epgmatch:search(np_util:int(np_util:qv(Req, <<"source">>, <<"0">>), 0), np_util:qv(Req, <<"q">>, <<>>)));
+handle(<<"GET">>, [<<"categories">>, Id, <<"channels">>], Req, _U) ->
+    %% Categories > edit > Channel order: its channels in the order apps, playlists, MAG and Enigma2 show them
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(json_build_object('id', s.id, 'name', s.name, 'logo', s.logo, 'enabled', s.enabled) "
+                         "ORDER BY s.sort, s.id), '[]') FROM streams s WHERE s.category_id = $1 OR $1 = ANY(s.category_ids)", [np_util:int(Id, 0)]),
+    np_util:ok(Req, J);
+handle(<<"POST">>, [<<"categories">>, Id, <<"channel_order">>], Req, U) ->
+    %% the list order becomes the Sort order of its channels; the ones not in the list (added meanwhile) go after
+    {B, R} = np_util:body(Req),
+    Cat = np_util:int(Id, 0),
+    Ids = [I || I <- [np_util:int(X, 0) || X <- maps:get(<<"ids">>, B, [])], I > 0],
+    case Ids of
+        [] -> np_util:err(R, 400, <<"Nothing to reorder">>);
+        _ ->
+            {ok, N} = np_db:q(<<"WITH o AS (SELECT id, min(n) AS n FROM unnest($1::bigint[]) WITH ORDINALITY u(id, n) GROUP BY id), "
+                                "c AS (SELECT s.id, s.sort FROM streams s WHERE s.category_id = $2 OR $2 = ANY(s.category_ids)), "
+                                "p AS (SELECT c.id, coalesce(o.n, (SELECT max(n) FROM o) + row_number() OVER (PARTITION BY o.n IS NULL ORDER BY c.sort, c.id)) AS n "
+                                "FROM c LEFT JOIN o ON o.id = c.id) "
+                                "UPDATE streams s SET sort = p.n FROM p WHERE s.id = p.id AND s.sort IS DISTINCT FROM p.n::int">>, [Ids, Cat]),
+            np_cache:bump(),
+            np_log:act(U, np_util:ip(R), <<"channel_order">>, <<"categories">>, Cat, #{<<"channels">> => length(Ids)}),
+            np_util:ok(R, #{<<"affected">> => N})
+    end;
 handle(<<"POST">>, [<<"categories">>, <<"order">>], Req, U) ->
     %% Categories > Reorder (drag and drop, like XC VM): the list order becomes the sort order of that type
     {B, R} = np_util:body(Req),

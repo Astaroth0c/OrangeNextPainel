@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.179
+
+### Categories
+- **Order of the channels inside a live category** (like XC VM / XUI): Categories > Live > edit a category >
+  Channel order lists its channels as your clients get them. Drag them or use the arrows (one step, to the top, to the
+  bottom), sort A → Z, find one by name, then Save: apps (player API), playlists (M3U), MAG and Enigma2 show them in
+  this order. A channel added to the category later, or moved into it, goes at its end. The order of the categories
+  themselves stays in Category order (the button above the list, renamed from Reorder).
+- Used with Settings > Playlists & API > "Channel order in apps" = "Category order, then channel order" (the
+  default); with the bouquet order, the editor says so.
+
 ## 1.2.178
 
 ### Load balancers

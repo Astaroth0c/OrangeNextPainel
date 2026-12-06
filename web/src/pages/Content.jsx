@@ -13,6 +13,7 @@ import { TranscodeField } from "./Overlay";
 import { AddToBouquet } from "./BouquetEditor";
 import { PreviewBtn } from "./Preview";
 import { CategoryOrder } from "./CategoryOrder";
+import { CategoryChannels } from "./CategoryChannels";
 import { RestartCount, RestartDetails, RestartWindow, StreamStatus } from "./StreamRestarts";
 import { AutoRestartField, restartOn, restartText } from "./AutoRestart";
 import { BouquetsPick, ContainerPick, M3uImport, SeasonAdd, saveBouquets } from "./VodAdd";
@@ -718,13 +719,18 @@ function CategoryList({ kind, label }) {
   return (<>
     <ResourcePage compact testid={`categories-${kind}`} lookups={lk} title={`${label} categories`} endpoint="/admin/categories" baseQuery={{ kind }}
       createLabel="Add category" defaults={{ kind, sort: 0 }} bulk={["delete"]} reloadKey={rk}
-      header={() => <Button icon={ArrowUpDown} onClick={() => setOrder(true)} data-testid="category-reorder-btn">Reorder</Button>}
+      beforeSave={({ _channel_order, ...b }) => b}
+      onSaved={async (saved, edit) => {
+        if (edit.id && edit.form._channel_order) await api(`/admin/categories/${edit.id}/channel_order`, { method: "POST", body: { ids: edit.form._channel_order } });
+      }}
+      header={() => <Button icon={ArrowUpDown} onClick={() => setOrder(true)} data-testid="category-reorder-btn">Category order</Button>}
       fields={[
         { key: "name", label: "Name", required: true },
         { key: "kind", label: "Type", type: "select", options: KINDS, placeholder: undefined, stringValue: true },
         { key: "sort", label: "Sort order", type: "number" },
         { key: "is_adult", label: "Adult content", type: "toggle", toggleLabel: "Parental control", hint: "Like XC VM: MAG boxes lock it behind the parental PIN and apps receive is_adult = 1. Names with Adult, XXX, Porn or 18+ are ticked when the category is created." },
         { key: "epg_source_id", label: "Automatic TV guide", type: "select", show: (v) => v.kind === "live", optionsFrom: (l) => (l.epg_sources || []).map((e) => ({ value: e.id, label: e.name })), placeholder: "None", hint: "Channels of this category are linked to this guide automatically. Unsure ones are listed in TV Guide > To review." },
+        { key: "_channel_order", label: "Channel order", type: "custom", full: true, show: (v) => v.kind === "live" && !!v.id, render: (v, set) => <CategoryChannels id={v.id} value={v._channel_order} onChange={(ids) => set("_channel_order", ids)} />, hint: "The order of the channels inside this category for your clients. The order of the categories themselves: Category order, above the list." },
       ]}
       columns={[
         { key: "name", label: "Name", sort: true, render: (r) => <span className="font-medium">{r.name}{r.is_adult && <span data-testid={`category-adult-${r.id}`} title="Adult content: parental control" className="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300">18+</span>}</span> },

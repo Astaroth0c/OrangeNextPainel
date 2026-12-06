@@ -1279,3 +1279,16 @@ CREATE TABLE IF NOT EXISTS stream_source_tests (
 
 -- 1.2.177: source 1 back while a backup plays: switch only once nobody watches (Settings > Streaming)
 INSERT INTO settings(key, value) VALUES ('backup_stay_watched', 'true') ON CONFLICT (key) DO NOTHING;
+
+-- 1.2.179: Categories > edit > Channel order: a channel added to (or moved into) a category goes at its end, also
+-- after the admin ordered it (Sort order, then ID inside the category)
+CREATE OR REPLACE FUNCTION np_stream_sort_end() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.category_id IS NOT NULL AND ((TG_OP = 'INSERT' AND NEW.sort = 0)
+      OR (TG_OP = 'UPDATE' AND NEW.category_id IS DISTINCT FROM OLD.category_id AND NEW.sort = OLD.sort)) THEN
+    NEW.sort := coalesce((SELECT max(sort) FROM streams WHERE category_id = NEW.category_id AND id <> NEW.id), 0) + 1;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS np_stream_sort_end ON streams;
+CREATE TRIGGER np_stream_sort_end BEFORE INSERT OR UPDATE OF category_id ON streams FOR EACH ROW EXECUTE FUNCTION np_stream_sort_end();
