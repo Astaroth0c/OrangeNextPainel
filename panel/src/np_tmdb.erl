@@ -1,5 +1,6 @@
 -module(np_tmdb).
--export([search/3, search/4, details/2, details/3, best/4, season/3, season_full/3, enabled/0, save/4, fill_series/2, by_ids/3, tvdb/1, tvdb_only/1]).
+-export([search/3, search/4, details/2, details/3, best/4, season/3, season_full/3, enabled/0, save/4, fill_series/2, by_ids/3, tvdb/1, tvdb_only/1,
+         tvdb_number/3]).
 
 %% Lang: TMDB language (e.g. fr-CA) of a title or forced by a watch folder; <<>> = the panel setting
 
@@ -260,6 +261,24 @@ tvdb(Path) ->
     end.
 
 tvdb_only(Id) -> is_integer(Id) andalso Id >= ?TVDB.
+
+%% season / episode of a file named by its number only, like Sonarr: the absolute number of the "[tvdbid-N]" show when it
+%% falls in the file's season folder (or there is no season folder), else that number in the folder's season, else the
+%% absolute number anywhere; without TVDB data: the folder's season (1 without one)
+tvdb_number(Path, FSeason, N) ->
+    Eps = case ids(Path) of
+              {_, undefined} -> [];
+              {_, Tv} -> case catch skyhook(Tv) of M when is_map(M) -> tvdb_eps(M); _ -> [] end
+          end,
+    Abs = [{S, E} || #{<<"absoluteEpisodeNumber">> := A, <<"seasonNumber">> := S, <<"episodeNumber">> := E} <- Eps, A =:= N, is_integer(E)],
+    InFolder = [x || #{<<"seasonNumber">> := S, <<"episodeNumber">> := E} <- Eps, S =:= FSeason, E =:= N],
+    case {[X || X = {S, _} <- Abs, FSeason =:= undefined orelse S =:= FSeason], InFolder, Abs} of
+        {[X | _], _, _} -> X;
+        {[], [_ | _], _} -> {FSeason, N};
+        {[], [], [X | _]} when FSeason =/= 0 -> X;
+        _ when FSeason =:= undefined -> {1, N};
+        _ -> {FSeason, N}
+    end.
 
 skyhook(Tv) ->
     K = {np_skyhook, Tv},

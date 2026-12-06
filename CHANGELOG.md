@@ -3,6 +3,26 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.174
+
+### Watch folders (checked on a real 108 000 file Sonarr / Radarr library)
+- **Episodes named by their number only are added**, placed like Sonarr does with the show's TVDB numbering
+  (the "[tvdbid-N]" of the folder): "One.Piece.E1106", "Beyblade.X.E082", "Leadale - 03 MULTI", "Twin Peaks - 20"
+  (absolute number: season 2 episode 12), "The Order (2019) x 01", "02 Préretraite" in a "Season 3" folder. Also read:
+  "The.Offer.S01.Ep01", "S03-E05" and seasons named by year ("Season 2026" / "S2026E19", "S2009E01"). They were left
+  as "No season / episode number" (184 files on our server).
+- **A file dated in the future** (a copy kept a wrong date, e.g. 2098) is no longer shown "Still being copied" for
+  ever: it is added.
+- **No more episode / movie taken by a file of another folder**: when TMDB gives two folders the same show (e.g. a
+  show and its spin-off), a bigger file of the other folder replaced the episode (wrong episode played). A bigger file
+  still replaces in the same folder (Sonarr / Radarr upgrade); from another folder it is now listed "Already in the
+  panel (its file is in another folder)".
+- **A file NexPanel may not read** (owner-only permission) says so: "The server cannot open this file: no read
+  permission..." instead of "Not a readable video file", and is added at the next scan once readable.
+- Results of files that are gone (renamed or replaced by Sonarr while copying) are cleared instead of staying
+  "Still being copied" for ever.
+- Episode names with a long season / episode number are no longer cut (players showed "S20E10" for S2026E105).
+
 ## 1.2.173
 
 ### Live connections

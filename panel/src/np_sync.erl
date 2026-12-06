@@ -117,7 +117,7 @@ sel(<<"movies">>) ->
      "'sub', ARRAY(SELECT s->>'path' FROM jsonb_array_elements(x.subtitles) s), 'ua', x.user_agent, 'hd', x.headers, 'px', coalesce(p.url, ''))"};
 sel(<<"episodes">>) ->
     {"episodes x JOIN series se ON se.id = x.series_id LEFT JOIN source_proxies p ON p.id = x.proxy_id AND p.enabled",
-     "json_build_object('id', x.id, 's', x.series_id, 'n', se.name || ' S' || lpad(x.season::text, 2, '0') || 'E' || lpad(x.episode::text, 2, '0'), "
+     "json_build_object('id', x.id, 's', x.series_id, 'n', se.name || ' S' || lpad(x.season::text, greatest(2, length(x.season::text)), '0') || 'E' || lpad(x.episode::text, greatest(2, length(x.episode::text)), '0'), "
      "'src', x.source, 'ct', x.container, 'en', x.enabled AND se.enabled, 'sv', coalesce(x.server_id, 0), "
      "'sub', ARRAY(SELECT s->>'path' FROM jsonb_array_elements(x.subtitles) s), 'px', coalesce(p.url, ''))"}.
 

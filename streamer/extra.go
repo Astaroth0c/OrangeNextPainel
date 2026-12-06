@@ -28,6 +28,12 @@ type scanFile struct {
 // a file changed in the last 30 s is still being copied or downloaded (XC_VM waits the same)
 const fileStable = 30 * time.Second
 
+// a file dated in the future (wrong date kept by a copy, e.g. 2098) is not being written: it would wait for ever
+func writing(mt time.Time) bool {
+	age := time.Since(mt)
+	return age > -time.Minute && age < fileStable
+}
+
 // handleScan lists video files under a folder of this server (watch folders); exts = the folder's allowed extensions (empty = all)
 func handleScan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
@@ -74,7 +80,7 @@ func handleScan(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		if info, err := d.Info(); err == nil && info.Size() > 0 {
-			files = append(files, scanFile{p, info.Size(), info.ModTime().Unix(), time.Since(info.ModTime()) < fileStable})
+			files = append(files, scanFile{p, info.Size(), info.ModTime().Unix(), writing(info.ModTime())})
 		}
 		if len(files) >= 200000 {
 			return filepath.SkipAll

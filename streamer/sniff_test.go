@@ -69,19 +69,19 @@ func TestSniffContainers(t *testing.T) {
 		data       []byte
 		want       mediaSniff
 	}{
-		{"mp4 named mkv", "a.mkv", mp4, mediaSniff{"mp4", "ok", 720}},
-		{"mp4 cut in its data", "b.mp4", mp4[:len(mp4)-1000], mediaSniff{"mp4", "incomplete", 720}},
-		{"mp4 without index", "c.mp4", noMoov, mediaSniff{"mp4", "incomplete", 0}},
-		{"quicktime", "d.mp4", mov, mediaSniff{"mov", "ok", 720}},
-		{"m4v", "e.mp4", m4v, mediaSniff{"m4v", "ok", 720}},
-		{"mkv named mp4", "f.mp4", mkv, mediaSniff{"mkv", "ok", 1080}},
-		{"mkv cut", "g.mkv", mkv[:len(mkv)-2000], mediaSniff{"mkv", "incomplete", 1080}},
-		{"webm", "h.mkv", fakeMKV("webm", 480, 100), mediaSniff{"webm", "ok", 480}},
-		{"avi", "i.avi", avi, mediaSniff{"avi", "ok", 0}},
-		{"avi cut", "j.avi", avi[:100], mediaSniff{"avi", "incomplete", 0}},
-		{"ts named mp4", "k.mp4", ts, mediaSniff{"ts", "ok", 0}},
-		{"error page", "l.mkv", []byte("<html><body>404 Not Found</body></html>"), mediaSniff{"", "unreadable", 0}},
-		{"zeros", "m.mkv", make([]byte, 4096), mediaSniff{"", "unreadable", 0}},
+		{"mp4 named mkv", "a.mkv", mp4, mediaSniff{"mp4", "ok", 720, ""}},
+		{"mp4 cut in its data", "b.mp4", mp4[:len(mp4)-1000], mediaSniff{"mp4", "incomplete", 720, ""}},
+		{"mp4 without index", "c.mp4", noMoov, mediaSniff{"mp4", "incomplete", 0, ""}},
+		{"quicktime", "d.mp4", mov, mediaSniff{"mov", "ok", 720, ""}},
+		{"m4v", "e.mp4", m4v, mediaSniff{"m4v", "ok", 720, ""}},
+		{"mkv named mp4", "f.mp4", mkv, mediaSniff{"mkv", "ok", 1080, ""}},
+		{"mkv cut", "g.mkv", mkv[:len(mkv)-2000], mediaSniff{"mkv", "incomplete", 1080, ""}},
+		{"webm", "h.mkv", fakeMKV("webm", 480, 100), mediaSniff{"webm", "ok", 480, ""}},
+		{"avi", "i.avi", avi, mediaSniff{"avi", "ok", 0, ""}},
+		{"avi cut", "j.avi", avi[:100], mediaSniff{"avi", "incomplete", 0, ""}},
+		{"ts named mp4", "k.mp4", ts, mediaSniff{"ts", "ok", 0, ""}},
+		{"error page", "l.mkv", []byte("<html><body>404 Not Found</body></html>"), mediaSniff{"", "unreadable", 0, ""}},
+		{"zeros", "m.mkv", make([]byte, 4096), mediaSniff{"", "unreadable", 0, ""}},
 	}
 	for _, c := range cases {
 		p := filepath.Join(dir, c.file)

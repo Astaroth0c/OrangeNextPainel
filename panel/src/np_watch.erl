@@ -8,6 +8,10 @@
 %% in watch_logs (Results tab). Also checks provider accounts every 10 min.
 
 -define(RETRY_S, 21600).
+-define(EP_ONLY, ["(?i)^(.*?)[ \\-\\[\\(]*\\b(?:e|ep|episode|\\x{e9}pisode) ?(\\d{1,4})(?:v\\d)?(?=$|[ \\-\\[\\]\\(\\)])",
+                  "^(.*?) - (\\d{1,4})(?:v\\d)?(?=$|[ \\[\\(])",
+                  "^(.*?) x (\\d{1,3})(?=$| )",
+                  "^()(\\d{1,4})(?=$| |-)"]).
 
 start_link() -> gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 
@@ -100,6 +104,7 @@ scanned(F = #{<<"id">> := Id, <<"server_id">> := Srv}, Dec) ->
     end, #{}, New),
     Fixed = verify(F, Verify, Sniff, Sizes),
     Gone = case maps:get(<<"delete_missing">>, F) andalso Files =/= [] of true -> delete_missing(F, Sizes); false -> 0 end,
+    _ = Files =/= [] andalso prune(Id, Logs, Sizes),
     _ = maps:get(<<"auto_subtitles">>, F) andalso attach_subs(Srv, Files, maps:get(<<"subtitles">>, Dec, [])) =:= ok,
     _ = maps:get(<<"imported">>, Counts, 0) + maps:get(<<"upgraded">>, Counts, 0) + maps:get(<<"linked">>, Counts, 0) + Fixed + Gone > 0 andalso np_cache:bump() =:= ok,
     Added = maps:get(<<"imported">>, Counts, 0),
@@ -111,6 +116,13 @@ scanned(F = #{<<"id">> := Id, <<"server_id">> := Srv}, Dec) ->
     Msg = unicode:characters_to_binary([io_lib:format("OK: ~b new", [Added]), [[", ", P] || P <- Parts],
                             io_lib:format(" · ~b files~s", [length(Files), case Tmdb of true -> ""; false -> " (no TMDB)" end])]),
     np_db:q("UPDATE watch_folders SET last_scan = now(), last_status = $2, files_added = files_added + $3 WHERE id = $1", [Id, Msg, Added]).
+
+%% results of files that are gone (renamed or replaced by Sonarr / Radarr, deleted) and were never added: no longer shown
+%% as "still being copied" or as a problem for ever
+prune(Id, Logs, Sizes) ->
+    Gone = [P || {P, #{<<"status">> := St}} <- maps:to_list(Logs), not maps:is_key(P, Sizes),
+                 lists:member(St, [<<"writing">>, <<"incomplete">>, <<"broken">>, <<"no_match">>, <<"no_category">>, <<"duplicate">>, <<"failed">>])],
+    Gone =/= [] andalso np_db:q("DELETE FROM watch_logs WHERE folder_id = $1 AND path = ANY($2::text[])", [Id, Gone]).
 
 label(<<"no_match">>) -> "no TMDB match";
 label(<<"no_category">>) -> "without category";
@@ -148,10 +160,13 @@ container(P, Sniff) ->
     end.
 
 add_file(F, P, Ctx = #{sniff := Sniff, sizes := Sizes}) ->
-    State = maps:get(<<"state">>, maps:get(P, Sniff, #{}), <<"ok">>),
-    case {maps:get(<<"check_files">>, F), State} of
-        {true, <<"incomplete">>} -> {<<"incomplete">>, <<>>, null, <<"Incomplete file (still downloading or cut): added once it is complete">>};
-        {true, <<"unreadable">>} -> {<<"broken">>, <<>>, null, <<"Not a readable video file">>};
+    S = maps:get(P, Sniff, #{}),
+    case {maps:get(<<"check_files">>, F), maps:get(<<"state">>, S, <<"ok">>), maps:get(<<"error">>, S, <<>>)} of
+        {_, <<"unreadable">>, <<"denied">>} ->
+            {<<"broken">>, <<>>, null, <<"The server cannot open this file: no read permission for NexPanel (give read access to all, "
+                                         "e.g. chmod 644). Added at the next scan once readable">>};
+        {true, <<"incomplete">>, _} -> {<<"incomplete">>, <<>>, null, <<"Incomplete file (still downloading or cut): added once it is complete">>};
+        {true, <<"unreadable">>, _} -> {<<"broken">>, <<>>, null, <<"Not a readable video file">>};
         _ -> add(F, P, Ctx#{container => container(P, Sniff), size => maps:get(P, Sizes, 0)})
     end.
 
@@ -185,15 +200,21 @@ add(F = #{<<"kind">> := <<"movie">>}, Path, Ctx = #{tmdb := Tmdb, lang := Lang, 
                 _ -> {<<"failed">>, Name, null, <<"Could not be added">>}
             end
     end;
-add(F, Path, Ctx = #{lang := Lang, container := Cont}) ->
+add(F, Path, Ctx) ->
     case parse(series, maps:get(<<"path">>, F), Path) of
-        {episode, Name, Season, Ep} ->
-            Label = iolist_to_binary(io_lib:format("~s S~2..0bE~2..0b", [Name, Season, Ep])),
+        {episode, Name, Season, Ep} -> episode(F, Path, Ctx, Name, Season, Ep);
+        %% "Show - 1106", "Show E082", "02 Title": placed like Sonarr (absolute number of its "[tvdbid-N]" show)
+        {number, Name, FSeason, N} -> {Season, Ep} = np_tmdb:tvdb_number(Path, FSeason, N), episode(F, Path, Ctx, Name, Season, Ep);
+        _ -> {<<"no_match">>, filename:basename(Path), null, <<"No season / episode number in the file name (Show S01E02, 1x02 or an episode number)">>}
+    end.
+
+episode(F, Path, Ctx = #{lang := Lang, container := Cont}, Name, Season, Ep) ->
+            Label = iolist_to_binary([Name, " ", se(Season, Ep)]),
             case series_id(F, Name, Path, Ctx) of
                 no_match -> {<<"no_match">>, Label, null, no_match_msg(Name, null)};
                 no_category -> {<<"no_category">>, Label, null, <<"No category: map its genres or set a fallback category">>};
                 {Sid, TvId, SName} ->
-                    Label2 = iolist_to_binary(io_lib:format("~s S~2..0bE~2..0b", [SName, Season, Ep])),
+                    Label2 = iolist_to_binary([SName, " ", se(Season, Ep)]),
                     case np_db:row("SELECT id, source, server_id FROM episodes WHERE series_id = $1 AND season = $2 AND episode = $3", [Sid, Season, Ep]) of
                         undefined ->
                             Info = case TvId of
@@ -213,9 +234,7 @@ add(F, Path, Ctx = #{lang := Lang, container := Cont}) ->
                             end;
                         Old -> replace_or_keep(<<"episodes">>, F, Old, Path, Ctx, Label2)
                     end
-            end;
-        _ -> {<<"no_match">>, filename:basename(Path), null, <<"No season / episode number in the file name (Show S01E02 or 1x02)">>}
-    end.
+            end.
 
 %% TVDB-only series: "<series folder [tvdbid-N]>/.titles.json" {"S02E05": "Title"} names the episodes TVDB leaves untitled (XC VM)
 titles(F, Path, TvId, Season, Ep, E) ->
@@ -232,12 +251,17 @@ titles(F, Path, TvId, Season, Ep, E) ->
                         put(K, T0), T0;
                     T1 -> T1
                 end,
-            case maps:get(iolist_to_binary(io_lib:format("S~2..0bE~2..0b", [Season, Ep])), T, <<>>) of
+            case maps:get(iolist_to_binary(se(Season, Ep)), T, <<>>) of
                 Ti when is_binary(Ti), Ti =/= <<>> -> E#{<<"title">> => Ti};
                 _ -> E
             end;
         _ -> E
     end.
+
+%% "S01E05", "S2026E05", "S22E1106" (never cut)
+se(S, E) -> ["S", pad2(S), "E", pad2(E)].
+pad2(N) when N < 10 -> [$0 | integer_to_list(N)];
+pad2(N) -> integer_to_list(N).
 
 no_match_msg(Title, null) -> <<"TMDB found nothing for \"", Title/binary, "\"">>;
 no_match_msg(Title, Y) -> iolist_to_binary(["TMDB found nothing for \"", Title, "\" (", integer_to_binary(Y), ")"]).
@@ -248,18 +272,22 @@ replace_or_keep(Tab, F, #{<<"id">> := Id, <<"source">> := Old, <<"server_id">> :
     Srv = maps:get(<<"server_id">>, F),
     Bigger = case maps:get(Old, Sizes, undefined) of undefined -> true; OS -> Size > OS end,
     Orphan = OSrv =:= null andalso not maps:is_key(Old, Sizes) andalso binary:first(<<Old/binary, "x">>) =:= $/,
+    %% both files still there, in two different folders (two shows / movies TMDB mixes up): never swapped, the item keeps its file
+    Elsewhere = OSrv =:= Srv andalso maps:is_key(Old, Sizes) andalso filename:dirname(Old) =/= filename:dirname(Path),
     Take = fun() -> np_db:q(["UPDATE ", Tab, " SET source = $2, container = $3, server_id = $4, watch_folder_id = $5 WHERE id = $1"],
                             [Id, Path, Cont, Srv, maps:get(<<"id">>, F)]) end,
     if
         Orphan ->
             Take(), {<<"linked">>, Name, Id, <<"Existing item now played from this file">>};
-        OSrv =:= Srv, Bigger ->
+        OSrv =:= Srv, Bigger, not Elsewhere ->
             case maps:get(<<"auto_upgrade">>, F) of
                 true -> Take(), {<<"upgraded">>, Name, Id, <<"Bigger file: replaces ", (filename:basename(Old))/binary>>};
                 false -> {<<"duplicate">>, Name, Id, <<"Already in the panel as #", (integer_to_binary(Id))/binary>>}
             end;
         true ->
-            Why = if OSrv =/= Srv -> <<" (on another server)">>; true -> <<" (this file is not bigger)">> end,
+            Why = if OSrv =/= Srv -> <<" (on another server)">>;
+                     Elsewhere -> <<" (its file is in another folder: ", (filename:basename(filename:dirname(Old)))/binary, ")">>;
+                     true -> <<" (this file is not bigger)">> end,
             {<<"duplicate">>, Name, Id, <<"Already in the panel as #", (integer_to_binary(Id))/binary, Why/binary>>}
     end.
 
@@ -351,7 +379,7 @@ verify(F, Paths, Sniff, Sizes) ->
         {ok, M} = np_db:q("UPDATE movies SET container = $3 WHERE server_id = $1 AND source = $2 AND container <> $3", [Srv, P, C]),
         {ok, E} = np_db:q("UPDATE episodes SET container = $3 WHERE server_id = $1 AND source = $2 AND container <> $3", [Srv, P, C]),
         Item = np_db:row("SELECT id, name AS title FROM movies WHERE server_id = $1 AND source = $2 "
-                         "UNION ALL SELECT e.id, s.name || ' S' || lpad(e.season::text, 2, '0') || 'E' || lpad(e.episode::text, 2, '0') FROM episodes e "
+                         "UNION ALL SELECT e.id, s.name || ' S' || lpad(e.season::text, greatest(2, length(e.season::text)), '0') || 'E' || lpad(e.episode::text, greatest(2, length(e.episode::text)), '0') FROM episodes e "
                          "JOIN series s ON s.id = e.series_id WHERE e.server_id = $1 AND e.source = $2 LIMIT 1", [Srv, P]),
         {Id, T} = case Item of #{<<"id">> := I, <<"title">> := Ti} -> {I, Ti}; _ -> {null, <<>>} end,
         log(F, P, {<<"imported">>, T, Id, case M + E of 0 -> <<>>; _ -> <<"Container corrected to ", C/binary>> end},
@@ -375,7 +403,7 @@ delete_missing(F = #{<<"id">> := Id}, Sizes) ->
 %% deleted in the panel (movies, series, episodes): the file stays on its server and the watch folder does not add it again
 %% (Results > Add again)
 forget(Res, Ids) ->
-    Ep = "SELECT e.server_id, e.source, s.name || ' S' || lpad(e.season::text, 2, '0') || 'E' || lpad(e.episode::text, 2, '0') AS title "
+    Ep = "SELECT e.server_id, e.source, s.name || ' S' || lpad(e.season::text, greatest(2, length(e.season::text)), '0') || 'E' || lpad(e.episode::text, greatest(2, length(e.episode::text)), '0') AS title "
          "FROM episodes e JOIN series s ON s.id = e.series_id WHERE ",
     Sql = case Res of
               <<"movies">> -> "SELECT server_id, source, name AS title FROM movies WHERE id = ANY($1::bigint[])";
@@ -445,19 +473,39 @@ parse(series, Root, Path) ->
     B0 = re:replace(Base, "[._]+", " ", [global, {return, binary}, unicode]),
     Rel = case string:prefix(Path, <<(string:trim(Root, trailing, "/"))/binary, "/">>) of nomatch -> filename:basename(Path); R -> R end,
     Dirs = lists:droplast(filename:split(Rel)),
-    case re:run(B0, "(?i)^(.*?)[ \\-\\[\\(]*(?:s(\\d{1,2})[ ]?e(\\d{1,3})|(\\d{1,2})x(\\d{2,3}))", [{capture, all_but_first, binary}, unicode]) of
+    Show = fun(Pre) -> case [D || D <- Dirs, season_dir(D) =:= undefined] of [Top | _] -> clean(Top); [] -> clean(Pre) end end,
+    case re:run(B0, "(?i)^(.*?)[ \\-\\[\\(]*(?:s(\\d{1,4})[ \\-]?ep? ?(\\d{1,4})|(\\d{1,2})x(\\d{2,3}))", [{capture, all_but_first, binary}, unicode]) of
         {match, Groups} ->
             {Pre, Se, Ep} = case Groups of
                                 [P, S, E] -> {P, S, E};
                                 [P, S, E, <<>>, <<>>] -> {P, S, E};
                                 [P, <<>>, <<>>, S, E] -> {P, S, E}
                             end,
-            Name = case [D || D <- Dirs, re:run(D, "(?i)^(season|saison|s)\\s*\\d+$") =:= nomatch] of
-                       [Top | _] -> clean(Top);
-                       [] -> clean(Pre)
-                   end,
-            case Name of <<>> -> skip; _ -> {episode, Name, binary_to_integer(Se), binary_to_integer(Ep)} end;
-        _ -> skip
+            case Show(Pre) of <<>> -> skip; Name -> {episode, Name, binary_to_integer(Se), binary_to_integer(Ep)} end;
+        _ ->
+            case number_only(B0, ?EP_ONLY) of
+                {Pre, N} ->
+                    FSeason = lists:last([undefined | [S || D <- Dirs, (S = season_dir(D)) =/= undefined]]),
+                    case Show(Pre) of <<>> -> skip; Name -> {number, Name, FSeason, N} end;
+                undefined -> skip
+            end
+    end.
+
+%% "Season 2", "Saison 02", "S2" -> 2, "Specials" -> 0
+season_dir(D) ->
+    case re:run(D, "(?i)^(?:season|saison|s)\\s*(\\d+)$", [{capture, all_but_first, binary}]) of
+        {match, [S]} -> binary_to_integer(S);
+        _ -> case string:lowercase(D) of <<"specials">> -> 0; _ -> undefined end
+    end.
+
+%% an episode number without its season: "One Piece E1106", "Leadale - 03 MULTI", "The Order (2019) x 01", "02 Title"
+%% (a 19xx / 20xx number is a year)
+number_only(_, []) -> undefined;
+number_only(B0, [P | Ps]) ->
+    case re:run(B0, P, [{capture, all_but_first, binary}, unicode]) of
+        {match, [Pre, N]} ->
+            case re:run(N, "^(19|20)\\d\\d$") of nomatch -> {Pre, binary_to_integer(N)}; _ -> number_only(B0, Ps) end;
+        _ -> number_only(B0, Ps)
     end.
 
 file_show(Path) ->

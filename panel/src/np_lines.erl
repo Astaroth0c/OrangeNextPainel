@@ -220,7 +220,7 @@ content(L, Type, Id, Ip, Ua, Fmt) ->
                   "LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
                   "AND ($2::bigint[] IS NULL OR EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.movie_ids)))";
               _ ->
-                  "SELECT e.id, se.name || ' S' || lpad(e.season::text, 2, '0') || 'E' || lpad(e.episode::text, 2, '0') AS name, ARRAY[e.source] AS sources, "
+                  "SELECT e.id, se.name || ' S' || lpad(e.season::text, greatest(2, length(e.season::text)), '0') || 'E' || lpad(e.episode::text, greatest(2, length(e.episode::text)), '0') AS name, ARRAY[e.source] AS sources, "
                   "'' AS user_agent, '' AS headers, e.enabled AND se.enabled AS enabled, e.container, e.server_id, e.server_ids, e.direct_source, ARRAY(SELECT x->>'path' FROM jsonb_array_elements(e.subtitles) x) AS subtitles, coalesce(p.url, '') AS proxy FROM episodes e JOIN series se ON se.id = e.series_id "
                   "LEFT JOIN source_proxies p ON p.id = e.proxy_id AND p.enabled WHERE e.id = $1 "
                   "AND ($2::bigint[] IS NULL OR EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND e.series_id = ANY(b.series_ids)))"
@@ -421,7 +421,7 @@ playlist_sources(P, Node) ->
         ["WITH it AS (SELECT value AS v, ordinality AS o FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY) "
          "SELECT src, coalesce(t, '') AS t, coalesce(d, 0) * 60 AS d FROM ("
          "SELECT it.o, 0 AS s, 0 AS e, x.source AS src, x.name AS t, x.duration_min AS d FROM it JOIN movies x ON it.v->>'type' = 'movie' AND x.id = (it.v->>'id')::bigint WHERE x.enabled AND ", Local,
-         " UNION ALL SELECT it.o, x.season, x.episode, x.source, (SELECT name FROM series WHERE id = x.series_id) || ' S' || lpad(x.season::text, 2, '0') || 'E' || lpad(x.episode::text, 2, '0'), "
+         " UNION ALL SELECT it.o, x.season, x.episode, x.source, (SELECT name FROM series WHERE id = x.series_id) || ' S' || lpad(x.season::text, greatest(2, length(x.season::text)), '0') || 'E' || lpad(x.episode::text, greatest(2, length(x.episode::text)), '0'), "
          "x.duration_min FROM it JOIN episodes x ON (it.v->>'type' = 'episode' AND x.id = (it.v->>'id')::bigint) "
          "OR (it.v->>'type' = 'series' AND x.series_id = (it.v->>'id')::bigint) WHERE x.enabled AND ", Local,
          " UNION ALL SELECT it.o, 0, 0, it.v->>'path', regexp_replace(it.v->>'path', '^.*/', ''), NULL FROM it WHERE it.v->>'type' = 'file' AND coalesce(it.v->>'path', '') <> ''"
@@ -669,7 +669,7 @@ preview_url(Kind, Id, Admin, Base) ->
     Q = case Kind of
             <<"live">> -> {<<"live">>, <<"live">>, "SELECT name, 'm3u8' FROM streams WHERE id = $1"};
             <<"movie">> -> {<<"movie">>, <<"movie">>, "SELECT name, coalesce(nullif(container, ''), 'mp4') FROM movies WHERE id = $1"};
-            <<"episode">> -> {<<"series">>, <<"series">>, "SELECT se.name || ' S' || lpad(e.season::text, 2, '0') || 'E' || lpad(e.episode::text, 2, '0'), "
+            <<"episode">> -> {<<"series">>, <<"series">>, "SELECT se.name || ' S' || lpad(e.season::text, greatest(2, length(e.season::text)), '0') || 'E' || lpad(e.episode::text, greatest(2, length(e.episode::text)), '0'), "
                                                        "coalesce(nullif(e.container, ''), 'mp4') FROM episodes e JOIN series se ON se.id = e.series_id WHERE e.id = $1"};
             _ -> none
         end,

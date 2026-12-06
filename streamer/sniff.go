@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -21,12 +23,16 @@ type mediaSniff struct {
 	Container string `json:"container,omitempty"`
 	State     string `json:"state"` // ok, incomplete, unreadable
 	Height    int    `json:"height,omitempty"`
+	Error     string `json:"error,omitempty"` // unreadable: "denied" = no read permission for the engine
 }
 
 var asfGUID = []byte{0x30, 0x26, 0xB2, 0x75, 0x8E, 0x66, 0xCF, 0x11, 0xA6, 0xD9, 0x00, 0xAA, 0x00, 0x62, 0xCE, 0x6C}
 
 func sniffFile(path string) mediaSniff {
 	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrPermission) {
+		return mediaSniff{State: "unreadable", Error: "denied"}
+	}
 	if err != nil {
 		return mediaSniff{State: "unreadable"}
 	}
@@ -320,6 +326,9 @@ func sniffCached(p string) mediaSniff {
 		return s
 	}
 	s = sniffFile(p)
+	if s.Error == "denied" { // a chmod does not change the date: read it again next time
+		return s
+	}
 	sniffMu.Lock()
 	if len(sniffCache) > 500000 {
 		clear(sniffCache)

@@ -192,7 +192,7 @@ action(<<"get_series_info">>, P, L, Req) ->
            "'youtube_trailer', s.trailer, 'episode_run_time', coalesce(s.episode_run_time::text, ''), 'category_id', coalesce(s.category_id::text, ''), "
            "'category_ids', to_json(array_remove(s.category_id || s.category_ids, NULL)), 'tmdb', coalesce(s.tmdb_id::text, ''), 'age', s.age_rating, 'country', s.country), "
            "'episodes', coalesce((SELECT json_object_agg(season::text, eps) FROM (SELECT season, json_agg(json_build_object('id', id::text, 'episode_num', episode, "
-           "'title', CASE WHEN title = '' THEN s.name || ' S' || lpad(season::text, 2, '0') || 'E' || lpad(episode::text, 2, '0') ELSE title END, "
+           "'title', CASE WHEN title = '' THEN s.name || ' S' || lpad(season::text, greatest(2, length(season::text)), '0') || 'E' || lpad(episode::text, greatest(2, length(episode::text)), '0') ELSE title END, "
            "'container_extension', container, 'info', json_build_object('plot', plot, 'duration_secs', coalesce(duration_min, 0) * 60, "
            "'duration', to_char(make_interval(mins => coalesce(duration_min, 0)), 'HH24:MI:SS'), 'movie_image', coalesce(nullif(image, ''), s.poster), "
            "'releasedate', release_date, 'rating', coalesce(rating::text, ''), 'season', season), "
@@ -363,7 +363,7 @@ m3u_body(B, Ext, Plus, Base) ->
                               "WHERE s.enabled AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[])) ORDER BY ", live_order(), ", k.ord"], [B]),
             Mov = np_db:rows(["SELECT m.id, ", vname("m."), " AS name, m.poster AS logo, '' AS epg_channel_id, coalesce(c.name, '') AS cat, m.container FROM movies m LEFT JOIN categories c ON c.id = m.category_id "
                              "WHERE m.enabled AND m.id IN (SELECT unnest(movie_ids) FROM bouquets WHERE id = ANY($1::bigint[])) ORDER BY c.sort NULLS LAST, c.name, ", by_year("m.", "m.name")], [B]),
-            Eps = np_db:rows(["SELECT e.id, (", vname("se."), ") || ' S' || lpad(e.season::text, 2, '0') || 'E' || lpad(e.episode::text, 2, '0') AS name, se.poster AS logo, "
+            Eps = np_db:rows(["SELECT e.id, (", vname("se."), ") || ' S' || lpad(e.season::text, greatest(2, length(e.season::text)), '0') || 'E' || lpad(e.episode::text, greatest(2, length(e.episode::text)), '0') AS name, se.poster AS logo, "
                              "'' AS epg_channel_id, coalesce(c.name, '') AS cat, e.container FROM episodes e JOIN series se ON se.id = e.series_id "
                              "LEFT JOIN categories c ON c.id = se.category_id WHERE e.enabled AND se.enabled "
                              "AND se.id IN (SELECT unnest(series_ids) FROM bouquets WHERE id = ANY($1::bigint[])) ORDER BY c.sort NULLS LAST, c.name, ", by_year("se.", "se.name"), ", e.season, e.episode"], [B]),
