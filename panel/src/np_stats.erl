@@ -104,11 +104,12 @@ merge_nodes(Local) ->
             case maps:get(Sid, A, undefined) of
                 undefined -> A#{Sid => V#{<<"nodes">> => [N]}};
                 Cur ->
-                    St = case {maps:get(<<"status">>, Cur, <<>>), maps:get(<<"status">>, V, <<>>)} of
-                             {<<"online">>, _} -> <<"online">>; {_, <<"online">>} -> <<"online">>; {C, _} -> C
-                         end,
-                    A#{Sid => (worst_speed(Cur, V))#{<<"status">> => St, <<"viewers">> => np_util:int(maps:get(<<"viewers">>, Cur, 0)) + np_util:int(maps:get(<<"viewers">>, V, 0)),
-                                   <<"nodes">> => maps:get(<<"nodes">>, Cur, []) ++ [N]}}
+                    %% the bitrate, uptime and source shown are those of a server where it plays
+                    {Base, Other} = case {maps:get(<<"status">>, Cur, <<>>), maps:get(<<"status">>, V, <<>>)} of
+                                        {<<"online">>, _} -> {Cur, V}; {_, <<"online">>} -> {V, Cur}; _ -> {Cur, V}
+                                    end,
+                    A#{Sid => (worst_speed(Base, Other))#{<<"viewers">> => np_util:int(maps:get(<<"viewers">>, Cur, 0)) + np_util:int(maps:get(<<"viewers">>, V, 0)),
+                                    <<"nodes">> => maps:get(<<"nodes">>, Cur, []) ++ [N]}}
             end
         end, Acc, Ss)
     end, L0, Lbs).

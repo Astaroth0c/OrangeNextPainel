@@ -762,22 +762,56 @@ func (h *Hub) fail(msg string) {
 func (h *Hub) meter(ctx context.Context) {
 	t := time.NewTicker(5 * time.Second)
 	defer t.Stop()
-	var last int64
 	var sp speedMeter
+	var rm rateMeter
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			cur := h.bytesIn.Load()
+			cur, pts := h.bytesIn.Load(), h.seg.lastPTS()
 			online := h.status() == "online"
 			h.mu.Lock()
-			h.bps = float64(cur-last) * 8 / 5
-			h.speed = sp.tick(now, h.seg.lastPTS(), online, h.upSince)
+			h.bps = rm.tick(now, cur, pts)
+			h.speed = sp.tick(now, pts, online, h.upSince)
 			h.mu.Unlock()
-			last = cur
 		}
 	}
+}
+
+// rateMeter: the bitrate over the media time received (bytes / seconds of picture), so a source sending its 6-10 s
+// HLS segments at once shows its bitrate and not 0 between two segments (then twice it); wall time without timestamps
+type rateMeter struct {
+	at         time.Time
+	bytes, pts int64
+	bps        float64
+}
+
+// rateIdle: nothing received that long: 0
+const rateIdle = 20 * time.Second
+
+func (m *rateMeter) tick(now time.Time, bytes, pts int64) float64 {
+	if m.at.IsZero() {
+		*m = rateMeter{at: now, bytes: bytes, pts: pts}
+		return 0
+	}
+	db, dt := bytes-m.bytes, now.Sub(m.at)
+	dm := time.Duration(-1)
+	if pts >= 0 && m.pts >= 0 {
+		dm = time.Duration((pts-m.pts)&(1<<33-1)) * time.Second / 90000
+	}
+	switch {
+	case db <= 0 && dt < rateIdle, db > 0 && dm >= 0 && dm < time.Second && dt < rateIdle:
+		return m.bps // between two segments, or bytes whose picture time is still to come: measured with the next ones
+	case db <= 0:
+		m.bps = 0
+	case dm >= time.Second && dm <= 6*dt+time.Second:
+		m.bps = float64(db) * 8 / dm.Seconds()
+	default: // no timestamps, or a jump (another source's clock)
+		m.bps = float64(db) * 8 / dt.Seconds()
+	}
+	m.at, m.bytes, m.pts = now, bytes, pts
+	return m.bps
 }
 
 // speedMeter: the speed XC VM shows (ffmpeg's): media time sent since the source connected / real time since then;

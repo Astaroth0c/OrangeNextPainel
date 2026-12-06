@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.170
+
+### Live channels
+- **Bitrate no longer drops to 0 kb/s on a connected channel**: a source sending HLS segments (6-10 s at once, e.g. the
+  ICI Radio-Canada channels) showed 0 kb/s one moment and twice its bitrate the next, because the bitrate was the data
+  received in the last 5 seconds. It is now measured over the picture time received (bytes / seconds of video), steady
+  at every refresh; a channel receiving nothing for 20 s shows 0. The channel memory sized on the bitrate gets the right
+  figure too.
+- **A channel on several servers** shows the bitrate, uptime and source of a server where it plays, not of the first
+  one listed when that one is not connected.
+
 ## 1.2.169
 
 ### Channel editor > Sources
