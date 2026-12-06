@@ -352,7 +352,9 @@ func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, 
 	}
 	cc, _ := geo(ip)
 	asn, isp := geoISP(ip)
-	o := map[string]any{"t": "open", "c": cid, "l": l.ID, "type": typ, "id": id, "name": name, "ip": ip, "ua": ua, "fmt": fmtx, "cc": cc, "asn": asn, "isp": isp, "net": netKind(asn)}
+	// started: when the viewer connected, kept when it moves to a new engine (update) or the panel is told again
+	o := map[string]any{"t": "open", "c": cid, "l": l.ID, "type": typ, "id": id, "name": name, "ip": ip, "ua": ua, "fmt": fmtx, "cc": cc, "asn": asn, "isp": isp, "net": netKind(asn),
+		"started": time.Now().Unix()}
 	localOpen[cid] = o
 	connMu.Unlock()
 	closeConns(victims)

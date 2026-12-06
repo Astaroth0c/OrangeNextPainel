@@ -749,7 +749,7 @@ opened(M, Node) ->
                   place_ok(L, G(<<"net">>)) =/= ok orelse
                   (no2nd(L) andalso other_ip(integer_to_binary(maps:get(<<"id">>, L)), Cid, Ip)) orelse
                   module_ok(L, G(<<"name">>), Type, Id, Ip, G(<<"ua">>)) =/= ok,
-            F = fields(L, Type, Id, G(<<"name">>), Ip, G(<<"ua">>), G(<<"fmt">>)),
+            F = started(fields(L, Type, Id, G(<<"name">>), Ip, G(<<"ua">>), G(<<"fmt">>)), M),
             case Bad orelse admit(L, Cid, F) of
                 true -> np_sync:push(Node, #{t => kill, ids => [Cid]});
                 {<<"0">>, _} -> np_sync:push(Node, #{t => kill, ids => [Cid]});
@@ -761,6 +761,14 @@ opened(M, Node) ->
             end
     end,
     ok.
+
+%% when the viewer connected, as its server tells (kept across an engine update and a reconnect to the panel)
+started(F, M) ->
+    Now = np_util:now(),
+    case np_util:int(maps:get(<<"started">>, M, 0), 0) of
+        S when S > Now - 30 * 86400, S =< Now + 60 -> F#{<<"started">> => integer_to_binary(min(S, Now))};
+        _ -> F
+    end.
 
 %% full line, like XC_VM: the newest connection wins and the oldest close, same device (IP + app) first, then same IP, then any.
 %% Returns {admit result, connections the requesting node must close now}; other nodes close theirs at the next heartbeat.

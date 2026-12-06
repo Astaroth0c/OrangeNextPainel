@@ -3,6 +3,16 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.173
+
+### Live connections
+- **A viewer keeps its connection time through an update**: when the main server's panel was updated (or a load
+  balancer's link to it dropped for a moment), every viewer the load balancer had told the panel about started again
+  at 0 s in Live connections while it never stopped playing. The connection time is now kept:
+  - a load balancer tells the panel when each viewer connected, and that time moves with the viewer to the new
+    engine on a no-cut engine update (also for viewers taken over from an older engine);
+  - the panel keeps the earliest known start of a connection it is told about again, with or without Valkey.
+
 ## 1.2.172
 
 ### Live channels

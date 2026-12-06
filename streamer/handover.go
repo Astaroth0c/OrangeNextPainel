@@ -1016,6 +1016,10 @@ func adoptConn(s connSt, hold bool) *conn {
 	c.last = time.Now()
 	if s.Open != nil {
 		if _, ok := localOpen[s.ID]; !ok {
+			// an engine before 1.2.173 did not tell the start in the open: the viewer keeps its duration anyway
+			if _, ok := s.Open["started"]; !ok && s.Started > 0 {
+				s.Open["started"] = s.Started
+			}
 			localOpen[s.ID] = s.Open
 		}
 	}

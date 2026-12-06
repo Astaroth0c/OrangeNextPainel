@@ -27,18 +27,19 @@ admit(Max, Cid, F) -> admit(redis(), Max, Cid, F).
 
 admit(true, Max, Cid, F) ->
     Lid = maps:get(<<"line_id">>, F),
-    case rq(["EVAL", ?LUA, 1, <<"np:lc:", Lid/binary>>, maps:get(<<"started">>, F), Cid, Max, stale()]) of
+    case rq(["EVAL", ?LUA, 1, <<"np:lc:", Lid/binary>>, np_util:now(), Cid, Max, stale()]) of
         <<"0">> -> <<"0">>;
         <<"1">> -> store(true, Cid, F), unkill(true, Cid, F), <<"1">>;
-        R -> store(true, Cid, F), R
+        R -> store(true, Cid, F, keep_started), R
     end;
 admit(false, Max, Cid, F) ->
     Lid = binary_to_integer(maps:get(<<"line_id">>, F)),
-    Now = binary_to_integer(maps:get(<<"started">>, F)),
+    Now = np_util:now(),
     case np_db:tx(fun(C) ->
         np_db:cq(C, "SELECT pg_advisory_xact_lock(7, $1::int)", [Lid]),
         np_db:cq(C, "DELETE FROM live_conns WHERE line_id = $1 AND last_seen < $2", [Lid, Now - stale()]),
-        case np_db:cq(C, "UPDATE live_conns SET last_seen = $2 WHERE conn_id = $1", [Cid, Now]) of
+        case np_db:cq(C, "UPDATE live_conns SET last_seen = $2, started = LEAST(started, $3) WHERE conn_id = $1",
+                      [Cid, Now, np_util:int(maps:get(<<"started">>, F, Now), Now)]) of
             {ok, 1} -> <<"2">>;
             _ ->
                 {ok, _, [{N}]} = np_db:cq(C, "SELECT count(*) FROM live_conns WHERE line_id = $1", [Lid]),
@@ -64,6 +65,14 @@ insert(C, Cid, F, Now) ->
 store(true, Cid, F) ->
     CK = <<"np:c:", Cid/binary>>,
     rqp([["HSET", CK | lists:append([[K, maps:get(K, F, <<>>)] || K <- ?FIELDS])], ["EXPIRE", CK, keep()], ["SADD", "np:conns", Cid]]).
+
+%% a connection told again (its server reconnected to the panel, or its viewer moved to a new engine): it keeps its
+%% start, the earliest known
+store(true, Cid, F, keep_started) ->
+    Old = case rq(["HGET", <<"np:c:", Cid/binary>>, <<"started">>]) of V when is_binary(V) -> np_util:int(V, 0); _ -> 0 end,
+    New = np_util:int(maps:get(<<"started">>, F, 0), 0),
+    St = case {Old, New} of {0, _} -> New; {_, 0} -> Old; _ -> min(Old, New) end,
+    store(true, Cid, F#{<<"started">> => integer_to_binary(St)}).
 
 %% a viewer coming back to a channel just replaced must not be closed by the pending kill of the old connection
 unkill(true, Cid, F) -> rq(["SREM", <<"np:kills:", (maps:get(<<"node">>, F, <<"1">>))/binary>>, Cid]).
