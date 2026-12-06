@@ -1,0 +1,45 @@
+name: install-test
+
+# a fresh install on clean Ubuntu 22.04 / 24.04 VMs, the way a new user runs it (run it from the Actions tab)
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "release to install (vX.Y.Z or latest)"
+        default: latest
+      installer:
+        description: "install.sh of: main (this branch) or release (the one published with the version)"
+        default: main
+
+jobs:
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fresh install
+        run: |
+          set -o pipefail
+          if [ "${{ inputs.installer }}" = release ] && [ "${{ inputs.version }}" != latest ]; then
+            curl -fsSL -o install.sh "https://github.com/${{ github.repository }}/releases/download/${{ inputs.version }}/install.sh"
+          fi
+          # the password and the addresses of this throwaway VM are not shown in the public log
+          sudo bash install.sh --version "${{ inputs.version }}" -y 2>&1 \
+            | sed -E 's/(Password: +)[^ ]+/\1***/; s/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g' | tee install.log
+
+      - name: The panel answers and the login is shown
+        run: |
+          grep -q "is running" install.log
+          grep -q "Login:" install.log
+          grep -q "Password:" install.log
+          curl -fsS -o /dev/null http://127.0.0.1/api/info
+          systemctl is-active nexpanel-panel nexpanel-stream nexpanel-valkey
+
+      - name: Logs
+        if: always()
+        run: |
+          sudo journalctl -u nexpanel-panel -u nexpanel-stream --no-pager -n 80 2>/dev/null | sed -E 's/[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+/<ip>/g' || true
