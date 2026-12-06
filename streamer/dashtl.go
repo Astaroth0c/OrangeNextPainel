@@ -345,6 +345,23 @@ func (d *dashSession) refusing(pc piece) bool {
 	return ok && e.fails.Load() >= 2
 }
 
+// answeredNo: the source answers this piece (or its init) with an error (HTTP status, missing key): waiting for it
+// does not help, unlike a slow connection or one that times out
+func (d *dashSession) answeredNo(pc piece) bool {
+	no := func(err error) bool { return err != nil && (httpCode(err) != 0 || hardErr(err)) }
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if e, ok := d.inits[pc.rep.initKey()]; ok && no(e.err) {
+		return true
+	}
+	e, ok := d.cache[pc.rep.segKey(pc.seg)]
+	if !ok || e.fails.Load() < 2 {
+		return false
+	}
+	v, _ := e.lastErr.Load().(errVal)
+	return no(v.error)
+}
+
 // markRefused: the ad server refuses the ad break of r: from now on the programme under it plays (true the first
 // time, for an ad break only: a short closed period with another after it, or a new open one in its first 3 min)
 func (d *dashSession) markRefused(r *dashRep) bool {
@@ -404,15 +421,26 @@ func (d *dashSession) waitUpdate(ctx context.Context, most time.Duration) {
 // keepFresh reads the manifest again in the background on its own rhythm (minimumUpdatePeriod, 2-10 s):
 // downloads never wait for it
 func (d *dashSession) keepFresh(ctx context.Context, errs *errBox) {
+	fails := 0
 	for {
-		t := time.NewTimer(d.updateEvery())
+		wait := d.updateEvery()
+		if fails > 0 && fails <= 3 {
+			wait = time.Second // like dash.js: a manifest that failed is asked again soon (3 times), then at its pace
+		}
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
 			t.Stop()
 			return
 		case <-t.C:
 		}
-		errs.set(d.refresh(ctx))
+		err := d.refresh(ctx)
+		errs.set(err)
+		if err != nil {
+			fails++
+		} else {
+			fails = 0
+		}
 	}
 }
 
@@ -822,7 +850,7 @@ func (d *dashSession) hedgedVia(ctx context.Context, primary, u, rng string, lim
 	defer cancel()
 	t0 := time.Now()
 	if !d.keys.empty() && !cfg().hedgeClearKey() {
-		b, err := d.via(primary, func() ([]byte, error) { return d.fetchOnce(ctx, client(primary), u, rng) })
+		b, err := d.via(primary, func() ([]byte, error) { return d.fetchOnce(ctx, chanClient(primary, d.c.ID), u, rng) })
 		d.pathResult(primary, err, time.Since(t0))
 		return b, err
 	}
@@ -834,7 +862,7 @@ func (d *dashSession) hedgedVia(ctx context.Context, primary, u, rng string, lim
 	ch := make(chan res, 2)
 	pr := &fetchProgress{}
 	go func() {
-		b, err := d.via(primary, func() ([]byte, error) { return d.fetch(ctx, client(primary), u, rng, pr) })
+		b, err := d.via(primary, func() ([]byte, error) { return d.fetch(ctx, chanClient(primary, d.c.ID), u, rng, pr) })
 		ch <- res{b, err, false}
 	}()
 	var hp string
@@ -1323,7 +1351,7 @@ func (p *dashPull) run(ctx context.Context) error {
 			if ctx.Err() != nil {
 				return nil
 			}
-			if errors.Is(err, errSegLate) && !p.dry && !pc.fill && !adBreak(lead, i) && !ds.refusing(pc) {
+			if errors.Is(err, errSegLate) && !p.dry && !pc.fill && !adBreak(lead, i) && !ds.answeredNo(pc) {
 				p.dry = true // like a player: a late piece is waited for (the viewers rebuffer), not given up
 				continue
 			}
@@ -1527,8 +1555,11 @@ func (p *dashPull) fetch(ctx context.Context, pc piece, delay, prebuf, grace, st
 			tr, ss, err := p.ds.samples(sctx, pc.rep, pc.seg)
 			waited := sctx.Err() != nil
 			cancel()
-			if err == nil || !waited || ctx.Err() != nil || !time.Now().Before(end) {
-				return tr, ss, err
+			if err == nil || ctx.Err() != nil || !time.Now().Before(end) || !waited && (httpCode(err) != 0 || hardErr(err)) {
+				return tr, ss, err // there, or the source answers no: waiting does not help
+			}
+			if !waited {
+				sleepCtx(ctx, time.Until(by)) // a download that gave up (network trouble): asked again, a second later
 			}
 			if p.dry && time.Since(o.realAt) < stall {
 				p.still()
@@ -1634,16 +1665,16 @@ func (p *dashPull) still() {
 	}
 }
 
-// renew: the buffer empties while downloads are in progress (the tunnel to the source slows down: congestion, a
-// proxy exit going bad): new requests take a fresh tunnel while the old one finishes what it carries, so the buffer
-// fills again without anything being cut. Not for an ad break the ad server refuses (held, or the programme under it)
+// renew: the buffer empties while downloads are in progress (the channel's connection to the source slows down:
+// congestion, a proxy exit going bad): new requests take a fresh one while the old one finishes what it carries, so
+// the buffer fills again without anything being cut. Not for an ad break the ad server refuses (held, or the programme under it)
 func (p *dashPull) renew(st bhState, pc piece) {
 	hl := p.h.health()
 	if st < bhWarning || st == bhSourceDown || bhMode() == "off" || !p.ds.played.Load() || hl.tauX100.Load() >= 90 ||
 		hl.inflight.Load() == 0 || pc.fill || !p.holdSince.IsZero() {
 		return
 	}
-	if renewTunnel(p.ds.primaryPath()) {
+	if renewTunnel(p.ds.primaryPath(), p.ds.c.ID) {
 		p.ds.st.renewed.Add(1)
 		streamEvent(p.h.id, "warning", fmt.Sprintf("buffer emptying (%.1f s ready, filling at %.2fx): new tunnel to the source, the old one finishes its downloads",
 			float64(hl.readyMs.Load())/1000, float64(hl.tauX100.Load())/100))

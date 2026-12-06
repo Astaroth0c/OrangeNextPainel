@@ -509,6 +509,7 @@ handle(<<"POST">>, [<<"vod_folder_preview">>], Req, _U) -> vod(Req, fun np_vodad
 handle(<<"POST">>, [<<"vod_provider">>, <<"search">>], Req, _U) -> vod(Req, fun np_providers:search/1);
 %% Live streams > Advanced > Provider sync: the provider's channels (name or id) and Sync now
 handle(<<"POST">>, [<<"stream_provider">>, <<"search">>], Req, _U) -> vod(Req, fun(B) -> np_providers:search(B#{<<"kind">> => <<"live">>}) end);
+handle(<<"POST">>, [<<"stream_provider">>, <<"link">>], Req, _U) -> vod(Req, fun np_providers:live_link/1);
 handle(<<"POST">>, [<<"streams">>, Id, <<"sync_provider">>], Req, _U) -> vod(Req, fun(_) -> np_providers:sync_stream(np_util:int(Id)) end);
 handle(<<"POST">>, [<<"vod_provider">>, <<"pick">>], Req, _U) -> vod(Req, fun np_providers:pick/1);
 handle(<<"POST">>, [<<"series">>, Id, <<"provider_episodes">>], Req, _U) -> vod(Req, fun(_) -> np_providers:series_episodes(np_util:int(Id)) end);

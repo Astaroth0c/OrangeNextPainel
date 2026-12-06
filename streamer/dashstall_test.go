@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -205,19 +206,27 @@ func TestBackupWhenSourceShowsClip(t *testing.T) {
 	t.Logf("backup source playing after %s", d)
 }
 
-// a new tunnel: new requests get a fresh client, at most once per tunnelRenew per path
+// a new tunnel: new requests of the channel get a fresh client, at most once per tunnelRenew; the other channels of
+// the proxy keep theirs (each channel has its own connections)
 func TestRenewTunnel(t *testing.T) {
 	p := "http://127.0.0.1:9/"
-	c1 := client(p)
-	if !renewTunnel(p) {
+	c1, other, shared := chanClient(p, 7), chanClient(p, 8), client(p)
+	if c1 == other || c1 == shared || chanClient(p, 7) != c1 {
+		t.Fatal("a channel's client must be its own, and kept")
+	}
+	if !renewTunnel(p, 7) {
 		t.Fatal("first renewal refused")
 	}
-	c2 := client(p)
-	if c1 == c2 {
-		t.Fatal("same client after a renewal")
+	c2 := chanClient(p, 7)
+	if c1 == c2 || chanClient(p, 8) != other || client(p) != shared {
+		t.Fatal("the renewal must give channel 7 a new client and only it")
 	}
-	if renewTunnel(p) || client(p) != c2 {
+	if renewTunnel(p, 7) || chanClient(p, 7) != c2 {
 		t.Fatal("renewed twice within tunnelRenew")
+	}
+	dropClients(7)
+	if chanClient(p, 7) == c2 || chanClient(p, 8) != other {
+		t.Fatal("a stopped channel's clients must go, only its own")
 	}
 }
 
@@ -273,4 +282,87 @@ func TestBackupWhenSourceKeepsStalling(t *testing.T) {
 		}
 	}
 	t.Fatalf("still on the stalling source after 45 s (%d connections to it)", conns.Load())
+}
+
+// like dash.js: a manifest refresh that failed is asked again a second later (3 times), not at the next update time
+func TestDashManifestRetrySoon(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-56 * time.Second), adFrom: 1e9, adTo: 1e9, hits: map[string]int{}}
+	var mu sync.Mutex
+	var at []time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/live.mpd" {
+			mu.Lock()
+			at = append(at, time.Now())
+			n := len(at)
+			mu.Unlock()
+			if n == 2 || n == 3 {
+				http.Error(w, "busy", 503)
+				return
+			}
+		}
+		s.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	h := testHub()
+	testSettings(t, func(st *Settings) { st.DashDelay, st.Prebuffer = 24, 4 }) // a refresh every 4 s
+	c := Content{ID: 1, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
+	defer cancel()
+	h.pullDASH(ctx, c.Sources[0], &c, func() {})
+	mu.Lock()
+	defer mu.Unlock()
+	if len(at) < 5 {
+		t.Fatalf("%d manifest requests", len(at))
+	}
+	t.Logf("refresh failed at +%.1f s, asked again at +%.1f s and +%.1f s", at[1].Sub(at[0]).Seconds(), at[2].Sub(at[0]).Seconds(), at[3].Sub(at[0]).Seconds())
+	if d := at[3].Sub(at[1]); d > 3*time.Second {
+		t.Errorf("after a failed refresh the manifest came back %.1f s later, want ~2 s (two retries a second apart)", d.Seconds())
+	}
+}
+
+// a tunnel that resets every request for longer than the read-ahead (network trouble, not a refusal): the late
+// pieces are waited for (asked again on fresh downloads) instead of being skipped once their downloads failed twice
+func TestDashResetsWaited(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-56 * time.Second), adFrom: 1e9, adTo: 1e9, hits: map[string]int{}, resetFrom: 66, resetTo: 80}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	h := testHub()
+	testSettings(t, func(st *Settings) { st.DashDelay, st.Prebuffer, st.StallTimeout = 12, 4, 20 })
+	c := Content{ID: 1, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			if err := h.pullDASH(ctx, c.Sources[0], &c, func() {}); err != nil {
+				t.Logf("%.1f s: pull ended: %v", s.now(), err)
+			}
+			sleepCtx(ctx, 500*time.Millisecond)
+		}
+	}()
+	margin := func() float64 { return s.now() - float64(h.dashPos.Load())/90000 }
+	var before float64
+	for s.now() < 96 {
+		time.Sleep(250 * time.Millisecond)
+		if now := s.now(); now > 62 && now < 66 {
+			before = margin()
+		}
+	}
+	after := margin()
+	stats := h.dash.Load().stats()
+	cancel()
+	<-done
+	t.Logf("margin %.1f s before, %.1f s after; stats %v", before, after, stats)
+	if stats["skipped"].(int64) != 0 {
+		t.Errorf("%d pieces skipped: a connection trouble must be waited out", stats["skipped"])
+	}
+	if after < before-1.5 {
+		t.Errorf("margin %.1f s -> %.1f s", before, after)
+	}
 }

@@ -113,16 +113,83 @@ export function ProbeModal({ open, body, title, onClose }) {
   );
 }
 
-/* "Test the source" inside the channel form: uses what is typed (saved ClearKey keys stay on the server) */
+/* "Test the sources" inside the channel form: every source typed, each on its own (saved ClearKey keys stay on the server) */
 export function ProbeField({ v }) {
   const [open, setOpen] = useState(false);
-  const src = (v.sources || []).map((s) => s.trim()).find(Boolean) || "";
-  const body = { stream_id: v.id || 0, source: src, proxy_id: v.proxy_id ?? null, user_agent: v.user_agent || "", headers: v.headers || "", drm_keys: v.drm_keys || "", server_id: (v.server_ids || [])[0] || 1 };
+  const srcs = (v.sources || []).map((s) => s.trim()).filter(Boolean);
+  const base = { stream_id: v.id || 0, proxy_id: v.proxy_id ?? null, user_agent: v.user_agent || "", headers: v.headers || "", drm_keys: v.drm_keys || "", server_id: (v.server_ids || [])[0] || 1 };
   return (
     <>
-      <Button icon={Gauge} disabled={!src} onClick={() => setOpen(true)} data-testid="stream-probe-form-btn">Test the first source</Button>
-      <ProbeModal open={open} body={body} title="Source test" onClose={() => setOpen(false)} />
+      <Button icon={Gauge} disabled={!srcs.length} onClick={() => setOpen(true)} data-testid="stream-probe-form-btn">{srcs.length > 1 ? `Test the ${srcs.length} sources` : "Test the source"}</Button>
+      {srcs.length > 1
+        ? <ProbeAllModal open={open} sources={srcs} base={base} onClose={() => setOpen(false)} />
+        : <ProbeModal open={open} body={{ ...base, source: srcs[0] }} title="Source test" onClose={() => setOpen(false)} />}
     </>
+  );
+}
+
+// host … /last part of the path: enough to tell the sources apart without the whole address
+const srcLabel = (s) => {
+  try { const u = new URL(s); return `${u.host} … /${u.pathname.split("/").filter(Boolean).pop() || ""}`; } catch { return s.length > 60 ? `${s.slice(0, 60)}…` : s; }
+};
+const probeSummary = (r) => {
+  const i = r.info || {};
+  return [r.kind, i.video && `${i.video}${i.width ? ` ${i.width}×${i.height}` : ""}${i.fps ? ` ${Math.round(i.fps * 100) / 100} fps` : ""}`,
+    ...(i.audio || []).map((a) => [a.codec, a.lang].filter(Boolean).join(" ")), r.bitrate_kbps ? `${r.bitrate_kbps} kb/s` : "",
+    r.ttfb_ms != null ? `first data ${r.ttfb_ms} ms` : ""].filter(Boolean).join(" · ");
+};
+
+/* every source of the channel tested on its own, 3 at a time: which ones work, and what each one carries */
+function ProbeAllModal({ open, sources, base, onClose }) {
+  const [res, setRes] = useState([]);
+  const [shown, setShown] = useState(null);
+  const [run, setRun] = useState(0);
+  useEffect(() => {
+    if (!open) { setRes([]); setShown(null); return undefined; }
+    let live = true;
+    let next = 0;
+    setRes(sources.map(() => ({ busy: true })));
+    const worker = async () => {
+      while (live && next < sources.length) {
+        const i = next++;
+        let r;
+        try { r = await api("/admin/probe", { method: "POST", body: { ...base, source: sources[i] } }); } catch (e) { r = { ok: false, error: e.message }; }
+        if (live) setRes((x) => x.map((y, j) => (j === i ? r : y)));
+      }
+    };
+    [0, 1, 2].forEach(() => worker());
+    return () => { live = false; };
+  }, [open, run]); // eslint-disable-line react-hooks/exhaustive-deps
+  const busy = res.some((r) => r.busy);
+  const ok = res.filter((r) => r.ok).length;
+  return (
+    <Modal open={open} onClose={onClose} title={`Source test · ${sources.length} sources`} testid="probe-all-modal"
+      footer={<Button icon={Gauge} loading={busy} onClick={() => setRun(run + 1)} data-testid="probe-all-run-btn">Test again</Button>}>
+      <div className="space-y-2">
+        <div className="text-xs text-slate-400" data-testid="probe-all-summary">
+          {busy ? "Reading each source for a few seconds…" : `${ok} of ${sources.length} sources work${ok < sources.length ? ": the engine skips the others and goes on with the next one" : ""}`}
+        </div>
+        {sources.map((s, i) => {
+          const r = res[i] || { busy: true };
+          return (
+            <div key={i} className="rounded-md border border-white/10" data-testid={`probe-src-${i}`}>
+              <button type="button" disabled={r.busy} onClick={() => setShown(shown === i ? null : i)} data-testid={`probe-src-toggle-${i}`}
+                className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/5 transition-colors disabled:cursor-default">
+                <span className="w-6 shrink-0 font-mono text-[11px] text-slate-500">#{i + 1}</span>
+                <span className="flex-1 min-w-0">
+                  <span className="block truncate font-mono text-xs text-slate-200" title={s}>{srcLabel(s)}</span>
+                  <span className={`block truncate text-[11px] ${r.busy || r.ok ? "text-slate-400" : "text-rose-300"}`} data-testid={`probe-src-summary-${i}`}>
+                    {r.busy ? "Reading…" : r.ok ? probeSummary(r) : r.error || "No answer"}</span>
+                </span>
+                <Status value={r.busy ? "connecting" : r.ok ? "online" : "down"} label={r.busy ? "testing" : r.ok ? "works" : "fails"} testid={`probe-src-status-${i}`} />
+                {!r.busy && (shown === i ? <ChevronDown className="w-3.5 h-3.5 text-slate-500" /> : <ChevronRight className="w-3.5 h-3.5 text-slate-500" />)}
+              </button>
+              {shown === i && !r.busy && <div className="px-3 pb-3" data-testid={`probe-src-details-${i}`}><ProbeResult res={r} /></div>}
+            </div>
+          );
+        })}
+      </div>
+    </Modal>
   );
 }
 

@@ -401,7 +401,7 @@ func (a *httpRA) fetch(b int64) ([]byte, error) {
 		return nil, err
 	}
 	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", b*raBlock, (b+1)*raBlock-1))
-	resp, err := client(a.c.Proxy).Do(req.WithContext(a.ctx))
+	resp, err := chanClient(a.c.Proxy, a.c.ID).Do(req.WithContext(a.ctx))
 	if err != nil {
 		return nil, shortErr(err)
 	}

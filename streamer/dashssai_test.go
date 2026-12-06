@@ -142,6 +142,8 @@ type ssaiSrc struct {
 	splice  bool   // programme numbered ($Number$) with a short segment where the break starts, like a real encoder
 	// a frozen tunnel: the programme's requests get no answer from stallFrom until stallTo (presentation time, s)
 	stallFrom, stallTo float64
+	// a tunnel that resets: the programme's requests get their connection closed from resetFrom until resetTo
+	resetFrom, resetTo float64
 }
 
 // spliceT: start (s) of programme segment n in splice mode: 1 s segments, the one at the break start 0.4 s long
@@ -242,6 +244,14 @@ func (s *ssaiSrc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		case <-time.After(time.Duration((s.stallTo - t) * float64(time.Second))):
 		}
+	}
+	if t := s.now(); strings.HasPrefix(p, "/c/") && t >= s.resetFrom && t < s.resetTo {
+		if hj, ok := w.(http.Hijacker); ok {
+			if c, _, err := hj.Hijack(); err == nil {
+				c.Close()
+			}
+		}
+		return
 	}
 	var body []byte
 	var num int64

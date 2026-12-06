@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Clapperboard, Film, Radio, ArrowUpDown, FileText, Layers, RotateCw, Play, Server, SlidersHorizontal, Square, ListVideo, Search, Gauge, Tv } from "lucide-react";
+import { Clapperboard, Film, Radio, ArrowUpDown, FileText, Layers, RotateCw, Play, Plus, Server, SlidersHorizontal, Square, ListVideo, Search, Gauge, Tv } from "lucide-react";
 import { api, fmt } from "../api";
 import ResourcePage, { useLookups } from "../Resource";
 import { LookupSelect } from "../Filters";
@@ -234,6 +234,63 @@ function ProviderSync({ v, set }) {
   );
 }
 
+// Sources > backup sources: the channel found at the providers (name or ID), added as one more source. It goes through
+// the channel's proxy like its other sources, or direct when the channel has none
+function ProviderBackup({ v, set, lookups }) {
+  const toast = useToast();
+  const [q, setQ] = useState("");
+  const [hits, setHits] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const srcs = (v.sources || []).map((s) => s.trim()).filter(Boolean);
+  const proxy = (lookups?.proxies || []).find((p) => p.id === v.proxy_id)?.name;
+  const search = async (text) => {
+    const t = text.trim();
+    if (t.length < 2) return;
+    setQ(t); setBusy(true);
+    try { setHits(await api("/admin/stream_provider/search", { method: "POST", body: { q: t } })); }
+    catch (e) { toast(e.message, "err"); setHits(null); }
+    setBusy(false);
+  };
+  const have = (h) => srcs.some((s) => new RegExp(`/${h.ref}(\\.[A-Za-z0-9]+)?$`).test(s));
+  const add = async (h) => {
+    try {
+      const r = await api("/admin/stream_provider/link", { method: "POST", body: { provider_id: h.provider_id, ref: h.ref } });
+      if (srcs.includes(r.source)) { toast("Already one of the sources", "err"); return; }
+      set("sources", [...srcs, r.source]);
+      toast(`Source ${srcs.length + 1} added from ${r.provider_name}: save to apply`);
+    } catch (e) { toast(e.message, "err"); }
+  };
+  return (
+    <div className="space-y-2" data-testid="provider-backup">
+      <div className="flex gap-2">
+        <Input data-testid="provider-backup-search-input" value={q} placeholder="Channel at your providers: name or ID" onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); search(q); } }} />
+        <Button icon={Search} onClick={() => search(q)} disabled={q.trim().length < 2} loading={busy} data-testid="provider-backup-search-btn">Search</Button>
+        {(v.name || "").trim().length >= 2 && <Button onClick={() => search(v.name)} disabled={busy} data-testid="provider-backup-name-btn" title={`Search “${v.name}” at every provider`}>This channel</Button>}
+      </div>
+      <div className="text-[11px] text-slate-400" data-testid="provider-backup-proxy-note">
+        {proxy ? <>Added sources go through the channel's proxy: <span className="text-slate-200">{proxy}</span>.</> : "Added sources go direct: this channel has no proxy (Advanced > Source proxy)."}
+      </div>
+      {hits && (
+        <div className="max-h-56 overflow-y-auto rounded-md border border-white/10 divide-y divide-white/5" data-testid="provider-backup-results">
+          {hits.length ? hits.map((h) => {
+            const added = have(h);
+            return (
+              <div key={`${h.provider_id}-${h.ref}`} className="flex items-center gap-2 px-2.5 py-1.5 text-xs" data-testid={`provider-backup-hit-${h.provider_id}-${h.ref}`}>
+                {h.poster ? <img src={h.poster} alt="" className="w-6 h-6 shrink-0 object-contain rounded bg-black/30" onError={(e) => (e.target.style.display = "none")} /> : <div className="w-6 h-6 shrink-0 rounded bg-slate-800" />}
+                <span className="flex-1 min-w-0 truncate text-slate-200">{h.name}</span>
+                <span className="font-mono text-[11px] text-slate-500 shrink-0">{h.provider_name} · {h.ref}</span>
+                {added ? <span className="text-[11px] text-emerald-300 shrink-0 w-16 text-right" data-testid={`provider-backup-added-${h.provider_id}-${h.ref}`}>in sources</span>
+                  : <Button icon={Plus} onClick={() => add(h)} data-testid={`provider-backup-add-${h.provider_id}-${h.ref}`}>Add</Button>}
+              </div>
+            );
+          }) : <p className="p-2 text-xs text-slate-500" data-testid="provider-backup-none">No channel found at the providers</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // created channel, like XUI: 5/30 - Movie name, next in 12 min
 function NowPlaying({ n, id }) {
   if (!n) return null;
@@ -261,7 +318,8 @@ const streamFields = (reload) => [
   { key: "enabled", tab: "details", label: "Enabled", type: "toggle", toggleLabel: "Channel is available" },
   { key: "notes", tab: "details", label: "Notes", type: "textarea" },
   { key: "sources", tab: "sources", label: "Sources (one per line, tried in order)", type: "lines", required: true, show: notCreated, placeholder: "https://example.com/live/playlist.m3u8\nhttp://backup.example.com/stream.ts", hint: "Live: HLS (.m3u8), DASH (.mpd) or MPEG-TS URLs. Radio: Icecast / Shoutcast or HTTP audio (MP3, AAC), or an HLS / TS audio stream. If a source fails, the next one is used automatically." },
-  { key: "probe", tab: "sources", label: "Source test", type: "custom", show: notCreated, render: (v) => <ProbeField v={v} />, hint: "Reads the source for a few seconds on the channel's first server and shows its codecs, resolution, frame rate, audio tracks and bitrate." },
+  { key: "provider_backup", tab: "sources", label: "Add a backup source from your providers", type: "custom", full: true, show: notCreated, render: (v, set, l) => <ProviderBackup v={v} set={set} lookups={l} />, hint: "Search the channel at your providers (name or ID) and add it to the sources above: when the sources before it fail, the engine goes on with it." },
+  { key: "probe", tab: "sources", label: "Source test", type: "custom", show: notCreated, render: (v) => <ProbeField v={v} />, hint: "Reads each source for a few seconds on the channel's first server and shows, for each one, whether it works, its codecs, resolution, frame rate, audio tracks and bitrate." },
   { key: "proxy_id", tab: "advanced", label: "Source proxy", type: "select", optionsFrom: proxyOpts, placeholder: "Direct (no proxy)", show: notCreated },
   { key: "user_agent", tab: "advanced", label: "User agent", placeholder: "Default from settings", show: notCreated },
   { key: "headers", tab: "advanced", label: "Extra source headers", type: "textarea", show: notCreated, placeholder: "Referer: https://example.com\nOrigin: https://example.com" },

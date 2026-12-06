@@ -1,6 +1,6 @@
 -module(np_providers).
 -export([check/1, check_all/0, categories/2, items/3, import/4, relink/2, row/1, search/1, pick/1, series_episodes/1,
-         sync_all/0, sync_stream/1, link_stream/1]).
+         sync_all/0, sync_stream/1, link_stream/1, live_link/1]).
 
 %% Xtream accounts of upstream providers: account check, browse, manual import, link rewrite after credential change.
 %% Provider requests go through the local Go engine (/fetch) so the provider proxy / user agent apply.
@@ -110,9 +110,18 @@ local_cat(Kind, Name) ->
 
 auth(P) -> <<(maps:get(<<"username">>, P))/binary, "/", (maps:get(<<"password">>, P))/binary, "/">>.
 
+live_url(P, Ref) -> <<(base(P))/binary, "/live/", (auth(P))/binary, Ref/binary, ".", (maps:get(<<"output">>, P))/binary>>.
+
+%% Live streams > Sources: a provider channel added to a channel as one more source (a backup): its link
+live_link(B) ->
+    Ref = np_util:bin(maps:get(<<"ref">>, B, <<>>)),
+    re:run(Ref, "^[0-9]+$") =/= nomatch orelse throw(<<"Choose a provider channel">>),
+    P = case row(np_util:int(maps:get(<<"provider_id">>, B, 0), 0)) of undefined -> throw(<<"Provider not found">>); P0 -> P0 end,
+    #{<<"source">> => live_url(P, Ref), <<"provider_id">> => maps:get(<<"id">>, P), <<"provider_name">> => maps:get(<<"name">>, P), <<"ref">> => Ref}.
+
 insert(<<"live">>, P, R, Cat, Opts) ->
     Ref = np_util:bin(maps:get(<<"stream_id">>, R)),
-    Url = <<(base(P))/binary, "/live/", (auth(P))/binary, Ref/binary, ".", (maps:get(<<"output">>, P))/binary>>,
+    Url = live_url(P, Ref),
     Srv = case maps:get(<<"server_ids">>, Opts, []) of [] -> [1]; S -> [np_util:int(X) || X <- S] end,
     {ok, 1, _, [{Id}]} = np_db:q(
         "INSERT INTO streams(name, category_id, sources, proxy_id, user_agent, epg_channel_id, logo, provider_id, provider_ref, server_ids, always_on) "

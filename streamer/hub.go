@@ -198,6 +198,11 @@ func stopHub(id int64, kick bool) {
 	hubsMu.Unlock()
 	if ok {
 		h.stop()
+		if h.done == nil {
+			dropClients(id)
+		} else {
+			go func() { <-h.done; dropClients(id) }()
+		}
 	}
 }
 
@@ -723,7 +728,7 @@ func sourceAlive(ctx context.Context, src string, c *Content) bool {
 	if err != nil {
 		return false
 	}
-	resp, err := client(c.Proxy).Do(req.WithContext(rctx))
+	resp, err := chanClient(c.Proxy, c.ID).Do(req.WithContext(rctx))
 	if err != nil {
 		return false
 	}
@@ -828,7 +833,7 @@ func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) e
 	if err != nil {
 		return err
 	}
-	resp, err := client(c.Proxy).Do(req.WithContext(rctx))
+	resp, err := chanClient(c.Proxy, c.ID).Do(req.WithContext(rctx))
 	if err != nil {
 		if strings.Contains(err.Error(), "malformed HTTP") {
 			// old Shoutcast servers answer "ICY 200 OK"
@@ -951,7 +956,7 @@ func shortErr(err error) error {
 // HLS input: follow the media playlist, append each new segment to the TS stream.
 // TS or fMP4 segments (EXT-X-MAP), clear or AES-128; fMP4 ClearKey (cenc/cbcs) uses the channel keys.
 func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()) error {
-	cl := client(c.Proxy)
+	cl := chanClient(c.Proxy, c.ID)
 	get := func(u string) ([]byte, string, error) {
 		req, err := newUpstreamReq("GET", u, c)
 		if err != nil {

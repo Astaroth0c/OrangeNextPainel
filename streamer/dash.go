@@ -647,7 +647,7 @@ func (d *dashSession) getRange(ctx context.Context, u, rng string, limit int64) 
 	rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	p := d.primaryPath()
-	resp, err := client(p).Do(req.WithContext(rctx))
+	resp, err := chanClient(p, d.c.ID).Do(req.WithContext(rctx))
 	if err != nil {
 		d.pathResult(p, err, 0)
 		return nil, "", shortErr(err)
@@ -778,7 +778,7 @@ func (d *dashSession) fetchManifest(ctx context.Context) ([]byte, string, string
 		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		p := d.primaryPath()
-		resp, err := client(p).Do(req.WithContext(rctx))
+		resp, err := chanClient(p, d.c.ID).Do(req.WithContext(rctx))
 		if err != nil {
 			d.pathResult(p, err, 0)
 			return nil, "", shortErr(err)
@@ -864,7 +864,7 @@ func (d *dashSession) utcGet(ctx context.Context, method, u string) (time.Time, 
 	}
 	rctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	resp, err := client(d.primaryPath()).Do(req.WithContext(rctx))
+	resp, err := chanClient(d.primaryPath(), d.c.ID).Do(req.WithContext(rctx))
 	if err != nil {
 		return time.Time{}, err
 	}

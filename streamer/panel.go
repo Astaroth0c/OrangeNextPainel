@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -537,21 +538,34 @@ func settingsLoop() {
 	}
 }
 
-// upstream HTTP clients, one transport per proxy
+// upstream HTTP clients: one transport per proxy for one-off requests, one per proxy and channel for what a channel pulls
 var (
 	trMu sync.Mutex
 	trs  = map[string]*http.Client{}
 )
 
-func client(proxy string) *http.Client {
+func client(proxy string) *http.Client { return chanClient(proxy, 0) }
+
+func trKey(proxy string, id int64) string {
+	if id == 0 || strings.HasPrefix(proxy, linkProxy) {
+		return proxy // the links between our servers stay shared
+	}
+	return proxy + "\x00" + strconv.FormatInt(id, 10)
+}
+
+// chanClient: the upstream client of channel id, on its own connections like a player or one ffmpeg per channel: a
+// slow or lossy connection holds only its channel (shared, HTTP/2 put every channel of a proxy on one TCP connection:
+// one lost packet stalled them all). id 0: the client shared by one-off requests
+func chanClient(proxy string, id int64) *http.Client {
+	k := trKey(proxy, id)
 	trMu.Lock()
 	defer trMu.Unlock()
-	if c, ok := trs[proxy]; ok {
+	if c, ok := trs[k]; ok {
 		return c
 	}
 	if pin, ok := strings.CutPrefix(proxy, linkProxy); ok {
 		c := &http.Client{Transport: linkTransport(pin)}
-		trs[proxy] = c
+		trs[k] = c
 		return c
 	}
 	// dead links are found in seconds (TCP keepalive, HTTP/2 pings) instead of waiting for a read timeout
@@ -573,29 +587,48 @@ func client(proxy string) *http.Client {
 		}
 	}
 	c := &http.Client{Transport: tr}
-	trs[proxy] = c
+	trs[k] = c
 	return c
 }
 
-// tunnelRenew: at most one new tunnel per path that often (the channels of a proxy share it: one renewal serves them all)
+// dropClients: the channel stopped: its connections close
+func dropClients(id int64) {
+	suf := trKey("", id)
+	var old []*http.Client
+	trMu.Lock()
+	for k, c := range trs {
+		if strings.HasSuffix(k, suf) {
+			old = append(old, c)
+			delete(trs, k)
+			delete(renewedAt, k)
+		}
+	}
+	trMu.Unlock()
+	for _, c := range old {
+		c.CloseIdleConnections()
+	}
+}
+
+// tunnelRenew: at most one new tunnel per channel and path that often
 const tunnelRenew = 45 * time.Second
 
 var renewedAt = map[string]time.Time{} // under trMu
 
 // renewTunnel: new requests by this proxy (or direct) take fresh connections from now on, while those in flight finish
 // on the old ones (make before break: nothing cut); the old connections close once idle
-func renewTunnel(proxy string) bool {
+func renewTunnel(proxy string, id int64) bool {
 	if strings.HasPrefix(proxy, linkProxy) {
 		return false
 	}
+	k := trKey(proxy, id)
 	trMu.Lock()
-	old, ok := trs[proxy]
-	if !ok || time.Since(renewedAt[proxy]) < tunnelRenew {
+	old, ok := trs[k]
+	if !ok || time.Since(renewedAt[k]) < tunnelRenew {
 		trMu.Unlock()
 		return false
 	}
-	delete(trs, proxy)
-	renewedAt[proxy] = time.Now()
+	delete(trs, k)
+	renewedAt[k] = time.Now()
 	trMu.Unlock()
 	go func() {
 		for range 3 {

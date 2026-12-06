@@ -3,6 +3,28 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.169
+
+### Channel editor > Sources
+- **Test every source**: with several sources, the source test reads each one on its own (3 at a time) and lists them:
+  works / fails, type, video, audio, bitrate, first data, the error of a failing one, the full details on a click.
+- **Add a backup source from your providers**: search the channel at your providers (name or ID, or "This channel" for
+  its name) and add it to the sources in one click; it goes through the channel's proxy like its other sources, or
+  direct when the channel has none.
+
+### Engine: connections as stable as open source players
+- **One connection per channel**: each channel now pulls on its own connections, like a player or one ffmpeg per
+  channel (ffmpeg, Streamlink, players). Before, every channel of a proxy shared one HTTP/2 connection to the source:
+  one lost packet or a slow tunnel slowed all of them at once. A stopped channel closes its connections. The new tunnel
+  opened when the buffer empties (1.2.168) now concerns only that channel.
+- **Manifest retried sooner**: a DASH manifest refresh that fails is asked again a second later (3 times, like
+  dash.js), then at its usual pace.
+- **Connection trouble is waited out, not skipped**: seen on LB10 after 1.2.168 (TVA Sports 1, a few minutes): a
+  segment whose downloads had failed twice on network trouble (timeouts, resets) was still given up as if the source
+  refused it. Now only a real answer of the source (HTTP error, missing key) makes it skip; a timeout or a reset is
+  asked again on a fresh download while the viewers keep the picture, like a player rebuffering.
+
+
 ## 1.2.168
 
 ### DASH live: a stall or a reconnect no longer eats the margin to live
