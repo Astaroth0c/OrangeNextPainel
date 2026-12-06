@@ -577,6 +577,35 @@ func client(proxy string) *http.Client {
 	return c
 }
 
+// tunnelRenew: at most one new tunnel per path that often (the channels of a proxy share it: one renewal serves them all)
+const tunnelRenew = 45 * time.Second
+
+var renewedAt = map[string]time.Time{} // under trMu
+
+// renewTunnel: new requests by this proxy (or direct) take fresh connections from now on, while those in flight finish
+// on the old ones (make before break: nothing cut); the old connections close once idle
+func renewTunnel(proxy string) bool {
+	if strings.HasPrefix(proxy, linkProxy) {
+		return false
+	}
+	trMu.Lock()
+	old, ok := trs[proxy]
+	if !ok || time.Since(renewedAt[proxy]) < tunnelRenew {
+		trMu.Unlock()
+		return false
+	}
+	delete(trs, proxy)
+	renewedAt[proxy] = time.Now()
+	trMu.Unlock()
+	go func() {
+		for range 3 {
+			time.Sleep(time.Minute)
+			old.CloseIdleConnections()
+		}
+	}()
+	return true
+}
+
 func newUpstreamReq(method, u string, c *Content) (*http.Request, error) {
 	req, err := http.NewRequest(method, u, nil)
 	if err != nil {

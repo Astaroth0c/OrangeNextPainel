@@ -86,6 +86,7 @@ func serveVideoUntil(w http.ResponseWriter, r *http.Request, kind, fmtx string, 
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set(npStatusHeader, kind)
 	if fmtx == "m3u8" {
 		d := max(1, int(c.dur.Seconds()+0.5))
 		seq := time.Now().Unix() / int64(d)
@@ -140,7 +141,21 @@ func serveVideoFile(w http.ResponseWriter, name string) {
 	}
 	w.Header().Set("Content-Type", "video/mp2t")
 	w.Header().Set("Cache-Control", "max-age=60")
+	w.Header().Set(npStatusHeader, strings.TrimSuffix(name, ".ts"))
 	w.Write(c.data)
+}
+
+// npStatusHeader marks a status clip (offline, expired...): another NexPanel pulling this channel as its source
+// sees the channel is not playing and goes to its backup sources instead of relaying the clip
+const npStatusHeader = "X-Np-Status"
+
+var errNpStatus = errors.New("the source shows a status clip")
+
+func npStatus(resp *http.Response) error {
+	if k := resp.Header.Get(npStatusHeader); k != "" {
+		return fmt.Errorf("%w (%s)", errNpStatus, k)
+	}
+	return nil
 }
 
 // syncClips fetches the admin's own videos once per version, kept on disk next to the replica

@@ -451,6 +451,7 @@ func (d *dashSession) stats() map[string]any {
 	d.mu.Unlock()
 	return map[string]any{"retried": d.st.retried.Load(), "hedged": d.st.hedged.Load(), "skipped": d.st.skipped.Load(), "held": d.st.held.Load(), "filled": d.st.filled.Load(),
 		"silence_ms": d.st.silenceMs.Load(), "periods": d.st.periods.Load(), "evicted": d.st.evicted.Load(),
+		"rebuffered": d.st.rebuffered.Load(), "renewed": d.st.renewed.Load(),
 		"cache_mb": d.cacheBytes.Load() >> 20, "p95_ms": slow.Milliseconds(), "p50_ms": p50.Milliseconds(),
 		"seg_ok": d.st.segOK.Load(), "seg_failed": d.st.segFailed.Load(), "bytes_in": d.st.bytesIn.Load(), "inflight": int64(inflight)}
 }
@@ -1191,6 +1192,8 @@ type dashOut struct {
 	lastKey  []byte // last key frame sent (Annex B, parameter sets in): the frozen picture of a held ad break
 	vSeg     string // segment (URL # range) of the last video piece
 	started  bool
+	streams  []*tsStream // per slot, as the last connection set them up (the held picture of a reconnect)
+	realAt   time.Time   // the programme last went out
 }
 
 const unset = math.MinInt64
@@ -1205,11 +1208,14 @@ type dashPull struct {
 	streams            []*tsStream // per slot, nil when not carried
 	onData             func()
 	first              bool
+	resumed            bool // the channel's output was playing when this connection opened (a reconnect)
+	dry                bool // the piece being fetched was late before it was asked for: the viewers ran dry
 	refused            int
 	lastOK             time.Time
 	skipLog            time.Time
 	holdSince, holdLog time.Time // ad break held (frozen picture + silence) since
 	fillLog, lateOK    time.Time
+	rebufLog           time.Time
 	period             float64 // start of the period playing (counts programme / ad switches)
 	inPeriod           bool
 	errs               errBox
@@ -1241,8 +1247,8 @@ func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func(
 	defer h.dash.CompareAndSwap(ds, nil)
 	p := &dashPull{h: h, ds: ds, src: src, slots: ds.tsSlots(), onData: onData, first: true, lastOK: time.Now()}
 	if o := h.dout; o != nil && o.started {
-		ds.played.Store(true) // a reconnect: the channel played, a late segment is worth asking again
-		p.o = o               // and the output goes on at its pace
+		ds.played.Store(true)    // a reconnect: the channel played, a late segment is worth asking again
+		p.o, p.resumed = o, true // and the output goes on at its pace
 	}
 	if len(p.slots) == 0 {
 		return errors.New("no playable video/audio in the manifest (H.264/H.265 + AAC/AC-3/E-AC-3/MP3)")
@@ -1289,9 +1295,25 @@ func (p *dashPull) run(ctx context.Context) error {
 		pc := lead[i]
 		win := p.window(delay)
 		p.ahead(lead, i, win)
-		tr, ss, err := p.fetch(ctx, pc, delay, prebuf, grace)
+		// the margin to live grew past maxBehind (outages): if the output runs dry, it goes on near live instead
+		jump := int64(unset)
+		if ds.isLive() && time.Duration(lead[len(lead)-1].end-pc.start)*time.Second/90000 > maxBehind(delay) {
+			if to := p.livePos(lead); to > pc.start {
+				jump = to
+			}
+		}
+		t0 := time.Now()
+		tr, ss, err := p.fetch(ctx, pc, delay, prebuf, grace, stall, jump != unset)
+		if errors.Is(err, errBehind) {
+			streamEvent(p.h.id, "warning", fmt.Sprintf("output ran dry %.0f s behind live (outages): it goes on %d s behind live",
+				float64(lead[len(lead)-1].end-pc.start)/90000, int(delay/time.Second)))
+			pos = jump
+			continue
+		}
 		// buffer health, measured as the piece leaves (the low point of the cycle): what is ready behind it
-		p.steer(ds.line(p.slots[0]), pc, p.observe(ds.line(p.slots[0]), pc, win, prebuf), win)
+		st := p.observe(ds.line(p.slots[0]), pc, win, prebuf)
+		p.steer(ds.line(p.slots[0]), pc, st, win)
+		p.renew(st, pc)
 		if err == nil && p.streams == nil {
 			if err := p.setup(ctx, pc, tr); err != nil {
 				return err
@@ -1300,6 +1322,10 @@ func (p *dashPull) run(ctx context.Context) error {
 		if err != nil {
 			if ctx.Err() != nil {
 				return nil
+			}
+			if errors.Is(err, errSegLate) && !p.dry && !pc.fill && !adBreak(lead, i) && !ds.refusing(pc) {
+				p.dry = true // like a player: a late piece is waited for (the viewers rebuffer), not given up
+				continue
 			}
 			hold := p.holdAd(lead, i, err)
 			if hold && !pc.fill && (ds.markRefused(pc.rep) || ds.filled(p.slots[0], pc.start)) {
@@ -1347,6 +1373,10 @@ func (p *dashPull) run(ctx context.Context) error {
 			if e != nil {
 				return e
 			}
+			if o := p.o; o != nil && !o.paceWall.IsZero() {
+				// a hole goes by in real time: skipping faster would eat the margin to live
+				sleepCtx(ctx, time.Until(t0.Add(time.Duration(pc.end-pc.start)*time.Second/90000)))
+			}
 			pos = pc.end
 			continue
 		}
@@ -1358,6 +1388,14 @@ func (p *dashPull) run(ctx context.Context) error {
 			}
 		}
 		if p.o.paceWall.IsZero() {
+			p.place(pc)
+			p.o.anchor(pc.start+p.o.off, prebuf)
+		}
+		if p.dry {
+			// like a player after a rebuffer: on from here with a fresh prebuffer, the margin to live rebuilt first
+			p.dry = false
+			ds.st.rebuffered.Add(1)
+			p.regain(ctx, pc, delay)
 			p.place(pc)
 			p.o.anchor(pc.start+p.o.off, prebuf)
 		}
@@ -1393,6 +1431,7 @@ func (p *dashPull) emit(pc piece, batch []muxSample) {
 		p.o.mux.recycle(out)
 		p.h.dashPos.Store(pc.end)
 		p.lastOK = time.Now()
+		p.o.realAt = p.lastOK
 		p.ds.played.Store(true)
 		if p.first {
 			p.first = false
@@ -1450,38 +1489,165 @@ func (p *dashPull) frozen(pc piece) []muxSample {
 }
 
 // fetch: the samples of the lead piece, then a wait until it is due; once the output is paced, a piece not
-// there at its time (+ grace, taken from the viewers' prebuffer) is given up so the stream goes on
-func (p *dashPull) fetch(ctx context.Context, pc piece, delay, prebuf, grace time.Duration) (*mp4Track, []mp4Sample, error) {
+// there at its time (+ grace, taken from the viewers' prebuffer) is given up so the stream goes on. A piece late
+// before it is even asked for (a stall, a reconnect: the viewers ran dry) is not given up for it: like a player
+// rebuffering, it is waited for (up to the stall timeout) and the output goes on from it (p.dry); past maxBehind
+// (far: a jump is possible) errBehind
+func (p *dashPull) fetch(ctx context.Context, pc piece, delay, prebuf, grace, stall time.Duration, far bool) (*mp4Track, []mp4Sample, error) {
 	o := p.o
+	p.deadline = time.Time{}
 	if o == nil || o.paceWall.IsZero() {
 		return p.ds.samples(ctx, pc.rep, pc.seg)
 	}
 	p.place(pc)
 	at := pc.start + o.off
 	due := o.due(at)
-	if time.Since(due) > delay {
-		o.anchor(at, prebuf) // after a long outage the viewers' buffer is gone: a fresh prebuffer
-		due = o.due(at)
-	}
-	if at < o.paceOut {
-		return p.ds.samples(ctx, pc.rep, pc.seg) // filling the prebuffer: nobody waits on it yet
-	}
 	// the viewers hold prebuf ahead: a piece may come that much late (minus a margin) before it is given up
-	p.deadline = due.Add(max(prebuf-time.Second, grace))
-	if p.lateOK.After(p.deadline) {
-		p.deadline = p.lateOK
+	deadline := due.Add(max(prebuf-time.Second, grace))
+	if p.lateOK.After(deadline) {
+		deadline = p.lateOK
 	}
+	if at >= o.paceOut && time.Now().After(deadline) {
+		if far {
+			return nil, nil, errBehind
+		}
+		p.dry = true
+	}
+	if at < o.paceOut || p.dry {
+		// filling the prebuffer (nobody waits on it yet) or rebuffering: as long as the source takes, up to the stall
+		// timeout; a rebuffer shows the last picture meanwhile (for a stall timeout at most: a channel really down
+		// goes quiet, so viewers and the panels relaying it see it)
+		end := p.lastOK.Add(stall)
+		for {
+			by := time.Now().Add(time.Second)
+			if end.Before(by) {
+				by = end
+			}
+			sctx, cancel := context.WithDeadline(ctx, by)
+			tr, ss, err := p.ds.samples(sctx, pc.rep, pc.seg)
+			waited := sctx.Err() != nil
+			cancel()
+			if err == nil || !waited || ctx.Err() != nil || !time.Now().Before(end) {
+				return tr, ss, err
+			}
+			if p.dry && time.Since(o.realAt) < stall {
+				p.still()
+			}
+		}
+	}
+	p.deadline = deadline
 	sctx, cancel := context.WithDeadline(ctx, p.deadline)
 	defer cancel()
 	tr, ss, err := p.ds.samples(sctx, pc.rep, pc.seg)
 	if err != nil {
 		if ctx.Err() == nil && sctx.Err() != nil {
-			err = fmt.Errorf("segment late (%w)", err)
+			err = fmt.Errorf("%w (%w)", errSegLate, err)
 		}
 		return nil, nil, err
 	}
 	sleepCtx(ctx, time.Until(due))
 	return tr, ss, nil
+}
+
+var errSegLate = errors.New("segment late")
+
+// errBehind: the output ran dry with the margin to live past maxBehind (a stuck position cannot hold the channel
+// either: the margin grows past it while it waits)
+var errBehind = errors.New("too far behind live")
+
+// maxBehind: the margin to live a channel may reach through outages (it keeps where it stopped, like a player)
+func maxBehind(delay time.Duration) time.Duration { return delay + max(delay, 30*time.Second) }
+
+// regainMax: the longest a dry output holds to rebuild its margin to live
+const regainMax = 30 * time.Second
+
+// regain: the output ran dry with less margin to live than its target (a channel that came out of an outage at the
+// live edge, where every hiccup reaches the viewers): like a player rebuffering, the picture holds (frozen, with
+// silence: players keep the connection and their clock) until the source has published the margin again, at most
+// regainMax; nothing of the programme is lost
+func (p *dashPull) regain(ctx context.Context, pc piece, target time.Duration) {
+	o, ds := p.o, p.ds
+	behind := func() time.Duration {
+		l := ds.line(p.slots[0])
+		if len(l) == 0 {
+			return target
+		}
+		return time.Duration(l[len(l)-1].end-pc.start) * time.Second / 90000
+	}
+	if !ds.isLive() || target-behind() < 2*time.Second || p.slots[0].kind == "video" && o.lastKey == nil {
+		return
+	}
+	if time.Since(p.rebufLog) > time.Minute {
+		p.rebufLog = time.Now()
+		streamEvent(p.h.id, "warning", fmt.Sprintf("output ran dry %.0f s behind live: picture held until the source has %d s ahead again (nothing skipped)",
+			behind().Seconds(), int(target/time.Second)))
+	}
+	for start := time.Now(); behind() < target && time.Since(start) < min(target, regainMax) && ctx.Err() == nil; {
+		p.still()
+		sleepCtx(ctx, time.Second)
+	}
+	p.lastOK = time.Now()
+}
+
+// still: one second more of the last picture (and silence) at the end of the output: the viewers keep a picture,
+// their clock and their connection while the output waits
+func (p *dashPull) still() {
+	o := p.o
+	sts := p.streams
+	if sts == nil {
+		sts = o.streams
+	}
+	if o.mux == nil || len(sts) != len(p.slots) || len(o.aEnd) != len(sts) || len(o.held) != len(sts) {
+		return
+	}
+	from, end := o.outEnd, o.outEnd+90000
+	var batch []muxSample
+	if p.slots[0].kind == "video" {
+		if o.lastKey == nil || sts[0] == nil {
+			return
+		}
+		if o.lastV == unset || from > o.lastV {
+			batch = append(batch, muxSample{st: sts[0], pts: from, dts: from, data: o.lastKey, key: true})
+			o.lastV = from
+		}
+	}
+	o.outEnd = end
+	for k, st := range sts {
+		if st == nil || k == 0 && p.slots[0].kind == "video" {
+			continue
+		}
+		batch = append(batch, o.held[k]...)
+		o.held[k] = nil
+		a := o.aEnd[k]
+		if a == unset {
+			a = from
+		}
+		if fill, t := silence(st, a, end); len(fill) > 0 {
+			batch = append(batch, fill...)
+			o.aEnd[k] = t
+		}
+	}
+	o.mux.write(batch)
+	if out := o.mux.take(); len(out) > 0 {
+		p.h.feed(out)
+		o.mux.recycle(out)
+	}
+}
+
+// renew: the buffer empties while downloads are in progress (the tunnel to the source slows down: congestion, a
+// proxy exit going bad): new requests take a fresh tunnel while the old one finishes what it carries, so the buffer
+// fills again without anything being cut. Not for an ad break the ad server refuses (held, or the programme under it)
+func (p *dashPull) renew(st bhState, pc piece) {
+	hl := p.h.health()
+	if st < bhWarning || st == bhSourceDown || bhMode() == "off" || !p.ds.played.Load() || hl.tauX100.Load() >= 90 ||
+		hl.inflight.Load() == 0 || pc.fill || !p.holdSince.IsZero() {
+		return
+	}
+	if renewTunnel(p.ds.primaryPath()) {
+		p.ds.st.renewed.Add(1)
+		streamEvent(p.h.id, "warning", fmt.Sprintf("buffer emptying (%.1f s ready, filling at %.2fx): new tunnel to the source, the old one finishes its downloads",
+			float64(hl.readyMs.Load())/1000, float64(hl.tauX100.Load())/100))
+	}
 }
 
 // anchor: the output time `at` goes out prebuf ahead of real time from now on
@@ -1511,6 +1677,11 @@ func (p *dashPull) startPos(lead []piece) int64 {
 	if !p.ds.isLive() {
 		return lead[0].start - 90
 	}
+	return p.livePos(lead)
+}
+
+// livePos: the delay behind the live edge (at least 3 segments)
+func (p *dashPull) livePos(lead []piece) int64 {
 	k := nextPiece(lead, lead[len(lead)-1].end-int64(max(p.lat.Delay, 2))*90000)
 	lo := 0
 	if len(lead) > 4 {
@@ -1610,16 +1781,19 @@ func periodAfter(l []piece, i int) int64 {
 	return l[i].end
 }
 
+// cold: nothing played on the channel yet (a first connection, not a reconnect: that one keeps where it stopped)
+func (p *dashPull) cold() bool { return p.first && !p.resumed }
+
 func (p *dashPull) failed(pc piece, err error, stall time.Duration, nearLive, ad bool) error {
 	if errors.Is(err, errNoKey) && p.first {
 		return err
 	}
-	if p.first && ad {
+	if p.cold() && ad {
 		return errJump // a refused ad break before anything played says nothing about the channel: the programme after it
 	}
 	if hardErr(err) {
 		p.refused++
-		if p.first {
+		if p.cold() {
 			// nothing played yet: an older period may be gone from the CDN (an ad, a purge), the next one is tried;
 			// still refused near the live edge = the channel is down, no need to wait
 			if nearLive && p.refused >= 2 || p.refused >= 6 {
@@ -1693,6 +1867,7 @@ func (p *dashPull) setup(ctx context.Context, pc piece, lead *mp4Track) error {
 	for i, k := range carried {
 		p.streams[k] = o.mux.streams[i]
 	}
+	o.streams = p.streams
 	p.h.setTracks(trs, len(chosenIDs(textIDs(hlsText(p.ds.refPeriod())), p.ds.c.Tracks.Subs, false)))
 	return nil
 }

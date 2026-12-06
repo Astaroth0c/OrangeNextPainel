@@ -3,6 +3,37 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.168
+
+### DASH live: a stall or a reconnect no longer eats the margin to live
+- Like players (ExoPlayer, Shaka, dash.js, hls.js), a reconnect goes on **from the segment after the last one sent**,
+  even when the first segments come late (init included): it is no longer taken for a cold start that jumped to the
+  next period, a few seconds from the live edge. That is how Telus channels ended at the live edge for good (margin
+  2 s, a skipped segment at every ad break).
+- A segment late at its time is **waited for** (the viewers rebuffer) instead of being given up and the clock caught up
+  by racing through the programme: nothing of the programme is skipped any more because it was late, only a segment
+  really missing (404 after the retries) leaves a hole, and that hole goes by in real time.
+- While the output waits, the viewers keep the **last picture with silence** (one frame a second): players keep their
+  connection. For a stall timeout at most: a channel really down goes quiet so players and panels relaying it see it.
+- A channel that ran dry with less margin than its delay **rebuilds it** (picture held up to 30 s, then the programme
+  goes on where it stopped): the channels left at the live edge by older versions heal at their next hiccup. The
+  margin a channel may gain through outages is capped (delay + max(delay, 30 s)): past it, the next stall goes on
+  near live.
+- **New tunnel when the buffer empties**: when the Buffer Health Manager sees the ready buffer emptying while downloads
+  are in progress (state WARNING or worse, filling below 0.9x), new requests to the source take a fresh connection
+  through the channel's proxy while the old one finishes what it carries (make before break, nothing cut); the old
+  connections close once idle. At most once every 45 s per proxy (the channels of a proxy share the renewal).
+- Channel stats: `rebuffered` (output ran dry and went on where it stopped), `renewed` (new tunnels opened).
+
+### Backup sources
+- A source that **stalls** (no data for the stall timeout) or drops again within a minute now counts as a failed
+  attempt: after the reconnect attempts it gives way to the backup sources instead of being asked again forever.
+- The **offline clip** is marked (`X-Np-Status` header): another NexPanel pulling the channel as its source takes it as
+  a failed source and goes to its backup sources at once (before, it relayed the clip as if the channel played, for up
+  to 10 minutes). **Restreamer lines** get a plain 503 instead of the clip, so any panel (XUI, XC) moves to its backup.
+- The check that the primary source is back no longer takes a status clip for a working source.
+
+
 ## 1.2.167
 
 ### Transcode (beta) — logo library and GPU (prepared)

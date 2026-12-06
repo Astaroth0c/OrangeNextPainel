@@ -513,6 +513,7 @@ type dashSession struct {
 // dashStats: how hard the source made us work (shown in the channel stats)
 type dashStats struct {
 	retried, hedged, skipped, held, filled, silenceMs, periods, evicted atomic.Int64
+	rebuffered, renewed                                                 atomic.Int64 // output ran dry and went on where it stopped / new tunnels opened
 	segOK, segFailed, bytesIn                                           atomic.Int64 // downloads of media segments (instrumentation)
 }
 

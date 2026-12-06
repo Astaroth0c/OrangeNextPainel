@@ -38,8 +38,8 @@ func httpCode(err error) int {
 
 // hardErr: the source clearly refuses or does not exist (401, 403, 404, 410, connection refused, unknown domain, missing ClearKey)
 func hardErr(err error) bool {
-	if errors.Is(err, errNoKey) {
-		return true // no ClearKey for this content: asking again does not help until the keys are fixed
+	if errors.Is(err, errNoKey) || errors.Is(err, errNpStatus) {
+		return true // no ClearKey for this content / a NexPanel source showing its status clip: asking again does not help
 	}
 	switch httpCode(err) {
 	case 401, 403, 404, 410:

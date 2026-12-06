@@ -140,6 +140,8 @@ type ssaiSrc struct {
 	initOK  bool   // ... except the init segments
 	noUnder bool   // the content server has nothing under the ad break either
 	splice  bool   // programme numbered ($Number$) with a short segment where the break starts, like a real encoder
+	// a frozen tunnel: the programme's requests get no answer from stallFrom until stallTo (presentation time, s)
+	stallFrom, stallTo float64
 }
 
 // spliceT: start (s) of programme segment n in splice mode: 1 s segments, the one at the break start 0.4 s long
@@ -234,6 +236,13 @@ func (s *ssaiSrc) mpd() string {
 func (s *ssaiSrc) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	p := r.URL.Path
 	n := s.hit(p)
+	if t := s.now(); strings.HasPrefix(p, "/c/") && t >= s.stallFrom && t < s.stallTo {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(time.Duration((s.stallTo - t) * float64(time.Second))):
+		}
+	}
 	var body []byte
 	var num int64
 	switch {

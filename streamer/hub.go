@@ -78,6 +78,7 @@ type Hub struct {
 	arc        atomic.Pointer[archiver]
 	dash       atomic.Pointer[dashSession]
 	dout       *dashOut              // DASH TS output kept across reconnects (pull goroutine only)
+	fastAt     time.Time             // last reconnect made at once without counting an attempt (loop goroutine only)
 	dinits     map[string]*initEntry // DASH inits kept across reconnects to the same source (pull goroutine only)
 	dinitSrc   string
 	dashPos    atomic.Int64 // DASH: source time (90 kHz) the TS output reached; HLS lists up to there
@@ -546,7 +547,10 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 			upAt = time.Now()
 			h.ownSrc.Store(true)
 			h.mu.Lock()
-			h.tries, h.lastErr = 0, ""
+			if len(list) == 1 {
+				h.tries = 0 // no backup to go to: a source that plays again starts afresh
+			}
+			h.lastErr = ""
 			kept := h.markUp()
 			h.lastKind, h.failFrom = "", time.Time{}
 			h.mu.Unlock()
@@ -581,8 +585,17 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		}
 		h.mu.Unlock()
 		h.fail(fmt.Sprintf("%s: %s", c.srcName(idx), msg))
-		// it played for a while and dropped (provider closes, network blip): reconnect at once, viewers keep their connection
-		if !upAt.IsZero() && time.Since(upAt) > 5*time.Second && cfg().fastReconnect() {
+		if !upAt.IsZero() && time.Since(upAt) >= time.Minute {
+			h.mu.Lock()
+			h.tries = 0 // it played a while: its attempts start afresh
+			h.mu.Unlock()
+		}
+		// it played for a while and dropped (provider closes, network blip): reconnect at once, viewers keep their connection.
+		// With backup sources, not when it stalled (nothing came for the stall time) or dropped a moment ago already: that is
+		// a failed attempt, so a source that keeps falling gives way to the backups instead of being asked again forever
+		if !upAt.IsZero() && time.Since(upAt) > 5*time.Second && cfg().fastReconnect() && (len(list) == 1 ||
+			!hard && time.Now().Unix()-h.lastData.Load() <= 3 && time.Since(h.fastAt) > time.Minute) {
+			h.fastAt = time.Now()
 			streamEvent(h.id, "warning", fmt.Sprintf("%s dropped after %s (%s), reconnecting", c.srcName(idx), time.Since(upAt).Round(time.Second), msg))
 			sleepCtx(ctx, 200*time.Millisecond)
 			continue
@@ -715,7 +728,7 @@ func sourceAlive(ctx context.Context, src string, c *Content) bool {
 		return false
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
+	if resp.StatusCode != 200 || npStatus(resp) != nil {
 		return false
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 256<<10))
@@ -827,6 +840,9 @@ func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) e
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
 		return newStatusErr(resp)
+	}
+	if err := npStatus(resp); err != nil {
+		return err
 	}
 	br := bufio.NewReaderSize(resp.Body, 64<<10)
 	if peek, _ := br.Peek(7); string(peek) == "#EXTM3U" {
@@ -950,6 +966,9 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 		defer resp.Body.Close()
 		if resp.StatusCode != 200 {
 			return nil, "", newStatusErr(resp)
+		}
+		if err := npStatus(resp); err != nil {
+			return nil, "", err
 		}
 		b, err := readBody(resp, 64<<20)
 		return b, resp.Request.URL.String(), err

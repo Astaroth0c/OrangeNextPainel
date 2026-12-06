@@ -1,0 +1,276 @@
+package main
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// the tunnel to the source freezes for longer than the read-ahead and the pull reconnects meanwhile: like a player
+// after a rebuffer, the output goes on where it stopped and the margin to live is kept (the old engine skipped to
+// catch its clock up and came out of such stalls at the live edge, where every hiccup reaches the viewers)
+func TestDashStallResume(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-56 * time.Second), adFrom: 1e9, adTo: 1e9, hits: map[string]int{}, stallFrom: 66, stallTo: 80}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	h := testHub()
+	testSettings(t, func(st *Settings) { st.DashDelay, st.Prebuffer, st.StallTimeout = 12, 4, 5 })
+	c := Content{ID: 1, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
+	ctx, cancel := context.WithCancel(context.Background())
+	var pulls atomic.Int32
+	done := make(chan struct{})
+	go func() { // the hub loop: a pull that gives up is opened again at once
+		defer close(done)
+		for ctx.Err() == nil {
+			pulls.Add(1)
+			if err := h.pullDASH(ctx, c.Sources[0], &c, func() {}); err != nil {
+				t.Logf("%.1f s: pull ended: %v", s.now(), err)
+			}
+			sleepCtx(ctx, 500*time.Millisecond)
+		}
+	}()
+	margin := func() float64 { return s.now() - float64(h.dashPos.Load())/90000 }
+	var before, minAfter, maxStep float64
+	minAfter = 1e9
+	last := int64(0)
+	for s.now() < 104 {
+		time.Sleep(250 * time.Millisecond)
+		pos := h.dashPos.Load()
+		if pos == 0 {
+			continue
+		}
+		if last > 0 {
+			maxStep = max(maxStep, float64(pos-last)/90000)
+		}
+		last = pos
+		switch now := s.now(); {
+		case now > 62 && now < 66:
+			before = margin()
+		case now > 96:
+			minAfter = min(minAfter, margin())
+		}
+	}
+	var stats map[string]any
+	if ds := h.dash.Load(); ds != nil {
+		stats = ds.stats()
+	}
+	cancel()
+	<-done
+	t.Logf("margin to live %.1f s before the stall, %.1f s after; largest step of the programme in 250 ms %.1f s; %d connections; stats %v",
+		before, minAfter, maxStep, pulls.Load(), stats)
+	if before < 6 {
+		t.Fatalf("margin %.1f s before the stall, want ~8 (delay - prebuffer)", before)
+	}
+	if minAfter < before-1.5 {
+		t.Errorf("the stall ate the margin to live: %.1f s -> %.1f s", before, minAfter)
+	}
+	if minAfter > float64(maxBehind(12*time.Second)/time.Second) {
+		t.Errorf("margin %.1f s after the stall, past maxBehind", minAfter)
+	}
+	if maxStep > 4+2.5 { // a fresh prebuffer + one piece, no race through the programme
+		t.Errorf("the programme moved %.1f s in 250 ms (skipped to catch up)", maxStep)
+	}
+	out := readTS(hubBytes(h))
+	for i := 1; i < len(out.vDTS); i++ {
+		if d := out.vDTS[i] - out.vDTS[i-1]; d <= 0 {
+			t.Fatalf("video DTS goes back at %.3f s", float64(out.vDTS[i])/90000)
+		}
+	}
+}
+
+// a channel that came out of an outage at the live edge (margin lost) rebuilds its margin the next time its output
+// runs dry: the picture holds (frozen, with silence) instead of the stream cutting, then the programme goes on
+func TestDashRegain(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-56 * time.Second), adFrom: 1e9, adTo: 1e9, hits: map[string]int{}, stallFrom: 70, stallTo: 76}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	h := testHub()
+	testSettings(t, func(st *Settings) { st.DashDelay, st.Prebuffer, st.StallTimeout = 12, 4, 8 })
+	c := Content{ID: 1, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			h.pullDASH(ctx, c.Sources[0], &c, func() {})
+			sleepCtx(ctx, 500*time.Millisecond)
+		}
+	}()
+	margin := func() float64 { return s.now() - float64(h.dashPos.Load())/90000 }
+	// the margin lost: the output moved to the live edge (what the old engine left after an outage)
+	for s.now() < 62 {
+		time.Sleep(100 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if o := h.dout; o != nil {
+		o.pos = int64(s.now()+1) * 90000 // further than a short hole: the output does not wait for it
+		h.dashPos.Store(o.pos)
+	}
+	ctx, cancel = context.WithCancel(context.Background())
+	defer cancel()
+	done = make(chan struct{})
+	go func() {
+		defer close(done)
+		for ctx.Err() == nil {
+			h.pullDASH(ctx, c.Sources[0], &c, func() {})
+			sleepCtx(ctx, 500*time.Millisecond)
+		}
+	}()
+	atEdge, after := 1e9, 0.0
+	for s.now() < 100 {
+		time.Sleep(250 * time.Millisecond)
+		if now := s.now(); now > 62.5 && now < 64 && h.dashPos.Load() > 0 {
+			atEdge = min(atEdge, margin())
+		}
+		after = margin()
+	}
+	stats := h.dash.Load().stats()
+	cancel()
+	<-done
+	t.Logf("margin at the edge %.1f s, after the stall %.1f s, stats %v", atEdge, after, stats)
+	if atEdge > 4 {
+		t.Fatalf("margin %.1f s, want the channel at the live edge before the stall", atEdge)
+	}
+	if after < 6 {
+		t.Errorf("margin %.1f s after the stall, want ~8 again (delay - prebuffer, as before)", after)
+	}
+	if stats["rebuffered"].(int64) == 0 {
+		t.Errorf("no rebuffer counted: %v", stats)
+	}
+	out := readTS(hubBytes(h))
+	for i := 1; i < len(out.vDTS); i++ {
+		if d := out.vDTS[i] - out.vDTS[i-1]; d <= 0 || d > 90000*11/10 {
+			t.Fatalf("video step %.3f s at %.3f s (the held picture must go once a second)", float64(d)/90000, float64(out.vDTS[i-1])/90000)
+		}
+	}
+}
+
+// a NexPanel source showing its status clip (the channel is down there) is a failed source, not a playing one
+func TestNpStatusSource(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !serveVideoUntil(w, r, "offline", "ts", func() bool { return true }) {
+			w.Header().Set(npStatusHeader, "offline")
+			w.Write(make([]byte, 188*10))
+		}
+	}))
+	defer srv.Close()
+	h := testHub()
+	c := Content{ID: 1, Sources: []string{srv.URL + "/live/u/p/1.ts"}, Enabled: true}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	err := h.pull(ctx, c.Sources[0], &c, func() { t.Error("the status clip counted as the channel playing") })
+	if err == nil || !hardErr(err) {
+		t.Fatalf("pull: %v, want a hard failure (next source at once)", err)
+	}
+	if sourceAlive(ctx, c.Sources[0], &c) {
+		t.Error("a status clip seen as the primary source being back")
+	}
+}
+
+// the user's report: a panel pulling our channel kept "connecting" it for minutes while it was down here instead of
+// trying its backup sources (it relayed our offline clip as if the channel played). Now the clip is marked, so the
+// panel downstream goes to its next source at once
+func TestBackupWhenSourceShowsClip(t *testing.T) {
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "expired", 401) }))
+	defer down.Close()
+	up := getHub(990301, Content{Sources: []string{down.URL + "/a.ts"}, Enabled: true})
+	defer stopHub(990301, true)
+	upEdge := liveEdge(up)
+	defer upEdge.Close()
+	good := httptest.NewServer(tsSource(t))
+	defer good.Close()
+	h := getHub(990302, Content{Sources: []string{upEdge.URL + "/live/u/p/1.ts", good.URL + "/c.ts"}, Enabled: true})
+	defer stopHub(990302, true)
+	edge := liveEdge(h)
+	defer edge.Close()
+	resp, d := edgeFirst(t, edge.URL)
+	resp.Body.Close()
+	h.mu.Lock()
+	idx := h.srcIdx
+	h.mu.Unlock()
+	if resp.Header.Get("X-Live") != "live" || idx != 1 || d > 3*time.Second {
+		t.Fatalf("got %q on source %d after %s, want the backup source playing within 3 s", resp.Header.Get("X-Live"), idx+1, d)
+	}
+	t.Logf("backup source playing after %s", d)
+}
+
+// a new tunnel: new requests get a fresh client, at most once per tunnelRenew per path
+func TestRenewTunnel(t *testing.T) {
+	p := "http://127.0.0.1:9/"
+	c1 := client(p)
+	if !renewTunnel(p) {
+		t.Fatal("first renewal refused")
+	}
+	c2 := client(p)
+	if c1 == c2 {
+		t.Fatal("same client after a renewal")
+	}
+	if renewTunnel(p) || client(p) != c2 {
+		t.Fatal("renewed twice within tunnelRenew")
+	}
+}
+
+// a source that plays a few seconds then stalls, again and again: after the reconnect attempts the backup source
+// plays (before, each short play counted as the channel being fine and the same source was asked forever)
+func TestBackupWhenSourceKeepsStalling(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(st *Settings) { st.StallTimeout, st.ReconnTries, st.ReconnDelay = 4, 2, 1 })
+	gen := &tsGen{}
+	var conns atomic.Int32
+	quit := make(chan struct{})
+	flaky := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conns.Add(1)
+		w.Header().Set("Content-Type", "video/mp2t")
+		for t0 := time.Now(); time.Since(t0) < 6*time.Second && r.Context().Err() == nil; {
+			w.Write(gen.second(250000))
+			w.(http.Flusher).Flush()
+			time.Sleep(time.Second)
+		}
+		select { // then nothing: the tunnel froze
+		case <-r.Context().Done():
+		case <-quit:
+		}
+	}))
+	defer flaky.Close()
+	defer close(quit)
+	good := httptest.NewServer(tsSource(t))
+	defer good.Close()
+	h := getHub(990303, Content{Sources: []string{flaky.URL + "/a.ts", good.URL + "/b.ts"}, Enabled: true})
+	defer stopHub(990303, true)
+	edge := liveEdge(h)
+	defer edge.Close()
+	vctx, vcancel := context.WithCancel(context.Background())
+	defer vcancel() // the viewer leaves before the servers close
+	go func() {
+		req, _ := http.NewRequestWithContext(vctx, "GET", edge.URL, nil)
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			io.Copy(io.Discard, resp.Body)
+			resp.Body.Close()
+		}
+	}()
+	t0 := time.Now()
+	for time.Since(t0) < 45*time.Second {
+		time.Sleep(500 * time.Millisecond)
+		h.mu.Lock()
+		idx := h.srcIdx
+		h.mu.Unlock()
+		if idx == 1 && h.status() == "online" {
+			t.Logf("backup source playing after %s (%d connections to the stalling one)", time.Since(t0).Round(time.Second), conns.Load())
+			return
+		}
+	}
+	t.Fatalf("still on the stalling source after 45 s (%d connections to it)", conns.Load())
+}

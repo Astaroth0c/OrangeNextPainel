@@ -51,7 +51,7 @@ func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string)
 		return
 	}
 	if res.Content.halted() {
-		if !serveVideo(w, r, "offline", fmtx) {
+		if !offlineClip(w, r, res, fmtx, nil) {
 			http.Error(w, "channel stopped", http.StatusServiceUnavailable)
 		}
 		return
@@ -71,7 +71,7 @@ func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string)
 	w.Header().Set("Connection", "close")
 	if !waitFirst(r, h, c.kill) {
 		// the clip ends as soon as the channel plays again: the player reconnects straight to it
-		if r.Context().Err() == nil && serveVideoUntil(w, r, "offline", "ts", h.playable) {
+		if r.Context().Err() == nil && offlineClip(w, r, res, "ts", h.playable) {
 			return
 		}
 		http.Error(w, "stream unavailable", http.StatusServiceUnavailable)
@@ -79,6 +79,15 @@ func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string)
 	}
 	w.WriteHeader(200)
 	pumpTS(w, r, h, c.kill, &tsHand{c: c})
+}
+
+// offlineClip: the offline clip for a player; a restreamer line (another panel pulling the channel) gets a plain 503
+// instead, so it goes to its backup sources at once rather than relaying the clip as if the channel played
+func offlineClip(w http.ResponseWriter, r *http.Request, res *AuthResult, fmtx string, back func() bool) bool {
+	if res.Restreamer {
+		return false
+	}
+	return serveVideoUntil(w, r, "offline", fmtx, back)
 }
 
 // waitFirst returns as soon as a keyframe is buffered (the player shows a clean picture at once); a dead channel answers at once
@@ -220,7 +229,7 @@ func serveHLSPlaylist(w http.ResponseWriter, r *http.Request, h *Hub, res *AuthR
 		return
 	}
 	if h.seg.count() == 0 {
-		if serveVideo(w, r, "offline", "m3u8") {
+		if offlineClip(w, r, res, "m3u8", nil) {
 			return
 		}
 		http.Error(w, "stream unavailable", http.StatusServiceUnavailable)
