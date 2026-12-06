@@ -229,7 +229,7 @@ func TestPullHLSSeparateAudio(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
 	got := make(chan struct{}, 1)
-	go h.pullHLS(ctx, srv.URL+"/master.m3u8", &Content{ID: 1}, func() { got <- struct{}{} })
+	go h.pullHLS(ctx, srv.URL+"/master.m3u8", "", &Content{ID: 1}, func() { got <- struct{}{} })
 	select {
 	case <-got:
 	case <-ctx.Done():
@@ -261,7 +261,7 @@ func TestPullHLSLive(t *testing.T) {
 	secs, _ := strconv.Atoi(os.Getenv("NP_TEST_SECS"))
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(max(secs, 5))*time.Second)
 	defer cancel()
-	err := h.pullHLS(ctx, src, &Content{ID: 1, Proxy: os.Getenv("NP_TEST_PROXY")}, func() {})
+	err := h.pullHLS(ctx, src, "", &Content{ID: 1, Proxy: os.Getenv("NP_TEST_PROXY")}, func() {})
 	h.rmu.RLock()
 	b := append([]byte{}, h.buf[:min(h.w, int64(ringSize))]...)
 	if h.w > int64(ringSize) { // the ring wrapped: oldest bytes first

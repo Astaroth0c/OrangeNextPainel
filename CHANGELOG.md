@@ -3,6 +3,34 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.180
+
+### DASH
+- **A DASH source given as a script (`meg.php?id_stream=57`) that redirects to a manifest with a short-lived token no
+  longer drops every minute or so** ("source 1 dropped after 1m26s (manifest: HTTP 401)"). The engine kept the
+  redirected address as the source itself, so once its token expired it could only ask that dead address again. The
+  source now stays the script: the manifest is asked where it redirected while that works, then the script again for
+  a fresh address and token, without restarting the channel. Reported by a user, with the fix.
+- **An MPD giving its next address (`<Location>`) is refreshed there**, like dash.js, Shaka and ExoPlayer; if that
+  address refuses, the source's own address is asked again.
+
+### HLS
+- **Short-lived tokens no longer freeze HLS channels every time they expire.** A master playlist (or a script that
+  redirects to one) was read once: when the token of the quality played expired, its playlist answered 401 / 403 and
+  the channel froze until the stall timeout, then reconnected. The master, or the script, is now asked again at once
+  for a fresh address, without a cut. Same for a script redirecting straight to a media playlist.
+- **Separate sound renditions no longer go silent for good** when their token expires before the video's: the sound
+  gets a fresh address from the master. If it still does not come back, the source is treated as down (failover to
+  the backup) instead of playing without sound.
+- **fMP4 channels whose init segment address changes** (a token per refresh, or two addresses taking turns like an ad
+  break) no longer restart their muxer each time (continuity kept) nor drop when an earlier address comes back.
+  Encryption keys and init segments with rotating addresses no longer pile up in memory on 24/7 channels.
+
+### Sources
+- **Session cookies of the provider are kept and sent back**, like VLC, FFmpeg and the IPTV apps do (a CDN giving
+  its token as a cookie with the playlist refused the next requests with 403). Each channel has its own cookies; a
+  `Cookie` header set on the channel is still sent.
+
 ## 1.2.179
 
 ### Categories

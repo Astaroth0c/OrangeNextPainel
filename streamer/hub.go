@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -933,11 +934,11 @@ func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) e
 	}
 	if isDASH(src) {
 		h.kind.Store("dash")
-		return h.pullDASH(ctx, src, c, onData)
+		return h.pullDASH(ctx, src, "", c, onData)
 	}
 	if strings.Contains(strings.ToLower(src), ".m3u8") {
 		h.kind.Store("hls")
-		return h.pullHLS(ctx, src, c, onData)
+		return h.pullHLS(ctx, src, "", c, onData)
 	}
 	rctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -964,11 +965,14 @@ func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) e
 	br := bufio.NewReaderSize(resp.Body, 64<<10)
 	if peek, _ := br.Peek(7); string(peek) == "#EXTM3U" {
 		h.kind.Store("hls")
-		return h.pullHLS(ctx, resp.Request.URL.String(), c, onData)
+		// like DASH below: the playlist is read where the script redirected, the script again once refused
+		return h.pullHLS(ctx, src, resp.Request.URL.String(), c, onData)
 	}
 	if peek, _ := br.Peek(512); strings.Contains(string(peek), "<MPD") {
 		h.kind.Store("dash")
-		return h.pullDASH(ctx, resp.Request.URL.String(), c, onData)
+		// the source stays the script (meg.php?id_stream=57): the manifest is asked where it redirected while that
+		// works, then the script again for a fresh address (its token expires); not the redirected address for ever
+		return h.pullDASH(ctx, src, resp.Request.URL.String(), c, onData)
 	}
 	if codec := audioCodec(resp.Header.Get("Content-Type"), br); codec != "" {
 		h.kind.Store("audio")
@@ -1076,7 +1080,9 @@ func shortErr(err error) error {
 
 // HLS input: follow the media playlist, append each new segment to the TS stream.
 // TS or fMP4 segments (EXT-X-MAP), clear or AES-128; fMP4 ClearKey (cenc/cbcs) uses the channel keys.
-func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()) error {
+// src: the source's address (a script, a master); at: where it redirected. A variant or redirected playlist that
+// refuses (its token expired) is found again from src, like the DASH manifest.
+func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData func()) error {
 	defer h.hlsTarget.Store(0)
 	cl := chanClient(c.Proxy, c.ID)
 	get := func(u string) ([]byte, string, error) {
@@ -1100,28 +1106,62 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 		b, err := readBody(resp, 64<<20)
 		return b, resp.Request.URL.String(), err
 	}
-	pl, final, err := getRetry(ctx, get, src)
+	// pick: in a master, the variant played and its separate sound
+	pick := func(pl []byte, final string) (string, string, error) {
+		v := pickVariant(string(pl), final, c.Tracks.Video)
+		if v == "" {
+			return "", "", errors.New("empty master playlist")
+		}
+		return v, hlsAudioURI(string(pl), final, v), nil
+	}
+	// open: the media playlist of u, the address it is refreshed at and the separate sound
+	open := func(u string) (pl []byte, final, media, au string, err error) {
+		if pl, final, err = getRetry(ctx, get, u); err != nil {
+			return
+		}
+		media = u
+		if at != "" {
+			media = final // a script: asked where it redirected until refused
+		}
+		if strings.Contains(string(pl), "#EXT-X-STREAM-INF") {
+			if media, au, err = pick(pl, final); err == nil {
+				pl, final, err = getRetry(ctx, get, media)
+			}
+		}
+		return
+	}
+	u := src
+	if at != "" {
+		u = at
+	}
+	pl, final, media, au, err := open(u)
+	if err != nil && u != src && ctx.Err() == nil {
+		pl, final, media, au, err = open(src)
+	}
 	if err != nil {
 		return err
 	}
 	var aud *sepAudio
-	if strings.Contains(string(pl), "#EXT-X-STREAM-INF") {
-		v := pickVariant(string(pl), final, c.Tracks.Video)
-		if v == "" {
-			return errors.New("empty master playlist")
-		}
-		// sound in a separate rendition: followed beside the video and merged into it
-		if au := hlsAudioURI(string(pl), final, v); au != "" {
-			aud = newSepAudio(ctx, get, au)
-			defer aud.stop()
-		}
-		src = v
-		if pl, final, err = getRetry(ctx, get, src); err != nil {
-			return err
-		}
+	if au != "" {
+		// sound in a separate rendition: followed beside the video and merged into it; refused, its address
+		// comes again from the master
+		aud = newSepAudio(ctx, get, au, func() string {
+			pl, final, err := getRetry(ctx, get, src)
+			if err != nil || !strings.Contains(string(pl), "#EXT-X-STREAM-INF") {
+				return ""
+			}
+			_, au, _ := pick(pl, final)
+			return au
+		})
+		defer aud.stop()
 	}
 	keys := map[string][]byte{}
-	inits := map[string]map[uint32]*mp4Track{}
+	type hlsInit struct {
+		raw    []byte
+		tracks map[uint32]*mp4Track
+	}
+	inits := map[string]*hlsInit{}
+	var cur *hlsInit // the init the muxer is made for
 	ks := parseKeys(c.DRMKeys)
 	var mux *tsMuxer
 	var lastSeq int64 = -1
@@ -1170,6 +1210,9 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 					if key, _, err = getRetry(ctx, get, s.keyURI); err != nil || len(key) != 16 {
 						return fmt.Errorf("AES-128 key: %w", err)
 					}
+					if len(keys) >= 32 {
+						clear(keys) // a key address with a rotating token: only the recent ones kept
+					}
 					keys[s.keyURI] = key
 				}
 				if data, err = aes128(data, key, s.iv, n); err != nil {
@@ -1185,23 +1228,35 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 					aud.stop() // fMP4 video: its sound is not merged here
 					aud = nil
 				}
-				tracks, ok := inits[s.mapURI]
+				in, ok := inits[s.mapURI]
 				if !ok {
 					ib, _, err := getRetry(ctx, get, s.mapURI)
 					if err != nil {
 						return fmt.Errorf("init segment: %w", err)
 					}
-					if tracks, err = parseInit(ib); err != nil {
-						return err
-					}
-					for _, t := range tracks {
-						if t.enc != nil {
-							h.noteKID(t.enc.kid, trackLabel(t.kind, t.lang))
+					if cur != nil && bytes.Equal(ib, cur.raw) {
+						in = cur // the same init at a new address (its token changed): the muxer goes on
+					} else {
+						tracks, err := parseInit(ib)
+						if err != nil {
+							return err
 						}
+						for _, t := range tracks {
+							if t.enc != nil {
+								h.noteKID(t.enc.kid, trackLabel(t.kind, t.lang))
+							}
+						}
+						in = &hlsInit{ib, tracks}
 					}
-					inits[s.mapURI] = tracks
-					mux = nil
+					if len(inits) >= 16 {
+						clear(inits)
+					}
+					inits[s.mapURI] = in
 				}
+				if in != cur {
+					cur, mux = in, nil // another init (an ad break, and back): a muxer for its tracks
+				}
+				tracks := in.tracks
 				all, err := parseFragment(data, tracks)
 				if err != nil {
 					return err
@@ -1229,6 +1284,10 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 			} else {
 				data = alignTS(data)
 				if aud != nil {
+					// the sound stopped and no fresh address brought it back: down like the video would be
+					if aud.silentFor() > stall+time.Duration(target)*time.Second {
+						return errors.New("separate audio: no new segments (stalled)")
+					}
 					data = aud.merge(ctx, data)
 				}
 			}
@@ -1250,7 +1309,17 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 		}
 		sleepCtx(ctx, time.Duration(max(1, target/2))*time.Second)
 		// a playlist that fails to refresh is asked again; the previous one keeps the position meanwhile
-		npl, nfinal, err := getRetry(ctx, get, src)
+		npl, nfinal, err := getRetry(ctx, get, media)
+		if err != nil && hardErr(err) && media != src && ctx.Err() == nil {
+			// refused (its token expired): the source again for a fresh address
+			var nmedia, nau string
+			if npl, nfinal, nmedia, nau, err = open(src); err == nil {
+				media = nmedia
+				if aud != nil && nau != "" {
+					aud.setURI(nau)
+				}
+			}
+		}
 		if err != nil {
 			if ctx.Err() != nil || time.Since(lastNew) > stall+time.Duration(target)*time.Second {
 				return fmt.Errorf("playlist: %w", err)

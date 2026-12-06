@@ -1271,10 +1271,14 @@ type dashPull struct {
 	pause    bool
 }
 
-func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func()) error {
+// at: where src redirected the manifest just now (a script source), asked first, src once it fails
+func (h *Hub) pullDASH(ctx context.Context, src, at string, c *Content, onData func()) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	ds := newDashSession(src, *c)
+	if at != src {
+		ds.mpdAt = at
+	}
 	ds.ctx, ds.onKID = ctx, h.noteKID
 	if h.dinitSrc == src {
 		maps.Copy(ds.inits, h.dinits) // a reconnect: the inits already had are not asked again

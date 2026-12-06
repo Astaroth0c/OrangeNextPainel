@@ -94,6 +94,7 @@ type mpdDoc struct {
 	UTC       []mpdUTC    `xml:"UTCTiming"`
 	Duration  string      `xml:"mediaPresentationDuration,attr"`
 	BaseURL   []string    `xml:"BaseURL"`
+	Location  []string    `xml:"Location"`
 	Periods   []mpdPeriod `xml:"Period"`
 }
 
@@ -746,6 +747,13 @@ func (d *dashSession) refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// the MPD names its next address (Location, like dash.js / Shaka / ExoPlayer): refreshed there, at the source's
+	// address again once refused (fetchManifest)
+	if len(doc.Location) > 0 {
+		if loc := strings.TrimSpace(doc.Location[0]); loc != "" {
+			d.mpdAt = resolve(final, loc)
+		}
+	}
 	edge := 0.0
 	for _, p := range ps {
 		for _, r := range p.reps {
@@ -770,7 +778,7 @@ func (d *dashSession) refresh(ctx context.Context) error {
 }
 
 // fetchManifest also reads the source clock (Date), like players do when the MPD has no UTCTiming. After a redirect
-// the next refreshes ask the redirected address (DASH-IF IOP 3.2.15.3, like ExoPlayer, Shaka and FFmpeg): a load
+// the next refreshes ask the redirected address (DASH-IF IOP 3.2.15.3, like ExoPlayer and Shaka): a load
 // balancer sending each request to another CDN edge would change every segment URL; it fails -> the source's address
 func (d *dashSession) fetchManifest(ctx context.Context) ([]byte, string, string, error) {
 	var date string

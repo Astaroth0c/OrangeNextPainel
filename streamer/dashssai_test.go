@@ -427,7 +427,7 @@ func TestDashSSAI(t *testing.T) {
 	run := func(until float64) {
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
-		go func() { done <- h.pullDASH(ctx, c.Sources[0], &c, func() {}) }()
+		go func() { done <- h.pullDASH(ctx, c.Sources[0], "", &c, func() {}) }()
 		for s.now() < until {
 			time.Sleep(250 * time.Millisecond)
 			if ds := h.dash.Load(); ds != nil {
@@ -633,7 +633,7 @@ func TestDashStartDeadAd(t *testing.T) {
 	c := Content{ID: 1, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- h.pullDASH(ctx, c.Sources[0], &c, func() {}) }()
+	go func() { done <- h.pullDASH(ctx, c.Sources[0], "", &c, func() {}) }()
 	time.Sleep(12 * time.Second)
 	cancel()
 	if err := <-done; err != nil {
@@ -699,7 +699,7 @@ func deadAdAt(t *testing.T, delay, prebuf int, initOK, under, splice bool, off f
 	c := Content{ID: 1, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- h.pullDASH(ctx, c.Sources[0], &c, func() {}) }()
+	go func() { done <- h.pullDASH(ctx, c.Sources[0], "", &c, func() {}) }()
 	maxAhead := 0.0
 	for s.now() < 88 {
 		select {

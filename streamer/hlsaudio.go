@@ -187,6 +187,9 @@ type tsUnit struct {
 
 type sepAudio struct {
 	mu      sync.Mutex
+	uri     string        // its playlist (a fresh address from renew when refused)
+	renew   func() string // the master read again: the sound's address now
+	lastAdd time.Time     // when sound last came
 	units   []tsUnit
 	es      pmtES // the audio stream as its own segments describe it
 	known   chan struct{}
@@ -200,25 +203,63 @@ type sepAudio struct {
 }
 
 // newSepAudio starts following the audio playlist; it ends with ctx (or when the video turns out to have sound)
-func newSepAudio(ctx context.Context, get func(string) ([]byte, string, error), src string) *sepAudio {
+func newSepAudio(ctx context.Context, get func(string) ([]byte, string, error), src string, renew func() string) *sepAudio {
 	actx, stop := context.WithCancel(ctx)
-	a := &sepAudio{known: make(chan struct{}), stop: stop}
+	a := &sepAudio{uri: src, renew: renew, known: make(chan struct{}), stop: stop}
 	go func() {
 		defer a.ended.Store(true)
-		a.follow(actx, get, src)
+		a.follow(actx, get)
 	}()
 	return a
 }
 
-// follow reads the audio playlist; a playlist or segment that fails is asked again on the next turn
-func (a *sepAudio) follow(ctx context.Context, get func(string) ([]byte, string, error), src string) {
+func (a *sepAudio) src() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.uri
+}
+
+func (a *sepAudio) setURI(u string) {
+	a.mu.Lock()
+	a.uri = u
+	a.mu.Unlock()
+}
+
+// silentFor: how long no sound came while it is followed (0 before the first)
+func (a *sepAudio) silentFor() time.Duration {
+	if a.off || a.ended.Load() {
+		return 0
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.lastAdd.IsZero() {
+		return 0
+	}
+	return time.Since(a.lastAdd)
+}
+
+// follow reads the audio playlist; a playlist or segment that fails is asked again on the next turn, a refused
+// playlist (its token expired) gets a fresh address from the master
+func (a *sepAudio) follow(ctx context.Context, get func(string) ([]byte, string, error)) {
 	keys := map[string][]byte{}
 	var last int64 = -1
+	var renewed time.Time
 	for ctx.Err() == nil {
 		target := 2
-		if pl, final, err := getRetry(ctx, get, src); err == nil {
+		pl, final, err := getRetry(ctx, get, a.src())
+		if err != nil && hardErr(err) && a.renew != nil && ctx.Err() == nil && time.Since(renewed) > 2*time.Second {
+			renewed = time.Now()
+			if u := a.renew(); u != "" {
+				a.setURI(u)
+				pl, final, err = getRetry(ctx, get, u)
+			}
+		}
+		if err == nil {
 			seq, segs, t := parseMedia(string(pl), final)
 			target = t
+			if last >= 0 && len(segs) > 0 && seq+int64(len(segs)) < last-int64(len(segs)) {
+				last = -1 // the provider restarted its numbering (like the video): carry on from its live edge
+			}
 			// one segment more than the video starts with, so the sound covers its first picture
 			if last < 0 && len(segs) > 4 {
 				seq += int64(len(segs) - 4)
@@ -242,6 +283,9 @@ func (a *sepAudio) follow(ctx context.Context, get func(string) ([]byte, string,
 					if !ok {
 						if key, _, err = getRetry(ctx, get, s.keyURI); err != nil || len(key) != 16 {
 							continue
+						}
+						if len(keys) >= 32 {
+							clear(keys)
 						}
 						keys[s.keyURI] = key
 					}
@@ -306,7 +350,7 @@ func (a *sepAudio) add(b []byte) {
 		return
 	}
 	a.mu.Lock()
-	a.es = es
+	a.es, a.lastAdd = es, time.Now()
 	a.units = append(a.units, units...)
 	newest, k := a.units[len(a.units)-1].t, 0
 	for k < len(a.units) && tsDiff(newest, a.units[k].t) > 60*90000 {

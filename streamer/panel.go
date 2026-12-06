@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"strconv"
 	"strings"
@@ -547,6 +548,7 @@ func settingsLoop() {
 var (
 	trMu sync.Mutex
 	trs  = map[string]*http.Client{}
+	jars = map[string]*cookiejar.Jar{} // a channel's cookies: kept when its tunnel is renewed, dropped when it stops
 )
 
 func client(proxy string) *http.Client { return chanClient(proxy, 0) }
@@ -592,6 +594,13 @@ func chanClient(proxy string, id int64) *http.Client {
 		}
 	}
 	c := &http.Client{Transport: tr}
+	if id != 0 {
+		// the provider's session cookies (Set-Cookie with the playlist, a CDN token...) sent back like players do
+		if jars[k] == nil {
+			jars[k], _ = cookiejar.New(nil)
+		}
+		c.Jar = jars[k]
+	}
 	trs[k] = c
 	return c
 }
@@ -606,6 +615,11 @@ func dropClients(id int64) {
 			old = append(old, c)
 			delete(trs, k)
 			delete(renewedAt, k)
+		}
+	}
+	for k := range jars {
+		if strings.HasSuffix(k, suf) {
+			delete(jars, k)
 		}
 	}
 	trMu.Unlock()

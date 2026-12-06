@@ -31,7 +31,7 @@ func TestDashStallResume(t *testing.T) {
 		defer close(done)
 		for ctx.Err() == nil {
 			pulls.Add(1)
-			if err := h.pullDASH(ctx, c.Sources[0], &c, func() {}); err != nil {
+			if err := h.pullDASH(ctx, c.Sources[0], "", &c, func() {}); err != nil {
 				t.Logf("%.1f s: pull ended: %v", s.now(), err)
 			}
 			sleepCtx(ctx, 500*time.Millisecond)
@@ -103,7 +103,7 @@ func TestDashRegain(t *testing.T) {
 	go func() {
 		defer close(done)
 		for ctx.Err() == nil {
-			h.pullDASH(ctx, c.Sources[0], &c, func() {})
+			h.pullDASH(ctx, c.Sources[0], "", &c, func() {})
 			sleepCtx(ctx, 500*time.Millisecond)
 		}
 	}()
@@ -124,7 +124,7 @@ func TestDashRegain(t *testing.T) {
 	go func() {
 		defer close(done)
 		for ctx.Err() == nil {
-			h.pullDASH(ctx, c.Sources[0], &c, func() {})
+			h.pullDASH(ctx, c.Sources[0], "", &c, func() {})
 			sleepCtx(ctx, 500*time.Millisecond)
 		}
 	}()
@@ -311,7 +311,7 @@ func TestDashManifestRetrySoon(t *testing.T) {
 	c := Content{ID: 1, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
 	ctx, cancel := context.WithTimeout(context.Background(), 14*time.Second)
 	defer cancel()
-	h.pullDASH(ctx, c.Sources[0], &c, func() {})
+	h.pullDASH(ctx, c.Sources[0], "", &c, func() {})
 	mu.Lock()
 	defer mu.Unlock()
 	if len(at) < 5 {
@@ -340,7 +340,7 @@ func TestDashResetsWaited(t *testing.T) {
 	go func() {
 		defer close(done)
 		for ctx.Err() == nil {
-			if err := h.pullDASH(ctx, c.Sources[0], &c, func() {}); err != nil {
+			if err := h.pullDASH(ctx, c.Sources[0], "", &c, func() {}); err != nil {
 				t.Logf("%.1f s: pull ended: %v", s.now(), err)
 			}
 			sleepCtx(ctx, 500*time.Millisecond)
@@ -388,7 +388,7 @@ func TestDashReconnectBridged(t *testing.T) {
 		for n := 0; ctx.Err() == nil; n++ {
 			pctx, pcancel := context.WithCancel(ctx)
 			drop.Store(&pcancel)
-			h.pullDASH(pctx, c.Sources[0], &c, func() {})
+			h.pullDASH(pctx, c.Sources[0], "", &c, func() {})
 			pcancel()
 			if n == 0 {
 				h.nap(ctx, 14*time.Second)
