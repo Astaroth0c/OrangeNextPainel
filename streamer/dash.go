@@ -607,7 +607,7 @@ func (e *segEntry) hedgeAt(t0 time.Time, slow time.Duration) time.Time {
 	return at
 }
 
-// errDead: this segment has been refused for a while (read ahead since well before its time): not waited for
+// errDead: the source has refused this segment for a while (read ahead since well before its time): not waited for
 var errDead = errors.New("refused for a while")
 
 func (e *segEntry) fail(err error) {
@@ -624,6 +624,9 @@ func (e *segEntry) dead() error {
 		return nil
 	}
 	v, _ := e.lastErr.Load().(errVal)
+	if httpCode(v.error) == 0 && !hardErr(v.error) {
+		return nil // network trouble (timeouts, resets), not a refusal: still asked again and waited for like any download
+	}
 	return fmt.Errorf("%w: %w", errDead, v.error)
 }
 

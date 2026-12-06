@@ -815,11 +815,28 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 		}
 		left := time.Until(by)
 		wait := backoffJitter(min(try, 3), err)
+		// network trouble while a player waits for it: asked again about every second, like a rebuffering player, and
+		// at once when a player starts waiting (not at the end of a long backoff: the picture stays frozen meanwhile)
+		var wake <-chan struct{}
+		if netFail {
+			select {
+			case <-e.urgent:
+				wait = min(wait, backoffJitter(0, err))
+			default:
+				wake = e.urgent
+			}
+		}
 		if ctx.Err() != nil || left < wait+500*time.Millisecond {
 			return nil, err
 		}
 		d.st.retried.Add(1)
-		sleepCtx(ctx, wait)
+		t := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+		case <-t.C:
+		case <-wake:
+		}
+		t.Stop()
 	}
 }
 

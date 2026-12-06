@@ -14,6 +14,14 @@ version from its section below.
   click. For a saved channel the last test of each source is kept and shown again (with when it was tested) the next
   time the editor opens; a result follows its source when it moves and is hidden when its address is changed.
 
+### Engine
+- **Network trouble no longer makes a DASH segment "refused"**: a segment whose downloads kept failing on timeouts or
+  resets for 10 s was given up as refused by the source and skipped (a few seconds of picture lost after a proxy or
+  tunnel hiccup). Only real refusals (HTTP errors) are given up now; network trouble is asked again and waited for.
+- **Asked again every second while the picture waits**: a segment a player waits for is asked again about every second
+  on network trouble (at once when a player starts waiting), not at the end of a longer backoff, like a rebuffering
+  player.
+
 ## 1.2.170
 
 ### Live channels
