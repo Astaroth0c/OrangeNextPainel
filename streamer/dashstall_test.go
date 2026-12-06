@@ -366,3 +366,64 @@ func TestDashResetsWaited(t *testing.T) {
 		t.Errorf("margin %.1f s -> %.1f s", before, after)
 	}
 }
+
+// a DASH channel reconnecting (its connection dropped, then a wait before the next attempt longer than its prebuffer)
+// keeps its viewers on the last picture: the data goes on, it stays online, the programme goes on where it stopped
+func TestDashReconnectBridged(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	s := &ssaiSrc{ast: time.Now().Truncate(time.Second).Add(-56 * time.Second), adFrom: 1e9, adTo: 1e9, hits: map[string]int{}}
+	srv := httptest.NewServer(s)
+	defer srv.Close()
+	h := testHub()
+	testSettings(t, func(st *Settings) { st.DashDelay, st.Prebuffer, st.StallTimeout = 12, 4, 30 })
+	c := Content{ID: 1, Sources: []string{srv.URL + "/live.mpd"}, Enabled: true}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var drop atomic.Pointer[context.CancelFunc]
+	done := make(chan struct{})
+	go func() { // the hub loop, with its wait before the next attempt
+		defer close(done)
+		for n := 0; ctx.Err() == nil; n++ {
+			pctx, pcancel := context.WithCancel(ctx)
+			drop.Store(&pcancel)
+			h.pullDASH(pctx, c.Sources[0], &c, func() {})
+			pcancel()
+			if n == 0 {
+				h.nap(ctx, 14*time.Second)
+			}
+		}
+	}()
+	for s.now() < 70 {
+		time.Sleep(250 * time.Millisecond)
+	}
+	pos0 := h.dashPos.Load()
+	if pos0 == 0 {
+		t.Fatal("never played")
+	}
+	(*drop.Load())() // the connection drops
+	var worst int64
+	offline := 0
+	for s.now() < 90 {
+		time.Sleep(250 * time.Millisecond)
+		worst = max(worst, time.Now().Unix()-h.lastData.Load())
+		if h.status() != "online" {
+			offline++
+		}
+	}
+	pos1 := h.dashPos.Load()
+	ds := h.dash.Load()
+	cancel()
+	<-done
+	t.Logf("source position %.1f s at the drop, %.1f s 20 s later; data gap at most %d s", float64(pos0)/90000, float64(pos1)/90000, worst)
+	if offline > 0 || worst > 2 {
+		t.Fatalf("while reconnecting: %d samples not online, no data up to %d s", offline, worst)
+	}
+	if pos1 <= pos0 {
+		t.Fatal("the programme did not go on after the reconnect")
+	}
+	if ds != nil && ds.st.skipped.Load() > 0 {
+		t.Fatalf("%d pieces skipped", ds.st.skipped.Load())
+	}
+}

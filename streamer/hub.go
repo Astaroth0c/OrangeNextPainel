@@ -88,6 +88,8 @@ type Hub struct {
 	tracks     atomic.Value
 	lastUse    atomic.Int64
 	lastData   atomic.Int64
+	hlsTarget  atomic.Int64 // an HLS source's segment duration (s): its data comes a segment at a time
+	playsUntil atomic.Int64 // unix ms: a DASH output goes out a prebuffer ahead, the viewers have picture until then
 	bytesIn    atomic.Int64
 	started    time.Time
 	srcIdx     int
@@ -357,7 +359,10 @@ func (h *Hub) wake() <-chan struct{} {
 func (h *Hub) failed() bool { return h.status() == "down" }
 
 func (h *Hub) status() string {
-	if time.Now().Unix()-h.lastData.Load() <= 10 {
+	// an HLS source sends a segment at a time (up to 10 s apart and more): online between two of them
+	// a DASH channel waiting for a late segment, or on a new tunnel: online while its viewers still have what it sent ahead
+	now := time.Now()
+	if now.Unix()-h.lastData.Load() <= max(10, 2*h.hlsTarget.Load()+2) || now.UnixMilli() <= h.playsUntil.Load()+10000 {
 		return "online"
 	}
 	h.mu.Lock()
@@ -641,11 +646,13 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 	}
 }
 
-// nap waits before the next attempt; a viewer arriving on the dead channel cuts it short
+// nap waits before the next attempt; a viewer arriving on the dead channel cuts it short. A DASH channel keeps its
+// viewers on its last picture meanwhile (bridge)
 func (h *Hub) nap(ctx context.Context, d time.Duration) {
 	if d <= 0 {
 		return
 	}
+	defer h.bridge(ctx)()
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
@@ -815,8 +822,11 @@ func (m *rateMeter) tick(now time.Time, bytes, pts int64) float64 {
 }
 
 // speedMeter: the speed XC VM shows (ffmpeg's): media time sent since the source connected / real time since then;
-// 1.00x = real time, below = the source does not keep up. A timestamp jump (new source clock, a created channel's
-// next file) is left out of both
+// 1.00x = real time, below = the source does not keep up, above = it sends faster than real time. Measured from
+// speedSkip after the connection (the HLS segments or the buffer a source sends at once at the start would show a
+// catch-up for a long time), kept through a pause of the data (one HLS segment late), shown from 10 s of measure.
+// A timestamp jump (new source clock, a created channel's next file: backwards, or more than 30x real time) is left
+// out of both
 type speedMeter struct {
 	since       time.Time // the connection measured (Hub.upSince)
 	at          time.Time
@@ -824,17 +834,19 @@ type speedMeter struct {
 	media, wall time.Duration
 }
 
+const speedSkip = 10 * time.Second
+
 func (m *speedMeter) tick(now time.Time, pts int64, online bool, since time.Time) float64 {
-	if !online || pts < 0 || since != m.since || m.at.IsZero() {
+	if pts < 0 || since != m.since || m.at.IsZero() || now.Sub(since) < speedSkip {
 		*m = speedMeter{since: since, at: now, pts: pts}
 		return 0
 	}
 	dt := now.Sub(m.at)
-	if dm := time.Duration((pts-m.pts)&(1<<33-1)) * time.Second / 90000; dm <= 6*dt+time.Second {
+	if dm := time.Duration((pts-m.pts)&(1<<33-1)) * time.Second / 90000; dm <= 30*dt+time.Second {
 		m.media, m.wall = m.media+dm, m.wall+dt
 	}
 	m.at, m.pts = now, pts
-	if m.wall < 10*time.Second {
+	if !online || m.wall < 10*time.Second {
 		return 0
 	}
 	return m.media.Seconds() / m.wall.Seconds()
@@ -990,6 +1002,7 @@ func shortErr(err error) error {
 // HLS input: follow the media playlist, append each new segment to the TS stream.
 // TS or fMP4 segments (EXT-X-MAP), clear or AES-128; fMP4 ClearKey (cenc/cbcs) uses the channel keys.
 func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()) error {
+	defer h.hlsTarget.Store(0)
 	cl := chanClient(c.Proxy, c.ID)
 	get := func(u string) ([]byte, string, error) {
 		req, err := newUpstreamReq("GET", u, c)
@@ -1044,6 +1057,7 @@ func (h *Hub) pullHLS(ctx context.Context, src string, c *Content, onData func()
 	for ctx.Err() == nil {
 		body := string(pl)
 		seq, segs, target := parseMedia(body, final)
+		h.hlsTarget.Store(int64(target))
 		if lastSeq >= 0 && len(segs) > 0 && seq+int64(len(segs)) < lastSeq-int64(len(segs)) {
 			lastSeq = -1 // the provider restarted its numbering: carry on from its live edge
 		}

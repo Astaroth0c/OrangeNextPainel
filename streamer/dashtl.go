@@ -1238,6 +1238,7 @@ type dashOut struct {
 	vSeg     string // segment (URL # range) of the last video piece
 	started  bool
 	streams  []*tsStream // per slot, as the last connection set them up (the held picture of a reconnect)
+	video    bool        // the lead track is video (else the audio of a radio)
 	realAt   time.Time   // the programme last went out
 }
 
@@ -1285,6 +1286,8 @@ func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func(
 		return h.cfg.ProxyAlts
 	}
 	go ds.sweeper(ctx)
+	bridged := h.bridge(ctx) // a reconnect: the viewers keep the picture while the manifest is asked again
+	defer bridged()
 	if err := ds.refresh(ctx); err != nil {
 		return err
 	}
@@ -1301,7 +1304,39 @@ func (h *Hub) pullDASH(ctx context.Context, src string, c *Content, onData func(
 	if ds.isLive() {
 		go ds.keepFresh(ctx, &p.errs)
 	}
+	bridged() // the new connection takes the output over
 	return p.run(ctx)
+}
+
+// bridge: while a DASH channel reconnects (a new connection to its source, its manifest asked again, the wait before
+// the next attempt) its viewers keep the last picture and silence, as while it waits for a late segment: they are not
+// cut and it stays online, at most the stall time since the programme last went out (a channel really down goes
+// quiet). Runs while no pull writes; stop hands the output over
+func (h *Hub) bridge(ctx context.Context) (stop func()) {
+	o := h.dout
+	stall := time.Duration(cfg().StallTimeout) * time.Second
+	if o == nil || !o.started || o.paceWall.IsZero() || time.Since(o.realAt) >= stall {
+		return func() {}
+	}
+	bctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		t := time.NewTicker(250 * time.Millisecond)
+		defer t.Stop()
+		for time.Since(o.realAt) < stall {
+			select {
+			case <-bctx.Done():
+				return
+			case <-t.C:
+			}
+			if time.Until(o.due(o.outEnd)) < time.Second { // what the viewers hold runs out: one second more of the picture
+				o.still(h, o.streams)
+			}
+		}
+	}()
+	var once sync.Once
+	return func() { once.Do(func() { cancel(); <-done }) }
 }
 
 // run: like XUI (ffmpeg -re on mpdproxy with a 60 s delay), the output goes to the viewers at real speed, a
@@ -1475,6 +1510,7 @@ func (p *dashPull) emit(pc piece, batch []muxSample) {
 		p.h.feed(out)
 		p.o.mux.recycle(out)
 		p.h.dashPos.Store(pc.end)
+		p.h.markPlays(p.o)
 		p.lastOK = time.Now()
 		p.o.realAt = p.lastOK
 		p.ds.played.Store(true)
@@ -1637,20 +1673,32 @@ func (p *dashPull) regain(ctx context.Context, pc piece, target time.Duration) {
 	p.lastOK = time.Now()
 }
 
-// still: one second more of the last picture (and silence) at the end of the output: the viewers keep a picture,
-// their clock and their connection while the output waits
 func (p *dashPull) still() {
-	o := p.o
 	sts := p.streams
 	if sts == nil {
-		sts = o.streams
+		sts = p.o.streams
 	}
-	if o.mux == nil || len(sts) != len(p.slots) || len(o.aEnd) != len(sts) || len(o.held) != len(sts) {
+	if len(sts) == len(p.slots) {
+		p.o.still(p.h, sts)
+	}
+}
+
+// markPlays: the output goes out a prebuffer ahead of real time: the viewers have picture until then
+func (h *Hub) markPlays(o *dashOut) {
+	if !o.paceWall.IsZero() {
+		h.playsUntil.Store(o.due(o.outEnd).UnixMilli())
+	}
+}
+
+// still: one second more of the last picture (and silence) at the end of the output: the viewers keep a picture,
+// their clock and their connection while the output waits
+func (o *dashOut) still(h *Hub, sts []*tsStream) {
+	if o.mux == nil || len(o.aEnd) != len(sts) || len(o.held) != len(sts) {
 		return
 	}
 	from, end := o.outEnd, o.outEnd+90000
 	var batch []muxSample
-	if p.slots[0].kind == "video" {
+	if o.video {
 		if o.lastKey == nil || sts[0] == nil {
 			return
 		}
@@ -1661,7 +1709,7 @@ func (p *dashPull) still() {
 	}
 	o.outEnd = end
 	for k, st := range sts {
-		if st == nil || k == 0 && p.slots[0].kind == "video" {
+		if st == nil || k == 0 && o.video {
 			continue
 		}
 		batch = append(batch, o.held[k]...)
@@ -1677,9 +1725,10 @@ func (p *dashPull) still() {
 	}
 	o.mux.write(batch)
 	if out := o.mux.take(); len(out) > 0 {
-		p.h.feed(out)
+		h.feed(out)
 		o.mux.recycle(out)
 	}
+	h.markPlays(o)
 }
 
 // renew: the buffer empties while downloads are in progress (the channel's connection to the source slows down:
@@ -1911,6 +1960,7 @@ func (p *dashPull) setup(ctx context.Context, pc piece, lead *mp4Track) error {
 		}
 	}
 	p.o = o
+	o.video = p.slots[0].kind == "video"
 	p.streams = make([]*tsStream, len(p.slots))
 	for i, k := range carried {
 		p.streams[k] = o.mux.streams[i]

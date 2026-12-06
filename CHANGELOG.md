@@ -3,6 +3,32 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.172
+
+### Live channels
+- **The speed is always shown for a playing channel** (seen on LB10):
+  - HLS sources (one 6-10 s segment at a time, e.g. ICI Radio-Canada) lost their speed for 10-20 s each time a segment
+    came a little late, then showed a wrong figure (1.6x) for a while. The speed is now kept through such a pause and
+    measured since the connection like XC VM's, and an HLS channel stays "online" between two of its segments (up to
+    twice its segment duration) instead of blinking "connecting" with its uptime at 0.
+  - Sources sending much faster than real time (two FR channels at 10-13x) never showed a speed: their timestamps were
+    taken for clock jumps. Up to 30x is now measured and shown (amber above 1.5x: the source sends faster than real
+    time, players may skip).
+  - The first seconds of a connection (the buffer a source sends at once) are left out, so a new connection does not
+    show a catch-up for long; the speed shows about 20 s after the channel connects.
+- **A DASH / ClearKey channel recovering no longer shows "connecting"** while its viewers are still fed:
+  - when it reconnects to its source (a new connection, its manifest asked again, the wait before the next attempt),
+    its viewers keep the last picture with silence, as while it waits for a late segment, instead of nothing, and the
+    programme goes on where it stopped; at most the stall timeout, so a channel really down still goes quiet;
+  - it stays "online" as long as its viewers have picture: the output goes out a prebuffer ahead, so a late segment
+    on a new tunnel no longer makes it blink "connecting".
+
+### Servers
+- **SSH failures say what to fix**: an update, a server tool or a firewall change that cannot reach a server over SSH
+  now tells why and what to do instead of "SSH: timeout": no answer within 15 s (a firewall drops SSH from the main
+  server: allow the main server's IP on that port), connection refused (SSH not listening on that port), server
+  unreachable, or the main server's SSH key refused (install the server again with its root password to add it back).
+
 ## 1.2.171
 
 ### Channel editor > Sources

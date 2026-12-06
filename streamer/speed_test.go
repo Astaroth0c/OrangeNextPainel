@@ -8,7 +8,8 @@ import (
 // the speed is ffmpeg's: media time sent since the connection / real time since then
 func TestSpeedMeter(t *testing.T) {
 	var m speedMeter
-	t0, up := time.Now(), time.Now()
+	t0 := time.Now()
+	up := t0.Add(-time.Minute) // connected a minute ago: past its first burst
 	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
 	sp := 0.0
 	for i := 0; i <= 4; i++ { // 20 s at real time
@@ -44,12 +45,46 @@ func TestSpeedMeter(t *testing.T) {
 	if sp < 0.99 || sp > 1.01 {
 		t.Fatalf("wrap: %.3f", sp)
 	}
-	// a new connection or a channel going down starts again
-	if sp = m.tick(at(20), pts, true, up.Add(time.Second)); sp != 0 {
+	// a new connection starts again, measured once its first burst is past
+	re := at(20)
+	if sp = m.tick(re, pts, true, re); sp != 0 {
 		t.Fatalf("reconnect not reset: %.3f", sp)
 	}
-	if sp = m.tick(at(25), pts+5*90000, false, up.Add(time.Second)); sp != 0 {
-		t.Fatalf("down not reset: %.3f", sp)
+	if sp = m.tick(at(25), pts+60*90000, true, re); sp != 0 {
+		t.Fatalf("the first burst of a connection counted: %.3f", sp)
+	}
+}
+
+// what used to hide the speed on LB10: an HLS source whose segment comes late (no data for a moment) and sources
+// sending 10-13x faster than real time (taken for clock jumps)
+func TestSpeedAlwaysShown(t *testing.T) {
+	t0 := time.Now()
+	at := func(s float64) time.Time { return t0.Add(time.Duration(s * float64(time.Second))) }
+	up := t0.Add(-time.Minute)
+	var m speedMeter
+	pts, sp := int64(0), 0.0
+	for i := 0; i <= 12; i++ { // HLS: a 10 s segment every 10 s, one of them 14 s late (offline for a moment)
+		online := i != 6
+		if i%2 == 0 && i != 6 {
+			pts += 10 * 90000
+		}
+		if i == 7 {
+			pts += 10 * 90000
+		}
+		sp = m.tick(at(float64(5*i)), pts, online, up)
+		if i == 6 && sp != 0 {
+			t.Fatalf("offline: hidden, %.2f", sp)
+		}
+	}
+	if sp < 0.9 || sp > 1.1 {
+		t.Fatalf("HLS speed after a late segment: %.2f", sp)
+	}
+	m = speedMeter{}
+	for i := 0; i <= 6; i++ { // 12x real time all along
+		sp = m.tick(at(float64(5*i)), int64(i)*60*90000, true, up)
+	}
+	if sp < 11.9 || sp > 12.1 {
+		t.Fatalf("a source 12x faster than real time: %.2f", sp)
 	}
 }
 

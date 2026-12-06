@@ -508,6 +508,30 @@ connect(Id, Ip, Port, User, Pass) ->
            end,
     ssh:connect(binary_to_list(Ip), Port, Opts, 20000).
 
+%% an SSH connection that failed, said so the admin knows what to fix (the address, the likely cause, what to do)
+ssh_why(Ip, Port, Why) ->
+    Addr = [Ip, ":", integer_to_binary(Port)],
+    Main = case np_db:val("SELECT ip FROM servers WHERE id = 1", []) of M when is_binary(M), M =/= <<>> -> M; _ -> <<"the main server">> end,
+    iolist_to_binary(case Why of
+        T when T =:= timeout; T =:= etimedout ->
+            ["no answer from ", Addr, " within 15 s. A firewall drops SSH coming from the main server (", Main, "): the hosting provider's ",
+             "firewall, ufw / iptables / nftables on that server, or an SSH protection (fail2ban, CSF...) that banned it. Allow ", Main,
+             " on TCP port ", integer_to_binary(Port), " of that server (its streaming keeps working meanwhile)"];
+        econnrefused ->
+            [Addr, " refused the connection: nothing listens for SSH on port ", integer_to_binary(Port),
+             " (sshd stopped, or SSH moved to another port: install the server again with its new port) or a firewall rejects it"];
+        U when U =:= ehostunreach; U =:= enetunreach ->
+            [Ip, " cannot be reached from the main server (", Main, "): network route, or the server is down"];
+        nxdomain -> [Ip, ": unknown address"];
+        _ ->
+            case np_util:bin(Why) of
+                <<"Unable to connect using the available authentication methods", _/binary>> ->
+                    ["root@", Addr, " refused the main server's SSH key (removed from /root/.ssh/authorized_keys, or root login disabled): ",
+                     "install the server again with its root password (Servers > Install) to add the key back"];
+                B -> B
+            end
+    end).
+
 run(Conn, Cmd, T) ->
     {ok, Ch} = ssh_connection:session_channel(Conn, 15000),
     success = ssh_connection:exec(Conn, Ch, Cmd, 15000),
@@ -697,7 +721,7 @@ action_sync(Id, Act) ->
     log(Id, Msg),
     R = case connect(Id, Ip, P, <<"root">>, undefined) of
             {ok, Conn} -> try run(Conn, Cmd, 60000) catch _:E -> {error, E} after ssh:close(Conn) end;
-            {error, Why} -> {error, Why}
+            {error, Why} -> {error, ssh_why(Ip, P, Why)}
         end,
     log(Id, case R of
                 {0, _} -> Done;
@@ -758,7 +782,7 @@ do_update(Id) ->
                       _:E -> {error, np_util:bin(E)}
                 after ssh:close(Conn)
                 end;
-            {error, Why} -> {error, <<"SSH: ", (np_util:bin(Why))/binary>>}
+            {error, Why} -> {error, <<"SSH: ", (ssh_why(Ip, P, Why))/binary>>}
         end,
     log(Id, case R of ok -> "Update done"; {ok, seamless} -> "Update done without cutting viewers";
                      {ok, same} -> "Same streaming engine as the main server: nothing changed, nothing restarted"; {error, M2} -> ["Update failed, ", M2] end),
@@ -855,7 +879,7 @@ open_ports(Id) ->
                         ssh:close(Conn),
                         binary:match(Out, <<"UFW_OPENED">>) =/= nomatch andalso
                             log(Id, ["Firewall: ports ", integer_to_binary(H), " and ", integer_to_binary(S), " opened"]);
-                    {error, Why} -> log(Id, ["Firewall not updated (SSH: ", np_util:bin(Why), ")"])
+                    {error, Why} -> log(Id, ["Firewall not updated (SSH: ", ssh_why(Ip, Ssh, Why), ")"])
                 end;
             _ -> ok
         end
