@@ -550,9 +550,8 @@ spec(<<"groups">>, #{conn := C, cmd := Cmd, prefix := P0}) ->
 spec(<<"resellers">>, #{conn := C, cmd := Cmd}) ->
     UCols = src_cols(C, Cmd, "users"),
     Fc = case opt(UCols, "can_set_forced_country") of "NULL" -> "NULL"; _ -> "u.can_set_forced_country" end,
-    Key = case opt(UCols, "api_key") of "NULL" -> "NULL"; _ -> "u.api_key" end,
     {["SELECT JSON_OBJECT('id', u.id, 'u', u.username, 'pw', u.password, 'email', u.email, 'cr', u.credits, 'notes', u.notes, 'st', u.status, "
-      "'grp', u.member_group_id, 'owner', u.owner_id, 'dns', u.reseller_dns, 'fc', ", Fc, ", 'key', ", Key, ") FROM users u JOIN users_groups g ON g.group_id = u.member_group_id "
+      "'grp', u.member_group_id, 'owner', u.owner_id, 'dns', u.reseller_dns, 'fc', ", Fc, ") FROM users u JOIN users_groups g ON g.group_id = u.member_group_id "
       "WHERE g.is_reseller = 1 AND g.is_admin = 0 ORDER BY u.id"],
      fun(R, P) ->
          Pw = s(R, <<"pw">>),
@@ -561,7 +560,8 @@ spec(<<"resellers">>, #{conn := C, cmd := Cmd}) ->
            <<"credits">> => num(g(R, <<"cr">>)), <<"email">> => s(R, <<"email">>), <<"notes">> => s(R, <<"notes">>),
            <<"enabled">> => g(R, <<"st">>) =:= 1, <<"gref">> => ref(P, g(R, <<"grp">>)), <<"dns">> => s(R, <<"dns">>),
            <<"oref">> => case int(g(R, <<"owner">>), 0) of 0 -> null; O -> ref(P, O) end, <<"fc">> => int(g(R, <<"fc">>), 0) =:= 1,
-           <<"key">> => case re:run(s(R, <<"key">>), "^[A-Za-z0-9_-]{24,128}$") of {match, _} -> s(R, <<"key">>); nomatch -> <<>> end}
+           %% never the XC VM key (often 32 hexadecimal characters): a new random key, given only to a reseller without one
+           <<"key">> => np_apikeys:new_key()}
      end,
      "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, username text, hash text, credits numeric, email text, notes text, "
      "enabled boolean, gref text, dns text, fc boolean, key text)), "

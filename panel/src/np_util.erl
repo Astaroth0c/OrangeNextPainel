@@ -101,9 +101,13 @@ same_ip(_, _) -> false.
 
 now() -> erlang:system_time(second).
 
-rand_str(N) ->
+rand_str(N) -> rand_str(N, <<>>).
+
+%% every character equally likely: random bytes above the last full round of the alphabet (56 x 4 = 224) are dropped
+rand_str(N, Acc) when byte_size(Acc) >= N -> binary:part(Acc, 0, N);
+rand_str(N, Acc) ->
     A = <<"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789">>,
-    << <<(binary:at(A, X rem byte_size(A)))>> || <<X>> <= crypto:strong_rand_bytes(N) >>.
+    rand_str(N, <<Acc/binary, << <<(binary:at(A, X rem 56))>> || <<X>> <= crypto:strong_rand_bytes(N), X < 224 >>/binary>>).
 
 int(V) -> int(V, 0).
 int(V, _) when is_integer(V) -> V;

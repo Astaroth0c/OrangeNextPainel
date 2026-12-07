@@ -215,25 +215,42 @@ catalog(Id, Kind) ->
             element(2, np_cache:lget(K))
     end.
 
-%% #{provider_id (0 = every enabled one), kind: movie | series | live, q (name, or the provider's id)} -> 100 best matches
+%% #{provider_id (0 = every provider, the disabled ones too: imported ones start disabled), kind: movie | series | live,
+%% q (name, or the provider's id)} -> 100 best matches; the providers are read at the same time
 search(B) ->
     Kind = case maps:get(<<"kind">>, B, <<"movie">>) of <<"series">> -> <<"series">>; <<"live">> -> <<"live">>; _ -> <<"movie">> end,
     Q = string:lowercase(string:trim(np_util:bin(maps:get(<<"q">>, B, <<>>)))),
     byte_size(Q) >= 2 orelse throw(<<"Type at least 2 letters">>),
     Ps = case np_util:int(maps:get(<<"provider_id">>, B, 0), 0) of
-             0 -> np_db:rows("SELECT id, name FROM providers WHERE enabled ORDER BY id", []);
+             0 -> np_db:rows("SELECT id, name FROM providers ORDER BY enabled DESC, id", []);
              P -> np_db:rows("SELECT id, name FROM providers WHERE id = $1", [P])
          end,
-    Ps =:= [] andalso throw(<<"No provider">>),
+    Ps =:= [] andalso throw(<<"No provider yet (Providers page)">>),
     {_, _, Key} = act(Kind),
+    Cats = catalogs(Ps, Kind),
     Hits = lists:append([[#{<<"provider_id">> => Pid, <<"provider_name">> => PN, <<"ref">> => np_util:bin(maps:get(Key, R, <<>>)),
                             <<"name">> => N, <<"poster">> => icon(R), <<"year">> => year(R), <<"container">> => nb(maps:get(<<"container_extension">>, R, <<>>))}
-                          || R <- (try catalog(Pid, Kind) catch _:_ -> [] end), is_map(R), N <- [nb(maps:get(<<"name">>, R, <<>>))],
+                          || R <- L, is_map(R), N <- [nb(maps:get(<<"name">>, R, <<>>))],
                              binary:match(string:lowercase(N), Q) =/= nomatch orelse np_util:bin(maps:get(Key, R, <<>>)) =:= Q]
-                         || #{<<"id">> := Pid, <<"name">> := PN} <- Ps]),
+                         || {#{<<"id">> := Pid, <<"name">> := PN}, {ok, L}} <- Cats]),
+    Failed = [<<PN/binary, " (", E/binary, ")">> || {#{<<"name">> := PN}, {error, E}} <- Cats],
+    Hits =:= [] andalso Failed =/= [] andalso
+        throw(iolist_to_binary(["Nothing found. Could not read: ", lists:join(<<", ">>, Failed)])),
     %% names starting with the search first, then the shortest
     Sorted = lists:sort(fun(A, C) -> rank(A, Q) =< rank(C, Q) end, Hits),
     lists:sublist(Sorted, 100).
+
+%% every provider's catalog at once -> [{Provider, {ok, List} | {error, Why}}]
+catalogs(Ps, Kind) ->
+    Deadline = erlang:monotonic_time(millisecond) + 140000,
+    Jobs = [{P, spawn_monitor(fun() -> exit({cat, try {ok, catalog(Id, Kind)} catch throw:E when is_binary(E) -> {error, E}; _:_ -> {error, <<"no answer">>} end}) end)}
+            || P = #{<<"id">> := Id} <- Ps],
+    [{P, receive
+             {'DOWN', Ref, process, Pid, {cat, R}} -> R;
+             {'DOWN', Ref, process, Pid, _} -> {error, <<"no answer">>}
+         after max(0, Deadline - erlang:monotonic_time(millisecond)) ->
+             exit(Pid, kill), erlang:demonitor(Ref, [flush]), {error, <<"no answer">>}
+         end} || {P, {Pid, Ref}} <- Jobs].
 
 rank(#{<<"name">> := N}, Q) -> {case string:prefix(string:lowercase(N), Q) of nomatch -> 1; _ -> 0 end, byte_size(N)}.
 

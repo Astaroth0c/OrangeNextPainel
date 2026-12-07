@@ -3,6 +3,30 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.187
+
+### Hard reseller API keys from the start
+- **Every reseller key is 40 random characters** (lower case, upper case and digits, each equally likely), from the
+  creation of the reseller. The XC VM import no longer keeps the reseller's XC VM key (often 32 hexadecimal
+  characters): each imported reseller gets a random key.
+- **Simple keys already kept from XC VM are replaced once** when the panel starts with 1.2.187 (keys made of
+  hexadecimal characters only, or shorter than 40): give the reseller's site or scripts the new key from My account
+  or Resellers > Edit > API key. Keys made by NexPanel, and keys the admin types later, are not touched.
+
+### Player API: movie and series fields like XUI / XC VM
+- **`get_vod_streams` gives each movie its `plot`** (the panel's text, so the language chosen for TMDB, e.g. French),
+  `cast`, `director`, `genre`, `release_date`, `youtube_trailer`, `episode_run_time` and `tmdb`, like XUI: apps that
+  read the synopsis from the list no longer fall back to TMDB's English one.
+- Also as in XC VM: `get_series` has `stream_type` and `release_date`; `get_series_info` has `release_date` and
+  `last_modified`; each episode has `subtitles` and its `info` has `release_date`, `cover_big` and `subtitles`;
+  `get_vod_info` has `release_date`, `kinopoisk_url` (the TMDB page), `rating_count_kinopoisk` and always `subtitles`.
+
+### Fixes
+- **Searching a channel, a movie or a series at the providers searches every provider** (backup source, provider
+  channel of the name / logo sync, Add movie / series from a provider), the disabled ones too: providers imported from
+  XC VM start disabled, so the search answered "No provider". The providers are read at the same time (faster with
+  several), and when nothing is found the providers that could not be read are named with the reason.
+
 ## 1.2.186
 
 ### Country lock like XC VM

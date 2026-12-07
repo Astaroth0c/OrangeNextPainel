@@ -8,7 +8,12 @@ import { CodeInput, CodeSwitch, genCode } from "./codes";
 
 // letters and digits without the look-alikes (l, o, I, O, 0, 1), as the panel's own keys
 const CHARS = [..."abcdefghijkmnpqrstuvwxyz"].flatMap((c) => [c, c.toUpperCase()]).filter((c) => c !== "I").concat([..."23456789"]);
-export const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(40)), (b) => CHARS[b % CHARS.length]).join("");
+// 40 random characters, each equally likely (bytes above the last full round of the alphabet are dropped)
+export const newKey = () => {
+  let k = "";
+  while (k.length < 40) for (const b of crypto.getRandomValues(new Uint8Array(40))) if (b < 256 - (256 % CHARS.length) && k.length < 40) k += CHARS[b % CHARS.length];
+  return k;
+};
 
 // hidden key: Show (then editable), Copy, Regenerate (asked first); never emptied (the API is turned off instead)
 export function SecretKey({ value, onChange, testid }) {

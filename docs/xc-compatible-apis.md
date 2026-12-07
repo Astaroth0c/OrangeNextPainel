@@ -14,7 +14,8 @@ for XC VM keep working after the move to NexPanel without any change.
 - Authentication: `api_key` parameter (query string or form body), the API key of an enabled admin or reseller account.
   Keys are in **Settings > API keys** (administrators) and in each reseller's form (Resellers > Edit): Show, Copy,
   Regenerate, and an *API on / off* switch (off refuses the key and keeps it; a reseller cannot turn it back on). A
-  fresh install gives the first administrator a random key; every reseller has one.
+  fresh install gives the first administrator a random key; every reseller has one: 40 random characters, made with
+  the reseller (since 1.2.187 the XC VM import gives imported resellers a new key instead of their XC VM key).
 - Resellers see their own key in **My account** (Show, Copy, *New key*: the old key stops working at once) with the
   Trial API and Line API addresses.
 - Allowed callers, admin keys: the servers of the cluster, `127.0.0.1`, and the IPs of **Settings > API keys** (until

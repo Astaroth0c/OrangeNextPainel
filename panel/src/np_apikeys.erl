@@ -10,7 +10,7 @@
 -define(XC_FILE, "/etc/nexpanel/xc_api.json").
 -define(XA_FILE, "/etc/nexpanel/xaapi.json").
 -define(KEYS, [<<"xc_api_ips">>, <<"api_admin_enabled">>, <<"api_reseller_enabled">>, <<"xaapi_enabled">>, <<"xaapi_token">>, <<"xaapi_ips">>, <<"xaapi_write_enabled">>,
-               <<"xaapi_apply_wait_ms">>, <<"api_keys_ready">>, <<"o11_enabled">>, <<"o11_user">>, <<"o11_password">>, <<"o11_ips">>]).
+               <<"xaapi_apply_wait_ms">>, <<"api_keys_ready">>, <<"reseller_keys_hard">>, <<"o11_enabled">>, <<"o11_user">>, <<"o11_password">>, <<"o11_ips">>]).
 
 %% settings kept out of the generic Settings form (their own page)
 keys() -> ?KEYS.
@@ -38,6 +38,7 @@ init() ->
         _ -> ok
     end,
     fill_reseller_keys(),
+    harden_reseller_keys(),
     o11_init().
 
 %% every reseller has its own key (resellers imported or made before the keys existed get one)
@@ -45,6 +46,18 @@ fill_reseller_keys() ->
     [np_db:q("UPDATE users SET api_key = $1 WHERE id = $2 AND api_key = ''", [new_key(), Id])
      || #{<<"id">> := Id} <- np_db:rows("SELECT id FROM users WHERE role = 'reseller' AND api_key = ''", [])],
     ok.
+
+%% once (1.2.187): reseller keys kept from XC VM (hexadecimal only, or shorter than 40) get a random key like the others
+harden_reseller_keys() ->
+    case np_db:val("SELECT 1 FROM settings WHERE key = 'reseller_keys_hard'", []) of
+        undefined ->
+            Ids = [Id || #{<<"id">> := Id} <- np_db:rows("SELECT id FROM users WHERE role = 'reseller' AND api_key <> '' "
+                                                         "AND (length(api_key) < 40 OR api_key ~ '^[0-9A-Fa-f]+$')", [])],
+            [np_db:q("UPDATE users SET api_key = $1 WHERE id = $2", [new_key(), Id]) || Id <- Ids],
+            set(#{<<"reseller_keys_hard">> => true}),
+            logger:info("reseller API keys: ~p simple keys replaced by random ones", [length(Ids)]);
+        _ -> ok
+    end.
 
 %% the O11 API's login: random once (no caller IP until one is added)
 o11_init() ->
