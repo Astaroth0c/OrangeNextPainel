@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { Server, Plus, RefreshCw, Lock, ScrollText, Download, Pencil, Trash2, Wrench, Globe, ShieldCheck, Shield, Power, RotateCw, Package, Unplug, Hammer } from "lucide-react";
+import { Server, Plus, RefreshCw, Lock, ScrollText, Download, Pencil, Trash2, Wrench, Globe, ShieldCheck, Shield, Power, RotateCw, Package, Unplug, Hammer, KeyRound, Terminal } from "lucide-react";
 import { api, fmt } from "../api";
-import { Button, Card, Confirm, Field, IconBtn, Input, Modal, PageHead, Select, Status, Toggle, Textarea, cx, usePoll, useToast } from "../ui";
+import { Button, Card, Confirm, CopyBtn, Field, IconBtn, Input, Modal, PageHead, Select, Status, Tabs, Toggle, Textarea, cx, usePoll, useToast } from "../ui";
 import { useUrlAction } from "../urlAction";
 
 const pct = (u, t) => (t ? Math.round((100 * u) / t) : 0);
 const online = (s) => !!s.live;
+// "waiting": added with the one-line command, not run on the server yet
+const srvStatus = (s) => (["installing", "failed", "waiting"].includes(s.status) ? s.status : online(s) ? "online" : "offline");
 
 function Meter({ label, value, sub, testid }) {
   return (
@@ -147,7 +149,7 @@ function SslCard({ main, reload }) {
     <div className="space-y-3" data-testid="ssl-card">
       <h3 className="font-mono text-sm font-semibold flex items-center gap-2"><ShieldCheck className={cx("w-4 h-4", main.ssl_enabled ? "text-emerald-300" : "text-slate-500")} />Domain & SSL</h3>
       <SslSwitch s={main} reload={reload} testid="ssl-enabled-toggle" />
-      <p className="text-[11px] text-slate-500">Point an A record of your domain to <span className="font-mono text-slate-300">{main.ip || "this server"}</span> (a Cloudflare proxied record works too: the real viewer IPs are then read from Cloudflare), then get a free Let's Encrypt certificate. It renews automatically. No domain? Use the free address <span className="font-mono text-slate-300">{sslip(main.ip)}</span>.</p>
+      <p className="text-[11px] text-slate-500">Point an A record of your domain to <span className="font-mono text-slate-300">{main.ip || "this server"}</span> (a Cloudflare proxied record works too: the real viewer IPs are then read from Cloudflare), then get a free Let's Encrypt certificate. It renews automatically. No domain? Use the free address <span className="font-mono text-slate-300">{sslip(main.ip)}</span>. Domains behind a reverse proxy, or more than one domain: Settings &gt; Playlists &amp; API &gt; Domains.</p>
       <div className="grid sm:grid-cols-[1fr_auto_auto] gap-2 items-end">
         <Field label="Domain"><div className="flex gap-2"><Input data-testid="ssl-domain-input" placeholder="tv.example.com" value={domain} onChange={(e) => setDomain(e.target.value.trim())} />
           {main.ip && <Button data-testid="ssl-use-sslip-btn" onClick={() => setDomain(sslip(main.ip))}>Free address</Button>}</div></Field>
@@ -230,32 +232,69 @@ async function followMain(port, toast) {
   toast(`Port ${port} does not answer yet: check the error on the main server card`, "err");
 }
 
+const METHODS = [["password", "Root password", KeyRound], ["command", "One-line command", Terminal]];
+
+// the command to paste on the new server, then its install log live (the main server installs it over SSH)
+function JoinCommand({ join }) {
+  const [s, setS] = useState(null);
+  const box = useRef(null);
+  usePoll(() => { api(`/admin/servers/${join.id}`).then(setS).catch(() => {}); }, 2000, [join.id]);
+  useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [s?.install_log]);
+  const mins = Math.max(0, Math.round((join.join_expires * 1000 - Date.now()) / 60000));
+  return (
+    <div className="space-y-3" data-testid="join-command-view">
+      <p className="text-[11px] text-slate-400">Paste this in a terminal on the new server (as root, or a user with sudo). It adds the panel's SSH key there, then the main server installs everything: the progress shows in that terminal and below. No password needed.</p>
+      <div className="flex items-start gap-2">
+        <pre data-testid="join-command-text" className="flex-1 min-w-0 max-h-40 overflow-auto rounded-md bg-black/40 border border-white/10 p-3 text-[11px] font-mono text-emerald-200 whitespace-pre-wrap break-all select-all">{join.join_command}</pre>
+        <CopyBtn text={join.join_command} what="Install command copied" testid="join-command-copy-btn" />
+      </div>
+      <p className="text-[11px] text-amber-300" data-testid="join-command-expiry">Works for {mins} more minutes, until the server is online. The new server must reach the main server on its HTTP port, and the main server must reach the new server's SSH port.</p>
+      <div className="flex items-center gap-2"><Status value={s?.status || "waiting"} testid="join-status" /><span className="text-[11px] font-mono text-slate-500">{s?.ip}</span></div>
+      <pre ref={box} data-testid="join-install-log" className="h-48 overflow-y-auto rounded-md bg-black/40 border border-white/10 p-3 text-[11px] font-mono text-slate-300 whitespace-pre-wrap">{s?.install_log || "Waiting for the command to run on the server…"}</pre>
+    </div>
+  );
+}
+
 function AddServer({ open, onClose, onCreated, server, kind = "lb", rows = [], relay = false }) {
   const toast = useToast();
   const blank = { name: "", ip: "", ssh_port: 22, ssh_user: "root", ssh_password: "", http_port: 80, https_port: 443, max_clients: 0, notes: "", role: kind, parent_ids: [] };
   const proxy = (server?.role || kind) === "proxy";
   const [f, setF] = useState(blank);
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (open) setF(server ? { ...blank, ...server, ssh_password: "" } : blank); }, [open, kind]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [method, setMethod] = useState("password");
+  const [join, setJoin] = useState(null);
+  useEffect(() => { if (open) { setF(server ? { ...blank, ...server, ssh_password: "" } : blank); setMethod("password"); setJoin(null); } }, [open, kind]); // eslint-disable-line react-hooks/exhaustive-deps
   const s = (k) => (e) => setF({ ...f, [k]: e.target.type === "number" ? Number(e.target.value) : e.target.value });
+  const cmd = method === "command";
   const save = async () => {
     setBusy(true);
     try {
-      const r = server
-        ? (await api(`/admin/servers/${server.id}/install`, { method: "POST", body: { ssh_user: f.ssh_user, ssh_password: f.ssh_password, ssh_port: f.ssh_port } }), server)
-        : await api("/admin/servers", { method: "POST", body: f });
-      setF(blank);
-      onCreated(r);
+      if (cmd) {
+        setJoin(server
+          ? await api(`/admin/servers/${server.id}/join`, { method: "POST", body: { ssh_port: f.ssh_port } })
+          : await api("/admin/servers", { method: "POST", body: { ...f, ssh_password: "", install_method: "command" } }));
+      } else {
+        const r = server
+          ? (await api(`/admin/servers/${server.id}/install`, { method: "POST", body: { ssh_user: f.ssh_user, ssh_password: f.ssh_password, ssh_port: f.ssh_port } }), server)
+          : await api("/admin/servers", { method: "POST", body: f });
+        setF(blank);
+        onCreated(r);
+      }
     } catch (e) { toast(e.message, "err"); }
     setBusy(false);
   };
+  const footer = join
+    ? <Button variant="primary" onClick={onClose} data-testid="join-done-btn">Done</Button>
+    : <><Button onClick={onClose} data-testid="add-server-cancel-btn">Cancel</Button><Button variant="primary" icon={cmd ? Terminal : Download} loading={busy} onClick={save} data-testid="add-server-install-btn">{cmd ? "Create command" : "Install"}</Button></>;
   return (
-    <Modal open={open} onClose={onClose} title={server ? `Reinstall ${server.name}` : relay ? "Add VPS relay (anti-block)" : proxy ? "Add proxy" : "Add load balancer"} testid="add-server-modal"
-      footer={<><Button onClick={onClose} data-testid="add-server-cancel-btn">Cancel</Button><Button variant="primary" icon={Download} loading={busy} onClick={save} data-testid="add-server-install-btn">Install</Button></>}>
-      <div className="space-y-3">
+    <Modal open={open} onClose={onClose} wide={!!join} title={server ? `Reinstall ${server.name}` : relay ? "Add VPS relay (anti-block)" : proxy ? "Add proxy" : "Add load balancer"} testid="add-server-modal" footer={footer}>
+      {join ? <JoinCommand join={join} /> : <div className="space-y-3">
         {relay && !server && <p className="text-[11px] text-slate-300 rounded-md bg-blue-500/10 border border-blue-500/20 p-2.5" data-testid="add-relay-vps-help">This VPS serves the stream to the viewers of your anti-block regions: they connect to it and stay on it, and it fetches what they watch (live, movies, series, catch-up) from the right server. Nothing to choose; add it to a region afterwards.</p>}
         {proxy && !relay && !server && <p className="text-[11px] text-slate-300 rounded-md bg-blue-500/10 border border-blue-500/20 p-2.5" data-testid="add-proxy-help">A proxy is a small server placed in front of your main server or load balancers. When "Enable proxy" is on for a server, its viewers are sent to one of its proxies, which forwards the stream: the server's own address is never given to them.</p>}
-        <p className="text-[11px] text-slate-400">The panel connects once over SSH as root, installs the Go streaming engine as a service, tunes the network and adds its own SSH key for future updates. <span className="text-slate-200">The password is used for this installation only and is never saved.</span></p>
+        <Tabs tabs={METHODS} value={method} onChange={setMethod} testid="install-method" />
+        {cmd
+          ? <p className="text-[11px] text-slate-400" data-testid="install-method-command-help">No password: the panel gives you one command to paste on the new server. Use it when root password login is off (most cloud VMs) or you only have a sudo user. The main server then installs the Go streaming engine over SSH with its own key.</p>
+          : <p className="text-[11px] text-slate-400">The panel connects once over SSH as root, installs the Go streaming engine as a service, tunes the network and adds its own SSH key for future updates. <span className="text-slate-200">The password is used for this installation only and is never saved.</span></p>}
         <div className="grid sm:grid-cols-2 gap-3">
           {!server && <>
             <Field label="Name"><Input data-testid="srv-name-input" value={f.name} onChange={s("name")} placeholder={proxy ? "Proxy Paris 1" : "LB Montreal 1"} /></Field>
@@ -265,11 +304,13 @@ function AddServer({ open, onClose, onCreated, server, kind = "lb", rows = [], r
             {proxy && !relay && <Field label="Protects" className="sm:col-span-2" hint={PROTECTS_HINT}><ParentPicker rows={rows} value={f.parent_ids} onChange={(v) => setF({ ...f, parent_ids: v })} testid="srv-parents" /></Field>}
           </>}
           <Field label="SSH port"><Input data-testid="srv-ssh-port-input" type="number" value={f.ssh_port} onChange={s("ssh_port")} /></Field>
-          <Field label="SSH user"><Input data-testid="srv-ssh-user-input" value={f.ssh_user} onChange={s("ssh_user")} /></Field>
-          <Field label="Root password *" className="sm:col-span-2"><Input data-testid="srv-ssh-password-input" type="password" autoComplete="new-password" value={f.ssh_password} onChange={s("ssh_password")} /></Field>
+          {!cmd && <>
+            <Field label="SSH user"><Input data-testid="srv-ssh-user-input" value={f.ssh_user} onChange={s("ssh_user")} /></Field>
+            <Field label="Root password *" className="sm:col-span-2"><Input data-testid="srv-ssh-password-input" type="password" autoComplete="new-password" value={f.ssh_password} onChange={s("ssh_password")} /></Field>
+          </>}
           {!server && <Field label="Notes" className="sm:col-span-2"><Textarea data-testid="srv-notes-input" value={f.notes} onChange={s("notes")} /></Field>}
         </div>
-      </div>
+      </div>}
     </Modal>
   );
 }
@@ -524,7 +565,7 @@ export default function Servers({ view, addTick }) {
                 <div className="text-[11px] font-mono text-slate-500" data-testid={`lb-addr-${s.id}`}>{s.ip}:{httpPort(s)} · {s.streams_assigned} channel(s){!s.enabled && " · not receiving viewers"}</div>
                 <PortWarn s={s} />
               </div>
-              <div className="flex items-center gap-2"><HealthBadge s={s} /><LinkBadge s={s} /><ProxyBadge s={s} rows={rows} /><Status value={s.status === "installing" || s.status === "failed" ? s.status : online(s) ? "online" : "offline"} testid={`lb-status-${s.id}`} /></div>
+              <div className="flex items-center gap-2"><HealthBadge s={s} /><LinkBadge s={s} /><ProxyBadge s={s} rows={rows} /><Status value={srvStatus(s)} testid={`lb-status-${s.id}`} /></div>
             </div>
             <Load s={s} />
             <LbSsl s={s} reload={load} />
@@ -577,7 +618,7 @@ export default function Servers({ view, addTick }) {
                 <div className="text-[11px] font-mono text-slate-500" data-testid={`proxy-parents-${s.id}`}>{s.ip}:{httpPort(s)} · protects {(s.parent_ids || []).map(nameOf).join(", ") || "nothing (anti-block regions only)"}{s.exit_proxy_id ? " · goes out through a SOCKS5 / HTTP proxy" : ""}{!s.enabled && " · not receiving viewers"}</div>
                 <PortWarn s={s} />
               </div>
-              <div className="flex items-center gap-2"><HealthBadge s={s} /><Status value={s.status === "installing" || s.status === "failed" ? s.status : online(s) ? "online" : "offline"} testid={`proxy-status-${s.id}`} /></div>
+              <div className="flex items-center gap-2"><HealthBadge s={s} /><Status value={srvStatus(s)} testid={`proxy-status-${s.id}`} /></div>
             </div>
             <Load s={s} />
             <div className="flex items-center justify-between border-t border-white/5 pt-2">

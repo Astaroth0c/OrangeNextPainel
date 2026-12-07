@@ -6,6 +6,7 @@ import { useAuth } from "../App";
 import { FormFields } from "../Resource";
 import { Button, Card, Field, IconBtn, Input, PageHead, Tabs, Toggle, useToast } from "../ui";
 import { FORMATS } from "./Business";
+import { DomainsField } from "./Domains";
 
 const T = (key, label, hint) => ({ key, label, hint, type: "toggle" });
 const N = (key, label, hint) => ({ key, label, hint, type: "number" });
@@ -31,7 +32,8 @@ const SECTIONS = {
   ]],
   playlists: ["Playlists & API", Link2, [
     ["Addresses & protocol", [
-      { key: "public_host", label: "Public host", hint: "Domain or IP written in playlists. Empty = the address used by the app. Ports: Servers > Edit server." },
+      { key: "public_host", label: "Domains", type: "custom", render: (v, set) => <DomainsField onDefault={(d) => set("public_host", d)} />,
+        hint: "Every domain or IP your viewers use: pointed to this server, behind Cloudflare or behind a reverse proxy (no check needed, the badge is only a hint). The default one goes in playlists and apps; an app connected on another listed domain keeps that domain. Write the full address (https://tv.example.com) when a proxy in front uses other ports than this server's." },
       T("keep_protocol", "Keep protocol", "Apps connected over HTTPS get HTTPS links, apps on HTTP get HTTP links. Off: always HTTP."),
     ]],
     ["Xtream API & playlists", [
@@ -419,7 +421,7 @@ export default function SettingsPage() {
       {v && groups.map(([g, fields]) => (
         <Card key={g} className="p-5 space-y-4" data-testid={`settings-group-${g.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
           <h2 className="font-mono text-sm font-semibold">{g}</h2>
-          <FormFields fields={fields} value={v} set={(k, x) => setV({ ...v, [k]: x })} />
+          <FormFields fields={fields} value={v} set={(k, x) => setV((o) => ({ ...o, [k]: x }))} />
         </Card>
       ))}
       {tab === "security" && <><BlockedIps /><PasswordCard /></>}

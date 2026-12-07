@@ -101,6 +101,7 @@ const STATUS = {
   recording: ["bg-rose-500/10 text-rose-300 border-rose-500/30", "bg-rose-400 animate-pulse"],
   done: ["bg-emerald-500/10 text-emerald-400 border-emerald-500/30", "bg-emerald-400"],
   installing: ["bg-blue-500/10 text-blue-300 border-blue-500/30", "bg-blue-400 animate-pulse"],
+  waiting: ["bg-amber-500/10 text-amber-300 border-amber-500/30", "bg-amber-400 animate-pulse"],
   pending: ["bg-slate-500/10 text-slate-400 border-slate-500/30", "bg-slate-500"],
   connecting: ["bg-blue-500/10 text-blue-300 border-blue-500/30", "bg-blue-400 animate-pulse"],
   trial: ["bg-amber-500/10 text-amber-300 border-amber-500/30", "bg-amber-400"],

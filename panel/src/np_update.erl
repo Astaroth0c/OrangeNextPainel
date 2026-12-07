@@ -279,7 +279,7 @@ prepare(By) ->
 outdated(Target) ->
     [#{<<"id">> => I, <<"name">> => N, <<"role">> => R}
      || #{<<"id">> := I, <<"name">> := N, <<"role">> := R} <- np_db:rows("SELECT id, name, role FROM servers WHERE role IN ('lb', 'proxy') "
-                                                                          "AND status <> 'installing' ORDER BY role = 'proxy', id", []),
+                                                                          "AND status NOT IN ('installing', 'waiting') ORDER BY role = 'proxy', id", []),
         case np_cluster:node_stats(I) of
             #{<<"version">> := V} -> newer(Target, V);
             _ -> true

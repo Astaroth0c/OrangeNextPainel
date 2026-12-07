@@ -3,6 +3,33 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.183
+
+### Domains (like XC VM)
+- **Settings > Playlists & API > Domains: add as many domains as you want**, pointed to the server, behind Cloudflare
+  or behind a reverse proxy. Nothing has to resolve to the server: each domain gets an indicative check only (reaches
+  this server, through Cloudflare, through a proxy, port closed, no DNS record yet), and it is saved whatever the answer.
+- One domain is the **default**: it goes in playlists and apps (it replaces the old "Public host" field, which is
+  carried over). An app connected on another listed domain keeps that domain in everything it gets back (player API,
+  M3U, EPG, MAG, Enigma2), so a customer given a Cloudflare domain is never sent to another one.
+- A domain is written `tv.example.com` (this server's ports) or as a full address (`https://tv.example.com`,
+  `http://tv.example.com:8080`) when a proxy in front uses other ports.
+- Lines > Copy M3U link: with several domains, the link of the line is offered on each one (its reseller's domain and
+  the default first).
+
+### Reseller domains
+- The admin assigns a reseller its own domain (Resellers > Edit > Their own domain): pick one of your domains or type
+  theirs, with the same check. Their lines' links and apps use it, including when the app connects on it (the M3U and
+  the player API now keep the reseller's domain instead of the panel's). Sub-resellers keep the panel's default domain.
+
+### Load balancers
+- **Install a load balancer or proxy with a one-line command** (Servers > Add > One-line command), for VMs whose root
+  password login is off (most cloud images) or when you only have a sudo user. Paste the command on the new server: it
+  adds the panel's public SSH key to root (allowing root key login if it was turned off), then calls the main server,
+  which installs the engine over SSH as usual and streams the install log back into the terminal. The command carries
+  no password or secret, works for 30 minutes until the server is online, and can be regenerated for a reinstall.
+- Clearer SSH errors when an install cannot log in (wrong password or password login off, with the way out).
+
 ## 1.2.182
 
 ### Core protection

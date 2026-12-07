@@ -5,6 +5,14 @@
 **Servers > Add server**: IP, ports, root SSH password (used once). The panel connects over SSH, uploads the engine,
 writes `/etc/nexlb.env` and the `nexlb-stream` service, adds its own SSH key and waits for the first heartbeat.
 
+**One-line command (1.2.183+)**, for VMs whose root password login is off (most cloud images) or when you only have a
+sudo user: **Servers > Add load balancer > One-line command** (or **Reinstall** on an existing server). The panel shows
+one command to paste on the new server, as root or with sudo. It carries no password or secret: it adds the main
+server's public SSH key to root (and allows root *key* login only if it was turned off), then calls the main server
+back, which runs the same SSH install as above and streams the install log into that terminal and the panel. It works
+for 30 minutes, until the server is online, and can be created again at any time. The new server must reach the main
+server on its HTTP port, and the main server must reach the new server's SSH port. Linux x86_64 with systemd only.
+
 - Channels choose their servers (server tree with loopback through another server, optional fallback to the source).
   The main server redirects each viewer to the least-loaded server of the channel.
 - Each load balancer keeps a local copy of lines, bouquets and catalogue (WebSocket change feed, fingerprint checks,
@@ -66,3 +74,18 @@ A proxy server is a VPS placed in front of the main server or a load balancer so
 **Proxies > Channel sources (SOCKS5 / HTTP)**: proxies used by the engine to fetch a channel's source
 (`socks5://user:pass@host:port` or `http://...`), chosen per channel in the stream form (Advanced tab). They have nothing
 to do with proxy servers and never carry viewers themselves; a VPS proxy can go out through one of them.
+
+## Domains (1.2.183+)
+
+**Settings > Playlists & API > Domains** lists every address your viewers use: pointed to the server, behind
+Cloudflare or behind a reverse proxy. Nothing has to resolve to the server; each domain gets an indicative check only
+(reaches this server, through Cloudflare, through a proxy, port closed, no DNS record yet) and is saved whatever the
+answer.
+
+- The **default** domain goes in playlists and apps. An app connected on another listed domain keeps that domain in
+  everything it gets back (player API, M3U, EPG, MAG, Enigma2).
+- Write `tv.example.com` to use this server's ports, or the full address (`https://tv.example.com`,
+  `http://tv.example.com:8080`) when a proxy in front uses other ports.
+- **Lines > Copy M3U link** offers the line's link on each domain.
+- **Reseller domains**: the admin assigns one in **Resellers > Edit > Their own domain** (one of your domains or theirs,
+  same check). Their lines' links and apps use it; sub-resellers keep the panel's default domain.

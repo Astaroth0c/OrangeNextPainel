@@ -106,9 +106,11 @@ cat(P) -> case np_util:int(maps:get(<<"category_id">>, P, <<>>), 0) of 0 -> null
 action(<<>>, _P, L, Req) ->
     Lid = maps:get(<<"id">>, L),
     Active = np_live:active(Lid),
-    #{scheme := Scheme, host := Host, port := PortI} = uri_string:parse(np_util:public_base(Req)),
+    %% a full address of a domain behind a proxy may have no port (https://tv.example.com = 443)
+    #{scheme := Scheme, host := Host} = Uri = uri_string:parse(np_util:public_base(Req)),
+    PortI = maps:get(port, Uri, case Scheme of <<"https">> -> 443; _ -> 80 end),
     Port = integer_to_binary(PortI),
-    Https = integer_to_binary(np_util:si(<<"https_port">>, 25463)),
+    Https = case Scheme of <<"https">> -> Port; _ -> integer_to_binary(np_util:si(<<"https_port">>, 25463)) end,
     j(Req, "SELECT json_build_object('user_info', json_build_object('username', username, 'password', password, 'message', CASE WHEN app_message <> '' THEN app_message ELSE $2::text END, 'auth', 1, "
            "'status', CASE WHEN NOT enabled THEN 'Disabled' WHEN expires_at < now() THEN 'Expired' ELSE 'Active' END, "
            "'exp_date', CASE WHEN expires_at IS NULL THEN NULL ELSE extract(epoch FROM expires_at)::bigint::text END, "

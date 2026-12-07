@@ -1,6 +1,6 @@
 -module(np_cluster).
 -export([tls_url/1, redirect/1, redirect/2, via_proxy/2, anti_block_on/1, relay_base/1, gw_token/4, regions/0, relays/0, anti_block_status/0, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
-         install/4, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1,
+         install/4, join_new/1, join_http/2, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1,
          action/2, main_action/1, main_action_status/0]).
 
 -define(KEYDIR, "/var/lib/nexpanel/ssh").
@@ -611,15 +611,113 @@ script(Port, Tls, Tmp, Sum) ->
         ?GUARD_FN, "\nnp_guard\n",
         "systemctl is-active nexlb-stream\n"]).
 
-install(Id, User, Pass, SshPort) ->
-    job(Id, fun() ->
-        try do_install(Id, User, Pass, SshPort)
-        catch C:E:St ->
-            logger:error("install ~p ~p:~p ~p", [Id, C, E, St]),
-            log(Id, io_lib:format("Installation failed: ~p", [E])),
-            status(Id, <<"failed">>)
-        end
-    end).
+install(Id, User, Pass, SshPort) -> job(Id, fun() -> install_run(Id, User, Pass, SshPort) end).
+
+install_run(Id, User, Pass, SshPort) ->
+    try do_install(Id, User, Pass, SshPort)
+    catch C:E:St ->
+        logger:error("install ~p ~p:~p ~p", [Id, C, E, St]),
+        log(Id, io_lib:format("Installation failed: ~p", [E])),
+        status(Id, <<"failed">>)
+    end.
+
+%% ---- one-line install command (a VM whose root password login is off, or no password at hand) ----
+%% The command shown in the panel carries no secret: it adds the panel's public SSH key to root on the new server
+%% (allowing root key login if it was turned off), then calls the main server back with a token valid 30 minutes.
+%% The main server then runs the usual SSH install with its key and streams the log back into the terminal.
+-define(JOIN_TTL, 1800).
+
+join_new(Id) ->
+    join_drop(Id),
+    Tok = np_util:rand_str(32),
+    Exp = erlang:system_time(second) + ?JOIN_TTL,
+    H = crypto:hash(sha256, Tok),
+    np_cache:lput({lb_join, H}, {Id, Exp}),
+    np_cache:lput({lb_join_of, Id}, H),
+    {join_command(Tok), Exp}.
+
+join_drop(Id) ->
+    case np_cache:lget({lb_join_of, Id}) of
+        undefined -> ok;
+        H -> np_cache:ldel({lb_join, H}), np_cache:ldel({lb_join_of, Id})
+    end.
+
+join_command(Tok) ->
+    [#{<<"ip">> := Ip, <<"http_port">> := P}] = np_db:rows("SELECT ip, http_port FROM servers WHERE id = 1", []),
+    Url = ["http://", Ip, ":", integer_to_binary(P), "/lb-join/", Tok],
+    Pub = pubkey(),
+    iolist_to_binary([
+        "S=; [ \"$(id -u)\" = 0 ] || S=sudo; $S sh -c '",
+        "mkdir -p /root/.ssh && chmod 700 /root/.ssh && touch /root/.ssh/authorized_keys && chmod 600 /root/.ssh/authorized_keys; ",
+        "grep -qF \"", Pub, "\" /root/.ssh/authorized_keys || echo \"", Pub, "\" >> /root/.ssh/authorized_keys; ",
+        "if sshd -T 2>/dev/null | grep -qi \"^permitrootlogin no\"; then mkdir -p /etc/ssh/sshd_config.d; ",
+        "echo \"PermitRootLogin prohibit-password\" > /etc/ssh/sshd_config.d/00-nexpanel.conf; ",
+        "systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true; fi; ",
+        "if command -v curl >/dev/null; then curl -sSN -X POST ", Url, "; else wget -qO- --content-on-error --post-data= ", Url, "; fi'"]).
+
+%% POST /lb-join/<token>: called by the command on the new server once its root accepts the panel key
+join_http(Tok, Req) ->
+    H = crypto:hash(sha256, Tok),
+    Now = erlang:system_time(second),
+    case {cowboy_req:method(Req), np_cache:lget({lb_join, H})} of
+        {<<"POST">>, {Id, Exp}} when Exp > Now -> join_run(Id, Req);
+        {<<"POST">>, {Id, _}} ->
+            join_drop(Id),
+            join_text(Req, 410, "This install command has expired: create a new one in the panel (Servers > Install > One-line command).");
+        _ -> join_text(Req, 404, "Unknown install command: copy it again from the panel (Servers > Install > One-line command).")
+    end.
+
+join_text(Req, Code, Msg) -> cowboy_req:reply(Code, #{<<"content-type">> => <<"text/plain; charset=utf-8">>}, [Msg, "\n"], Req).
+
+join_run(Id, Req0) ->
+    case np_db:rows("SELECT ssh_port, name FROM servers WHERE id = $1", [Id]) of
+        [#{<<"ssh_port">> := P, <<"name">> := N}] -> join_run(Id, P, N, Req0);
+        _ -> join_drop(Id), join_text(Req0, 404, "This server was deleted from the panel: add it again.")
+    end.
+
+join_run(Id, P, N, Req0) ->
+    Req = cowboy_req:stream_reply(200, #{<<"content-type">> => <<"text/plain; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, Req0),
+    cowboy_req:stream_body(["NexPanel: the main server installs ", N, " now...\n"], nofin, Req),
+    case job(Id, fun() -> np_db:q("UPDATE servers SET install_log = '' WHERE id = $1", [Id]), install_run(Id, <<"root">>, undefined, P) end) of
+        ok -> status(Id, <<"installing">>), join_follow(Id, Req, 0, erlang:monotonic_time(second) + 240);
+        {error, M} -> cowboy_req:stream_body([M, "\n"], fin, Req)
+    end,
+    Req.
+
+%% the install log, streamed to the terminal as it grows, until the server is online, offline or failed
+join_follow(Id, Req, Sent, End) ->
+    timer:sleep(1000),
+    [#{<<"install_log">> := L, <<"status">> := St}] = np_db:rows("SELECT install_log, status FROM servers WHERE id = $1", [Id]),
+    From = min(Sent, byte_size(L)),
+    New = binary:part(L, From, byte_size(L) - From),
+    Late = erlang:monotonic_time(second) > End,
+    case St =:= <<"installing">> andalso not Late of
+        true ->
+            New =/= <<>> andalso cowboy_req:stream_body(New, nofin, Req),
+            join_follow(Id, Req, byte_size(L), End);
+        false ->
+            St =:= <<"online">> andalso join_drop(Id),
+            cowboy_req:stream_body([New, "\n", join_end(St, Late)], fin, Req)
+    end.
+
+join_end(_, true) -> "Still installing: follow it in the panel (Servers > Installation log).\n";
+join_end(<<"online">>, _) -> "Done: this server is online in the panel.\n";
+join_end(<<"offline">>, _) -> "Installed, but no heartbeat yet: this server must reach the main server on its HTTP port, and its own ports must be open.\n";
+join_end(_, _) -> "The installation failed: fix the error above, then run the same command again (it works for 30 minutes).\n".
+
+%% why an install could not log in over SSH, with what to do (the root password, or the panel key of the command)
+install_why(Ip, Port, Pass, Why) ->
+    Addr = ["root@", Ip, ":", integer_to_binary(Port)],
+    case {Pass, np_util:bin(Why)} of
+        {undefined, <<"Unable to connect using the available authentication methods", _/binary>>} ->
+            iolist_to_binary([Addr, " refuses the main server's SSH key: run the command shown in the panel on that server first ",
+                              "(it adds the key). If you did, its SSH settings block root (AllowUsers, PermitRootLogin, a Match block): ",
+                              "allow root key login, then run the command again"]);
+        {_, <<"Unable to connect using the available authentication methods", _/binary>>} ->
+            iolist_to_binary([Addr, " refused the password: wrong password, or password login is turned off on that server ",
+                              "(Ubuntu cloud images do this). Use Install > One-line command instead: no password needed"]);
+        _ -> ssh_why(Ip, Port, Why)
+    end.
 
 %% one SSH job (install / update / server tool) at a time per server: two clicks on Update used to upload
 %% the engine twice into the same file at once, and the load balancer got a damaged engine
@@ -655,7 +753,7 @@ do_install(Id, User, Pass, SshPort) ->
     log(Id, ["Connecting to ", Ip, ":", integer_to_binary(SshPort), " as ", User, "..."]),
     case connect(Id, Ip, SshPort, User, Pass) of
         {error, Why} ->
-            log(Id, ["SSH connection failed: ", np_util:bin(Why)]),
+            log(Id, ["SSH connection failed: ", install_why(Ip, SshPort, Pass, Why)]),
             status(Id, <<"failed">>);
         {ok, Conn} ->
             try
@@ -919,7 +1017,7 @@ ssl_issue(Domain, Test, UseInPlaylists) ->
                    _ -> false
                end,
     %% a proxied domain (Cloudflare orange cloud...) does not resolve to this server but still reaches it on port 80
-    Via = case Ok andalso not Resolves of true -> probe(Domain); false -> direct end,
+    Via = case Ok andalso not Resolves of true -> np_domains:probe(<<"http://", Domain/binary>>); false -> direct end,
     if
         not Ok -> {error, <<"Invalid domain name">>};
         Via =:= none -> {error, <<"This domain does not reach this server yet. Create an A record to ", Ip/binary,
@@ -939,19 +1037,6 @@ cloudflare_on() ->
     np_cache:ldel(settings),
     np_cache:bump().
 
-%% does the domain reach this panel? It must answer the one-time code on port 80 -> cloudflare | proxy | none
-probe(Domain) ->
-    Code = binary:encode_hex(crypto:strong_rand_bytes(12)),
-    persistent_term:put(np_ssl_probe, {Code, erlang:monotonic_time(second) + 60}),
-    R = httpc:request(get, {"http://" ++ binary_to_list(Domain) ++ "/api/ssl_probe/" ++ binary_to_list(Code), [{"user-agent", "NexPanel-SSL-check"}]},
-                      [{timeout, 15000}, {connect_timeout, 8000}, {autoredirect, true}], [{body_format, binary}]),
-    persistent_term:erase(np_ssl_probe),
-    case R of
-        {ok, {{_, 200, _}, Hs, Body}} when Body =:= <<"np-", Code/binary>> ->
-            case lists:keymember("cf-ray", 1, Hs) of true -> cloudflare; false -> proxy end;
-        _ -> none
-    end.
-
 run_cert(Domain, Test, UseInPlaylists) ->
     Args = ["-n", "/usr/local/sbin/np-cert.sh", "issue", binary_to_list(Domain)] ++ case Test of true -> ["test"]; false -> [] end,
     P = open_port({spawn_executable, "/usr/bin/sudo"}, [{args, Args}, exit_status, stderr_to_stdout, binary]),
@@ -963,7 +1048,7 @@ run_cert(Domain, Test, UseInPlaylists) ->
             Exp = case re:run(Out, "EXPIRES=(.+)", [{capture, all_but_first, binary}]) of {match, [E]} -> string:trim(E); _ -> <<>> end,
             np_db:q("UPDATE servers SET ssl_status = 'active', ssl_expires = NULLIF($1, '')::timestamptz WHERE id = 1", [Exp]),
             _ = UseInPlaylists andalso is_tuple(np_db:q("INSERT INTO settings(key, value) VALUES ('public_host', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-                                                    [np_util:enc(Domain)])),
+                                                    [np_util:enc(Domain)])) andalso np_domains:ensure(Domain) =:= ok,
             np_cache:ldel(settings), np_cache:bump();
         _ -> np_db:q("UPDATE servers SET ssl_status = $1 WHERE id = 1 AND NOT ($2 AND ssl_status = 'active')",
                      [<<"failed: ", (binary:part(Last, 0, min(300, byte_size(Last))))/binary>>, Test])

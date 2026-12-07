@@ -1292,3 +1292,18 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS np_stream_sort_end ON streams;
 CREATE TRIGGER np_stream_sort_end BEFORE INSERT OR UPDATE OF category_id ON streams FOR EACH ROW EXECUTE FUNCTION np_stream_sort_end();
+
+-- 1.2.183: Settings > Playlists & API > Domains (like XC VM): every address viewers use, pointed to the server, behind
+-- Cloudflare or a reverse proxy, no check required (the check is indicative). The default one stays the setting
+-- public_host; a request on another listed domain keeps it in its links.
+CREATE TABLE IF NOT EXISTS domains (
+  id           bigserial PRIMARY KEY,
+  address      text NOT NULL UNIQUE,
+  check_status text NOT NULL DEFAULT '',
+  check_detail text NOT NULL DEFAULT '',
+  checked_at   timestamptz,
+  created_at   timestamptz NOT NULL DEFAULT now()
+);
+UPDATE settings SET value = to_jsonb(lower(trim(value #>> '{}'))) WHERE key = 'public_host' AND value #>> '{}' <> lower(trim(value #>> '{}'));
+INSERT INTO domains(address) SELECT lower(trim(value #>> '{}')) FROM settings
+  WHERE key = 'public_host' AND coalesce(trim(value #>> '{}'), '') <> '' ON CONFLICT (address) DO NOTHING;

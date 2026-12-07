@@ -7,8 +7,8 @@ handle(<<"POST">>, [<<"api">>, <<"auth">>, <<"login">>], Req) ->
 handle(<<"POST">>, [<<"api">>, <<"auth">>, <<"logout">>], Req) -> np_auth:logout(Req);
 %% SSL of the main domain: only the one-time code this panel just generated is answered (the domain reaches this server, directly or through a proxy)
 handle(<<"GET">>, [<<"api">>, <<"ssl_probe">>, Code], Req) ->
-    case persistent_term:get(np_ssl_probe, undefined) of
-        {C, Exp} when C =:= Code ->
+    case np_cache:lget({ssl_probe, Code}) of
+        Exp when is_integer(Exp) ->
             case erlang:monotonic_time(second) < Exp of
                 true -> cowboy_req:reply(200, #{<<"content-type">> => <<"text/plain">>, <<"cache-control">> => <<"no-store">>}, <<"np-", Code/binary>>, Req);
                 false -> np_util:err(Req, 404, <<"Not found">>)

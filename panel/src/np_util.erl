@@ -1,6 +1,6 @@
 -module(np_util).
 -export([env/1, reply/3, reply/4, ok/2, err/3, body/1, raw_body/1, ip/1, ua/1, now/0, rand_str/1, int/1, int/2, bin/1,
-         qs/1, qv/2, qv/3, enc/1, hash_pw/1, check_pw/2, legacy_pw/1, sha512_crypt/3, ctrl/2, internal_key/0, public_base/1, public_base/2, xml/1, sb/1, si/2, ss/1, ip_in/2, geo_hdr/2, same_ip/2, safe_url/1, same/2]).
+         qs/1, qv/2, qv/3, enc/1, hash_pw/1, check_pw/2, legacy_pw/1, sha512_crypt/3, ctrl/2, internal_key/0, public_base/1, public_base/2, host_base/3, xml/1, sb/1, si/2, ss/1, ip_in/2, geo_hdr/2, same_ip/2, safe_url/1, same/2]).
 
 sb(K) -> np_db:setting(K) =:= true.
 si(K, D) -> int(np_db:setting(K), D).
@@ -206,16 +206,26 @@ internal_key() ->
 
 public_base(Req) -> public_base(Req, auto).
 
-%% Mode http: always the HTTP address (MAG boxes with "Disable SSL")
+%% Mode http: always the HTTP address (MAG boxes with "Disable SSL"). A request on one of the listed domains (Settings >
+%% Domains) or on a reseller's domain keeps that domain; any other gets the default domain, else its own address.
 public_base(Req, Mode) ->
-    Host = case np_db:setting(<<"public_host">>) of
-               H when is_binary(H), H =/= <<>> -> H;
-               _ -> case cowboy_req:header(<<"x-forwarded-host">>, Req) of
-                        undefined -> cowboy_req:host(Req);
-                        FH -> hd(binary:split(FH, <<":">>))
-                    end
-           end,
-    case Mode =/= http andalso cowboy_req:header(<<"x-forwarded-proto">>, Req) =:= <<"https">> andalso sb(<<"keep_protocol">>) of
+    Host = string:lowercase(case cowboy_req:header(<<"x-forwarded-host">>, Req) of
+                                undefined -> cowboy_req:host(Req);
+                                FH -> hd(binary:split(FH, <<":">>))
+                            end),
+    case np_domains:lookup(Host) of
+        {reseller, D} -> np_reseller:dns_base(D);
+        {admin, A} -> np_domains:base(A, Req, Mode);
+        undefined ->
+            case np_db:setting(<<"public_host">>) of
+                H when is_binary(H), H =/= <<>> -> np_domains:base(H, Req, Mode);
+                _ -> host_base(Host, Req, Mode)
+            end
+    end.
+
+%% a host alone with this server's ports: HTTPS for apps on HTTPS when "Keep protocol" is on (Req none = HTTP)
+host_base(Host, Req, Mode) ->
+    case Mode =/= http andalso Req =/= none andalso cowboy_req:header(<<"x-forwarded-proto">>, Req) =:= <<"https">> andalso sb(<<"keep_protocol">>) of
         true -> <<"https://", Host/binary, ":", (integer_to_binary(si(<<"https_port">>, 25463)))/binary>>;
         false -> <<"http://", Host/binary, ":", (integer_to_binary(si(<<"edge_port">>, 25461)))/binary>>
     end.

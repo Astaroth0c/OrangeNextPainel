@@ -88,6 +88,14 @@ server_row(Id) ->
     {ok, J} = np_db:json("SELECT to_jsonb(s) - 'api_key' FROM servers s WHERE id = $1", [Id]),
     J.
 
+join_reply(R, Id) ->
+    {Cmd, Exp} = np_cluster:join_new(Id),
+    np_util:ok(R, #{<<"id">> => Id, <<"join_command">> => Cmd, <<"join_expires">> => Exp}).
+
+domains_reply(R, ok) -> np_util:ok(R, np_domains:list(R));
+domains_reply(R, {error, M}) when is_binary(M) -> np_util:err(R, 400, M);
+domains_reply(R, E) -> np_api:db_error(R, E).
+
 handle(M, [<<"update">> | Rest], Req, U) -> np_update:handle(M, Rest, Req, U);
 handle(M, [<<"telegram">> | Rest], Req, U) -> np_telegram:handle(M, Rest, Req, U);
 handle(<<"GET">>, [<<"dashboard">>], Req, U) -> np_util:ok(Req, dash_for(U, np_stats:dashboard()));
@@ -120,11 +128,13 @@ handle(<<"POST">>, [<<"servers">>], Req, U) ->
     {B, R} = np_util:body(Req),
     Ip = string:trim(maps:get(<<"ip">>, B, <<>>)),
     Pass = maps:get(<<"ssh_password">>, B, <<>>),
+    %% "command": no password, the panel shows a one-line command to run on the new server instead
+    Cmd = maps:get(<<"install_method">>, B, <<>>) =:= <<"command">>,
     Role = case maps:get(<<"role">>, B, <<"lb">>) of <<"proxy">> -> <<"proxy">>; _ -> <<"lb">> end,
     Parents = case maps:get(<<"parent_ids">>, B, []) of Ps when is_list(Ps) -> [np_util:int(X) || X <- Ps]; _ -> [] end,
-    case {inet:parse_address(binary_to_list(Ip)), Pass} of
+    case {inet:parse_address(binary_to_list(Ip)), Cmd orelse (is_binary(Pass) andalso Pass =/= <<>>)} of
         {{error, _}, _} -> np_util:err(R, 400, <<"Enter a valid IP address">>);
-        {_, P} when not is_binary(P); P =:= <<>> -> np_util:err(R, 400, <<"The root SSH password is required for the installation">>);
+        {_, false} -> np_util:err(R, 400, <<"The root SSH password is required for the installation">>);
         _ ->
             Port = np_util:int(maps:get(<<"http_port">>, B, 80), undefined),
             Tls = np_util:int(maps:get(<<"https_port">>, B, 443), undefined),
@@ -133,17 +143,35 @@ handle(<<"POST">>, [<<"servers">>], Req, U) ->
                 {error, PM} -> np_util:err(R, 400, PM);
                 ok ->
             case np_db:q("INSERT INTO servers(name, role, ip, ssh_port, http_port, https_port, max_clients, notes, api_key, status, parent_ids) "
-                         "VALUES ($1, $8, $2, $3, $4, $10, $5, $6, $7, 'installing', ARRAY(SELECT id FROM servers WHERE id = ANY($9::bigint[]) AND role <> 'proxy' ORDER BY id)) RETURNING id",
+                         "VALUES ($1, $8, $2, $3, $4, $10, $5, $6, $7, $11, ARRAY(SELECT id FROM servers WHERE id = ANY($9::bigint[]) AND role <> 'proxy' ORDER BY id)) RETURNING id",
                          [case maps:get(<<"name">>, B, <<>>) of <<>> when Role =:= <<"proxy">> -> <<"Proxy ", Ip/binary>>; <<>> -> <<"LB ", Ip/binary>>; N -> N end, Ip, Ssh, Port,
-                          np_util:int(maps:get(<<"max_clients">>, B, 0), 0), maps:get(<<"notes">>, B, <<>>), np_util:rand_str(48), Role, Parents, Tls]) of
+                          np_util:int(maps:get(<<"max_clients">>, B, 0), 0), maps:get(<<"notes">>, B, <<>>), np_util:rand_str(48), Role, Parents, Tls,
+                          case Cmd of true -> <<"waiting">>; false -> <<"installing">> end]) of
                 {ok, 1, _, [{Id}]} ->
                     np_cluster:push_proxies(),
-                    np_cluster:install(Id, maps:get(<<"ssh_user">>, B, <<"root">>), Pass, Ssh),
                     np_log:act(U, np_util:ip(R), <<"create">>, <<"servers">>, Id, #{<<"ip">> => Ip}),
-                    np_util:ok(R, server_row(Id));
+                    case Cmd of
+                        true -> join_reply(R, Id);
+                        false ->
+                            np_cluster:install(Id, maps:get(<<"ssh_user">>, B, <<"root">>), Pass, Ssh),
+                            np_util:ok(R, server_row(Id))
+                    end;
                 {error, _} = E -> np_api:db_error(R, E)
             end
             end
+    end;
+%% a new one-line install command for a server (the first one expired, or a reinstall without the root password)
+handle(<<"POST">>, [<<"servers">>, Id, <<"join">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    I = np_util:int(Id),
+    case np_db:val("SELECT status FROM servers WHERE id = $1 AND role <> 'main'", [I]) of
+        St when is_binary(St) ->
+            maps:is_key(<<"ssh_port">>, B) andalso
+                np_db:q("UPDATE servers SET ssh_port = $2 WHERE id = $1", [I, np_util:int(maps:get(<<"ssh_port">>, B), 22)]),
+            St =:= <<"failed">> andalso np_db:q("UPDATE servers SET status = 'waiting' WHERE id = $1", [I]),
+            np_log:act(U, np_util:ip(R), <<"install_command">>, <<"servers">>, I, #{}),
+            join_reply(R, I);
+        _ -> np_util:err(R, 404, <<"Unknown server">>)
     end;
 handle(<<"PUT">>, [<<"servers">>, Id], Req, U) ->
     {B, R} = np_util:body(Req),
@@ -182,7 +210,8 @@ handle(<<"POST">>, [<<"servers">>, <<"all">>, <<"action">>], Req, U) ->
     case lists:member(Act, [<<"update_binaries">>, <<"restart_services">>]) of
         false -> np_util:err(R, 400, <<"Unknown action">>);
         true ->
-            Ids = [I || #{<<"id">> := I, <<"role">> := Ro} <- np_cluster:servers(), Ro =/= <<"main">>],
+            Waiting = [W || #{<<"id">> := W} <- np_db:rows("SELECT id FROM servers WHERE status = 'waiting'", [])],
+            Ids = [I || #{<<"id">> := I, <<"role">> := Ro} <- np_cluster:servers(), Ro =/= <<"main">>, not lists:member(I, Waiting)],
             [server_action(I, Act, U, np_util:ip(R)) || I <- Ids],
             Main = case Act of <<"restart_services">> -> server_action(1, Act, U, np_util:ip(R)); _ -> skip end,
             np_util:ok(R, #{<<"servers">> => length(Ids), <<"main">> => case Main of {error, M} -> M; skip -> null; _ -> <<"ok">> end})
@@ -613,8 +642,9 @@ handle(<<"GET">>, [<<"lookups">>], Req, U) ->
         "'servers', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'role', role) ORDER BY id) FROM servers WHERE role <> 'proxy'), '[]'),"
         "'providers', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY name) FROM providers), '[]'),"
         "'epg_sources', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY name) FROM epg_sources), '[]'))", []),
-    %% each admin only gets the lists its pages use
-    np_util:ok(Req, maps:filter(fun(K, _) -> lists:any(fun(P) -> np_perm:has(U, P) end, lookup_pages(K)) end, json:decode(J)));
+    %% each admin only gets the lists its pages use (domains: the addresses offered when copying a line's links)
+    L = (json:decode(J))#{<<"domains">> => np_domains:links(Req)},
+    np_util:ok(Req, maps:filter(fun(K, _) -> lists:any(fun(P) -> np_perm:has(U, P) end, lookup_pages(K)) end, L));
 handle(<<"GET">>, [<<"content">>, Kind], Req, _U) ->
     %% compact id/name list for bouquet editor (more = extra categories: the item is listed under them too)
     Sql = case Kind of
@@ -626,6 +656,22 @@ handle(<<"GET">>, [<<"content">>, Kind], Req, _U) ->
     np_util:ok(Req, J);
 handle(<<"GET">>, [<<"settings">>], Req, _U) ->
     np_util:ok(Req, masked_settings());
+%% Settings > Playlists & API > Domains (each answer = the whole list again)
+handle(<<"GET">>, [<<"domains">>], Req, _U) -> np_util:ok(Req, np_domains:list(Req));
+handle(<<"POST">>, [<<"domains">>, <<"check">>], Req, _U) ->
+    {B, R} = np_util:body(Req),
+    case np_domains:parse(maps:get(<<"address">>, B, <<>>)) of
+        {ok, A} -> np_util:ok(R, np_domains:check(A));
+        error -> np_util:err(R, 400, <<"Enter a domain or IP, e.g. tv.example.com or https://tv.example.com">>)
+    end;
+handle(<<"POST">>, [<<"domains">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    domains_reply(R, np_domains:add(maps:get(<<"address">>, B, <<>>), U, np_util:ip(R)));
+handle(<<"PUT">>, [<<"domains">>, <<"default">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    domains_reply(R, np_domains:set_default(maps:get(<<"address">>, B, <<>>), U, np_util:ip(R)));
+handle(<<"POST">>, [<<"domains">>, Id, <<"check">>], Req, _U) -> domains_reply(Req, np_domains:recheck(np_util:int(Id)));
+handle(<<"DELETE">>, [<<"domains">>, Id], Req, U) -> domains_reply(Req, np_domains:delete(np_util:int(Id), U, np_util:ip(Req)));
 %% API page (full administrators): keys shown to the page, never emptied, turned off instead
 handle(<<"GET">>, [<<"api_keys">>], Req, _U) -> np_util:ok(Req, np_apikeys:info());
 handle(<<"PUT">>, [<<"api_keys">>], Req, U) ->
@@ -843,6 +889,7 @@ lookup_pages(<<"groups">>) -> [<<"groups">>, <<"admins">>, <<"access_codes">>, <
 lookup_pages(<<"servers">>) -> [<<"mass_edit">>, <<"lines">>, <<"servers">>, <<"connections">>, <<"streams">>, <<"movies">>, <<"series">>, <<"providers">>, <<"watch_folders">>, <<"recordings">>];
 lookup_pages(<<"providers">>) -> [<<"providers">>, <<"streams">>, <<"movies">>, <<"series">>];
 lookup_pages(<<"epg_sources">>) -> [<<"mass_edit">>, <<"epg">>, <<"streams">>];
+lookup_pages(<<"domains">>) -> [<<"lines">>, <<"resellers">>, <<"settings">>];
 lookup_pages(_) -> [].
 
 crud(<<"GET">>, Res, [], Req, U) ->

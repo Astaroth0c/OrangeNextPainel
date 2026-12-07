@@ -7,11 +7,13 @@ import ResourcePage, { useLookups } from "../Resource";
 import { BouquetOrder, Button, CopyBtn, Field, Go, IconBtn, Input, Modal, Select, Status, Textarea, useCopy, useToast } from "../ui";
 import { RefundBtn } from "./Support";
 import { ExtendModal } from "../ExtendLine";
+import { LinksModal, ResellerDomain, linkBases } from "./Domains";
 
 export const FORMATS = [{ value: "ts", label: "MPEG-TS" }, { value: "m3u8", label: "HLS" }];
 // Resellers > Their own domain: "tv.example.com" or a full address
 export const dnsBase = (d) => { const x = d.trim().replace(/\/+$/, ""); return /:\/\//.test(x) ? x : `http://${x}`; };
-export const m3uUrl = (base, l) => `${l.owner_dns ? dnsBase(l.owner_dns) : base}/get.php?username=${encodeURIComponent(l.username)}&password=${encodeURIComponent(l.password)}&type=m3u_plus&output=ts`;
+export const m3uFor = (base, l) => `${base}/get.php?username=${encodeURIComponent(l.username)}&password=${encodeURIComponent(l.password)}&type=m3u_plus&output=ts`;
+export const m3uUrl = (base, l) => m3uFor(l.owner_dns ? dnsBase(l.owner_dns) : base, l);
 export const LINE_STATUS = [["active", "Active"], ["disabled", "Disabled"], ["expired", "Expired"], ["trial", "Trial"], ["ministra", "Ministra (MAG)"], ["expiring", "Expiring soon"]].map(([value, label]) => ({ value, label }));
 // Lock to internet provider: the provider kept from the first connection, with a reset. "Internet provider" shows the
 // provider detected from the line's connections (recorded on every connection, like XC VM), visible when editing.
@@ -54,6 +56,7 @@ export function Lines() {
   const copy = useCopy();
   const toast = useToast();
   const [ext, setExt] = useState(null);
+  const [links, setLinks] = useState(null);
   return (
     <>
     <ResourcePage testid="lines-page" title="Lines" sub="Subscriber accounts used in TiviMate, IPTV Smarters and other Xtream apps" endpoint="/admin/lines"
@@ -89,13 +92,17 @@ export function Lines() {
       rowActions={(r, ctx) => (
         <>
           <NoteBtn line={r} base="/admin" admin onDone={ctx.reload} />
-          <IconBtn icon={Link2} title="Copy M3U link" data-testid={`copy-m3u-${r.id}`} onClick={() => copy(m3uUrl(info.public_url, r), "M3U link")} />
+          <IconBtn icon={Link2} title="Copy M3U link" data-testid={`copy-m3u-${r.id}`} onClick={() => {
+            const items = linkBases(lk.domains, info.public_url, r.owner_dns && dnsBase(r.owner_dns)).map((b) => ({ label: b.label, url: m3uFor(b.base, r) }));
+            if (items.length > 1) setLinks({ line: r, items }); else copy(items[0].url, "M3U link");
+          }} />
           <IconBtn icon={CalendarPlus} title="Renew with a package" tone="success" data-testid={`extend-line-${r.id}`} onClick={() => setExt({ line: r, reload: ctx.reload })} />
           {r.owner_id && !r.is_trial && <RefundBtn line={r} base="/admin" onDone={ctx.reload} />}
         </>
       )}
     />
     <ExtendModal line={ext?.line} base="/admin" packages={lk.packages} toast={toast} onClose={() => setExt(null)} onDone={() => { ext.reload(); setExt(null); }} />
+    <LinksModal title={links ? `M3U links of ${links.line.username}` : ""} items={links?.items} onClose={() => setLinks(null)} />
     </>
   );
 }
@@ -242,7 +249,8 @@ export function Resellers() {
               return rs.filter((r) => !below.has(r.id)).map((r) => ({ value: r.id, label: r.name })); } },
           { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Can sign in" },
           { key: "api_key_ui", label: "API key (Trial / Line API)", type: "custom", full: true, render: (v) => <ResellerApiKey id={v.id} /> },
-          { key: "dns", label: "Their own domain", placeholder: "e.g. tv.example.com or http://tv.example.com:8080", hint: "Written in the M3U links of their lines. Point this domain to the server. Empty = the panel's address." },
+          { key: "dns", label: "Their own domain", type: "custom", render: (v, set, l) => <ResellerDomain value={v.dns} onChange={(x) => set("dns", x)} domains={l?.domains} />,
+            hint: "Written in the links and apps of their lines (not of their sub-resellers). Pick one of your domains or type theirs: pointed to the server, behind Cloudflare or a reverse proxy. Empty = the panel's default domain." },
           { key: "package_prices", label: "Their package prices", type: "custom", render: (v, set, l) => <PackagePrices value={v.package_prices} onChange={(x) => set("package_prices", x)} packages={l?.packages || []} /> },
           { key: "notes", label: "Notes", type: "textarea" },
         ]}
