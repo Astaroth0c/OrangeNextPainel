@@ -93,3 +93,29 @@ nexstream-gpu): Apache License 2.0, Copyright 2022 The Ebitengine Authors.
 Licensed under the Apache License, Version 2.0; you may obtain a copy of the
 License at http://www.apache.org/licenses/LICENSE-2.0. Distributed on an
 "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND.
+
+------------------------------------------------------------------------------
+Proprietary closed core — NOT under the AGPL-3.0
+------------------------------------------------------------------------------
+
+The following files are the NexPanel closed core:
+
+    panel/core/np_core.so      (native NIF)
+    panel/core/np_core.beam    (the Erlang module `np_core`)
+
+They are a SEPARATE, PROPRIETARY component of NexPanel, Copyright (C) 2025-2026
+NexPanel, all rights reserved. They are distributed in COMPILED FORM ONLY; their
+source is not published. This core is NOT licensed under the AGPL-3.0 and is NOT
+part of the open-source grant that covers the rest of NexPanel. The core holds the
+per-install internal key and signs the stream/relay tokens and the attribution.
+
+You are NOT granted permission to, and it is forbidden and unlawful to: modify,
+patch, recompile or tamper with these files; replace the core or substitute any
+other module providing `np_core`; re-implement, emulate, clone, stub or fake the
+`np_core` module or its functions; reverse-engineer, disassemble, decompile or
+extract keys or seeds from it; or remove or bypass the `np_core` calls in the open
+code. Any such act terminates your licence to NexPanel and infringes the copyright
+of the core's author.
+
+Every OTHER part of NexPanel remains open source under the AGPL-3.0 and 100%
+modifiable, as described above. See CORE_NOTICE.md and AGENTS.md.

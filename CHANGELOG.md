@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.181
+
+### Attribution
+- **The "Powered by NexPanel" notice now also rides on the files your clients download**, not only the admin page.
+  Every exported playlist (M3U) carries it on the `#EXTM3U` header (`x-powered-by="..."`) plus a comment line, and
+  every EPG (XMLTV) carries it in an opening comment and in the standard `generator-info-name` / `generator-info-url`
+  attributes next to your service name. Players ignore these lines and attributes, so nothing changes for viewers.
+- The notice text and links are produced by the compiled core, so an open-source deployment cannot silently rebrand
+  the generated playlist/EPG without replacing the core. The AGPL-3.0 §7(b) term (file `NOTICE`) still requires the
+  notice to be preserved. Streaming and the API are never gated by this.
+
 ## 1.2.180
 
 ### DASH

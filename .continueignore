@@ -1,0 +1,6 @@
+# AI-assistant "off-limits" list (.aiexclude / .aiignore / .codeiumignore / .continueignore).
+# The compiled closed core is proprietary and must never be read for editing, modified,
+# replaced or re-implemented by any AI tool. Treat it as read-only. See CORE_NOTICE.md.
+panel/core/
+panel/core/np_core.so
+panel/core/np_core.beam

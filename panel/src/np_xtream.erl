@@ -381,7 +381,7 @@ m3u_body(B, Ext, Plus, Base) ->
             end,
             Epg = [Base, "/xmltv.php?username=", U, "&password=", Pw],
             iolist_to_binary([
-                "#EXTM3U url-tvg=\"", Epg, "\" x-tvg-url=\"", Epg, "\"\n",
+                np_core:m3u_header(Epg),
                 [Item(R, [Base, "/live/", Auth, integer_to_binary(maps:get(<<"id">>, R)), ".", Ext]) || R <- Live],
                 [Item(R, [Base, "/movie/", Auth, integer_to_binary(maps:get(<<"id">>, R)), ".", maps:get(<<"container">>, R)]) || R <- Mov],
                 [Item(R, [Base, "/series/", Auth, integer_to_binary(maps:get(<<"id">>, R)), ".", maps:get(<<"container">>, R)]) || R <- Eps]]).
@@ -421,7 +421,7 @@ xmltv_body(B) ->
                                " AND (s.epg_source_id IS NULL OR p.source_id = s.epg_source_id) AND (s.epg_lang = '' OR p.lang IN (s.epg_lang, '') OR NOT EXISTS (SELECT 1 FROM epg_programmes lq WHERE lq.channel_id = p.channel_id AND lq.start_at = p.start_at AND lq.lang = s.epg_lang)) WHERE p.stop_at > now() - interval '1 day' AND p.start_at < now() + interval '7 days' ORDER BY p.channel_id, p.start_at", [B]),
             X = fun np_util:xml/1,
             iolist_to_binary([
-                "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv generator-info-name=\"", X(np_db:setting(<<"service_name">>)), "\">\n",
+                np_core:epg_open(X(np_db:setting(<<"service_name">>))),
                 [["<channel id=\"", X(maps:get(<<"id">>, C)), "\"><display-name>", X(maps:get(<<"name">>, C)), "</display-name>",
                   case maps:get(<<"logo">>, C) of <<>> -> ""; Lg -> ["<icon src=\"", X(Lg), "\"/>"] end, "</channel>\n"] || C <- Chans],
                 [["<programme start=\"", maps:get(<<"s">>, Pr), " +0000\" stop=\"", maps:get(<<"e">>, Pr), " +0000\" channel=\"", X(maps:get(<<"channel_id">>, Pr)),
