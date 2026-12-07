@@ -200,7 +200,7 @@ sets(#{res := Res, cols := Cols, deltas := Ds, bq := Bq, srv := Srv, ext := Ext,
                           {S, P, N} = A4,
                           [Pp, Pd, Pm, Pb, Pf] = [ph(N + I) || I <- lists:seq(1, 5)],
                           {S ++ [["expires_at = ", np_renew:exp_sql(Pm, Pd)], ["package_id = ", Pp, "::bigint"], ["max_connections = ", Pm, "::int"],
-                                 ["bouquet_ids = ", np_renew:bq_sql(Pp, Pb)], ["allowed_formats = ", Pf, "::text[]"], "is_trial = false"],
+                                 ["bouquet_ids = ", np_renew:bq_sql(Pb)], ["allowed_formats = ", Pf, "::text[]"], "is_trial = false"],
                            P ++ [Pid, D, MC, RB, RF], N + 5}
                   end,
     {S5, P5}.

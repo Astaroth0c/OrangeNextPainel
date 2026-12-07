@@ -3,6 +3,43 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.184
+
+### Domains in Edit server (like XC VM)
+- **The domains move from Settings to Servers > Edit server > Domains & IPs**, like XC VM: add a domain or IP, order
+  the list with the arrows, remove one, then Save. Your current domains are carried over, the old default first.
+- **Main server: the first domain goes in playlists and apps.** An app connected on another domain of the list keeps
+  that domain; with no domain, links keep the address the app connected with. Domain & SSL > "Use this domain in
+  playlists and apps" now puts that domain first in the list.
+- **Each load balancer has its own list: its viewers are sent to the first domain** instead of its IP (`lb1.example.com`
+  = that load balancer's ports, or a full address such as `https://lb1.example.com` when Cloudflare or a reverse proxy
+  is in front; a full https address is used for HTTP and HTTPS viewers). No domain: viewers are sent to its IP as before.
+- A domain can belong to one server only. Each one still gets an indicative check (in the background after Save, or
+  with the refresh button) and is kept whatever the answer. The first domain shows on each server card.
+
+### Live Streams: the channel's guide in one click (like XC VM)
+- The EPG column shows a dot: **green** = the guide has programmes for the channel, **orange** = linked to a guide that
+  has nothing for it, **grey** = no guide. Click a green dot to see the channel's **next 10 programmes** (time, title,
+  description, the one on now highlighted): the same guide the apps get (same source and language).
+
+### Nothing in playlists and guides names the panel
+- The M3U header and the XMLTV guide no longer carry "Powered by NexPanel" or the project link: the files viewers
+  download do not say which panel made them (`#EXTM3U url-tvg=... x-tvg-url=...` and a plain `<tv>`).
+
+### Servers: redesigned cards
+- Main server, load balancer and VPS proxy cards rebuilt: a coloured edge shows the state (online, offline, waiting,
+  installing, failed), the role is labelled, and each figure is a tile with a gauge (CPU, RAM, engine RAM, viewers
+  against the limit) that turns amber at 70 % and red past 90 %.
+- Domain & SSL fits on one line (HTTPS active / HTTP only / failed, the address and the expiry date) and opens on a
+  click, or by itself while a certificate request runs or after it failed.
+- Actions grouped in a bar at the bottom of each card, with Remove set apart; a clearer empty state with an
+  "Add load balancer" button.
+
+### Renew a line
+- **Renewing with another package keeps the line's bouquets that are in the new package** (in the line's order); a
+  line that has none of them gets the package's bouquets. Same for resellers, Mass edit > Renew with a package and the
+  Xtream API renew.
+
 ## 1.2.183
 
 ### Domains (like XC VM)

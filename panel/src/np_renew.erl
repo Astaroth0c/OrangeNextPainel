@@ -1,5 +1,5 @@
 -module(np_renew).
--export([exp_sql/2, bq_sql/2, quote/3, update/4, admin_pkg/1, admin_quote/2, admin_extend/2]).
+-export([exp_sql/2, bq_sql/1, quote/3, update/4, admin_pkg/1, admin_quote/2, admin_extend/2]).
 
 %% Renew a line with a package (admin, resellers, mass edit). The days left are carried over only when the package
 %% keeps the line's connection count: going from 1 to 2 connections (or back) starts the new period today.
@@ -9,10 +9,10 @@ exp_sql(M, D) ->
     ["(CASE WHEN t.max_connections IS DISTINCT FROM ", M, "::int THEN now() ELSE greatest(now(), coalesce(t.expires_at, now())) END"
      " + make_interval(days => ", D, "::int))"].
 
-%% same package again: keep the bouquets chosen for this line (still limited to the package)
-bq_sql(Pid, Bq) ->
-    ["(CASE WHEN t.package_id = ", Pid, "::bigint AND cardinality(t.bouquet_ids) > 0 THEN coalesce((SELECT array_agg(x ORDER BY o) "
-     "FROM unnest(t.bouquet_ids) WITH ORDINALITY AS u(x, o) WHERE x = ANY(", Bq, "::bigint[])), ", Bq, "::bigint[]) ELSE ", Bq, "::bigint[] END)"].
+%% the line keeps the bouquets it had that are in the new package (in its own order); none of them: the package's
+bq_sql(Bq) ->
+    ["coalesce((SELECT array_agg(x ORDER BY o) FROM unnest(t.bouquet_ids) WITH ORDINALITY AS u(x, o) WHERE x = ANY(", Bq, "::bigint[])), ",
+     Bq, "::bigint[])"].
 
 scope(all, _) -> {"", []};
 scope({tree, Uid}, N) -> {[" AND t.owner_id IN (SELECT id FROM np_tree($", integer_to_list(N), "))"], [Uid]}.
@@ -35,7 +35,7 @@ quote(Id, Scope, {Days, MaxC}) ->
 %% inside a transaction
 update(C, Id, Scope, {Pid, Days, MaxC, Bq, Fmts}) ->
     {W, P} = scope(Scope, 7),
-    np_db:cq(C, ["UPDATE lines t SET expires_at = ", exp_sql("$3", "$2"), ", package_id = $4, max_connections = $3, bouquet_ids = ", bq_sql("$4", "$5"),
+    np_db:cq(C, ["UPDATE lines t SET expires_at = ", exp_sql("$3", "$2"), ", package_id = $4, max_connections = $3, bouquet_ids = ", bq_sql("$5"),
                  ", allowed_formats = $6, is_trial = false WHERE t.id = $1", W, " RETURNING t.username, to_jsonb(t.*)"],
              [Id, Days, MaxC, Pid, Bq, Fmts | P]).
 

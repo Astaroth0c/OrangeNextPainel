@@ -1307,3 +1307,22 @@ CREATE TABLE IF NOT EXISTS domains (
 UPDATE settings SET value = to_jsonb(lower(trim(value #>> '{}'))) WHERE key = 'public_host' AND value #>> '{}' <> lower(trim(value #>> '{}'));
 INSERT INTO domains(address) SELECT lower(trim(value #>> '{}')) FROM settings
   WHERE key = 'public_host' AND coalesce(trim(value #>> '{}'), '') <> '' ON CONFLICT (address) DO NOTHING;
+
+-- 1.2.184: the domains move to Servers > Edit server > Domains, like XC VM's "Domains & IPs": an ordered list per server
+-- (main and load balancers). Main server: the first one goes in playlists and apps (the old default comes first).
+-- Load balancer: the first one is the address its viewers are sent to.
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'domains' AND column_name = 'position') THEN
+    ALTER TABLE domains ADD COLUMN position int NOT NULL DEFAULT 0;
+    UPDATE domains d SET position = r.n FROM (
+      SELECT id, row_number() OVER (ORDER BY (address = (SELECT lower(trim(value #>> '{}')) FROM settings WHERE key = 'public_host')) DESC, id) - 1 AS n
+      FROM domains) r WHERE r.id = d.id;
+  END IF;
+END $$;
+ALTER TABLE domains ADD COLUMN IF NOT EXISTS server_id bigint NOT NULL DEFAULT 1;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'domains_server_fk') THEN
+    ALTER TABLE domains ADD CONSTRAINT domains_server_fk FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE NOT VALID;
+  END IF;
+END $$;
+CREATE INDEX IF NOT EXISTS domains_server_idx ON domains(server_id, position);

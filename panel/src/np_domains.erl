@@ -1,14 +1,16 @@
 -module(np_domains).
--export([parse/1, host/1, base/3, list/1, links/1, add/3, delete/3, set_default/3, recheck/1, check/1, ensure/1,
-         lookup/1, probe/1]).
+-export([parse/1, host/1, base/3, default/0, lookup/1, list/1, links/1, server_list/2, save/4, recheck/2, check/1,
+         make_first/1, lb_urls/2, probe/1]).
 
-%% Settings > Playlists & API > Domains (like the domain list of XC VM): every address viewers may use, pointed to
-%% this server, behind Cloudflare or behind a reverse proxy. The default one (setting public_host) goes in playlists
-%% and apps; a request that comes in on another listed domain (or on a reseller's domain) keeps that domain in the
-%% links it gets back. A domain is written "tv.example.com" (this server's ports) or as a full address
-%% ("https://tv.example.com", "http://tv.example.com:8080") when a proxy in front uses other ports.
+%% Servers > Edit server > Domains, like XC VM's "Domains & IPs": an ordered list per server (main and load balancers) of
+%% the addresses viewers use, pointed to it, behind Cloudflare or behind a reverse proxy. Main server: the first one goes
+%% in playlists and apps; a request that comes in on another listed domain (or on a reseller's domain) keeps that domain
+%% in the links it gets back. Load balancer: the first one is the address its viewers are sent to. A domain is written
+%% "tv.example.com" (the server's ports) or as a full address ("https://tv.example.com", "http://tv.example.com:8080")
+%% when a proxy in front uses other ports.
 
--define(BAD, <<"Enter a domain or IP, e.g. tv.example.com, https://tv.example.com or http://tv.example.com:8080">>).
+-define(BAD, <<"enter a domain or IP, e.g. tv.example.com, https://tv.example.com or http://tv.example.com:8080">>).
+-define(ROLES, <<"Domains are set on the main server and the load balancers">>).
 
 parse(A0) when is_binary(A0) ->
     A = string:lowercase(string:trim(string:trim(A0), trailing, "/")),
@@ -34,8 +36,23 @@ base(A, Req, Mode) ->
                end
     end.
 
-%% the domain a request came in on, when it is one of the admin's or a reseller's: {admin | reseller, Address}
-lookup(Host) -> maps:get(Host, index(), undefined).
+%% where the viewers of a load balancer are sent when A is its first domain: {HTTP address, HTTPS address}
+%% (a full https address is used for both; otherwise HTTPS stays the address of its certificate)
+lb_urls(A, S) ->
+    case binary:split(A, <<"://">>) of
+        [<<"https">>, _] -> {A, A};
+        [_, _] -> {A, np_cluster:tls_url(S)};
+        [_] -> {case binary:match(A, <<":">>) of
+                    nomatch -> <<"http://", A/binary, ":", (integer_to_binary(np_cluster:live_port(S, <<"http">>, <<"http_port">>)))/binary>>;
+                    _ -> <<"http://", A/binary>>
+                end, np_cluster:tls_url(S)}
+    end.
+
+%% the domain a request came in on, when it is one of the main server's or a reseller's: {admin | reseller, Address}
+lookup(Host) -> maps:get(Host, element(1, index()), undefined).
+
+%% the first domain of the main server ("" = none: links keep the address the app connected with)
+default() -> element(2, index()).
 
 index() ->
     Now = erlang:system_time(second),
@@ -45,93 +62,108 @@ index() ->
             %% a database not migrated yet must never break playlists: no listed domain then
             Ix = try
                      Res = [{host(D), {reseller, D}} || #{<<"dns">> := D} <- np_db:rows("SELECT dns FROM users WHERE role = 'reseller' AND dns <> ''", [])],
-                     Adm = [{host(A), {admin, A}} || #{<<"address">> := A} <- np_db:rows("SELECT address FROM domains", [])],
-                     maps:from_list(Res ++ Adm)
-                 catch _:_ -> #{}
+                     Main = [A || #{<<"address">> := A} <- rows(1)],
+                     %% two entries on one host: the higher one in the list wins
+                     {maps:from_list(Res ++ [{host(A), {admin, A}} || A <- lists:reverse(Main)]), case Main of [F | _] -> F; [] -> <<>> end}
+                 catch _:_ -> {#{}, <<>>}
                  end,
             np_cache:lput(domains, {Now, Ix}),
             Ix
     end.
 
-changed() -> np_cache:ldel(domains), np_cache:ldel(settings), np_cache:bump().
+changed() -> np_cache:ldel(domains), np_cluster:invalidate(), np_cache:bump().
 
-default() -> case np_db:setting(<<"public_host">>) of D when is_binary(D) -> D; _ -> <<>> end.
+rows(Sid) ->
+    np_db:rows("SELECT id, address, check_status, check_detail, extract(epoch FROM checked_at)::bigint AS checked_at "
+               "FROM domains WHERE server_id = $1 ORDER BY position, id", [Sid]).
 
+server(Sid) -> case [S || S = #{<<"id">> := I} <- np_cluster:servers(), I =:= Sid] of [S | _] -> S; [] -> undefined end.
+
+%% the main server's domains (lookups, copying a line's links): the first one is the default
 list(Req) ->
-    Def = default(),
-    Rows = np_db:rows("SELECT id, address, check_status, check_detail, extract(epoch FROM checked_at)::bigint AS checked_at FROM domains ORDER BY id", []),
-    #{<<"default">> => Def,
-      <<"rows">> => [R#{<<"base">> => base(A, Req, auto), <<"default">> => A =:= Def} || #{<<"address">> := A} = R <- Rows]}.
+    Rows = [R#{<<"base">> => base(A, Req, auto), <<"default">> => N =:= 1} || {N, R = #{<<"address">> := A}} <- lists:enumerate(rows(1))],
+    #{<<"default">> => case Rows of [#{<<"address">> := F} | _] -> F; [] -> <<>> end, <<"rows">> => Rows}.
 
-%% the addresses offered when copying a line's links (default first)
-links(Req) ->
-    #{<<"rows">> := Rows} = list(Req),
-    L = [maps:with([<<"address">>, <<"base">>, <<"default">>], R) || R <- Rows],
-    [R || #{<<"default">> := true} = R <- L] ++ [R || #{<<"default">> := false} = R <- L].
+links(Req) -> [maps:with([<<"address">>, <<"base">>, <<"default">>], R) || R <- maps:get(<<"rows">>, list(Req))].
 
-add(A0, U, Ip) ->
-    case parse(A0) of
-        error -> {error, ?BAD};
-        {ok, A} ->
-            case np_db:q("INSERT INTO domains(address) VALUES ($1) ON CONFLICT (address) DO NOTHING RETURNING id", [A]) of
-                {ok, 1, _, [{Id}]} ->
-                    np_log:act(U, Ip, <<"create">>, <<"domains">>, Id, #{<<"address">> => A}),
-                    changed(),
-                    recheck(Id);
-                {ok, 0, _, _} -> {error, <<"This domain is already in the list">>};
-                E -> E
+%% Edit server > Domains
+server_list(Sid, Req) ->
+    case server(Sid) of
+        #{<<"role">> := <<"main">>} -> {ok, list(Req)};
+        S = #{<<"role">> := <<"lb">>} -> {ok, #{<<"rows">> => [R#{<<"base">> => element(1, lb_urls(A, S))} || R = #{<<"address">> := A} <- rows(Sid)]}};
+        undefined -> {error, 404, <<"Server not found">>};
+        _ -> {error, 400, ?ROLES}
+    end.
+
+%% the whole ordered list of a server at once (Save in Edit server); new ones are checked in the background
+save(Sid, L, U, Ip) when is_list(L) ->
+    case server(Sid) of
+        #{<<"role">> := R} when R =:= <<"main">>; R =:= <<"lb">> -> save1(Sid, L, U, Ip);
+        undefined -> {error, 404, <<"Server not found">>};
+        _ -> {error, 400, ?ROLES}
+    end;
+save(_, _, _, _) -> {error, 400, <<"domains: a list of addresses">>}.
+
+save1(Sid, L, U, Ip) ->
+    P = [{X, parse(X)} || X <- L],
+    case [X || {X, error} <- P] of
+        [Bad | _] -> {error, 400, iolist_to_binary([case is_binary(Bad) of true -> Bad; false -> <<"?">> end, ": ", ?BAD])};
+        [] ->
+            Addrs = dedup([A || {_, {ok, A}} <- P], []),
+            case np_db:rows("SELECT d.address, s.name FROM domains d JOIN servers s ON s.id = d.server_id "
+                            "WHERE d.server_id <> $1 AND d.address = ANY($2::text[]) LIMIT 1", [Sid, Addrs]) of
+                [#{<<"address">> := A, <<"name">> := N}] -> {error, 400, <<A/binary, " is already a domain of ", N/binary>>};
+                [] ->
+                    Before = [A || #{<<"address">> := A} <- rows(Sid)],
+                    case np_db:tx(fun(C) ->
+                                          np_db:cq(C, "DELETE FROM domains WHERE server_id = $1 AND NOT (address = ANY($2::text[]))", [Sid, Addrs]),
+                                          [np_db:cq(C, "INSERT INTO domains(address, server_id, position) VALUES ($1, $2, $3) ON CONFLICT (address) "
+                                                       "DO UPDATE SET position = EXCLUDED.position WHERE domains.server_id = EXCLUDED.server_id", [A, Sid, N])
+                                           || {N, A} <- lists:enumerate(0, Addrs)],
+                                          ok
+                                  end) of
+                        ok ->
+                            changed(),
+                            np_log:act(U, Ip, <<"update">>, <<"domains">>, Sid, #{<<"server_id">> => Sid, <<"domains">> => Addrs}),
+                            New = [I || #{<<"id">> := I, <<"address">> := A} <- rows(Sid), not lists:member(A, Before)],
+                            _ = New =/= [] andalso spawn(fun() -> [recheck(Sid, I) || I <- New] end),
+                            ok;
+                        E -> E
+                    end
             end
     end.
 
-delete(Id, U, Ip) ->
-    case np_db:rows("DELETE FROM domains WHERE id = $1 RETURNING address", [Id]) of
-        [#{<<"address">> := A}] ->
-            %% the default one removed: playlists go back to the address the app connected with
-            A =:= default() andalso store_default(<<>>),
-            np_log:act(U, Ip, <<"delete">>, <<"domains">>, Id, #{<<"address">> => A}),
-            changed(),
-            ok;
-        _ -> {error, <<"Unknown domain">>}
-    end.
+dedup([], Acc) -> lists:reverse(Acc);
+dedup([A | T], Acc) -> case lists:member(A, Acc) of true -> dedup(T, Acc); false -> dedup(T, [A | Acc]) end.
 
-%% "" = no default: the address the app connected with
-set_default(<<>>, U, Ip) ->
-    store_default(<<>>), np_log:act(U, Ip, <<"update">>, <<"domains">>, 0, #{<<"default">> => <<>>}), changed(), ok;
-set_default(A0, U, Ip) ->
-    case parse(A0) of
-        {ok, A} ->
-            case np_db:val("SELECT id FROM domains WHERE address = $1", [A]) of
-                Id when is_integer(Id) ->
-                    store_default(A), np_log:act(U, Ip, <<"update">>, <<"domains">>, Id, #{<<"default">> => A}), changed(), ok;
-                _ -> {error, <<"Add this domain to the list first">>}
-            end;
-        error -> {error, ?BAD}
-    end.
-
-store_default(A) ->
-    np_db:q("INSERT INTO settings(key, value) VALUES ('public_host', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [np_util:enc(A)]).
-
-%% a domain made the playlist domain elsewhere (main server > SSL "Use this domain in playlists"): listed too
-ensure(D) ->
+%% Servers > Domain & SSL > "Use this domain in playlists": that domain goes first in the main server's list
+make_first(D) ->
     case parse(D) of
-        {ok, A} -> np_db:q("INSERT INTO domains(address) VALUES ($1) ON CONFLICT (address) DO NOTHING", [A]), changed();
+        {ok, A} ->
+            np_db:q("INSERT INTO domains(address, server_id, position) VALUES ($1, 1, -1) ON CONFLICT (address) "
+                    "DO UPDATE SET position = -1 WHERE domains.server_id = 1", [A]),
+            np_db:q("UPDATE domains d SET position = r.n FROM (SELECT id, row_number() OVER (ORDER BY position, id) - 1 AS n "
+                    "FROM domains WHERE server_id = 1) r WHERE r.id = d.id", []),
+            changed();
         error -> ok
     end.
 
-recheck(Id) ->
-    case np_db:val("SELECT address FROM domains WHERE id = $1", [Id]) of
-        A when is_binary(A) ->
-            #{<<"status">> := St, <<"detail">> := Dt} = check(A),
+recheck(Sid, Id) ->
+    case {server(Sid), np_db:val("SELECT address FROM domains WHERE id = $1 AND server_id = $2", [Id, Sid])} of
+        {S = #{}, A} when is_binary(A) ->
+            #{<<"status">> := St, <<"detail">> := Dt} = case Sid of 1 -> check(A); _ -> check_lb(A, S) end,
             np_db:q("UPDATE domains SET check_status = $2, check_detail = $3, checked_at = now() WHERE id = $1", [Id, St, Dt]),
             ok;
-        _ -> {error, <<"Unknown domain">>}
+        _ -> {error, 404, <<"Unknown domain">>}
     end.
+
+resolve(H) -> case inet:getaddrs(binary_to_list(H), inet) of {ok, L} -> [list_to_binary(inet:ntoa(I)) || I <- L]; _ -> [] end.
 
 %% indicative only, the domain is kept whatever the answer: does it reach this panel at the address of the links?
 check(A) ->
     Base = base(A, none, auto),
     H = host(A),
-    Ips = case inet:getaddrs(binary_to_list(H), inet) of {ok, L} -> [list_to_binary(inet:ntoa(I)) || I <- L]; _ -> [] end,
+    Ips = resolve(H),
     Ours = [Ip || #{<<"ip">> := Ip} <- np_db:rows("SELECT ip FROM servers", [])],
     Points = lists:any(fun(I) -> lists:member(I, Ours) end, Ips),
     Via = case Ips =/= [] andalso np_util:safe_url(Base) =:= ok of true -> probe(Base); false -> none end,
@@ -147,15 +179,44 @@ check(A) ->
     end,
     #{<<"address">> => A, <<"base">> => Base, <<"status">> => St, <<"detail">> => iolist_to_binary(Dt)}.
 
+%% a load balancer's domain: points to its IP, and something answers at the address its viewers are sent to
+check_lb(A, S = #{<<"ip">> := LbIp}) ->
+    {Base, _} = lb_urls(A, S),
+    H = host(A),
+    Ips = resolve(H),
+    Points = lists:member(LbIp, Ips),
+    Via = case Ips =/= [] andalso np_util:safe_url(Base) =:= ok of true -> answers(Base); false -> none end,
+    To = [LbIp, ":", integer_to_binary(np_cluster:live_port(S, <<"http">>, <<"http_port">>))],
+    {St, Dt} = case {Via, Points} of
+        {cloudflare, _} -> {<<"cloudflare">>, ["Answers through Cloudflare at ", Base, ": Cloudflare must reach ", To]};
+        {proxy, true} -> {<<"direct">>, ["Points to this load balancer and answers at ", Base]};
+        {proxy, false} -> {<<"proxy">>, ["Answers through a proxy at ", Base, ": the proxy must forward to ", To]};
+        {none, true} -> {<<"port_closed">>, ["Points to this load balancer, but nothing answers at ", Base]};
+        {none, false} when Ips =:= [] -> {<<"no_dns">>, ["No DNS record found for ", H, " yet"]};
+        {none, false} -> {<<"unreachable">>, ["No answer at ", Base, ": point it to ", LbIp,
+                                              " or to a proxy that forwards to ", To, " (it can take a few minutes after a change)"]}
+    end,
+    #{<<"address">> => A, <<"base">> => Base, <<"status">> => St, <<"detail">> => iolist_to_binary(Dt)}.
+
+ssl_opts() ->
+    [{ssl, [{verify, verify_peer}, {cacerts, public_key:cacerts_get()},
+            {customize_hostname_check, [{match_fun, public_key:pkix_verify_hostname_match_fun(https)}]}]}].
+
+%% any HTTP answer at Base: cloudflare | proxy | none
+answers(Base) ->
+    case catch httpc:request(get, {binary_to_list(<<Base/binary, "/">>), [{"user-agent", "NexPanel-domain-check"}]},
+                             [{timeout, 8000}, {connect_timeout, 5000}, {autoredirect, false} | ssl_opts()], [{body_format, binary}]) of
+        {ok, {{_, _, _}, Hs, _}} -> case lists:keymember("cf-ray", 1, Hs) of true -> cloudflare; false -> proxy end;
+        _ -> none
+    end.
+
 %% the panel answers a one-time code at Base/api/ssl_probe/<code>: cloudflare | proxy (direct or any proxy) | none
 probe(Base) ->
     Code = binary:encode_hex(crypto:strong_rand_bytes(12)),
     np_cache:lput({ssl_probe, Code}, erlang:monotonic_time(second) + 60),
     Url = binary_to_list(iolist_to_binary([Base, "/api/ssl_probe/", Code])),
-    Ssl = [{ssl, [{verify, verify_peer}, {cacerts, public_key:cacerts_get()},
-                  {customize_hostname_check, [{match_fun, public_key:pkix_verify_hostname_match_fun(https)}]}]}],
     R = (catch httpc:request(get, {Url, [{"user-agent", "NexPanel-domain-check"}]},
-                             [{timeout, 10000}, {connect_timeout, 6000}, {autoredirect, true} | Ssl], [{body_format, binary}])),
+                             [{timeout, 10000}, {connect_timeout, 6000}, {autoredirect, true} | ssl_opts()], [{body_format, binary}])),
     np_cache:ldel({ssl_probe, Code}),
     case R of
         {ok, {{_, 200, _}, Hs, Body}} when Body =:= <<"np-", Code/binary>> ->

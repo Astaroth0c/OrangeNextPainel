@@ -19,6 +19,10 @@ spec(<<"streams">>) ->
                                  (<<"looping">>) -> {"t.stream_type = 'created'", none}; (<<"has_epg">>) -> {"t.epg_channel_id <> ''", none};
                                  (<<"no_epg">>) -> {"t.epg_channel_id = ''", none}; (_) -> skip end}],
       extra => ", (SELECT name FROM categories WHERE id = t.category_id) AS category_name, (SELECT name FROM source_proxies WHERE id = t.proxy_id) AS proxy_name, "
+               %% EPG column, like XC VM: available (programmes now or ahead) | empty (linked, nothing ahead) | none
+               "(CASE WHEN t.epg_channel_id = '' THEN 'none' WHEN EXISTS (SELECT 1 FROM epg_programmes p WHERE p.channel_id = t.epg_channel_id "
+               "AND (t.epg_source_id IS NULL OR p.source_id = t.epg_source_id) AND p.start_at > now() - interval '1 day' AND p.stop_at > now()) "
+               "THEN 'available' ELSE 'empty' END) AS epg_state, "
                "coalesce(cardinality(regexp_split_to_array(nullif(btrim(t.drm_keys), ''), '[[:space:],;]+')), 0) AS drm_key_count, "
                "(SELECT name FROM providers WHERE id = t.provider_id) AS provider_name, (SELECT min(id) FROM recordings WHERE movie_id = t.id) AS recording_id, "
                %% the registered provider of each source (same host, the provider account first)

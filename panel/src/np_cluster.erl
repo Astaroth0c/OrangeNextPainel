@@ -15,7 +15,8 @@ servers() ->
 
 load() ->
     L = np_db:rows("SELECT id, name, role, ip, http_port, https_port, domain, ssl_status, ssl_enabled, enabled, max_clients, api_key, enable_proxy, parent_ids, "
-                    "net_speed_mbps, timeshift_only, geoip_enabled, geoip_countries, geoip_mode, private_ip, link_fp, link_since, exit_proxy_id "
+                    "net_speed_mbps, timeshift_only, geoip_enabled, geoip_countries, geoip_mode, private_ip, link_fp, link_since, exit_proxy_id, "
+                    "ARRAY(SELECT d.address FROM domains d WHERE d.server_id = servers.id ORDER BY d.position, d.id) AS domains "
                     "FROM servers ORDER BY id", []),
     np_cache:lput(np_servers, {erlang:system_time(second) + 10, L}),
     L.
@@ -208,9 +209,15 @@ tls_url(_) -> <<>>.
 redirect(S) -> redirect(S, #{}).
 redirect(S, Ctx) ->
     case via_proxy(S, Ctx) of
-        direct -> #{<<"redirect">> => url(S), <<"redirect_tls">> => tls_url(S)};
+        direct -> view_urls(S);
         R -> R
     end.
+
+%% a load balancer with domains (Edit server > Domains, like XC VM): its viewers are sent to the first one
+view_urls(S = #{<<"role">> := <<"lb">>, <<"domains">> := [A | _]}) ->
+    {H, T} = np_domains:lb_urls(A, S),
+    #{<<"redirect">> => H, <<"redirect_tls">> => T};
+view_urls(S) -> #{<<"redirect">> => url(S), <<"redirect_tls">> => tls_url(S)}.
 
 via_proxy(S = #{<<"id">> := Sid}, Ctx) ->
     Cc = maps:get(cc, Ctx, <<>>),
@@ -1047,8 +1054,7 @@ run_cert(Domain, Test, UseInPlaylists) ->
         {0, false} ->
             Exp = case re:run(Out, "EXPIRES=(.+)", [{capture, all_but_first, binary}]) of {match, [E]} -> string:trim(E); _ -> <<>> end,
             np_db:q("UPDATE servers SET ssl_status = 'active', ssl_expires = NULLIF($1, '')::timestamptz WHERE id = 1", [Exp]),
-            _ = UseInPlaylists andalso is_tuple(np_db:q("INSERT INTO settings(key, value) VALUES ('public_host', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
-                                                    [np_util:enc(Domain)])) andalso np_domains:ensure(Domain) =:= ok,
+            _ = UseInPlaylists andalso np_domains:make_first(Domain),
             np_cache:ldel(settings), np_cache:bump();
         _ -> np_db:q("UPDATE servers SET ssl_status = $1 WHERE id = 1 AND NOT ($2 AND ssl_status = 'active')",
                      [<<"failed: ", (binary:part(Last, 0, min(300, byte_size(Last))))/binary>>, Test])

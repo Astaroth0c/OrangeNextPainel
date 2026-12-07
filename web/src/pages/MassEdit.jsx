@@ -66,7 +66,7 @@ function ExpiryEditor({ c, set, lookups, tid }) {
     <div className="space-y-1.5">
       <Select data-testid={`${tid}-package`} value={c.value || ""} placeholder="Choose a package…" onChange={(e) => set({ value: e.target.value ? Number(e.target.value) : null })}
         options={pk.map((p) => ({ value: p.id, label: `${p.name} — ${p.duration_days} days · ${p.max_connections} conn.` }))} />
-      <p className="text-[11px] text-slate-500">Sets the package, connections, formats and bouquets. Days left are kept only for lines that keep the same number of connections; the others start today.</p>
+      <p className="text-[11px] text-slate-500">Sets the package, connections and formats; each line keeps its bouquets that are in the new package (none of them: the package's). Days left are kept only for lines that keep the same number of connections; the others start today.</p>
     </div>
   );
 }

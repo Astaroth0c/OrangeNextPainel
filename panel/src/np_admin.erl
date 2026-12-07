@@ -75,7 +75,8 @@ pcall(Req, F) ->
     end.
 
 servers_json() ->
-    {ok, J} = np_db:json("SELECT coalesce(json_agg(to_jsonb(s) - 'api_key' - 'install_log' ORDER BY id), '[]') FROM servers s", []),
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(to_jsonb(s) - 'api_key' - 'install_log' || jsonb_build_object('domains', "
+                         "ARRAY(SELECT d.address FROM domains d WHERE d.server_id = s.id ORDER BY d.position, d.id)) ORDER BY id), '[]') FROM servers s", []),
     [R#{<<"health">> => np_lbwatch:state(I),
         <<"live">> => case np_cluster:node_stats(I) of
                           undefined -> null;
@@ -92,9 +93,9 @@ join_reply(R, Id) ->
     {Cmd, Exp} = np_cluster:join_new(Id),
     np_util:ok(R, #{<<"id">> => Id, <<"join_command">> => Cmd, <<"join_expires">> => Exp}).
 
-domains_reply(R, ok) -> np_util:ok(R, np_domains:list(R));
-domains_reply(R, {error, M}) when is_binary(M) -> np_util:err(R, 400, M);
-domains_reply(R, E) -> np_api:db_error(R, E).
+domains_reply(R, I, ok) -> res(R, np_domains:server_list(I, R));
+domains_reply(R, _, {error, C, M}) -> np_util:err(R, C, M);
+domains_reply(R, _, E) -> np_api:db_error(R, E).
 
 handle(M, [<<"update">> | Rest], Req, U) -> np_update:handle(M, Rest, Req, U);
 handle(M, [<<"telegram">> | Rest], Req, U) -> np_telegram:handle(M, Rest, Req, U);
@@ -124,6 +125,15 @@ handle(<<"DELETE">>, [<<"connections">>, Cid], Req, U) ->
 handle(<<"GET">>, [<<"servers">>], Req, _U) -> np_util:ok(Req, servers_json());
 handle(<<"GET">>, [<<"anti_block_status">>], Req, _U) -> np_util:ok(Req, np_cluster:anti_block_status());
 handle(<<"GET">>, [<<"servers">>, Id], Req, _U) -> np_util:ok(Req, server_row(np_util:int(Id)));
+%% Edit server > Domains, like XC VM's "Domains & IPs": the ordered list (main: first = playlists; LB: first = viewers)
+handle(<<"GET">>, [<<"servers">>, Id, <<"domains">>], Req, _U) -> res(Req, np_domains:server_list(np_util:int(Id, 0), Req));
+handle(<<"PUT">>, [<<"servers">>, Id, <<"domains">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    I = np_util:int(Id, 0),
+    domains_reply(R, I, np_domains:save(I, maps:get(<<"domains">>, B, null), U, np_util:ip(R)));
+handle(<<"POST">>, [<<"servers">>, Id, <<"domains">>, Did, <<"check">>], Req, _U) ->
+    I = np_util:int(Id, 0),
+    domains_reply(Req, I, np_domains:recheck(I, np_util:int(Did, 0)));
 handle(<<"POST">>, [<<"servers">>], Req, U) ->
     {B, R} = np_util:body(Req),
     Ip = string:trim(maps:get(<<"ip">>, B, <<>>)),
@@ -656,22 +666,13 @@ handle(<<"GET">>, [<<"content">>, Kind], Req, _U) ->
     np_util:ok(Req, J);
 handle(<<"GET">>, [<<"settings">>], Req, _U) ->
     np_util:ok(Req, masked_settings());
-%% Settings > Playlists & API > Domains (each answer = the whole list again)
-handle(<<"GET">>, [<<"domains">>], Req, _U) -> np_util:ok(Req, np_domains:list(Req));
+%% Resellers > Edit > Their own domain > Test (the server domains are in Edit server > Domains)
 handle(<<"POST">>, [<<"domains">>, <<"check">>], Req, _U) ->
     {B, R} = np_util:body(Req),
     case np_domains:parse(maps:get(<<"address">>, B, <<>>)) of
         {ok, A} -> np_util:ok(R, np_domains:check(A));
         error -> np_util:err(R, 400, <<"Enter a domain or IP, e.g. tv.example.com or https://tv.example.com">>)
     end;
-handle(<<"POST">>, [<<"domains">>], Req, U) ->
-    {B, R} = np_util:body(Req),
-    domains_reply(R, np_domains:add(maps:get(<<"address">>, B, <<>>), U, np_util:ip(R)));
-handle(<<"PUT">>, [<<"domains">>, <<"default">>], Req, U) ->
-    {B, R} = np_util:body(Req),
-    domains_reply(R, np_domains:set_default(maps:get(<<"address">>, B, <<>>), U, np_util:ip(R)));
-handle(<<"POST">>, [<<"domains">>, Id, <<"check">>], Req, _U) -> domains_reply(Req, np_domains:recheck(np_util:int(Id)));
-handle(<<"DELETE">>, [<<"domains">>, Id], Req, U) -> domains_reply(Req, np_domains:delete(np_util:int(Id), U, np_util:ip(Req)));
 %% API page (full administrators): keys shown to the page, never emptied, turned off instead
 handle(<<"GET">>, [<<"api_keys">>], Req, _U) -> np_util:ok(Req, np_apikeys:info());
 handle(<<"PUT">>, [<<"api_keys">>], Req, U) ->
@@ -889,7 +890,7 @@ lookup_pages(<<"groups">>) -> [<<"groups">>, <<"admins">>, <<"access_codes">>, <
 lookup_pages(<<"servers">>) -> [<<"mass_edit">>, <<"lines">>, <<"servers">>, <<"connections">>, <<"streams">>, <<"movies">>, <<"series">>, <<"providers">>, <<"watch_folders">>, <<"recordings">>];
 lookup_pages(<<"providers">>) -> [<<"providers">>, <<"streams">>, <<"movies">>, <<"series">>];
 lookup_pages(<<"epg_sources">>) -> [<<"mass_edit">>, <<"epg">>, <<"streams">>];
-lookup_pages(<<"domains">>) -> [<<"lines">>, <<"resellers">>, <<"settings">>];
+lookup_pages(<<"domains">>) -> [<<"lines">>, <<"resellers">>];
 lookup_pages(_) -> [].
 
 crud(<<"GET">>, Res, [], Req, U) ->

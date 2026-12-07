@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
-import { Plus, RefreshCw, Trash2, Globe } from "lucide-react";
+import { useState } from "react";
+import { Plus, RefreshCw, Trash2, Globe, ChevronUp, ChevronDown } from "lucide-react";
 import { api } from "../api";
-import { Button, Confirm, CopyBtn, IconBtn, Input, Modal, cx, useToast } from "../ui";
+import { Button, CopyBtn, IconBtn, Input, Modal, cx, useToast } from "../ui";
 
 // the indicative check of a domain: it is saved whatever the answer
 const OK = "text-emerald-300 border-emerald-500/30 bg-emerald-500/10";
@@ -21,59 +21,55 @@ export function CheckBadge({ status, detail, testid }) {
   return <span title={detail} data-testid={testid} data-status={status} className={cx("inline-flex px-1.5 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap", c)}>{l}</span>;
 }
 
-const Pick = ({ on, onClick, testid }) => (
-  <button type="button" onClick={onClick} data-testid={testid} aria-pressed={on} title={on ? "Default domain" : "Make it the default"}
-    className={cx("h-4 w-4 shrink-0 rounded-full border-2 transition-colors", on ? "border-blue-400 bg-blue-500/60" : "border-slate-500 hover:border-slate-300")} />
-);
+export const DOMAIN_RE = /^(https?:\/\/)?(([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}|\d{1,3}(\.\d{1,3}){3})(:\d{1,5})?$/;
 
-function DomainRow({ r, busy, onDefault, onCheck, onDelete }) {
+const HELP = {
+  main: "Every domain or IP your viewers use: pointed to this server, behind Cloudflare or behind a reverse proxy (no check needed, the badge is only a hint). The first one goes in playlists and apps; an app connected on another domain of the list keeps that domain. Write the full address (https://tv.example.com) when a proxy in front uses other ports than this server's.",
+  lb: (s) => `Viewers of this load balancer are sent to the first one instead of its IP. Point it to ${s.ip}, or put Cloudflare or a reverse proxy in front that forwards to ${s.ip}:${s.http_port} and write the full address (https://lb1.example.com). HTTPS viewers get that https address, else the certificate of Domain & SSL.`,
+};
+
+function DomainItem({ a, i, n, row, first, busy, onMove, onCheck, onRemove }) {
   return (
-    <div className="flex items-center gap-3 px-3 py-2" data-testid={`domain-row-${r.id}`}>
-      <Pick on={r.default} onClick={() => !r.default && onDefault(r.address)} testid={`domain-default-${r.id}`} />
+    <div className="flex items-center gap-2 px-3 py-2" data-testid={`srv-domain-row-${i}`}>
+      <span className="w-5 shrink-0 text-[10px] font-mono text-slate-500">{i + 1}</span>
       <div className="min-w-0 flex-1">
-        <div className="font-mono text-xs text-slate-100 truncate" data-testid={`domain-address-${r.id}`}>{r.address}{r.default && <span className="ml-2 text-[10px] font-sans text-blue-300">Default</span>}</div>
-        <div className="font-mono text-[10px] text-slate-500 truncate" data-testid={`domain-base-${r.id}`} title={r.check_detail}>{r.base}</div>
+        <div className="font-mono text-xs text-slate-100 truncate" data-testid={`srv-domain-address-${i}`}>{a}{i === 0 && <span className="ml-2 text-[10px] font-sans text-blue-300" data-testid="srv-domain-first-label">{first}</span>}</div>
+        <div className="font-mono text-[10px] text-slate-500 truncate" title={row?.check_detail}>{row ? row.base : "Checked after Save"}</div>
       </div>
-      <CheckBadge status={r.check_status} detail={r.check_detail} testid={`domain-check-${r.id}`} />
-      <IconBtn icon={RefreshCw} title="Check again" disabled={!!busy} className={busy === `check-${r.id}` ? "animate-spin" : ""} onClick={onCheck} data-testid={`domain-recheck-${r.id}`} />
-      <IconBtn icon={Trash2} title="Remove" tone="danger" disabled={!!busy} onClick={onDelete} data-testid={`domain-delete-${r.id}`} />
+      {row && <CheckBadge status={row.check_status} detail={row.check_detail} testid={`srv-domain-check-${i}`} />}
+      <IconBtn icon={ChevronUp} title="Move up" disabled={i === 0} onClick={() => onMove(i, -1)} data-testid={`srv-domain-up-${i}`} />
+      <IconBtn icon={ChevronDown} title="Move down" disabled={i === n - 1} onClick={() => onMove(i, 1)} data-testid={`srv-domain-down-${i}`} />
+      {row && <IconBtn icon={RefreshCw} title="Check again" disabled={!!busy} className={busy === row.id ? "animate-spin" : ""} onClick={() => onCheck(row.id)} data-testid={`srv-domain-recheck-${i}`} />}
+      <IconBtn icon={Trash2} title="Remove" tone="danger" onClick={() => onRemove(i)} data-testid={`srv-domain-remove-${i}`} />
     </div>
   );
 }
 
-// Settings > Playlists & API: the domains viewers use; the default one goes in playlists and apps
-export function DomainsField({ onDefault }) {
+// Servers > Edit server > Domains & IPs, like XC VM: the ordered list is saved with the server (Save)
+export function ServerDomains({ server, list, setList, saved = [], onCheck, busy }) {
   const toast = useToast();
-  const [d, setD] = useState(null);
   const [addr, setAddr] = useState("");
-  const [busy, setBusy] = useState(null);
-  const [del, setDel] = useState(null);
-  useEffect(() => { api("/admin/domains").then(setD).catch((e) => toast(e.message, "err")); }, [toast]);
-  const run = async (key, path, opts) => {
-    setBusy(key);
-    try { const r = await api(path, opts); setD(r); onDefault(r.default); return true; } catch (e) { toast(e.message, "err"); return false; } finally { setBusy(null); }
+  const main = server.role === "main";
+  const add = () => {
+    const a = addr.trim().toLowerCase().replace(/\/+$/, "");
+    if (!DOMAIN_RE.test(a)) return toast("Enter a domain or IP, e.g. tv.example.com, https://tv.example.com or http://tv.example.com:8080", "err");
+    if (list.includes(a)) return toast("This domain is already in the list", "err");
+    setList([...list, a]); setAddr("");
   };
-  const add = async () => { if (await run("add", "/admin/domains", { method: "POST", body: { address: addr } })) { setAddr(""); toast("Domain added"); } };
-  const def = (address) => run("default", "/admin/domains/default", { method: "PUT", body: { address } });
-  if (!d) return <p className="text-[11px] text-slate-500">Loading…</p>;
+  const move = (i, d) => { const x = [...list]; [x[i], x[i + d]] = [x[i + d], x[i]]; setList(x); };
   return (
-    <div className="space-y-2" data-testid="domains-field">
-      <div className="rounded-md border border-white/10 divide-y divide-white/5 bg-side">
-        <div className="flex items-center gap-3 px-3 py-2" data-testid="domain-row-none">
-          <Pick on={!d.default} onClick={() => d.default && def("")} testid="domain-default-none" />
-          <span className="text-xs text-slate-300">No default: the address the app connected with</span>
-        </div>
-        {d.rows.map((r) => <DomainRow key={r.id} r={r} busy={busy} onDefault={def}
-          onCheck={() => run(`check-${r.id}`, `/admin/domains/${r.id}/check`, { method: "POST" })} onDelete={() => setDel(r)} />)}
-      </div>
+    <div className="space-y-3" data-testid="srv-domains">
+      <p className="text-[11px] text-slate-400" data-testid="srv-domains-help">{main ? HELP.main : HELP.lb(server)}</p>
       <div className="flex gap-2">
-        <Input data-testid="domain-add-input" value={addr} onChange={(e) => setAddr(e.target.value.trim())} placeholder="tv.example.com, https://tv.example.com or http://tv.example.com:8080"
-          onKeyDown={(e) => { if (e.key === "Enter" && addr) add(); }} />
-        <Button icon={Plus} loading={busy === "add"} disabled={!addr} onClick={add} data-testid="domain-add-btn">Add</Button>
+        <Input data-testid="srv-domain-input" value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="tv.example.com, https://tv.example.com or 203.0.113.10"
+          onKeyDown={(e) => { if (e.key === "Enter" && addr.trim()) add(); }} />
+        <Button icon={Plus} disabled={!addr.trim()} onClick={add} data-testid="srv-domain-add-btn">Add</Button>
       </div>
-      <Confirm open={!!del} title="Remove this domain?" busy={!!busy} onCancel={() => setDel(null)}
-        message={del?.default ? `${del.address} is the default domain: playlists will use the address the app connected with until you pick another one.` : `${del?.address} will no longer be offered for links.`}
-        onConfirm={async () => { await run(`del-${del.id}`, `/admin/domains/${del.id}`, { method: "DELETE" }); setDel(null); }} />
+      <div className="rounded-md border border-white/10 divide-y divide-white/5 bg-side" data-testid="srv-domain-list">
+        {list.length === 0 && <p className="px-3 py-3 text-[11px] text-slate-500" data-testid="srv-domain-empty">{main ? "No domain: playlists and apps use the address the app connected with." : `No domain: viewers are sent to ${server.ip}:${server.http_port}.`}</p>}
+        {list.map((a, i) => <DomainItem key={a} a={a} i={i} n={list.length} row={saved.find((r) => r.address === a)} first={main ? "Playlists & apps" : "Viewers are sent here"}
+          busy={busy} onMove={move} onCheck={onCheck} onRemove={(k) => setList(list.filter((_, j) => j !== k))} />)}
+      </div>
     </div>
   );
 }

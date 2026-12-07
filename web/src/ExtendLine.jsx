@@ -102,6 +102,7 @@ export function ExtendModal({ line, base, packages, cost, onClose, onDone, toast
       </div>
       {pid && (q ? <Result q={q} cost={cost} /> : <p className="text-xs text-slate-500">Calculating…</p>)}
       {!pid && list.length > 0 && <p className="text-[11px] text-slate-500">Days left are kept when the package has the same number of connections as the line.</p>}
+      {list.length > 0 && <p className="text-[11px] text-slate-500" data-testid="extend-bouquets-info">Bouquets: the line keeps the ones it has that are in the new package (none of them: it gets the package's).</p>}
     </Modal>
   );
 }

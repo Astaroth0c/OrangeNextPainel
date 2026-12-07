@@ -272,16 +272,17 @@ line(<<"renew">>, P, U) ->
             Conn = pint(P, <<"max_connections">>, maps:get(<<"max_connections">>, L)),
             case package(Months, Conn) of
                 undefined -> no(<<"NO_PACKAGE">>);
-                #{<<"id">> := Pid} = Pkg ->
+                #{<<"id">> := Pid, <<"bouquet_ids">> := PkgBq} = Pkg ->
                     R = np_db:tx(fun(C) ->
                         case charge(C, U, Pkg, Lid, <<"Extend ", User/binary>>) of
                             true -> ok;
                             false -> throw(short)
                         end,
                         {ok, 1, _, [{Exp}]} = np_db:cq(C,
-                            "UPDATE lines SET expires_at = greatest(expires_at, now()) + make_interval(months => $2), max_connections = $3, "
-                            "package_id = $4, is_trial = false WHERE id = $1 RETURNING extract(epoch FROM expires_at)::bigint",
-                            [Lid, Months, Conn, Pid]),
+                            ["UPDATE lines t SET expires_at = greatest(t.expires_at, now()) + make_interval(months => $2), max_connections = $3, "
+                             "package_id = $4, bouquet_ids = ", np_renew:bq_sql("$5"), ", is_trial = false WHERE t.id = $1 "
+                             "RETURNING extract(epoch FROM t.expires_at)::bigint"],
+                            [Lid, Months, Conn, Pid, PkgBq]),
                         Exp
                     end),
                     case R of

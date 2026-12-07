@@ -54,9 +54,9 @@ need([<<"content">> | _]) -> [<<"bouquets">>, <<"streams">>, <<"recordings">>];
 need([<<"cache">> | _]) -> [<<"settings">>];
 need([<<"bans">> | _]) -> [<<"settings">>, <<"security">>];
 need([<<"videos">> | _]) -> [<<"settings">>];
-%% Settings > Domains; the check alone also for the reseller's own domain (Resellers > Edit)
-need([<<"domains">>, <<"check">>]) -> [<<"settings">>, <<"resellers">>];
-need([<<"domains">> | _]) -> [<<"settings">>];
+%% the check of a reseller's own domain (Resellers > Edit); the server domains are under servers/:id/domains
+need([<<"domains">>, <<"check">>]) -> [<<"servers">>, <<"resellers">>];
+need([<<"domains">> | _]) -> [<<"servers">>];
 need([<<"update">> | _]) -> [<<"updates">>];
 need([<<"quick_tools">> | _]) -> [<<"quick_tools">>];
 need([R | _]) when R =:= <<"proxy_regions">>; R =:= <<"proxy_relays">>; R =:= <<"anti_block_status">> -> [<<"proxies">>, <<"servers">>];

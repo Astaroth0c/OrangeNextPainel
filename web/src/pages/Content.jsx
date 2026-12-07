@@ -293,6 +293,65 @@ function ProviderBackup({ v, set, lookups }) {
 }
 
 // created channel, like XUI: 5/30 - Movie name, next in 12 min
+// Live Streams > EPG column, like XC VM: green = the guide has programmes, orange = linked but empty, grey = no guide
+const EPG_DOT = {
+  available: ["bg-emerald-400", "Guide available: click to see the next 10 programmes"],
+  empty: ["bg-amber-400", "Linked to the guide, but it has no programme for this channel"],
+  none: ["bg-slate-600", "No guide"],
+};
+
+function EpgCell({ r, onOpen }) {
+  const st = EPG_DOT[r.epg_state] ? r.epg_state : r.epg_channel_id ? "empty" : "none";
+  const [c, t] = EPG_DOT[st];
+  const dot = <span className={`inline-block w-2.5 h-2.5 shrink-0 rounded-sm ${c}`} data-testid={`stream-epg-dot-${r.id}`} />;
+  if (st !== "available") return <span title={t} data-state={st} data-testid={`stream-epg-${r.id}`} className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-500">{dot}{r.epg_channel_id || "—"}</span>;
+  return (
+    <button type="button" title={t} data-state={st} data-testid={`stream-epg-${r.id}`} onClick={(e) => { e.stopPropagation(); onOpen(r); }}
+      className="inline-flex items-center gap-1.5 font-mono text-[11px] text-slate-400 hover:text-slate-100 transition-colors">{dot}{r.epg_channel_id}</button>
+  );
+}
+
+const hms = (v) => new Date(v).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+const dayOf = (v) => (new Date(v).toDateString() === new Date().toDateString() ? "Today" : new Date(v).toLocaleDateString(undefined, { weekday: "short", day: "2-digit", month: "short" }));
+
+// the next 10 programmes of a channel, like XC VM's EPG window (the guide the apps get: same source and language)
+function GuideModal({ stream, onClose }) {
+  const [list, setList] = useState(null);
+  useEffect(() => {
+    setList(null);
+    if (stream) api(`/admin/epg/programmes/${stream.id}`).then((l) => setList((l || []).slice(0, 10))).catch(() => setList([]));
+  }, [stream]);
+  const now = Date.now();
+  return (
+    <Modal open={!!stream} onClose={onClose} title={`EPG · ${stream?.name || ""}`} testid="stream-guide-modal" wide>
+      <div className="text-[11px] font-mono text-slate-500 mb-2" data-testid="stream-guide-channel">{stream?.epg_channel_id}</div>
+      {list === null ? <p className="text-xs text-slate-500" data-testid="stream-guide-loading">Loading the guide…</p>
+        : !list.length ? <p className="text-xs text-slate-500" data-testid="stream-guide-empty">No upcoming programme in the guide for this channel.</p>
+        : (
+          <div className="rounded-md border border-white/10 divide-y divide-white/5" data-testid="stream-guide-list">
+            {list.map((p, i) => {
+              const live = new Date(p.start).getTime() <= now;
+              const pct = live ? Math.min(100, ((now - new Date(p.start)) / (new Date(p.end) - new Date(p.start))) * 100) : 0;
+              return (
+                <div key={i} className={`grid grid-cols-[150px_1fr] gap-3 px-3 py-2 ${live ? "bg-blue-500/10" : ""}`} data-testid={`stream-guide-item-${i}`}>
+                  <div className="font-mono text-[11px] text-slate-400 leading-tight">
+                    <div>{dayOf(p.start)}</div>
+                    <div className="text-slate-200 whitespace-nowrap" data-testid={`stream-guide-time-${i}`}>{hms(p.start)} – {hms(p.end)}</div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-slate-100" data-testid={`stream-guide-title-${i}`}>{p.title || "—"}{live && <span className="ml-2 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-blue-500/20 text-blue-300" data-testid="stream-guide-now">Now</span>}</div>
+                    {live && <div className="mt-1 h-1 rounded bg-white/10 overflow-hidden"><div className="h-full bg-blue-400" style={{ width: `${pct}%` }} /></div>}
+                    {p.description && <p className="mt-0.5 text-[11px] text-slate-400 line-clamp-2" title={p.description}>{p.description}</p>}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+    </Modal>
+  );
+}
+
 function NowPlaying({ n, id }) {
   if (!n) return null;
   const left = n.duration > 0 ? Math.max(0, Math.ceil((n.duration - n.elapsed) / 60)) : null;
@@ -363,6 +422,7 @@ export function Streams({ created = false }) {
   const halted = (r) => r.stopped && r.always_on;
   const status = (r) => (!r.enabled ? "disabled" : halted(r) ? "stopped" : r._st ? r._st.status : "idle");
   const [probe, setProbe] = useState(null);
+  const [guide, setGuide] = useState(null);
   const [bulkMap, setBulkMap] = useState(null);
   // Restarts column: window kept as a preference of this browser ("" = Settings > Streaming)
   const [win, setWinState] = useState(() => localStorage.getItem("np_restart_window") || "");
@@ -401,11 +461,12 @@ export function Streams({ created = false }) {
         { key: "restarts", label: "Restarts", sort: true, prio: 65, render: (r) => <RestartCount r={r} onOpen={setRs} /> },
         { key: "uptime", label: "Uptime", sort: true, prio: 90, render: (r) => <span className="font-mono text-slate-400" data-testid={`stream-uptime-${r.id}`}>{r._st?.uptime ? fmt.dur(r._st.uptime) : "—"}</span> },
         { key: "src", label: "Source", sort: true, sortKey: "source", prio: 95, render: (r) => <span className="font-mono text-slate-400" title={r._st?.error || ""} data-testid={`stream-source-${r.id}`}>{r._st ? `${r._st.source}/${r._st.sources}` : `${(r.sources || []).length}`}<BackupBadge st={r._st} id={r.id} srv={srvName} />{r.clearkey ? <span data-testid={`stream-direct-${r.id}`} className="ml-1.5 text-[11px] text-teal-300" title="ClearKey channel">Direct Source</span> : srcProvider(r) ? <Go to="/providers" testid={`stream-provider-${r.id}`} className="ml-1.5 text-[11px] text-amber-300">{srcProvider(r)}</Go> : null}{r.proxy_name ? <Go to={`/proxies?open=${r.proxy_id}`} testid={`stream-proxy-${r.id}`} className="ml-1.5 text-[10px] text-purple-300">via {r.proxy_name}</Go> : null}</span> },
-        { key: "epg", label: "EPG", sort: true, sortKey: "epg_channel_id", prio: 100, render: (r) => <span className="font-mono text-[11px] text-slate-500" data-testid={`stream-epg-${r.id}`}>{r.epg_channel_id || "—"}</span> },
+        { key: "epg", label: "EPG", sort: true, sortKey: "epg_channel_id", prio: 100, render: (r) => <EpgCell r={r} onOpen={setGuide} /> },
       ].filter((c) => !created || (c.key !== "src" && c.key !== "epg"))}
       expand={(r) => <StreamDetails r={r} lookups={lk} onProbe={() => setProbe(r)} />}
       header={(ctx) => <><RestartWindow value={win} onChange={setWin} /><Button icon={Layers} onClick={() => setBulkMap({ ids: [], done: ctx.reload })} data-testid="bulk-map-category-btn">Map a category</Button>
-        <ProbeModal open={!!probe} body={{ stream_id: probe?.id }} title={`Stream information · ${probe?.name || ""}`} onClose={() => setProbe(null)} /></>}
+        <ProbeModal open={!!probe} body={{ stream_id: probe?.id }} title={`Stream information · ${probe?.name || ""}`} onClose={() => setProbe(null)} />
+        <GuideModal stream={guide} onClose={() => setGuide(null)} /></>}
       rowActions={(r, ctx) => (
         <>
           <PreviewBtn kind="live" r={r} />

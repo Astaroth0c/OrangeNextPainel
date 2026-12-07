@@ -206,8 +206,9 @@ internal_key() ->
 
 public_base(Req) -> public_base(Req, auto).
 
-%% Mode http: always the HTTP address (MAG boxes with "Disable SSL"). A request on one of the listed domains (Settings >
-%% Domains) or on a reseller's domain keeps that domain; any other gets the default domain, else its own address.
+%% Mode http: always the HTTP address (MAG boxes with "Disable SSL"). A request on one of the main server's domains
+%% (Servers > Edit server > Domains) or on a reseller's domain keeps that domain; any other gets the first domain of the
+%% main server, else its own address.
 public_base(Req, Mode) ->
     Host = string:lowercase(case cowboy_req:header(<<"x-forwarded-host">>, Req) of
                                 undefined -> cowboy_req:host(Req);
@@ -217,9 +218,9 @@ public_base(Req, Mode) ->
         {reseller, D} -> np_reseller:dns_base(D);
         {admin, A} -> np_domains:base(A, Req, Mode);
         undefined ->
-            case np_db:setting(<<"public_host">>) of
-                H when is_binary(H), H =/= <<>> -> np_domains:base(H, Req, Mode);
-                _ -> host_base(Host, Req, Mode)
+            case np_domains:default() of
+                <<>> -> host_base(Host, Req, Mode);
+                H -> np_domains:base(H, Req, Mode)
             end
     end.
 

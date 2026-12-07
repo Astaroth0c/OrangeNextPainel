@@ -75,17 +75,21 @@ A proxy server is a VPS placed in front of the main server or a load balancer so
 (`socks5://user:pass@host:port` or `http://...`), chosen per channel in the stream form (Advanced tab). They have nothing
 to do with proxy servers and never carry viewers themselves; a VPS proxy can go out through one of them.
 
-## Domains (1.2.183+)
+## Domains (1.2.184+)
 
-**Settings > Playlists & API > Domains** lists every address your viewers use: pointed to the server, behind
-Cloudflare or behind a reverse proxy. Nothing has to resolve to the server; each domain gets an indicative check only
-(reaches this server, through Cloudflare, through a proxy, port closed, no DNS record yet) and is saved whatever the
-answer.
+Like XC VM, each server has its own list in **Servers > Edit server > Domains & IPs** (main server and load
+balancers): add a domain or IP, order the list with the arrows, remove one, then **Save**. A domain can be pointed to
+the server, behind Cloudflare or behind a reverse proxy. Nothing has to resolve to the server; each domain gets an
+indicative check only (reaches the server, through Cloudflare, through a proxy, port closed, no DNS record yet) and is
+kept whatever the answer. A domain belongs to one server only.
 
-- The **default** domain goes in playlists and apps. An app connected on another listed domain keeps that domain in
-  everything it gets back (player API, M3U, EPG, MAG, Enigma2).
-- Write `tv.example.com` to use this server's ports, or the full address (`https://tv.example.com`,
-  `http://tv.example.com:8080`) when a proxy in front uses other ports.
-- **Lines > Copy M3U link** offers the line's link on each domain.
+- **Main server**: the **first** domain goes in playlists and apps. An app connected on another domain of the list keeps
+  that domain in everything it gets back (player API, M3U, EPG, MAG, Enigma2). No domain: links keep the address the app
+  connected with. Domain & SSL > "Use this domain in playlists and apps" puts the domain first.
+- **Load balancer**: its viewers are sent to the **first** domain instead of its IP. No domain: its IP, as before.
+- Write `tv.example.com` to use the server's ports, or the full address (`https://tv.example.com`,
+  `http://tv.example.com:8080`) when a proxy in front uses other ports. On a load balancer, a full https address is
+  used for HTTP and HTTPS viewers; otherwise HTTPS viewers get the address of its certificate (Domain & SSL).
+- **Lines > Copy M3U link** offers the line's link on each domain of the main server.
 - **Reseller domains**: the admin assigns one in **Resellers > Edit > Their own domain** (one of your domains or theirs,
-  same check). Their lines' links and apps use it; sub-resellers keep the panel's default domain.
+  same check). Their lines' links and apps use it; sub-resellers keep the panel's first domain.

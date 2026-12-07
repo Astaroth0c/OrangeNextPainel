@@ -1,20 +1,32 @@
 import { useEffect, useRef, useState } from "react";
-import { Server, Plus, RefreshCw, Lock, ScrollText, Download, Pencil, Trash2, Wrench, Globe, ShieldCheck, Shield, Power, RotateCw, Package, Unplug, Hammer, KeyRound, Terminal } from "lucide-react";
+import { Server, Plus, RefreshCw, Settings2, Lock, LockOpen, ScrollText, Download, Pencil, Trash2, Wrench, Globe, ShieldCheck, Shield, Power, RotateCw, Package, Unplug, Hammer, KeyRound, Terminal, Users, Activity, Cpu, MemoryStick, Boxes, Zap, Copy, Clock, ChevronDown } from "lucide-react";
 import { api, fmt } from "../api";
 import { Button, Card, Confirm, CopyBtn, Field, IconBtn, Input, Modal, PageHead, Select, Status, Tabs, Toggle, Textarea, cx, usePoll, useToast } from "../ui";
 import { useUrlAction } from "../urlAction";
+import { ServerDomains } from "./Domains";
 
 const pct = (u, t) => (t ? Math.round((100 * u) / t) : 0);
 const online = (s) => !!s.live;
 // "waiting": added with the one-line command, not run on the server yet
 const srvStatus = (s) => (["installing", "failed", "waiting"].includes(s.status) ? s.status : online(s) ? "online" : "offline");
 
-function Meter({ label, value, sub, testid }) {
+// gauge colour: under 70 % fine, 70-90 % watch, over 90 % critical
+const level = (p) => (p > 90 ? "rose" : p >= 70 ? "amber" : "emerald");
+const BAR = { emerald: "bg-emerald-500", amber: "bg-amber-500", rose: "bg-rose-500" };
+const VAL = { emerald: "text-slate-100", amber: "text-amber-300", rose: "text-rose-300" };
+
+// gauge: a percentage (bar), null (empty bar: no data) or undefined (no bar)
+function Meter({ label, icon: Icon, value, sub, gauge, testid }) {
+  const g = typeof gauge === "number" && !Number.isNaN(gauge) ? Math.max(0, Math.min(100, gauge)) : null;
+  const t = g === null ? null : level(g);
   return (
-    <div className="min-w-0" data-testid={testid}>
-      <div className="text-[10px] uppercase tracking-wider text-slate-500">{label}</div>
-      <div className="font-mono text-sm text-slate-100">{value}</div>
-      {sub && <div className="text-[10px] font-mono text-slate-500 truncate">{sub}</div>}
+    <div className="min-w-0 flex flex-col rounded-lg p-2.5 bg-slate-900/60 border border-white/[0.06] hover:border-white/[0.14] transition-colors" data-testid={testid}>
+      <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-wider font-medium text-slate-500 whitespace-nowrap">{Icon && <Icon className="w-3 h-3 shrink-0" />}<span className="truncate">{label}</span></div>
+      <div className={cx("mt-1 font-mono text-sm font-semibold truncate", value === "—" ? "text-slate-600" : t ? VAL[t] : "text-slate-100")}>{value}</div>
+      <div className={cx("mt-1.5 h-1 rounded-full bg-slate-800 overflow-hidden", gauge === undefined && "invisible")}>
+        {g !== null && <div className={cx("h-full rounded-full transition-[width] duration-500", BAR[t])} style={{ width: `${Math.max(g, 2)}%` }} />}
+      </div>
+      <div className="mt-1 text-[10px] font-mono text-slate-500 truncate" title={sub || undefined}>{sub || "\u00a0"}</div>
     </div>
   );
 }
@@ -26,20 +38,102 @@ function copyLabel(c) {
   return [c.link ? "Up to date" : "Link down (local)", `${ago} · ${c.lines} lines · ${c.channels} ch · ${c.vod} VOD`];
 }
 
-function Load({ s }) {
+function Load({ s, wide }) {
   const l = s.live || {};
   const [cv, cs] = l.copy ? copyLabel(l.copy) : [];
+  const em = l.engine_mem;
+  const up = !!s.live;
   return (
-    <div className={cx("grid grid-cols-2 gap-4", l.copy ? "sm:grid-cols-7" : "sm:grid-cols-6")}>
-      <Meter testid={`srv-${s.id}-clients`} label="Viewers" value={l.clients ?? "—"} sub={s.max_clients ? `max ${s.max_clients}` : "no limit"} />
-      <Meter testid={`srv-${s.id}-out`} label="Output" value={l.out_mbps != null ? `${Number(l.out_mbps).toFixed(1)} Mb/s` : "—"} />
-      <Meter testid={`srv-${s.id}-cpu`} label="CPU" value={l.cpu != null ? `${l.cpu}%` : "—"} sub={l.cores ? `${l.cores} cores` : ""} />
-      <Meter testid={`srv-${s.id}-ram`} label="RAM" value={l.mem_total ? `${pct(l.mem_used, l.mem_total)}%` : "—"} sub={l.mem_total ? `${fmt.bytes(l.mem_used)} / ${fmt.bytes(l.mem_total)}` : ""} />
-      <Meter testid={`srv-${s.id}-engine-ram`} label="Engine RAM" value={l.engine_mem ? fmt.bytes(l.engine_mem.used) : "—"}
-        sub={l.engine_mem?.limit ? `limit ${fmt.bytes(l.engine_mem.limit)}${l.engine_mem.auto ? " · auto" : " · fixed"}` : ""} />
-      {l.copy && <Meter testid={`srv-${s.id}-copy`} label="Local copy" value={cv} sub={cs} />}
-      <Meter testid={`srv-${s.id}-gpu`} label="GPU (transcode)" value={!l.gpu ? "None" : l.gpu.enc ? { nvenc: "NVIDIA NVENC", vaapi: "Intel Quick Sync" }[l.gpu.enc] || l.gpu.enc : l.gpu.nvdec ? "NVDEC only" : "Not usable"}
+    <div className={cx("grid gap-2 grid-cols-2 sm:grid-cols-3", wide && (l.copy ? "xl:grid-cols-7" : "lg:grid-cols-6"))}>
+      <Meter testid={`srv-${s.id}-clients`} icon={Users} label="Viewers" value={l.clients ?? "—"} sub={s.max_clients ? `max ${s.max_clients}` : "no limit"}
+        gauge={s.max_clients ? (up ? pct(l.clients || 0, s.max_clients) : null) : undefined} />
+      <Meter testid={`srv-${s.id}-out`} icon={Activity} label="Output" value={l.out_mbps != null ? `${Number(l.out_mbps).toFixed(1)} Mb/s` : "—"} sub="to viewers" />
+      <Meter testid={`srv-${s.id}-cpu`} icon={Cpu} label="CPU" value={l.cpu != null ? `${l.cpu}%` : "—"} sub={l.cores ? `${l.cores} cores` : ""} gauge={l.cpu != null ? Number(l.cpu) : null} />
+      <Meter testid={`srv-${s.id}-ram`} icon={MemoryStick} label="RAM" value={l.mem_total ? `${pct(l.mem_used, l.mem_total)}%` : "—"} sub={l.mem_total ? `${fmt.bytes(l.mem_used)} / ${fmt.bytes(l.mem_total)}` : ""}
+        gauge={l.mem_total ? pct(l.mem_used, l.mem_total) : null} />
+      <Meter testid={`srv-${s.id}-engine-ram`} icon={Boxes} label="Engine RAM" value={em ? fmt.bytes(em.used) : "—"}
+        sub={em?.limit ? `limit ${fmt.bytes(em.limit)}${em.auto ? " · auto" : " · fixed"}` : ""} gauge={em ? (em.limit ? pct(em.used, em.limit) : undefined) : null} />
+      {l.copy && <Meter testid={`srv-${s.id}-copy`} icon={Copy} label="Local copy" value={cv} sub={cs} />}
+      <Meter testid={`srv-${s.id}-gpu`} icon={Zap} label="GPU" value={!l.gpu ? "None" : l.gpu.enc ? { nvenc: "NVIDIA NVENC", vaapi: "Intel Quick Sync" }[l.gpu.enc] || l.gpu.enc : l.gpu.nvdec ? "NVDEC only" : "Not usable"}
         sub={!l.gpu ? "transcodes use the CPU" : l.gpu.error || (l.gpu.nvdec ? "NVDEC decoding on" : "")} />
+    </div>
+  );
+}
+
+// card frame: a thin bar on the left edge shows the server state
+const ACCENT = { online: "bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.45)]", offline: "bg-rose-500/80", failed: "bg-rose-600", waiting: "bg-amber-500 animate-pulse", installing: "bg-blue-500 animate-pulse" };
+const TILE = { main: "bg-blue-500/10 border-blue-500/25 text-blue-300", lb: "bg-slate-800/80 border-white/10 text-slate-300", proxy: "bg-sky-500/10 border-sky-500/25 text-sky-300" };
+const ROLE = { main: ["Main", "bg-blue-500/10 text-blue-300 border-blue-500/20"], lb: ["Load balancer", "bg-white/[0.04] text-slate-400 border-white/10"], proxy: ["VPS proxy", "bg-sky-500/10 text-sky-300 border-sky-500/20"] };
+
+function Shell({ st, testid, children }) {
+  return (
+    <div data-testid={testid} data-state={st} className="relative rounded-xl bg-surface border border-white/10 shadow-lg shadow-black/20 overflow-hidden transition-colors hover:border-white/[0.16]">
+      <span className={cx("absolute inset-y-0 left-0 w-[3px]", ACCENT[st] || ACCENT.offline)} />
+      {children}
+    </div>
+  );
+}
+
+function Head({ s, icon: Icon, name, lines, badges }) {
+  const [rl, rc] = ROLE[s.role] || ROLE.lb;
+  return (
+    <div className="pl-5 pr-4 sm:pr-5 py-4 flex flex-wrap items-start justify-between gap-3 border-b border-white/[0.06] bg-gradient-to-b from-white/[0.02] to-transparent">
+      <div className="flex items-start gap-3 min-w-[min(100%,15rem)] flex-1">
+        <div className={cx("w-10 h-10 rounded-lg grid place-items-center shrink-0 border", TILE[s.role] || TILE.lb)}><Icon className="w-[18px] h-[18px]" /></div>
+        <div className="min-w-0 space-y-0.5">
+          <div className="flex items-center gap-2 min-w-0">{name}<span className={cx("shrink-0 text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded border", rc)}>{rl}</span>{!s.enabled && s.role !== "main" && <span className="shrink-0 text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded border border-amber-500/30 text-amber-300" data-testid={`srv-paused-${s.id}`}>no new viewers</span>}</div>
+          {lines}
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-1.5">{badges}</div>
+    </div>
+  );
+}
+
+const DomainLine = ({ s, testid }) => s.domains?.length > 0 ? (
+  <div className="flex items-center gap-1.5 text-[11px] font-mono text-blue-300/90 min-w-0" data-testid={testid}><Globe className="w-3 h-3 shrink-0" /><span className="truncate">{s.domains[0]}</span>{s.domains.length > 1 && <span className="shrink-0 text-slate-500">+{s.domains.length - 1}</span>}</div>
+) : null;
+
+// Domain & SSL folded into one line (state, address, expiry); opens on a click, and by itself while a request runs or failed
+function SslDrawer({ testid, toggle, icon, title, chip, preview, expires, open, setOpen, children }) {
+  return (
+    <div className="border-t border-white/[0.06] bg-slate-950/20" data-testid={testid}>
+      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} data-testid={toggle}
+        className="w-full pl-5 pr-4 sm:pr-5 py-2.5 flex items-center gap-2.5 text-left hover:bg-white/[0.025] transition-colors">
+        {icon}<span className="text-xs font-semibold text-slate-200 shrink-0">{title}</span>{chip}
+        {preview && <span className="font-mono text-[11px] text-blue-300 truncate min-w-0">{preview}</span>}
+        {expires && <span className="hidden sm:inline font-mono text-[11px] text-slate-500 shrink-0">expires {fmt.dateTime(expires)}</span>}
+        <ChevronDown className={cx("ml-auto w-4 h-4 shrink-0 text-slate-500 transition-transform duration-200", open && "rotate-180")} />
+      </button>
+      {open && <div className="pl-5 pr-4 sm:pr-5 pb-4 pt-1 space-y-3 rise">{children}</div>}
+    </div>
+  );
+}
+
+const SSL_CHIP = {
+  on: ["HTTPS active", "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"],
+  ready: ["Certificate ready · SSL off", "border-white/10 bg-white/[0.04] text-slate-400"],
+  busy: ["Working…", "border-blue-500/30 bg-blue-500/10 text-blue-300"],
+  failed: ["Failed", "border-rose-500/30 bg-rose-500/10 text-rose-300"],
+  off: ["HTTP only", "border-white/10 bg-white/[0.04] text-slate-400"],
+};
+const sslState = (st, enabled) => (st === "issuing" || st === "testing" ? "busy" : st.startsWith("failed") ? "failed" : st === "active" ? (enabled ? "on" : "ready") : "off");
+const SslChip = ({ k, testid }) => <span data-testid={testid} className={cx("shrink-0 inline-flex items-center h-5 px-1.5 rounded border text-[10px] font-mono", SSL_CHIP[k][1])}>{SSL_CHIP[k][0]}</span>;
+
+// footer of a load balancer / proxy card: last contact, routine actions, then Remove apart
+function Foot({ s, p, onLog, onTools, onUpdate, onEdit, onDel }) {
+  return (
+    <div className="pl-5 pr-3 sm:pr-4 py-2 bg-black/25 border-t border-white/[0.06] flex items-center justify-between gap-3">
+      <span className="flex items-center gap-1.5 text-[11px] font-mono text-slate-500 min-w-0" data-testid={`${p}-seen-${s.id}`}><Clock className="w-3 h-3 shrink-0" /><span className="truncate">{s.last_seen ? `last seen ${fmt.dateTime(s.last_seen)}` : "never connected"}</span></span>
+      <div className="flex items-center gap-1 shrink-0">
+        <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06]">
+          <IconBtn icon={ScrollText} title="Installation log" onClick={onLog} data-testid={`${p}-log-${s.id}`} />
+          <IconBtn icon={Wrench} title="Server tools" onClick={onTools} data-testid={`${p}-tools-${s.id}`} />
+          <IconBtn icon={Download} title="Update binaries" onClick={onUpdate} data-testid={`${p}-update-${s.id}`} />
+          <IconBtn icon={Pencil} title="Edit" onClick={onEdit} data-testid={`${p}-edit-${s.id}`} />
+        </div>
+        <div className="pl-1 ml-0.5 border-l border-white/10"><IconBtn icon={Trash2} tone="danger" title="Remove" onClick={onDel} data-testid={`${p}-delete-${s.id}`} /></div>
+      </div>
     </div>
   );
 }
@@ -67,8 +161,8 @@ function SslSwitch({ s, reload, testid }) {
 function HealthBadge({ s }) {
   if (!s.live || !s.health || s.health === "ok" || !s.enabled) return null;
   return (
-    <span data-testid={`srv-health-${s.id}`} className="inline-flex items-center gap-1 px-2 h-6 rounded-md border border-rose-500/30 bg-rose-500/10 text-rose-300 text-[11px] font-mono">
-      {s.health === "unreachable" ? "port not answering" : "link lost"} · new viewers sent elsewhere
+    <span data-testid={`srv-health-${s.id}`} className="inline-flex items-center gap-1 px-2 h-6 rounded-md border border-rose-500/30 bg-rose-500/10 text-rose-300 text-[11px] font-mono" title="New viewers are sent to the other servers">
+      <Unplug className="w-3 h-3" />{s.health === "unreachable" ? "port not answering" : "link lost"}
     </span>
   );
 }
@@ -79,7 +173,7 @@ function LinkBadge({ s }) {
   return (
     <span data-testid={`srv-link-${s.id}`} title={on ? "Panel traffic with this load balancer is encrypted (TLS 1.3, pinned certificates)" : "Click Update on this load balancer to encrypt its traffic with the main server"}
       className={`inline-flex items-center gap-1 px-2 h-6 rounded-md border text-[11px] font-mono ${on ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" : "border-amber-500/30 bg-amber-500/10 text-amber-300"}`}>
-      {on ? "encrypted link" : "link not encrypted · update"}
+      {on ? <Lock className="w-3 h-3" /> : <LockOpen className="w-3 h-3" />}{on ? "encrypted link" : "not encrypted · update"}
     </span>
   );
 }
@@ -99,21 +193,26 @@ function LbSsl({ s, reload }) {
   };
   const name = mode === "sslip" ? sslip(s.ip) : domain;
   const tone = st === "active" ? "text-emerald-300" : st.startsWith("failed") ? "text-rose-300" : "text-slate-400";
+  const k = sslState(st, s.ssl_enabled);
+  const [open, setOpen] = useState(k === "busy" || k === "failed");
+  useEffect(() => { if (k === "busy" || k === "failed") setOpen(true); }, [k]);
   return (
-    <div className="space-y-2 border-t border-white/5 pt-3" data-testid={`lb-ssl-${s.id}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <ShieldCheck className={cx("w-3.5 h-3.5", s.ssl_enabled ? "text-emerald-300" : "text-slate-500")} /><span className="text-xs font-semibold">Domain & SSL</span>
-        <div className="ml-auto flex gap-1">
-          {[["sslip", "Free address"], ["domain", "My domain"]].map(([k, l]) => (
-            <button key={k} type="button" onClick={() => setMode(k)} data-testid={`lb-ssl-mode-${k}-${s.id}`}
-              className={cx("px-2 h-7 rounded-md text-[11px] font-medium", mode === k ? "bg-blue-600/20 text-blue-200" : "text-slate-400 hover:text-slate-200")}>{l}</button>
+    <SslDrawer testid={`lb-ssl-${s.id}`} toggle={`lb-ssl-toggle-${s.id}`} open={open} setOpen={setOpen} title="Domain & SSL"
+      icon={<ShieldCheck className={cx("w-3.5 h-3.5 shrink-0", k === "on" ? "text-emerald-300" : "text-slate-500")} />} chip={<SslChip k={k} testid={`lb-ssl-chip-${s.id}`} />}
+      preview={k === "on" && live?.domain ? `https://${live.domain}:${s.https_port}` : ""} expires={k === "on" ? live?.expires : null}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SslSwitch s={s} reload={reload} testid={`lb-ssl-enabled-toggle-${s.id}`} />
+        <div className="inline-flex p-0.5 rounded-lg bg-black/40 border border-white/10">
+          {[["sslip", "Free address"], ["domain", "My domain"]].map(([m, l]) => (
+            <button key={m} type="button" onClick={() => setMode(m)} data-testid={`lb-ssl-mode-${m}-${s.id}`}
+              className={cx("px-2.5 h-6 rounded-md text-[11px] font-medium transition-colors", mode === m ? "bg-blue-600/25 text-blue-100" : "text-slate-400 hover:text-slate-200")}>{l}</button>
           ))}
         </div>
       </div>
-      <SslSwitch s={s} reload={reload} testid={`lb-ssl-enabled-toggle-${s.id}`} />
       {mode === "sslip"
         ? <p className="text-[11px] text-slate-500">Works right away, no DNS needed: <span className="font-mono text-slate-300" data-testid={`lb-ssl-sslip-${s.id}`}>{sslip(s.ip)}</span></p>
-        : <Input data-testid={`lb-ssl-domain-input-${s.id}`} placeholder={`lb1.example.com → A record to ${s.ip}`} value={domain} onChange={(e) => setDomain(e.target.value.trim())} />}
+        : <><Input data-testid={`lb-ssl-domain-input-${s.id}`} list={`lb-ssl-domains-${s.id}`} placeholder={`lb1.example.com → A record to ${s.ip}`} value={domain} onChange={(e) => setDomain(e.target.value.trim())} />
+          <datalist id={`lb-ssl-domains-${s.id}`}>{(s.domains || []).filter((d) => !d.includes("://") && !d.includes(":")).map((d) => <option key={d} value={d} />)}</datalist></>}
       <div className="flex flex-wrap items-center gap-2">
         <Button data-testid={`lb-ssl-test-btn-${s.id}`} loading={busy === "test"} disabled={!name || working || !online(s)} onClick={() => run(true)} icon={Globe}>Verify</Button>
         <Button data-testid={`lb-ssl-issue-btn-${s.id}`} variant="primary" loading={busy === "issue"} disabled={!name || working || !online(s)} onClick={() => run(false)} icon={Lock}>Get certificate</Button>
@@ -128,7 +227,7 @@ function LbSsl({ s, reload }) {
         </div>
       )}
       <p className="text-[10px] text-slate-500">Port 80 of this server must reach it for the free certificate. {s.ssl_enabled ? `HTTPS viewers are sent to port ${s.https_port}; HTTP viewers keep using port ${s.http_port}.` : `Every viewer uses HTTP on port ${s.http_port}.`}</p>
-    </div>
+    </SslDrawer>
   );
 }
 
@@ -145,24 +244,28 @@ function SslCard({ main, reload }) {
   const st = main.ssl_status || "";
   const working = st === "issuing" || st === "testing";
   const tone = st === "active" ? "text-emerald-300" : st.startsWith("failed") ? "text-rose-300" : "text-slate-400";
+  const k = sslState(st, main.ssl_enabled);
+  const [open, setOpen] = useState(k === "busy" || k === "failed");
+  useEffect(() => { if (k === "busy" || k === "failed") setOpen(true); }, [k]);
   return (
-    <div className="space-y-3" data-testid="ssl-card">
-      <h3 className="font-mono text-sm font-semibold flex items-center gap-2"><ShieldCheck className={cx("w-4 h-4", main.ssl_enabled ? "text-emerald-300" : "text-slate-500")} />Domain & SSL</h3>
+    <SslDrawer testid="ssl-card" toggle="ssl-card-toggle" open={open} setOpen={setOpen} title="Domain & SSL"
+      icon={<ShieldCheck className={cx("w-4 h-4 shrink-0", k === "on" ? "text-emerald-300" : "text-slate-500")} />} chip={<SslChip k={k} testid="ssl-chip" />}
+      preview={k === "on" && main.domain ? `https://${main.domain}:${main.https_port}` : main.domain || ""} expires={k === "on" ? main.ssl_expires : null}>
       <SslSwitch s={main} reload={reload} testid="ssl-enabled-toggle" />
-      <p className="text-[11px] text-slate-500">Point an A record of your domain to <span className="font-mono text-slate-300">{main.ip || "this server"}</span> (a Cloudflare proxied record works too: the real viewer IPs are then read from Cloudflare), then get a free Let's Encrypt certificate. It renews automatically. No domain? Use the free address <span className="font-mono text-slate-300">{sslip(main.ip)}</span>. Domains behind a reverse proxy, or more than one domain: Settings &gt; Playlists &amp; API &gt; Domains.</p>
+      <p className="text-[11px] text-slate-500">Point an A record of your domain to <span className="font-mono text-slate-300">{main.ip || "this server"}</span> (a Cloudflare proxied record works too: the real viewer IPs are then read from Cloudflare), then get a free Let's Encrypt certificate. It renews automatically. No domain? Use the free address <span className="font-mono text-slate-300">{sslip(main.ip)}</span>. Domains behind a reverse proxy, or more than one domain: Edit (pencil) &gt; Domains &amp; IPs.</p>
       <div className="grid sm:grid-cols-[1fr_auto_auto] gap-2 items-end">
         <Field label="Domain"><div className="flex gap-2"><Input data-testid="ssl-domain-input" placeholder="tv.example.com" value={domain} onChange={(e) => setDomain(e.target.value.trim())} />
           {main.ip && <Button data-testid="ssl-use-sslip-btn" onClick={() => setDomain(sslip(main.ip))}>Free address</Button>}</div></Field>
         <Button data-testid="ssl-test-btn" loading={busy === "test"} disabled={!domain || working} onClick={() => run(true)} icon={Globe}>Verify domain</Button>
         <Button data-testid="ssl-issue-btn" variant="primary" loading={busy === "issue"} disabled={!domain || working} onClick={() => run(false)} icon={Lock}>Get certificate</Button>
       </div>
-      <Toggle testid="ssl-use-playlists-toggle" checked={usePl} onChange={setUsePl} label="Use this domain in playlists and apps" />
+      <Toggle testid="ssl-use-playlists-toggle" checked={usePl} onChange={setUsePl} label="Use this domain in playlists and apps (first in Domains & IPs)" />
       <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-xs">
         <span data-testid="ssl-status" className={cx("font-mono", tone)}>{working ? (st === "testing" ? "Checking the domain…" : "Requesting the certificate…") : st || "No certificate yet"}</span>
         {main.ssl_expires && <span className="font-mono text-slate-400" data-testid="ssl-expires">expires {fmt.dateTime(main.ssl_expires)}</span>}
         {st === "active" && main.domain && main.ssl_enabled && <a className="font-mono text-blue-300 hover:underline" href={`https://${main.domain}:${main.https_port}`} target="_blank" rel="noreferrer" data-testid="ssl-https-link">https://{main.domain}:{main.https_port}</a>}
       </div>
-    </div>
+    </SslDrawer>
   );
 }
 
@@ -352,12 +455,27 @@ function EditServer({ server, onClose, onSaved, rows = [] }) {
     setF({ name: server.name, max_clients: server.max_clients, enabled: server.enabled, notes: server.notes, ip: server.ip, enable_proxy: !!server.enable_proxy, http_port: server.http_port, https_port: server.https_port, ...lb });
   }, [server]);
   const mine = server ? proxiesOf(rows, server.id) : [];
+  const hasDomains = !!server && server.role !== "proxy";
+  const [tab, setTab] = useState("details");
+  const [doms, setDoms] = useState(null);
+  const [list, setList] = useState([]);
+  const [checking, setChecking] = useState(null);
+  useEffect(() => {
+    setTab("details"); setDoms(null); setList([]);
+    if (server && server.role !== "proxy") api(`/admin/servers/${server.id}/domains`).then((d) => { setDoms(d); setList(d.rows.map((r) => r.address)); }).catch((e) => toast(e.message, "err"));
+  }, [server]); // eslint-disable-line react-hooks/exhaustive-deps
+  const recheck = async (id) => {
+    setChecking(id);
+    try { setDoms(await api(`/admin/servers/${server.id}/domains/${id}/check`, { method: "POST" })); } catch (e) { toast(e.message, "err"); }
+    setChecking(null);
+  };
   const [exits, setExits] = useState([]);
   useEffect(() => { if (server?.role === "proxy") api("/admin/proxies", { query: { per_page: 500 } }).then((d) => setExits(d.rows)).catch(() => setExits([])); }, [server]);
   const save = async () => {
     try {
       const { geoip_cc, ...body } = f;
       if (geoip_cc !== undefined && f.geoip_enabled) body.geoip_countries = geoip_cc.split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
+      if (doms && list.join("\n") !== doms.rows.map((r) => r.address).join("\n")) await api(`/admin/servers/${server.id}/domains`, { method: "PUT", body: { domains: list } });
       await api(`/admin/servers/${server.id}`, { method: "PUT", body });
       toast("Saved");
       onSaved();
@@ -370,7 +488,10 @@ function EditServer({ server, onClose, onSaved, rows = [] }) {
   return (
     <Modal open={!!server} onClose={onClose} title={`Edit ${server?.name || ""}`} testid="edit-server-modal"
       footer={<><Button onClick={onClose} data-testid="edit-server-cancel-btn">Cancel</Button><Button variant="primary" onClick={save} data-testid="edit-server-save-btn">Save</Button></>}>
-      {server && (
+      {hasDomains && <div className="mb-3"><Tabs tabs={[["details", "Details", Settings2], ["domains", "Domains & IPs", Globe]]} value={tab} onChange={setTab} testid="edit-srv-tabs" /></div>}
+      {server && tab === "domains" && (doms ? <ServerDomains server={server} list={list} setList={setList} saved={doms.rows} onCheck={recheck} busy={checking} />
+        : <p className="text-[11px] text-slate-500">Loading…</p>)}
+      {server && tab === "details" && (
         <div className="grid sm:grid-cols-2 gap-3">
           <Field label="Name"><Input data-testid="edit-srv-name-input" value={f.name || ""} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
           <Field label="Max viewers" hint="0 = no limit"><Input data-testid="edit-srv-max-input" type="number" value={f.max_clients ?? 0} onChange={(e) => setF({ ...f, max_clients: Number(e.target.value) })} /></Field>
@@ -528,58 +649,54 @@ export default function Servers({ view, addTick }) {
       {px && <p className="text-[11px] text-slate-400" data-testid="proxy-servers-help">A VPS proxy is placed in front of your main server or load balancers: when "Enable proxy" is on for a server, its viewers are sent to one of its proxies (picked at random among those online) and never see the server's address. If none is online, playback is refused. Anti-block regions (Regions tab): only the viewers of some countries go through proxies.</p>}
 
       {!px && main && (
-        <Card className="p-5 space-y-5" data-testid="main-server-card">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-md bg-blue-600/15 border border-blue-500/30 grid place-items-center"><Server className="w-4 h-4 text-blue-300" /></div>
-              <div>
-                <div className="font-mono text-sm font-semibold" data-testid="main-server-name">{main.name}</div>
-                <div className="text-[11px] font-mono text-slate-500" data-testid="main-server-addr">{main.ip || "IP not set"}:{httpPort(main)} · main · panel + streaming</div>
-                <PortWarn s={main} />
+        <Shell st={online(main) ? "online" : "offline"} testid="main-server-card">
+          <Head s={main} icon={Server}
+            name={<span className="font-mono text-sm font-semibold text-slate-100 truncate" data-testid="main-server-name">{main.name}</span>}
+            lines={<>
+              <div className="text-xs font-mono text-slate-400" data-testid="main-server-addr">{main.ip || "IP not set"}:{httpPort(main)} <span className="text-slate-600">·</span> panel + streaming</div>
+              <DomainLine s={main} testid="main-server-domain" />
+              <PortWarn s={main} />
+            </>}
+            badges={<>
+              <ProxyBadge s={main} rows={rows} /><Status value={online(main) ? "online" : "offline"} testid="main-server-status" />
+              <div className="flex items-center gap-0.5 p-0.5 ml-1 rounded-lg bg-white/[0.03] border border-white/[0.06]">
+                <IconBtn icon={Wrench} title="Server tools" onClick={() => setTools(main)} data-testid="main-server-tools-btn" />
+                <IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(main)} data-testid="main-server-edit-btn" />
               </div>
-            </div>
-            <div className="flex items-center gap-2"><ProxyBadge s={main} rows={rows} /><Status value={online(main) ? "online" : "offline"} testid="main-server-status" />
-              <IconBtn icon={Wrench} title="Server tools" onClick={() => setTools(main)} data-testid="main-server-tools-btn" />
-              <IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(main)} data-testid="main-server-edit-btn" /></div>
-          </div>
-          <Load s={main} />
-          <div className="border-t border-white/10 pt-4"><SslCard main={main} reload={load} /></div>
-        </Card>
+            </>} />
+          <div className="pl-5 pr-4 sm:pr-5 py-4 bg-black/15"><Load s={main} wide /></div>
+          <SslCard main={main} reload={load} />
+        </Shell>
       )}
 
       {!px && <>
       <div className="flex items-center justify-between pt-2">
         <h2 className="font-mono text-sm font-semibold">Load balancers <span className="text-slate-500">({lbs.length})</span></h2>
+        {lbs.length > 0 && <span className="text-[11px] font-mono text-slate-500" data-testid="lb-online-count"><span className="text-emerald-300">{lbs.filter(online).length}</span> / {lbs.length} online</span>}
       </div>
       {lbs.length === 0 && (
-        <Card className="p-8 text-center" data-testid="no-lb">
-          <p className="text-xs text-slate-400">No load balancer yet. Add one with its IP and root password: everything is installed automatically.</p>
-        </Card>
+        <div className="p-10 rounded-xl bg-surface/50 border border-dashed border-white/15 flex flex-col items-center text-center gap-3" data-testid="no-lb">
+          <div className="w-11 h-11 rounded-lg grid place-items-center border border-white/10 bg-slate-800/60 text-slate-400"><Server className="w-5 h-5" /></div>
+          <div className="font-mono text-sm font-semibold text-slate-300">No load balancer yet</div>
+          <p className="text-xs text-slate-500 max-w-md">Add one with its IP and root password, or with a one-line command: everything is installed automatically.</p>
+          <Button variant="primary" icon={Plus} onClick={() => setAdd({})} data-testid="no-lb-add-btn">Add load balancer</Button>
+        </div>
       )}
-      <div className="grid lg:grid-cols-2 gap-3">
+      <div className="grid lg:grid-cols-2 gap-4 items-start">
         {lbs.map((s) => (
-          <Card key={s.id} className="p-4 space-y-4" data-testid={`lb-card-${s.id}`}>
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="font-mono text-sm font-semibold truncate" data-testid={`lb-name-${s.id}`}>{s.name}</div>
-                <div className="text-[11px] font-mono text-slate-500" data-testid={`lb-addr-${s.id}`}>{s.ip}:{httpPort(s)} · {s.streams_assigned} channel(s){!s.enabled && " · not receiving viewers"}</div>
+          <Shell key={s.id} st={srvStatus(s)} testid={`lb-card-${s.id}`}>
+            <Head s={s} icon={Server}
+              name={<span className="font-mono text-sm font-semibold text-slate-100 truncate" data-testid={`lb-name-${s.id}`}>{s.name}</span>}
+              lines={<>
+                <div className="text-xs font-mono text-slate-400" data-testid={`lb-addr-${s.id}`}>{s.ip}:{httpPort(s)} <span className="text-slate-600">·</span> {s.streams_assigned} channel(s){!s.enabled && " · not receiving viewers"}</div>
+                <DomainLine s={s} testid={`lb-domain-${s.id}`} />
                 <PortWarn s={s} />
-              </div>
-              <div className="flex items-center gap-2"><HealthBadge s={s} /><LinkBadge s={s} /><ProxyBadge s={s} rows={rows} /><Status value={srvStatus(s)} testid={`lb-status-${s.id}`} /></div>
-            </div>
-            <Load s={s} />
+              </>}
+              badges={<><HealthBadge s={s} /><LinkBadge s={s} /><ProxyBadge s={s} rows={rows} /><Status value={srvStatus(s)} testid={`lb-status-${s.id}`} /></>} />
+            <div className="pl-5 pr-4 sm:pr-5 py-4 bg-black/15"><Load s={s} /></div>
             <LbSsl s={s} reload={load} />
-            <div className="flex items-center justify-between border-t border-white/5 pt-2">
-              <span className="text-[10px] font-mono text-slate-500">{s.last_seen ? `last seen ${fmt.dateTime(s.last_seen)}` : "never connected"}</span>
-              <div className="flex items-center gap-0.5">
-                <IconBtn icon={ScrollText} title="Installation log" onClick={() => setLog(s.id)} data-testid={`lb-log-${s.id}`} />
-                <IconBtn icon={Wrench} title="Server tools" onClick={() => setTools(s)} data-testid={`lb-tools-${s.id}`} />
-                <IconBtn icon={Download} title="Update binaries" onClick={() => update(s)} data-testid={`lb-update-${s.id}`} />
-                <IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(s)} data-testid={`lb-edit-${s.id}`} />
-                <IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => setDel(s)} data-testid={`lb-delete-${s.id}`} />
-              </div>
-            </div>
-          </Card>
+            <Foot s={s} p="lb" onLog={() => setLog(s.id)} onTools={() => setTools(s)} onUpdate={() => update(s)} onEdit={() => setEdit(s)} onDel={() => setDel(s)} />
+          </Shell>
         ))}
       </div>
       </>}
@@ -609,29 +726,19 @@ export default function Servers({ view, addTick }) {
           <p className="text-xs text-slate-400">No VPS proxy yet. Add one with "Add proxy" > "Install on a VPS", then turn on "Enable proxy" on the servers to protect.</p>
         </Card>
       )}
-      <div className="grid lg:grid-cols-2 gap-3">
+      <div className="grid lg:grid-cols-2 gap-4 items-start">
         {proxies.map((s) => (
-          <Card key={s.id} className="p-4 space-y-4" data-testid={`proxy-card-${s.id}`}>
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <div className="font-mono text-sm font-semibold truncate flex items-center gap-1.5" data-testid={`proxy-name-${s.id}`}><Shield className="w-3.5 h-3.5 text-blue-300" />{s.name}</div>
-                <div className="text-[11px] font-mono text-slate-500" data-testid={`proxy-parents-${s.id}`}>{s.ip}:{httpPort(s)} · protects {(s.parent_ids || []).map(nameOf).join(", ") || "nothing (anti-block regions only)"}{s.exit_proxy_id ? " · goes out through a SOCKS5 / HTTP proxy" : ""}{!s.enabled && " · not receiving viewers"}</div>
+          <Shell key={s.id} st={srvStatus(s)} testid={`proxy-card-${s.id}`}>
+            <Head s={s} icon={Shield}
+              name={<span className="font-mono text-sm font-semibold text-slate-100 truncate" data-testid={`proxy-name-${s.id}`}>{s.name}</span>}
+              lines={<>
+                <div className="text-xs font-mono text-slate-400" data-testid={`proxy-parents-${s.id}`}>{s.ip}:{httpPort(s)} <span className="text-slate-600">·</span> protects {(s.parent_ids || []).map(nameOf).join(", ") || "nothing (anti-block regions only)"}{s.exit_proxy_id ? " · goes out through a SOCKS5 / HTTP proxy" : ""}{!s.enabled && " · not receiving viewers"}</div>
                 <PortWarn s={s} />
-              </div>
-              <div className="flex items-center gap-2"><HealthBadge s={s} /><Status value={srvStatus(s)} testid={`proxy-status-${s.id}`} /></div>
-            </div>
-            <Load s={s} />
-            <div className="flex items-center justify-between border-t border-white/5 pt-2">
-              <span className="text-[10px] font-mono text-slate-500">{s.last_seen ? `last seen ${fmt.dateTime(s.last_seen)}` : "never connected"}</span>
-              <div className="flex items-center gap-0.5">
-                <IconBtn icon={ScrollText} title="Installation log" onClick={() => setLog(s.id)} data-testid={`proxy-log-${s.id}`} />
-                <IconBtn icon={Wrench} title="Server tools" onClick={() => setTools(s)} data-testid={`proxy-tools-${s.id}`} />
-                <IconBtn icon={Download} title="Update binaries" onClick={() => update(s)} data-testid={`proxy-update-${s.id}`} />
-                <IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(s)} data-testid={`proxy-edit-${s.id}`} />
-                <IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => setDel(s)} data-testid={`proxy-delete-${s.id}`} />
-              </div>
-            </div>
-          </Card>
+              </>}
+              badges={<><HealthBadge s={s} /><Status value={srvStatus(s)} testid={`proxy-status-${s.id}`} /></>} />
+            <div className="pl-5 pr-4 sm:pr-5 py-4 bg-black/15"><Load s={s} /></div>
+            <Foot s={s} p="proxy" onLog={() => setLog(s.id)} onTools={() => setTools(s)} onUpdate={() => update(s)} onEdit={() => setEdit(s)} onDel={() => setDel(s)} />
+          </Shell>
         ))}
       </div>
       </>}
