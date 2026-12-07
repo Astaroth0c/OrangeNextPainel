@@ -3,6 +3,18 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.182
+
+### Core protection
+- **Removed the last open-code path that let the panel run without the closed core.** The panel used to fall back to
+  the plaintext `NP_INTERNAL_KEY` from the environment when the core did not answer (leftover migration code from the
+  versions before the core). It no longer does: the internal key is revealed **only** by the core (`np_core`). The
+  core still imports the key from the environment once at first boot and seals it, so fresh installs keep working; but
+  a panel with no working core now has no key and cannot drive the engine. There is nothing left in the open code to
+  bypass or emulate the core with an environment key.
+- No other leftover old-version copies were found in the repository. The streaming engine still accepts its key from
+  the environment on load-balancer nodes, which have no core by design and must keep it.
+
 ## 1.2.181
 
 ### Attribution

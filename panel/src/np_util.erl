@@ -191,16 +191,17 @@ ctrl(Path, Body) ->
         Other -> {error, Other}
     end.
 
-%% the internal key for ctrl auth comes from the closed core; the legacy env is only a fallback during migration
+%% the internal key for ctrl auth comes from the closed core; without the core there is no key (no legacy bypass)
 ctrl_key() -> list_to_binary(internal_key()).
 
-%% the internal key, as a string: revealed from the closed core (sealed store), with the legacy env only as a
-%% bootstrap fallback until the core has sealed it. Every panel path that needs the key goes through here, so the
-%% plaintext NP_INTERNAL_KEY can be removed from the env with nothing left reading it there.
+%% the internal key, as a string: revealed ONLY from the closed core (np_core, sealed store). There is no env
+%% fallback here anymore — the core itself imports NP_INTERNAL_KEY from the env once at boot and seals it, so a panel
+%% with no working core has no key and cannot drive the engine. This closes the old "run without the core via the
+%% plaintext env key" path. Every panel path that needs the key goes through here.
 internal_key() ->
     case catch np_core:reveal() of
         K when is_binary(K), byte_size(K) > 0 -> binary_to_list(K);
-        _ -> case os:getenv("NP_INTERNAL_KEY") of false -> ""; E -> E end
+        _ -> ""
     end.
 
 public_base(Req) -> public_base(Req, auto).
