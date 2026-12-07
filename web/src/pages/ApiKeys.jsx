@@ -225,14 +225,16 @@ function ApiCodes() {
       fields={[
         { key: "code", label: "Code", type: "custom", render: (v, set) => <CodeInput v={v} set={set} /> },
         { key: "kind", label: "Keys accepted", type: "select", stringValue: true, noEmpty: true, options: [{ value: "admin", label: "Administrator keys (Admin API)" }, { value: "reseller", label: "Reseller keys (Reseller API)" }] },
-        { key: "whitelist", label: "Allowed IPs", type: "textarea", placeholder: "Empty = the API's allowed callers. One IP or range per line" },
+        { key: "whitelist", label: "Allowed IPs", type: "custom", render: (v, set) => v.kind === "reseller"
+          ? <p className="text-xs text-slate-400" data-testid="api-code-reseller-ips-note">Every reseller uses this address: the allowed IPs are on each reseller's own key (My account, or Resellers &gt; Edit &gt; API key).</p>
+          : <Textarea data-testid="field-whitelist" value={v.whitelist || ""} onChange={(e) => set("whitelist", e.target.value)} placeholder="Empty = the API's allowed callers. One IP or range per line" /> },
         { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Address works" },
         { key: "notes", label: "Notes", type: "textarea" },
       ]}
       columns={[
         { key: "code", label: "Address", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-blue-300" data-testid={`api-code-url-${r.id}`}>{url(r.code)}</span><CopyBtn text={url(r.code)} what="Address" testid={`copy-api-code-${r.id}`} /></span> },
         { key: "kind", label: "Keys", render: (r) => <span data-testid={`api-code-kind-${r.id}`}>{r.kind === "admin" ? "Administrators" : "Resellers"}</span> },
-        { key: "whitelist", label: "IPs", render: (r) => <span className="font-mono text-slate-400">{r.whitelist ? r.whitelist.split(/[\s,;]+/).filter(Boolean).length : "API callers"}</span> },
+        { key: "whitelist", label: "IPs", render: (r) => <span className="font-mono text-slate-400">{r.kind === "reseller" ? "Per reseller key" : r.whitelist ? r.whitelist.split(/[\s,;]+/).filter(Boolean).length : "API callers"}</span> },
         { key: "notes", label: "Notes", render: (r) => <span className="text-slate-400">{r.notes}</span> },
         { key: "enabled", label: "State", render: (r) => <CodeSwitch r={r} endpoint="/admin/api_codes" done={() => setRk((x) => x + 1)} what="Its address stops answering the API." /> },
       ]}

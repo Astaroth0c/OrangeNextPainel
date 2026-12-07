@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.188
+
+### Fixes
+- **Allowed IPs belong to each reseller's key, not to the address**: every reseller uses the same API address, so
+  a Reseller API address (`/CODE/trial_api`) no longer filters by IP; each reseller limits their own key in My
+  account (or the admin in Resellers > Edit > API key). Without allowed IPs a reseller key works from any IP.
+  Admin API addresses keep their allowed IPs.
+
 ## 1.2.187
 
 ### Hard reseller API keys from the start

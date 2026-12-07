@@ -30,6 +30,8 @@ route(P, Req) ->
         _ -> skip
     end.
 
+%% a reseller address is shared by every reseller: their allowed IPs are on their own key (My account), not on the address
+ip_ok(#{<<"kind">> := <<"reseller">>}, _) -> true;
 ip_ok(#{<<"whitelist">> := <<>>}, _) -> true;
 ip_ok(#{<<"whitelist">> := W}, Req) -> np_util:ip_in(np_util:ip(Req), W).
 
