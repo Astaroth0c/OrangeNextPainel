@@ -3,7 +3,7 @@ import { Server, Plus, RefreshCw, Settings2, Lock, LockOpen, ScrollText, Downloa
 import { api, fmt } from "../api";
 import { Button, Card, Confirm, CopyBtn, Field, IconBtn, Input, Modal, PageHead, Select, Status, Tabs, Toggle, Textarea, cx, usePoll, useToast } from "../ui";
 import { useUrlAction } from "../urlAction";
-import { ServerDomains } from "./Domains";
+import { ServerDomains, hostOf, renewInfo } from "./Domains";
 
 const pct = (u, t) => (t ? Math.round((100 * u) / t) : 0);
 const online = (s) => !!s.live;
@@ -90,22 +90,15 @@ function Head({ s, icon: Icon, name, lines, badges }) {
   );
 }
 
-const DomainLine = ({ s, testid }) => s.domains?.length > 0 ? (
-  <div className="flex items-center gap-1.5 text-[11px] font-mono text-blue-300/90 min-w-0" data-testid={testid}><Globe className="w-3 h-3 shrink-0" /><span className="truncate">{s.domains[0]}</span>{s.domains.length > 1 && <span className="shrink-0 text-slate-500">+{s.domains.length - 1}</span>}</div>
-) : null;
-
-// Domain & SSL folded into one line (state, address, expiry); opens on a click, and by itself while a request runs or failed
-function SslDrawer({ testid, toggle, icon, title, chip, preview, expires, open, setOpen, children }) {
+// first domain of the list; a load balancer with none shows the name of its SSL certificate (sslip.io or its domain)
+function DomainLine({ s, testid }) {
+  const d = s.domains || [];
+  const c = !d.length && s.role === "lb" ? certOf(s) : null;
+  const name = d[0] || (c?.st === "active" ? c.dom : "");
+  if (!name) return null;
   return (
-    <div className="border-t border-white/[0.06] bg-slate-950/20" data-testid={testid}>
-      <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} data-testid={toggle}
-        className="w-full pl-5 pr-4 sm:pr-5 py-2.5 flex items-center gap-2.5 text-left hover:bg-white/[0.025] transition-colors">
-        {icon}<span className="text-xs font-semibold text-slate-200 shrink-0">{title}</span>{chip}
-        {preview && <span className="font-mono text-[11px] text-blue-300 truncate min-w-0">{preview}</span>}
-        {expires && <span className="hidden sm:inline font-mono text-[11px] text-slate-500 shrink-0">expires {fmt.dateTime(expires)}</span>}
-        <ChevronDown className={cx("ml-auto w-4 h-4 shrink-0 text-slate-500 transition-transform duration-200", open && "rotate-180")} />
-      </button>
-      {open && <div className="pl-5 pr-4 sm:pr-5 pb-4 pt-1 space-y-3 rise">{children}</div>}
+    <div className="flex items-center gap-1.5 text-[11px] font-mono text-blue-300/90 min-w-0" data-testid={testid} title={d.length ? "" : "Name of its SSL certificate"}>
+      {d.length ? <Globe className="w-3 h-3 shrink-0" /> : <ShieldCheck className="w-3 h-3 shrink-0 text-emerald-300" />}<span className="truncate">{name}</span>{d.length > 1 && <span className="shrink-0 text-slate-500">+{d.length - 1}</span>}
     </div>
   );
 }
@@ -178,13 +171,73 @@ function LinkBadge({ s }) {
   );
 }
 
+// a server's certificate state: main from the database (its own, else the first domain with a certificate of its own),
+// load balancer from its engine
+function certOf(s) {
+  if (s.role === "main") {
+    const own = { st: s.ssl_status || "", dom: s.domain, exp: s.ssl_expires };
+    const first = (s.domain_certs || []).find((c) => c.status === "active");
+    return own.st !== "active" && first ? { st: "active", dom: hostOf(first.address), exp: first.expires } : own;
+  }
+  const live = s.live?.ssl;
+  return { st: live?.status || (s.ssl_status === "issuing" || s.ssl_status === "testing" ? "" : s.ssl_status) || "", dom: live?.domain || s.domain, exp: live?.expires };
+}
+
+// main card: the other domains with a certificate of their own (Edit server > Domains & IPs)
+function DomainCerts({ s, shown }) {
+  const xs = (s.domain_certs || []).filter((c) => hostOf(c.address) !== shown);
+  if (!xs.length) return null;
+  const tone = xs.some((c) => c.status.startsWith("failed")) ? "text-rose-300" : xs.some((c) => c.status === "issuing") ? "text-blue-300" : "text-slate-400";
+  const list = xs.map((c) => `${hostOf(c.address)}: ${c.status === "active" ? `expires ${fmt.dateTime(c.expires)}` : c.status}`).join("\n");
+  return <span className={cx("text-[11px] font-mono shrink-0", tone)} title={list} data-testid="main-cert-domains">+{xs.length} domain certificate{xs.length > 1 ? "s" : ""}</span>;
+}
+
+// on the card: the certificate only (state, address, expiry, renewal); it is managed in Edit server > SSL certificate
+function CertRow({ s, onManage }) {
+  const main = s.role === "main";
+  const t = (x) => (main ? `main-cert${x}` : `lb-cert${x}-${s.id}`);
+  const { st, dom, exp } = certOf(s);
+  const k = sslState(st, s.ssl_enabled);
+  const url = k === "on" && dom ? `https://${dom}:${s.https_port}` : "";
+  const rn = st === "active" ? renewInfo(exp) : null;
+  return (
+    <div className="border-t border-white/[0.06] bg-slate-950/20 pl-5 pr-4 sm:pr-5 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid={t("")}>
+      <ShieldCheck className={cx("w-4 h-4 shrink-0", k === "on" ? "text-emerald-300" : k === "failed" ? "text-rose-300" : "text-slate-500")} />
+      <span className="text-xs font-semibold text-slate-200 shrink-0">SSL certificate</span>
+      <SslChip k={k} testid={t("-chip")} />
+      {url ? <a href={url} target="_blank" rel="noreferrer" className="font-mono text-[11px] text-blue-300 hover:underline truncate min-w-0" data-testid={t("-link")}>{url}</a>
+        : dom && st === "active" ? <span className="font-mono text-[11px] text-slate-400 truncate min-w-0" data-testid={t("-domain")}>{dom}</span> : null}
+      {exp && st === "active" && <span className="font-mono text-[11px] text-slate-400 shrink-0" data-testid={t("-expires")}>expires {fmt.dateTime(exp)}</span>}
+      {rn && <span className={cx("text-[11px]", rn[1])} data-testid={t("-renew")}>{rn[0]}</span>}
+      {k === "failed" && <span className="text-[11px] font-mono text-rose-300 truncate min-w-0" title={st} data-testid={t("-error")}>{st}</span>}
+      {main && <DomainCerts s={s} shown={dom} />}
+      <Button className="ml-auto h-7 px-2.5" icon={Settings2} onClick={onManage} data-testid={t("-manage-btn")}>Manage</Button>
+    </div>
+  );
+}
+
+function ModeSwitch({ mode, setMode, ids }) {
+  return (
+    <div className="inline-flex p-0.5 rounded-lg bg-black/40 border border-white/10">
+      {[["sslip", "Free address (sslip.io)"], ["domain", "My domain"]].map(([m, l]) => (
+        <button key={m} type="button" onClick={() => setMode(m)} data-testid={ids[m]}
+          className={cx("px-2.5 h-7 rounded-md text-[11px] font-medium transition-colors", mode === m ? "bg-blue-600/25 text-blue-100" : "text-slate-400 hover:text-slate-200")}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+const hostDomains = (s) => (s.domains || []).filter((d) => !d.includes("://") && !d.includes(":"));
+const RENEW_NOTE = "Renews automatically 30 days before it expires.";
+
+// Edit server > SSL certificate (load balancer): its engine gets the certificate and renews it
 function LbSsl({ s, reload }) {
   const toast = useToast();
   const live = s.live?.ssl;
   const [mode, setMode] = useState(s.domain && s.domain !== sslip(s.ip) ? "domain" : "sslip");
-  const [domain, setDomain] = useState(s.domain && s.domain !== sslip(s.ip) ? s.domain : "");
+  const [domain, setDomain] = useState(s.domain && s.domain !== sslip(s.ip) ? s.domain : hostDomains(s)[0] || "");
   const [busy, setBusy] = useState("");
-  const st = live?.status || (s.ssl_status === "issuing" || s.ssl_status === "testing" ? "" : s.ssl_status) || "";
+  const { st, exp } = certOf(s);
   const working = st === "issuing" || st === "testing" || !!busy;
   const run = async (test) => {
     setBusy(test ? "test" : "issue");
@@ -193,26 +246,15 @@ function LbSsl({ s, reload }) {
   };
   const name = mode === "sslip" ? sslip(s.ip) : domain;
   const tone = st === "active" ? "text-emerald-300" : st.startsWith("failed") ? "text-rose-300" : "text-slate-400";
-  const k = sslState(st, s.ssl_enabled);
-  const [open, setOpen] = useState(k === "busy" || k === "failed");
-  useEffect(() => { if (k === "busy" || k === "failed") setOpen(true); }, [k]);
+  const rn = st === "active" ? renewInfo(exp) : null;
   return (
-    <SslDrawer testid={`lb-ssl-${s.id}`} toggle={`lb-ssl-toggle-${s.id}`} open={open} setOpen={setOpen} title="Domain & SSL"
-      icon={<ShieldCheck className={cx("w-3.5 h-3.5 shrink-0", k === "on" ? "text-emerald-300" : "text-slate-500")} />} chip={<SslChip k={k} testid={`lb-ssl-chip-${s.id}`} />}
-      preview={k === "on" && live?.domain ? `https://${live.domain}:${s.https_port}` : ""} expires={k === "on" ? live?.expires : null}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <SslSwitch s={s} reload={reload} testid={`lb-ssl-enabled-toggle-${s.id}`} />
-        <div className="inline-flex p-0.5 rounded-lg bg-black/40 border border-white/10">
-          {[["sslip", "Free address"], ["domain", "My domain"]].map(([m, l]) => (
-            <button key={m} type="button" onClick={() => setMode(m)} data-testid={`lb-ssl-mode-${m}-${s.id}`}
-              className={cx("px-2.5 h-6 rounded-md text-[11px] font-medium transition-colors", mode === m ? "bg-blue-600/25 text-blue-100" : "text-slate-400 hover:text-slate-200")}>{l}</button>
-          ))}
-        </div>
-      </div>
+    <div className="space-y-3" data-testid={`lb-ssl-${s.id}`}>
+      <SslSwitch s={s} reload={reload} testid={`lb-ssl-enabled-toggle-${s.id}`} />
+      <ModeSwitch mode={mode} setMode={setMode} ids={{ sslip: `lb-ssl-mode-sslip-${s.id}`, domain: `lb-ssl-mode-domain-${s.id}` }} />
       {mode === "sslip"
         ? <p className="text-[11px] text-slate-500">Works right away, no DNS needed: <span className="font-mono text-slate-300" data-testid={`lb-ssl-sslip-${s.id}`}>{sslip(s.ip)}</span></p>
         : <><Input data-testid={`lb-ssl-domain-input-${s.id}`} list={`lb-ssl-domains-${s.id}`} placeholder={`lb1.example.com → A record to ${s.ip}`} value={domain} onChange={(e) => setDomain(e.target.value.trim())} />
-          <datalist id={`lb-ssl-domains-${s.id}`}>{(s.domains || []).filter((d) => !d.includes("://") && !d.includes(":")).map((d) => <option key={d} value={d} />)}</datalist></>}
+          <datalist id={`lb-ssl-domains-${s.id}`}>{hostDomains(s).map((d) => <option key={d} value={d} />)}</datalist></>}
       <div className="flex flex-wrap items-center gap-2">
         <Button data-testid={`lb-ssl-test-btn-${s.id}`} loading={busy === "test"} disabled={!name || working || !online(s)} onClick={() => run(true)} icon={Globe}>Verify</Button>
         <Button data-testid={`lb-ssl-issue-btn-${s.id}`} variant="primary" loading={busy === "issue"} disabled={!name || working || !online(s)} onClick={() => run(false)} icon={Lock}>Get certificate</Button>
@@ -220,52 +262,60 @@ function LbSsl({ s, reload }) {
           {st === "issuing" ? "Requesting the certificate…" : st === "testing" ? "Checking the address…" : st || (online(s) ? "No certificate yet" : "Server offline")}
         </span>
       </div>
-      {st === "active" && live?.domain && s.ssl_enabled && (
-        <div className="flex flex-wrap gap-x-4 text-[11px] font-mono">
-          <a className="text-blue-300 hover:underline" href={`https://${live.domain}:${s.https_port}`} target="_blank" rel="noreferrer" data-testid={`lb-ssl-link-${s.id}`}>https://{live.domain}:{s.https_port}</a>
+      {st === "active" && live?.domain && (
+        <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono">
+          {s.ssl_enabled && <a className="text-blue-300 hover:underline" href={`https://${live.domain}:${s.https_port}`} target="_blank" rel="noreferrer" data-testid={`lb-ssl-link-${s.id}`}>https://{live.domain}:{s.https_port}</a>}
           {live.expires && <span className="text-slate-400" data-testid={`lb-ssl-expires-${s.id}`}>expires {fmt.dateTime(live.expires)}</span>}
+          {rn && <span className={cx("font-sans", rn[1])} data-testid={`lb-ssl-renew-${s.id}`}>{rn[0]}</span>}
         </div>
       )}
-      <p className="text-[10px] text-slate-500">Port 80 of this server must reach it for the free certificate. {s.ssl_enabled ? `HTTPS viewers are sent to port ${s.https_port}; HTTP viewers keep using port ${s.http_port}.` : `Every viewer uses HTTP on port ${s.http_port}.`}</p>
-    </SslDrawer>
+      <p className="text-[10px] text-slate-500">{RENEW_NOTE} Port 80 of this server must reach it for the free certificate. {s.ssl_enabled ? `HTTPS viewers are sent to port ${s.https_port}; HTTP viewers keep using port ${s.http_port}.` : `Every viewer uses HTTP on port ${s.http_port}.`}</p>
+    </div>
   );
 }
 
+// Edit server > SSL certificate (main server): Let's Encrypt through np-cert.sh, renewed by the panel and a daily timer
 function SslCard({ main, reload }) {
   const toast = useToast();
-  const [domain, setDomain] = useState(main.domain || "");
+  const free = sslip(main.ip);
+  const [mode, setMode] = useState(main.domain && main.domain !== free ? "domain" : "sslip");
+  const [domain, setDomain] = useState(main.domain && main.domain !== free ? main.domain : hostDomains(main)[0] || "");
   const [usePl, setUsePl] = useState(true);
   const [busy, setBusy] = useState("");
+  const name = mode === "sslip" ? free : domain;
   const run = async (test) => {
     setBusy(test ? "test" : "issue");
-    try { await api("/admin/servers/1/ssl", { method: "POST", body: { domain, test, use_in_playlists: usePl } }); toast(test ? "Checking the domain…" : "Requesting the certificate…"); reload(); } catch (e) { toast(e.message, "err"); }
+    try { await api("/admin/servers/1/ssl", { method: "POST", body: { domain: name, test, use_in_playlists: usePl } }); toast(test ? "Checking the domain…" : "Requesting the certificate…"); reload(); } catch (e) { toast(e.message, "err"); }
     setBusy("");
   };
   const st = main.ssl_status || "";
-  const working = st === "issuing" || st === "testing";
+  const working = st === "issuing" || st === "testing" || !!busy;
   const tone = st === "active" ? "text-emerald-300" : st.startsWith("failed") ? "text-rose-300" : "text-slate-400";
-  const k = sslState(st, main.ssl_enabled);
-  const [open, setOpen] = useState(k === "busy" || k === "failed");
-  useEffect(() => { if (k === "busy" || k === "failed") setOpen(true); }, [k]);
+  const rn = st === "active" ? renewInfo(main.ssl_expires) : null;
   return (
-    <SslDrawer testid="ssl-card" toggle="ssl-card-toggle" open={open} setOpen={setOpen} title="Domain & SSL"
-      icon={<ShieldCheck className={cx("w-4 h-4 shrink-0", k === "on" ? "text-emerald-300" : "text-slate-500")} />} chip={<SslChip k={k} testid="ssl-chip" />}
-      preview={k === "on" && main.domain ? `https://${main.domain}:${main.https_port}` : main.domain || ""} expires={k === "on" ? main.ssl_expires : null}>
+    <div className="space-y-3" data-testid="ssl-card">
       <SslSwitch s={main} reload={reload} testid="ssl-enabled-toggle" />
-      <p className="text-[11px] text-slate-500">Point an A record of your domain to <span className="font-mono text-slate-300">{main.ip || "this server"}</span> (a Cloudflare proxied record works too: the real viewer IPs are then read from Cloudflare), then get a free Let's Encrypt certificate. It renews automatically. No domain? Use the free address <span className="font-mono text-slate-300">{sslip(main.ip)}</span>. Domains behind a reverse proxy, or more than one domain: Edit (pencil) &gt; Domains &amp; IPs.</p>
-      <div className="grid sm:grid-cols-[1fr_auto_auto] gap-2 items-end">
-        <Field label="Domain"><div className="flex gap-2"><Input data-testid="ssl-domain-input" placeholder="tv.example.com" value={domain} onChange={(e) => setDomain(e.target.value.trim())} />
-          {main.ip && <Button data-testid="ssl-use-sslip-btn" onClick={() => setDomain(sslip(main.ip))}>Free address</Button>}</div></Field>
-        <Button data-testid="ssl-test-btn" loading={busy === "test"} disabled={!domain || working} onClick={() => run(true)} icon={Globe}>Verify domain</Button>
-        <Button data-testid="ssl-issue-btn" variant="primary" loading={busy === "issue"} disabled={!domain || working} onClick={() => run(false)} icon={Lock}>Get certificate</Button>
+      <p className="text-[11px] text-slate-500">Get a free Let's Encrypt certificate for the free address, or for your domain: point an A record to <span className="font-mono text-slate-300">{main.ip || "this server"}</span> (a Cloudflare proxied record works too: the real viewer IPs are then read from Cloudflare). Domains behind a reverse proxy, more than one domain, and a certificate for each of your other domains: tab Domains &amp; IPs.</p>
+      <ModeSwitch mode={mode} setMode={setMode} ids={{ sslip: "ssl-use-sslip-btn", domain: "ssl-mode-domain-btn" }} />
+      {mode === "sslip"
+        ? <p className="text-[11px] text-slate-500">Works right away, no DNS needed: <span className="font-mono text-slate-300" data-testid="ssl-sslip">{free || "set the IP of this server first"}</span></p>
+        : <><Input data-testid="ssl-domain-input" list="ssl-main-domains" placeholder="tv.example.com" value={domain} onChange={(e) => setDomain(e.target.value.trim())} />
+          <datalist id="ssl-main-domains">{hostDomains(main).map((d) => <option key={d} value={d} />)}</datalist></>}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button data-testid="ssl-test-btn" loading={busy === "test"} disabled={!name || working} onClick={() => run(true)} icon={Globe}>Verify</Button>
+        <Button data-testid="ssl-issue-btn" variant="primary" loading={busy === "issue"} disabled={!name || working} onClick={() => run(false)} icon={Lock}>Get certificate</Button>
+        <span data-testid="ssl-status" className={cx("text-[11px] font-mono", tone)}>{st === "testing" ? "Checking the domain…" : st === "issuing" ? "Requesting the certificate…" : st || "No certificate yet"}</span>
       </div>
-      <Toggle testid="ssl-use-playlists-toggle" checked={usePl} onChange={setUsePl} label="Use this domain in playlists and apps (first in Domains & IPs)" />
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-xs">
-        <span data-testid="ssl-status" className={cx("font-mono", tone)}>{working ? (st === "testing" ? "Checking the domain…" : "Requesting the certificate…") : st || "No certificate yet"}</span>
-        {main.ssl_expires && <span className="font-mono text-slate-400" data-testid="ssl-expires">expires {fmt.dateTime(main.ssl_expires)}</span>}
-        {st === "active" && main.domain && main.ssl_enabled && <a className="font-mono text-blue-300 hover:underline" href={`https://${main.domain}:${main.https_port}`} target="_blank" rel="noreferrer" data-testid="ssl-https-link">https://{main.domain}:{main.https_port}</a>}
-      </div>
-    </SslDrawer>
+      <Toggle testid="ssl-use-playlists-toggle" checked={usePl} onChange={setUsePl} label="Use this address in playlists and apps (first in Domains & IPs)" />
+      {st === "active" && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono">
+          {main.domain && main.ssl_enabled && <a className="text-blue-300 hover:underline" href={`https://${main.domain}:${main.https_port}`} target="_blank" rel="noreferrer" data-testid="ssl-https-link">https://{main.domain}:{main.https_port}</a>}
+          {main.ssl_expires && <span className="text-slate-400" data-testid="ssl-expires">expires {fmt.dateTime(main.ssl_expires)}</span>}
+          {rn && <span className={cx("font-sans", rn[1])} data-testid="ssl-renew">{rn[0]}</span>}
+        </div>
+      )}
+      <p className="text-[10px] text-slate-500">{RENEW_NOTE} Port 80 of this server must reach it.</p>
+    </div>
   );
 }
 
@@ -445,7 +495,9 @@ function LbFields({ f, setF }) {
   );
 }
 
-function EditServer({ server, onClose, onSaved, rows = [] }) {
+const asItems = (rows) => rows.map((r) => ({ address: r.address, playlist: r.playlist !== false }));
+
+function EditServer({ server, startTab, onClose, onSaved, reload, rows = [] }) {
   const toast = useToast();
   const [f, setF] = useState({});
   useEffect(() => {
@@ -456,26 +508,42 @@ function EditServer({ server, onClose, onSaved, rows = [] }) {
   }, [server]);
   const mine = server ? proxiesOf(rows, server.id) : [];
   const hasDomains = !!server && server.role !== "proxy";
+  // the SSL tab follows the live state (certificate requests run while the window is open)
+  const cur = (server && rows.find((r) => r.id === server.id)) || server;
   const [tab, setTab] = useState("details");
   const [doms, setDoms] = useState(null);
   const [list, setList] = useState([]);
   const [checking, setChecking] = useState(null);
+  const [certBusy, setCertBusy] = useState(null);
   useEffect(() => {
-    setTab("details"); setDoms(null); setList([]);
-    if (server && server.role !== "proxy") api(`/admin/servers/${server.id}/domains`).then((d) => { setDoms(d); setList(d.rows.map((r) => r.address)); }).catch((e) => toast(e.message, "err"));
+    setTab(startTab || "details"); setDoms(null); setList([]);
+    if (server && server.role !== "proxy") api(`/admin/servers/${server.id}/domains`).then((d) => { setDoms(d); setList(asItems(d.rows)); }).catch((e) => toast(e.message, "err"));
   }, [server]); // eslint-disable-line react-hooks/exhaustive-deps
+  // a certificate being requested: follow it (the list being edited is kept)
+  useEffect(() => {
+    if (!server || !doms?.rows?.some((r) => r.ssl_status === "issuing")) return;
+    const t = setTimeout(() => api(`/admin/servers/${server.id}/domains`).then((d) => { setDoms(d); if (!d.rows.some((r) => r.ssl_status === "issuing")) reload(); }).catch(() => {}), 3000);
+    return () => clearTimeout(t);
+  }, [doms]); // eslint-disable-line react-hooks/exhaustive-deps
   const recheck = async (id) => {
     setChecking(id);
     try { setDoms(await api(`/admin/servers/${server.id}/domains/${id}/check`, { method: "POST" })); } catch (e) { toast(e.message, "err"); }
     setChecking(null);
   };
+  const getCert = async (id) => {
+    setCertBusy(id);
+    try { setDoms(await api(`/admin/servers/${server.id}/domains/${id}/ssl`, { method: "POST" })); toast("Requesting the certificate…"); reload(); } catch (e) { toast(e.message, "err"); }
+    setCertBusy(null);
+  };
+  const lbCert = cur?.role === "lb" ? certOf(cur) : null;
   const [exits, setExits] = useState([]);
   useEffect(() => { if (server?.role === "proxy") api("/admin/proxies", { query: { per_page: 500 } }).then((d) => setExits(d.rows)).catch(() => setExits([])); }, [server]);
   const save = async () => {
     try {
       const { geoip_cc, ...body } = f;
       if (geoip_cc !== undefined && f.geoip_enabled) body.geoip_countries = geoip_cc.split(/[\s,;]+/).map((x) => x.trim().toUpperCase()).filter(Boolean);
-      if (doms && list.join("\n") !== doms.rows.map((r) => r.address).join("\n")) await api(`/admin/servers/${server.id}/domains`, { method: "PUT", body: { domains: list } });
+      const items = list.map((d, i) => ({ ...d, playlist: i === 0 || d.playlist }));
+      if (doms && JSON.stringify(items) !== JSON.stringify(asItems(doms.rows))) await api(`/admin/servers/${server.id}/domains`, { method: "PUT", body: { domains: items } });
       await api(`/admin/servers/${server.id}`, { method: "PUT", body });
       toast("Saved");
       onSaved();
@@ -488,8 +556,10 @@ function EditServer({ server, onClose, onSaved, rows = [] }) {
   return (
     <Modal open={!!server} onClose={onClose} title={`Edit ${server?.name || ""}`} testid="edit-server-modal"
       footer={<><Button onClick={onClose} data-testid="edit-server-cancel-btn">Cancel</Button><Button variant="primary" onClick={save} data-testid="edit-server-save-btn">Save</Button></>}>
-      {hasDomains && <div className="mb-3"><Tabs tabs={[["details", "Details", Settings2], ["domains", "Domains & IPs", Globe]]} value={tab} onChange={setTab} testid="edit-srv-tabs" /></div>}
-      {server && tab === "domains" && (doms ? <ServerDomains server={server} list={list} setList={setList} saved={doms.rows} onCheck={recheck} busy={checking} />
+      {hasDomains && <div className="mb-3"><Tabs tabs={[["details", "Details", Settings2], ["domains", "Domains & IPs", Globe], ["ssl", "SSL certificate", ShieldCheck]]} value={tab} onChange={setTab} testid="edit-srv-tabs" /></div>}
+      {server && tab === "ssl" && (cur.role === "main" ? <SslCard main={cur} reload={reload} /> : <LbSsl s={cur} reload={reload} />)}
+      {server && tab === "domains" && (doms ? <ServerDomains server={cur} list={list} setList={setList} saved={doms.rows} onCheck={recheck} busy={checking} onCert={getCert} certBusy={certBusy}
+        cert={lbCert?.st === "active" && lbCert.dom ? { domain: lbCert.dom, enabled: !!cur.ssl_enabled } : null} />
         : <p className="text-[11px] text-slate-500">Loading…</p>)}
       {server && tab === "details" && (
         <div className="grid sm:grid-cols-2 gap-3">
@@ -661,11 +731,11 @@ export default function Servers({ view, addTick }) {
               <ProxyBadge s={main} rows={rows} /><Status value={online(main) ? "online" : "offline"} testid="main-server-status" />
               <div className="flex items-center gap-0.5 p-0.5 ml-1 rounded-lg bg-white/[0.03] border border-white/[0.06]">
                 <IconBtn icon={Wrench} title="Server tools" onClick={() => setTools(main)} data-testid="main-server-tools-btn" />
-                <IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(main)} data-testid="main-server-edit-btn" />
+                <IconBtn icon={Pencil} title="Edit" onClick={() => setEdit({ s: main })} data-testid="main-server-edit-btn" />
               </div>
             </>} />
           <div className="pl-5 pr-4 sm:pr-5 py-4 bg-black/15"><Load s={main} wide /></div>
-          <SslCard main={main} reload={load} />
+          <CertRow s={main} onManage={() => setEdit({ s: main, tab: "ssl" })} />
         </Shell>
       )}
 
@@ -694,8 +764,8 @@ export default function Servers({ view, addTick }) {
               </>}
               badges={<><HealthBadge s={s} /><LinkBadge s={s} /><ProxyBadge s={s} rows={rows} /><Status value={srvStatus(s)} testid={`lb-status-${s.id}`} /></>} />
             <div className="pl-5 pr-4 sm:pr-5 py-4 bg-black/15"><Load s={s} /></div>
-            <LbSsl s={s} reload={load} />
-            <Foot s={s} p="lb" onLog={() => setLog(s.id)} onTools={() => setTools(s)} onUpdate={() => update(s)} onEdit={() => setEdit(s)} onDel={() => setDel(s)} />
+            <CertRow s={s} onManage={() => setEdit({ s, tab: "ssl" })} />
+            <Foot s={s} p="lb" onLog={() => setLog(s.id)} onTools={() => setTools(s)} onUpdate={() => update(s)} onEdit={() => setEdit({ s })} onDel={() => setDel(s)} />
           </Shell>
         ))}
       </div>
@@ -712,7 +782,7 @@ export default function Servers({ view, addTick }) {
             </div>
             <div className="flex items-center gap-2">
               {s.enable_proxy ? <ProxyBadge s={s} rows={rows} /> : <span className="text-[11px] font-mono text-slate-500" data-testid={`proxy-target-off-${s.id}`}>Enable proxy: off</span>}
-              <IconBtn icon={Pencil} title="Edit (Enable proxy)" onClick={() => setEdit(s)} data-testid={`proxy-target-edit-${s.id}`} />
+              <IconBtn icon={Pencil} title="Edit (Enable proxy)" onClick={() => setEdit({ s })} data-testid={`proxy-target-edit-${s.id}`} />
             </div>
           </div>
         ))}
@@ -737,14 +807,14 @@ export default function Servers({ view, addTick }) {
               </>}
               badges={<><HealthBadge s={s} /><Status value={srvStatus(s)} testid={`proxy-status-${s.id}`} /></>} />
             <div className="pl-5 pr-4 sm:pr-5 py-4 bg-black/15"><Load s={s} /></div>
-            <Foot s={s} p="proxy" onLog={() => setLog(s.id)} onTools={() => setTools(s)} onUpdate={() => update(s)} onEdit={() => setEdit(s)} onDel={() => setDel(s)} />
+            <Foot s={s} p="proxy" onLog={() => setLog(s.id)} onTools={() => setTools(s)} onUpdate={() => update(s)} onEdit={() => setEdit({ s })} onDel={() => setDel(s)} />
           </Shell>
         ))}
       </div>
       </>}
 
       <AddServer open={!!add} server={add?.server} kind={add?.kind} relay={!!add?.relay} rows={rows} onClose={() => setAdd(null)} onCreated={(r) => { setAdd(null); load(); setLog(r.id); }} />
-      <EditServer server={edit} rows={rows} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} />
+      <EditServer server={edit?.s} startTab={edit?.tab} rows={rows} reload={load} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); load(); }} />
       <LogModal id={log} onClose={() => setLog(null)} />
       <ServerTools server={tools} onClose={() => setTools(null)} onReinstall={(s) => setAdd({ server: s })} onLog={setLog} />
       <Confirm open={!!allAct} busy={allBusy} title={allAct === "update_binaries" ? "Update all binaries" : "Restart all services"} onCancel={() => setAllAct(null)} onConfirm={runAll}

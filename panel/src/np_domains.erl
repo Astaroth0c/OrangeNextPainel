@@ -1,6 +1,6 @@
 -module(np_domains).
 -export([parse/1, host/1, base/3, default/0, lookup/1, list/1, links/1, server_list/2, save/4, recheck/2, check/1,
-         make_first/1, lb_urls/2, probe/1]).
+         make_first/1, lb_urls/2, probe/1, cert/4]).
 
 %% Servers > Edit server > Domains, like XC VM's "Domains & IPs": an ordered list per server (main and load balancers) of
 %% the addresses viewers use, pointed to it, behind Cloudflare or behind a reverse proxy. Main server: the first one goes
@@ -73,18 +73,47 @@ index() ->
 
 changed() -> np_cache:ldel(domains), np_cluster:invalidate(), np_cache:bump().
 
+-define(ISO(C), "to_char(" C " AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')").
+
 rows(Sid) ->
-    np_db:rows("SELECT id, address, check_status, check_detail, extract(epoch FROM checked_at)::bigint AS checked_at "
-               "FROM domains WHERE server_id = $1 ORDER BY position, id", [Sid]).
+    np_db:rows("SELECT id, address, playlist, ssl_status, " ?ISO("ssl_expires") " AS ssl_expires, check_status, check_detail, "
+               "extract(epoch FROM checked_at)::bigint AS checked_at FROM domains WHERE server_id = $1 ORDER BY position, id", [Sid]).
 
 server(Sid) -> case [S || S = #{<<"id">> := I} <- np_cluster:servers(), I =:= Sid] of [S | _] -> S; [] -> undefined end.
 
-%% the main server's domains (lookups, copying a line's links): the first one is the default
+main_ssl() ->
+    hd(np_db:rows("SELECT ip, domain, ssl_status, ssl_enabled, " ?ISO("ssl_expires") " AS ssl_expires FROM servers WHERE id = 1", [])).
+
+%% the main server's domains (lookups, a line's playlist, Edit server): the first one is the default and is always
+%% offered for playlists; each one says how a playlist can reach it (http / https: its own certificate, the server's
+%% certificate when it is the same name, or a full https address with a proxy in front)
 list(Req) ->
-    Rows = [R#{<<"base">> => base(A, Req, auto), <<"default">> => N =:= 1} || {N, R = #{<<"address">> := A}} <- lists:enumerate(rows(1))],
+    M = main_ssl(),
+    Rows = [offer(cover(R#{<<"base">> => base(A, Req, auto), <<"default">> => N =:= 1, <<"playlist">> => N =:= 1 orelse P}, M), M)
+            || {N, R = #{<<"address">> := A, <<"playlist">> := P}} <- lists:enumerate(rows(1))],
     #{<<"default">> => case Rows of [#{<<"address">> := F} | _] -> F; [] -> <<>> end, <<"rows">> => Rows}.
 
-links(Req) -> [maps:with([<<"address">>, <<"base">>, <<"default">>], R) || R <- maps:get(<<"rows">>, list(Req))].
+%% the server's certificate (Edit server > SSL certificate) covers the domain of the same name
+cover(R = #{<<"address">> := A}, #{<<"domain">> := D, <<"ssl_status">> := <<"active">>, <<"ssl_expires">> := E}) when D =/= <<>> ->
+    case host(A) =:= D of
+        true -> R#{<<"ssl_status">> => <<"active">>, <<"ssl_expires">> => E, <<"ssl_main">> => true};
+        false -> R#{<<"ssl_main">> => false}
+    end;
+cover(R, _) -> R#{<<"ssl_main">> => false}.
+
+offer(R = #{<<"address">> := A, <<"ssl_status">> := St}, #{<<"ssl_enabled">> := On}) ->
+    {Http, Https} = case binary:split(A, <<"://">>) of
+                        [<<"https">>, _] -> {null, A};
+                        [_, _] -> {A, null};
+                        [H] -> {base(H, none, http),
+                                case On =:= true andalso St =:= <<"active">> andalso binary:match(H, <<":">>) =:= nomatch of
+                                    true -> <<"https://", H/binary, ":", (integer_to_binary(np_util:si(<<"https_port">>, 25463)))/binary>>;
+                                    false -> null
+                                end}
+                    end,
+    R#{<<"http">> => Http, <<"https">> => Https}.
+
+links(Req) -> [maps:with([<<"address">>, <<"base">>, <<"default">>, <<"playlist">>, <<"http">>, <<"https">>], R) || R <- maps:get(<<"rows">>, list(Req))].
 
 %% Edit server > Domains
 server_list(Sid, Req) ->
@@ -104,22 +133,29 @@ save(Sid, L, U, Ip) when is_list(L) ->
     end;
 save(_, _, _, _) -> {error, 400, <<"domains: a list of addresses">>}.
 
+%% a domain of the list: "tv.example.com" or {"address": ..., "playlist": offered when a playlist is downloaded}
+item(#{<<"address">> := X} = M) -> {X, maps:get(<<"playlist">>, M, true) =/= false};
+item(X) -> {X, true}.
+
 save1(Sid, L, U, Ip) ->
-    P = [{X, parse(X)} || X <- L],
-    case [X || {X, error} <- P] of
+    P = [{X, Pl, parse(X)} || {X, Pl} <- [item(I) || I <- L]],
+    case [X || {X, _, error} <- P] of
         [Bad | _] -> {error, 400, iolist_to_binary([case is_binary(Bad) of true -> Bad; false -> <<"?">> end, ": ", ?BAD])};
         [] ->
-            Addrs = dedup([A || {_, {ok, A}} <- P], []),
+            Items = dedup([{A, Pl} || {_, Pl, {ok, A}} <- P], []),
+            Addrs = [A || {A, _} <- Items],
             case np_db:rows("SELECT d.address, s.name FROM domains d JOIN servers s ON s.id = d.server_id "
                             "WHERE d.server_id <> $1 AND d.address = ANY($2::text[]) LIMIT 1", [Sid, Addrs]) of
                 [#{<<"address">> := A, <<"name">> := N}] -> {error, 400, <<A/binary, " is already a domain of ", N/binary>>};
                 [] ->
-                    Before = [A || #{<<"address">> := A} <- rows(Sid)],
+                    Old = rows(Sid),
+                    Before = [A || #{<<"address">> := A} <- Old],
                     case np_db:tx(fun(C) ->
                                           np_db:cq(C, "DELETE FROM domains WHERE server_id = $1 AND NOT (address = ANY($2::text[]))", [Sid, Addrs]),
-                                          [np_db:cq(C, "INSERT INTO domains(address, server_id, position) VALUES ($1, $2, $3) ON CONFLICT (address) "
-                                                       "DO UPDATE SET position = EXCLUDED.position WHERE domains.server_id = EXCLUDED.server_id", [A, Sid, N])
-                                           || {N, A} <- lists:enumerate(0, Addrs)],
+                                          [np_db:cq(C, "INSERT INTO domains(address, server_id, position, playlist) VALUES ($1, $2, $3, $4) ON CONFLICT (address) "
+                                                       "DO UPDATE SET position = EXCLUDED.position, playlist = EXCLUDED.playlist WHERE domains.server_id = EXCLUDED.server_id",
+                                                    [A, Sid, N, N =:= 0 orelse Pl])
+                                           || {N, {A, Pl}} <- lists:enumerate(0, Items)],
                                           ok
                                   end) of
                         ok ->
@@ -127,6 +163,10 @@ save1(Sid, L, U, Ip) ->
                             np_log:act(U, Ip, <<"update">>, <<"domains">>, Sid, #{<<"server_id">> => Sid, <<"domains">> => Addrs}),
                             New = [I || #{<<"id">> := I, <<"address">> := A} <- rows(Sid), not lists:member(A, Before)],
                             _ = New =/= [] andalso spawn(fun() -> [recheck(Sid, I) || I <- New] end),
+                            %% a removed domain's own certificate goes too (no renewal attempts for a name that may not point here anymore)
+                            Kept = [host(A) || A <- Addrs],
+                            Gone = lists:usort([host(A) || #{<<"address">> := A, <<"ssl_status">> := S} <- Old, S =/= <<>>, not lists:member(A, Addrs)]) -- Kept,
+                            _ = Gone =/= [] andalso spawn(fun() -> [np_certwatch:cmd(["drop", binary_to_list(H)]) || H <- Gone] end),
                             ok;
                         E -> E
                     end
@@ -134,7 +174,50 @@ save1(Sid, L, U, Ip) ->
     end.
 
 dedup([], Acc) -> lists:reverse(Acc);
-dedup([A | T], Acc) -> case lists:member(A, Acc) of true -> dedup(T, Acc); false -> dedup(T, [A | Acc]) end.
+dedup([X = {A, _} | T], Acc) -> case lists:keymember(A, 1, Acc) of true -> dedup(T, Acc); false -> dedup(T, [X | Acc]) end.
+
+%% Edit server > Domains & IPs > Get certificate (main server): a Let's Encrypt certificate of the domain's own, served
+%% by name next to the server's certificate and renewed with it 30 days before it expires (np_certwatch + daily timer)
+cert(1, Id, U, Ip) ->
+    case np_db:rows("SELECT address, ssl_status FROM domains WHERE id = $1 AND server_id = 1", [Id]) of
+        [#{<<"ssl_status">> := <<"issuing">>}] -> {error, 409, <<"A certificate request is already running for this domain">>};
+        [#{<<"address">> := A}] ->
+            H = host(A),
+            case cert_check(H) of
+                ok ->
+                    np_db:q("UPDATE domains SET ssl_status = 'issuing' WHERE id = $1", [Id]),
+                    np_log:act(U, Ip, <<"ssl_issue">>, <<"domains">>, Id, #{<<"domain">> => H}),
+                    spawn(fun() -> run_cert(Id, H) end),
+                    ok;
+                E -> E
+            end;
+        [] -> {error, 404, <<"Unknown domain">>}
+    end;
+cert(_, _, _, _) -> {error, 400, <<"A load balancer gets its certificate in its SSL certificate tab">>}.
+
+cert_check(H) ->
+    #{<<"ip">> := Ip, <<"domain">> := D, <<"ssl_status">> := St} = main_ssl(),
+    case re:run(H, "^([a-z0-9-]{1,63}\\.)+[a-z]{2,63}$", [{capture, none}]) of
+        nomatch -> {error, 400, <<"Let's Encrypt gives certificates to domain names only, not to IP addresses">>};
+        match when H =:= D, St =:= <<"active">> -> {error, 400, <<H/binary, " already has the server's certificate (tab SSL certificate)">>};
+        match ->
+            %% port 80 must reach this server: pointed to it, or a proxied record (Cloudflare...) that forwards port 80
+            case lists:member(Ip, resolve(H)) orelse probe(<<"http://", H/binary>>) =/= none of
+                true -> ok;
+                false -> {error, 400, <<H/binary, " does not reach this server on port 80 yet. Point it to ", Ip/binary,
+                                        " (or use a proxied record that forwards port 80 to it) and wait a few minutes.">>}
+            end
+    end.
+
+run_cert(Id, H) ->
+    {Code, Out} = np_certwatch:cmd(["domain", binary_to_list(H)]),
+    case {Code, re:run(Out, "EXPIRES=(\\S+)", [{capture, all_but_first, binary}])} of
+        {0, {match, [E]}} -> np_db:q("UPDATE domains SET ssl_status = 'active', ssl_expires = $2::text::timestamptz WHERE id = $1", [Id, E]);
+        _ ->
+            Last = lists:last([<<"the certificate request stopped">> | [L || L <- binary:split(string:trim(Out), <<"\n">>, [global]), L =/= <<>>]]),
+            np_db:q("UPDATE domains SET ssl_status = $2 WHERE id = $1", [Id, <<"failed: ", (binary:part(Last, 0, min(300, byte_size(Last))))/binary>>])
+    end,
+    changed().
 
 %% Servers > Domain & SSL > "Use this domain in playlists": that domain goes first in the main server's list
 make_first(D) ->

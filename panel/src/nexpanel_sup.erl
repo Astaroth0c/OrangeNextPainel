@@ -18,6 +18,7 @@ init([]) ->
         #{id => np_pg, start => {pg, start_link, [np_links]}},
         #{id => np_sync, start => {np_sync, start_link, []}},
         #{id => np_lbwatch, start => {np_lbwatch, start_link, []}},
+        #{id => np_certwatch, start => {np_certwatch, start_link, []}},
         #{id => np_resale, start => {np_resale, start_link, []}},
         #{id => np_alerts, start => {np_alerts, start_link, []}},
         #{id => np_remind, start => {np_remind, start_link, []}},

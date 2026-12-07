@@ -1,7 +1,7 @@
 {
   "name": "nexpanel-web",
   "private": true,
-  "version": "1.2.184",
+  "version": "1.2.185",
   "type": "module",
   "scripts": {
     "dev": "vite",

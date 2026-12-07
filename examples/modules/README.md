@@ -56,6 +56,8 @@ migrations/*.sql     run once each, in name order, each in its own transaction (
 uninstall.sql        optional, run when the module is uninstalled without "Keep its data"
 web/                 the module's pages (web/index.html), shown inside the panel
 server/              the module's program (any language available on the server)
+requirements.txt     optional, Python libraries (or server/requirements.txt): installed in the module's .venv
+package.json         optional, Node.js "dependencies" (or server/package.json): installed in its node_modules
 ```
 
 ## module.json
@@ -72,7 +74,7 @@ server/              the module's program (any language available on the server)
   "settings": [{ "key": "title", "label": "Page title", "type": "text", "default": "Team notes" }],  // text, number, toggle, password
   "cron": [{ "every": 300, "path": "/cron" }],                // POST to the program every N seconds (10 min.)
   "events": ["activity", "stream", "line"],                   // POST /events (see Events); true = activity + stream
-  "requires": { "api": 2 },                                   // refused by an older panel (see Kept across updates)
+  "requires": { "api": 2, "packages": ["ffmpeg"] },          // older panel refused (see Kept across updates); system packages (see Libraries)
   "permissions": ["lines"],                                   // act in the panel like an admin on these pages
   "hooks": { "connect": "/connect" },                         // accept or refuse each new connection
   "ui": {                                                     // more places in the admin pages
@@ -114,9 +116,33 @@ The program runs as its own process, next to the panel (never inside it): a cras
 - **Go (recommended)**: one file, nothing to install on the server, about 10 MB of memory, starts at once. Build it for the
   server: `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o server/app ./server` and set `"command": ["server/app"]`
   (the panel makes it executable).
-- Python / Node: fine for small modules, but the interpreter must be installed on the server and uses 3-5x more memory.
+- Python / Node: fine for small modules, but the interpreter uses 3-5x more memory. The panel installs the interpreter
+  and the libraries itself (see Libraries).
 - Not Erlang: it would have to run inside the panel itself.
 - No program at all (only pages + tables + the SDK below): costs nothing.
+
+### Libraries
+
+The panel installs what the module needs, after the admin confirmed the install (or the update), before its program
+starts. Everything is listed in the safety check first.
+
+| What | Where it goes |
+|---|---|
+| `requirements.txt` (or `server/requirements.txt`) | `pip install -r` in the module's own `.venv`; `"command": ["python3", ...]` then runs the `.venv` Python |
+| `package.json` "dependencies" (or `server/package.json`) | `npm ci` (with a `package-lock.json`) or `npm install`, without the devDependencies, in the `node_modules` next to it |
+| `"requires": {"packages": ["ffmpeg", "imagemagick"]}` | system packages (apt) for the whole server, installed as administrator from the server's own sources (30 max) |
+
+- Added by themselves when missing: `python3-venv` (requirements.txt), `npm` (package.json) and the interpreter of
+  `"command"` (`node`, `python3`, `php`, `ruby`, `perl`).
+- System packages: nothing is removed or downgraded, the services of new packages are not started during the install,
+  and the packages that change the network, the firewall or the boot of the server are refused. They stay after the
+  module is uninstalled or goes back.
+- The program gets `.venv/bin` and `node_modules/.bin` first in its `PATH` (and `VIRTUAL_ENV`).
+- A library that fails does not stop the install: the module row shows **Libraries failed** with the reason, the full
+  output is in the program log, and **Install again** retries (the admin's password again).
+- Libraries from outside PyPI / the npm registry (`--index-url`, `git+https://`, `github:`...) are a point to check.
+- `.venv` and `node_modules` are not part of the update's list of changed files; an update installs them again for the
+  new files, Go back brings back the previous ones.
 
 Requests of the module pages to `/api/admin/modules/ID/api/X` reach the program as `/X` with `x-np-user`
 (the logged-in admin: `{"id", "username", "role"}`). `POST /cron`, `POST /events` and the hooks come from the panel (no

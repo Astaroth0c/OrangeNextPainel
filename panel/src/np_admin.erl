@@ -76,7 +76,9 @@ pcall(Req, F) ->
 
 servers_json() ->
     {ok, J} = np_db:json("SELECT coalesce(json_agg(to_jsonb(s) - 'api_key' - 'install_log' || jsonb_build_object('domains', "
-                         "ARRAY(SELECT d.address FROM domains d WHERE d.server_id = s.id ORDER BY d.position, d.id)) ORDER BY id), '[]') FROM servers s", []),
+                         "ARRAY(SELECT d.address FROM domains d WHERE d.server_id = s.id ORDER BY d.position, d.id), 'domain_certs', "
+                         "(SELECT coalesce(jsonb_agg(jsonb_build_object('address', d.address, 'status', d.ssl_status, 'expires', d.ssl_expires) ORDER BY d.position, d.id), '[]') "
+                         "FROM domains d WHERE d.server_id = s.id AND d.ssl_status <> '')) ORDER BY id), '[]') FROM servers s", []),
     [R#{<<"health">> => np_lbwatch:state(I),
         <<"live">> => case np_cluster:node_stats(I) of
                           undefined -> null;
@@ -134,6 +136,12 @@ handle(<<"PUT">>, [<<"servers">>, Id, <<"domains">>], Req, U) ->
 handle(<<"POST">>, [<<"servers">>, Id, <<"domains">>, Did, <<"check">>], Req, _U) ->
     I = np_util:int(Id, 0),
     domains_reply(Req, I, np_domains:recheck(I, np_util:int(Did, 0)));
+%% Edit server > Domains & IPs > Get certificate: a Let's Encrypt certificate of that domain's own (main server)
+handle(<<"POST">>, [<<"servers">>, Id, <<"domains">>, Did, <<"ssl">>], Req, U) ->
+    I = np_util:int(Id, 0),
+    Res = np_domains:cert(I, np_util:int(Did, 0), U, np_util:ip(Req)),
+    _ = Res =:= ok andalso ssl_on(1, false),
+    domains_reply(Req, I, Res);
 handle(<<"POST">>, [<<"servers">>], Req, U) ->
     {B, R} = np_util:body(Req),
     Ip = string:trim(maps:get(<<"ip">>, B, <<>>)),
@@ -627,6 +635,9 @@ handle(<<"POST">>, [<<"modules">>, Id, <<"update">>], Req, U) -> mod_reply(Req, 
 handle(<<"POST">>, [<<"modules">>, Id, <<"rollback">>], Req, U) ->
     {B, R} = np_util:body(Req),
     mod_reply(R, np_modules:rollback(Id, maps:get(<<"password">>, B, <<>>), {U, np_util:ip(R)}));
+handle(<<"POST">>, [<<"modules">>, Id, <<"libraries">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    mod_reply(R, np_modules:libraries(Id, maps:get(<<"password">>, B, <<>>), {U, np_util:ip(R)}));
 handle(<<"POST">>, [<<"modules">>, Id, <<"enable">>], Req, U) ->
     {B, R} = np_util:body(Req),
     mod_reply(R, np_modules:enable(Id, maps:get(<<"enabled">>, B, true) =:= true, maps:get(<<"password">>, B, <<>>), {U, np_util:ip(R)}));

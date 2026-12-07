@@ -85,11 +85,21 @@ kept whatever the answer. A domain belongs to one server only.
 
 - **Main server**: the **first** domain goes in playlists and apps. An app connected on another domain of the list keeps
   that domain in everything it gets back (player API, M3U, EPG, MAG, Enigma2). No domain: links keep the address the app
-  connected with. Domain & SSL > "Use this domain in playlists and apps" puts the domain first.
-- **Load balancer**: its viewers are sent to the **first** domain instead of its IP. No domain: its IP, as before.
+  connected with. Edit server > SSL certificate > "Use this address in playlists and apps" puts the domain first.
+- **Offered for playlists** (main server): tick the domains to choose from when you give a line's playlist; the first
+  one is always offered. **Lines > Playlist** opens a picker: the domain (and the reseller's domain), HTTP or HTTPS,
+  then copy or download the M3U link.
+- **Get certificate** (main server, 1.2.185+): each domain can get a free Let's Encrypt certificate of its own (port 80
+  must reach the server, directly or through a proxied record). The engine serves each domain its certificate by name
+  (SNI), next to the server's certificate (Edit server > SSL certificate). All of them renew by themselves 30 days
+  before they expire (the panel checks every 6 hours, plus the daily `nexpanel-cert.timer`). A domain removed from the
+  list takes its certificate with it. HTTPS is offered for a domain once it has a certificate and SSL is on.
+- **Load balancer**: its viewers are sent to the **first** domain instead of its IP. No domain: its IP, as before; with
+  an SSL certificate (sslip.io or its domain) its HTTPS viewers get that name, which Domains & IPs shows, and "Add to
+  the list" makes it the first domain for every viewer.
 - Write `tv.example.com` to use the server's ports, or the full address (`https://tv.example.com`,
   `http://tv.example.com:8080`) when a proxy in front uses other ports. On a load balancer, a full https address is
-  used for HTTP and HTTPS viewers; otherwise HTTPS viewers get the address of its certificate (Domain & SSL).
-- **Lines > Copy M3U link** offers the line's link on each domain of the main server.
+  used for HTTP and HTTPS viewers; otherwise HTTPS viewers get the address of its certificate (Edit server > SSL
+  certificate).
 - **Reseller domains**: the admin assigns one in **Resellers > Edit > Their own domain** (one of your domains or theirs,
   same check). Their lines' links and apps use it; sub-resellers keep the panel's first domain.

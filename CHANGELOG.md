@@ -3,6 +3,42 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.185
+
+### SSL certificates in Edit server
+- **The certificate is managed in Servers > Edit server > SSL certificate** (main server and load balancers): Enable SSL,
+  the free sslip.io address or your own domain, Verify and Get certificate. The server card only shows the certificate:
+  HTTPS active / HTTP only / failed, the HTTPS address, the expiry date and when it renews, with a Manage button.
+- **Certificates renew by themselves 30 days before they expire.** Main server: the panel reads the real expiry date of
+  each certificate every 6 hours and renews it itself, on top of the daily renewal timer. Load balancers: their engine
+  renews theirs. The card warns when a renewal is late (port 80 must reach the server).
+
+### Modules install their libraries
+- **The libraries a module needs are installed with it**, after you confirm the install or the update and before its
+  program starts: Python libraries from its `requirements.txt` (in its own `.venv`, used by its program), Node.js
+  libraries from its `package.json` (in its own `node_modules`), and system packages listed in module.json
+  (`"requires": {"packages": [...]}`, apt, as administrator). What they need is added by itself: python3-venv, npm,
+  the program's interpreter.
+- **The safety check lists them before you confirm**: the system packages (those already installed are marked), the
+  Python and Node.js libraries, and a point to check for system packages and for libraries taken from outside PyPI or
+  the npm registry. System packages that would change the network, the firewall or the boot are refused, nothing is
+  removed, and new services are not started during the install.
+- **A library that fails does not stop the install**: the module row shows "Libraries failed" with the reason (the
+  whole output is in the program log), and "Install again" retries them.
+
+### Domains for playlists, and a certificate per domain
+- **Edit server > Domains & IPs > "Offered for playlists"**: tick the domains you want to choose from when you give a
+  line's playlist (the first domain is always offered). Lines > Playlist now opens a picker: the domain (and the
+  reseller's domain), HTTP or HTTPS, then copy or download the M3U link.
+- **Get certificate on each domain of the main server**: a free Let's Encrypt certificate of its own (port 80 must reach
+  the server, directly or through a proxied record). The engine serves each domain its certificate by name, next to the
+  server's certificate, and all of them renew 30 days ahead. The domain shows its state (requesting, valid until,
+  failed with the reason, or covered by the server's certificate), the main card counts them, and a domain removed from
+  the list takes its certificate with it. Playlists offer HTTPS on a domain once it has a certificate and SSL is on.
+- **A load balancer with no domain listed shows the name of its SSL certificate** (its sslip.io address or its domain)
+  in Domains & IPs and on its card, instead of "No domain": HTTPS viewers are sent to that name, HTTP viewers keep its
+  IP. "Add to the list" makes it its first domain, for every viewer.
+
 ## 1.2.184
 
 ### Domains in Edit server (like XC VM)

@@ -5,7 +5,7 @@
 %% Each install / update: the module is checked first (np_modscan), the admin reads the report and confirms, a copy of the
 %% database is made, then it is installed; "Go back" restores that copy and the previous files.
 -export([start_link/0, init/1, handle_call/3, handle_cast/2, handle_info/2, terminate/2]).
--export([list/0, market/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/5, discard/1, job/1, rollback/3, check_updates/0,
+-export([list/0, market/0, menu/0, review_zip/3, review_github/3, review_update/3, confirm/5, discard/1, job/1, rollback/3, libraries/3, check_updates/0,
          example/0, example_zip/0, review_example/2, viewer_source/2,
          enable/4, uninstall/3, save_settings/3, logs/1, proxy/3, frame_ticket/1, static/2, sdk/3, event/2,
          wants/1, connect_ok/1, ui/0, panel_ui/1, reseller_menu/0, reseller_frame/1, reseller_proxy/3]).
@@ -34,12 +34,12 @@ init([]) ->
 list() ->
     Run = gen_server:call(?MODULE, running),
     [M#{<<"running">> => maps:is_key(Id, Run), <<"update_available">> => newer(maps:get(<<"latest">>, M), maps:get(<<"version">>, M)),
-        <<"manifest">> => jd(maps:get(<<"manifest">>, M)), <<"scan">> => jd(maps:get(<<"scan">>, M)),
+        <<"manifest">> => jd(maps:get(<<"manifest">>, M)), <<"scan">> => jd(maps:get(<<"scan">>, M)), <<"libraries">> => jd(maps:get(<<"libraries">>, M)),
         <<"settings">> => hide_secrets(jd(maps:get(<<"manifest">>, M)), jd(maps:get(<<"settings">>, M))),
         <<"secrets_set">> => [K || K <- secret_keys(jd(maps:get(<<"manifest">>, M))), maps:get(K, jd(maps:get(<<"settings">>, M)), <<>>) =/= <<>>],
         <<"rollback">> => case rollback_info(Id) of undefined -> null; I -> I end}
      || M = #{<<"id">> := Id} <- np_db:rows("SELECT id, name, version, description, author, author_url, source, repo, latest, enabled, manifest, settings, "
-                                           "scan, status, installed_at::text, updated_at::text FROM modules ORDER BY name", [])].
+                                           "scan, libraries, status, installed_at::text, updated_at::text FROM modules ORDER BY name", [])].
 
 menu() ->
     [#{<<"id">> => Id, <<"module">> => N, <<"label">> => maps:get(<<"label">>, E, N), <<"path">> => maps:get(<<"path">>, E, <<"/">>)}
@@ -283,7 +283,7 @@ stage(Bin, Src, U, Ip) ->
                                   <<"counts">> => #{<<"added">> => length(A), <<"removed">> => length(Rm), <<"changed">> => length(Ch)}},
                                 #{changed => sets:from_list(A ++ Ch), old_mf => jd(OMf)}}
                        end,
-        Report = np_modscan:scan(Root, Id, Mf, Opts),
+        Report = np_moddeps:add(np_modscan:scan(Root, Id, Mf, Opts), np_moddeps:plan(Root, Mf)),
         Done = [N || #{<<"name">> := N} <- np_db:rows("SELECT name FROM module_migrations WHERE module_id = $1", [Id])],
         Migs = [M || F <- lists:sort(filelib:wildcard(filename:join([Root, "migrations", "*.sql"]))), M <- [list_to_binary(filename:basename(F))],
                      not lists:member(M, Done)],
@@ -425,6 +425,8 @@ apply_install(Root, Src, Id, Mf, Backup, Report, U, Ip, Step) ->
         {error, E2} -> np_db:q("UPDATE modules SET enabled = false, status = $2 WHERE id = $1", [Id, <<"migration failed: ", E2/binary>>]),
                        throw(<<"Migration failed: ", E2/binary, ". The module is off; Go back restores the database copy made just before.">>)
     end,
+    Step(<<"libraries">>),
+    Libs = install_libs(Id, Dir, Mf),
     Step(<<"start">>),
     exec_bit(Dir, Mf),
     np_cache:bump(),
@@ -432,7 +434,40 @@ apply_install(Root, Src, Id, Mf, Backup, Report, U, Ip, Step) ->
     np_log:act(U, Ip, case Old of undefined -> <<"module_install">>; _ -> <<"module_update">> end, <<"modules">>, null,
                #{<<"id">> => Id, <<"version">> => Ver, <<"source">> => maps:get(<<"source">>, Src), <<"repo">> => maps:get(<<"repo">>, Src),
                  <<"check">> => maps:get(<<"level">>, Report), <<"backup">> => Backup}),
-    {ok, #{<<"id">> => Id, <<"name">> => Name, <<"version">> => Ver, <<"updated">> => Old =/= undefined, <<"backup">> => Backup}}.
+    {ok, #{<<"id">> => Id, <<"name">> => Name, <<"version">> => Ver, <<"updated">> => Old =/= undefined, <<"backup">> => Backup, <<"libraries">> => Libs}}.
+
+%% the libraries it needs (np_moddeps), before its program starts; their output goes to its program log
+install_libs(Id, Dir, Mf) ->
+    Res = np_moddeps:install(Dir, Mf, fun(L) -> gen_server:cast(?MODULE, {log, Id, L}) end),
+    np_db:q("UPDATE modules SET libraries = $2::jsonb WHERE id = $1", [Id, np_util:enc(Res)]),
+    Res.
+
+%% "Install again" on the module row: its libraries only, then its program restarts
+libraries(Id, Pw, {U, Ip}) ->
+    case {np_db:row("SELECT manifest FROM modules WHERE id = $1", [Id]), unlock(U, Ip, Pw)} of
+        {undefined, _} -> {error, <<"Unknown module">>};
+        {_, {error, _} = E} -> E;
+        {#{<<"manifest">> := Mf}, ok} ->
+            Tok = token(),
+            case gen_server:call(?MODULE, {job_start, Tok, Id}) of
+                busy -> {error, <<"This module is already being installed or restored">>};
+                ok -> spawn(fun() -> run_libraries(Tok, Id, jd(Mf), U, Ip) end), {ok, #{<<"job">> => Tok}}
+            end
+    end.
+
+run_libraries(Tok, Id, Mf, U, Ip) ->
+    Step = fun(S) -> gen_server:cast(?MODULE, {job, Tok, #{<<"step">> => S}}) end,
+    Res = try
+              Step(<<"libraries">>),
+              Libs = install_libs(Id, mdir(Id), Mf),
+              Step(<<"start">>),
+              gen_server:call(?MODULE, {restart, Id}, 30000),
+              np_log:act(U, Ip, <<"module_libraries">>, <<"modules">>, null, #{<<"id">> => Id, <<"ok">> => maps:get(<<"ok">>, Libs, true)}),
+              #{<<"done">> => true, <<"result">> => #{<<"id">> => Id, <<"libraries">> => Libs}}
+          catch C:Er:St -> logger:error("module libraries ~p:~p ~p", [C, Er, St]),
+                           #{<<"done">> => true, <<"error">> => <<"The libraries could not be installed (see the panel log)">>}
+          end,
+    gen_server:cast(?MODULE, {job, Tok, Res}).
 
 %% ---------------------------------------------------------------- Go back (database copy + previous files)
 
@@ -1144,6 +1179,7 @@ handle_cast({job, Tok, Upd}, S = #{jobs := Jobs}) ->
         error -> {noreply, S}
     end;
 handle_cast({event, Type, Data}, S) -> dispatch(Type, Data, S), {noreply, S};
+handle_cast({log, Id, Line}, S) -> {noreply, log(Id, Line, S)};
 handle_cast(_, S) -> {noreply, S}.
 
 handle_info(boot, S) ->
@@ -1210,7 +1246,7 @@ start_mod1(Id, S = #{run := Run}, Back) ->
                 [Exe0 | Args] ->
                     Dir = filename:join(dir(), binary_to_list(Id)),
                     Exe = case binary:match(Exe0, <<"/">>) of
-                              nomatch -> os:find_executable(binary_to_list(Exe0));
+                              nomatch -> np_moddeps:exe(Dir, Exe0);
                               _ -> filename:join(Dir, Exe0)
                           end,
                     case Exe of
@@ -1221,7 +1257,7 @@ start_mod1(Id, S = #{run := Run}, Back) ->
                             Env = [{"NP_MODULE_ID", binary_to_list(Id)}, {"NP_MODULE_PORT", integer_to_list(Tcp)}, {"NP_MODULE_DIR", Dir},
                                    {"NP_MODULE_SECRET", binary_to_list(Secret)}, {"NP_MODULE_SETTINGS", binary_to_list(np_util:enc(Set))}, {"NP_MODULE_API", integer_to_list(?API)},
                                    {"NP_PANEL_URL", "http://127.0.0.1:" ++ np_util:env("NP_HTTP_PORT")}, {"DATABASE_URL", db_url()}
-                                   | [{K, os:getenv(K, "")} || K <- ["NP_DB_HOST", "NP_DB_PORT", "NP_DB_NAME", "NP_DB_USER", "NP_DB_PASS"]]],
+                                   | [{K, os:getenv(K, "")} || K <- ["NP_DB_HOST", "NP_DB_PORT", "NP_DB_NAME", "NP_DB_USER", "NP_DB_PASS"]]] ++ np_moddeps:env(Dir),
                             try open_port({spawn_executable, Exe}, [{args, [binary_to_list(A) || A <- Args]}, {cd, Dir}, {env, Env}, exit_status, stderr_to_stdout, {line, 2000}, binary]) of
                                 Port ->
                                     Gen = erlang:unique_integer([positive]),

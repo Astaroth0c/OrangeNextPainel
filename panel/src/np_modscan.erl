@@ -45,8 +45,18 @@ files(Root) ->
 
 rel(F) -> case unicode:characters_to_binary(F) of B when is_binary(B) -> B; _ -> list_to_binary([C band 255 || C <- F]) end.
 
-hashes(Root) ->
-    maps:from_list([{F, crypto:hash(sha256, case file:read_file(filename:join(Root, F)) of {ok, B} -> B; _ -> <<>> end)} || F <- files(Root)]).
+%% (not the libraries installed with it: .venv, node_modules)
+hashes(Root0) ->
+    Root = case Root0 of B0 when is_binary(B0) -> binary_to_list(B0); L0 -> L0 end,
+    maps:from_list([{rel(F), crypto:hash(sha256, case file:read_file(filename:join(Root, F)) of {ok, B} -> B; _ -> <<>> end)} || F <- walk(Root, "")]).
+
+walk(Root, Rel) ->
+    case file:list_dir(filename:join(Root, Rel)) of
+        {ok, Ns} ->
+            lists:append([case filelib:is_dir(filename:join(Root, P)) of true -> walk(Root, P); false -> [P] end
+                          || N <- lists:sort(Ns), N =/= ".venv", N =/= "node_modules", P <- [case Rel of "" -> N; _ -> filename:join(Rel, N) end]]);
+        _ -> []
+    end.
 
 rank(#{<<"level">> := L, <<"file">> := F}) -> {case L of <<"critical">> -> 0; <<"warning">> -> 1; _ -> 2 end, F}.
 

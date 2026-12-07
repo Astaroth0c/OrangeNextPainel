@@ -7,7 +7,7 @@ import ResourcePage, { useLookups } from "../Resource";
 import { BouquetOrder, Button, CopyBtn, Field, Go, IconBtn, Input, Modal, Select, Status, Textarea, useCopy, useToast } from "../ui";
 import { RefundBtn } from "./Support";
 import { ExtendModal } from "../ExtendLine";
-import { LinksModal, ResellerDomain, linkBases } from "./Domains";
+import { PlaylistModal, ResellerDomain, playlistOptions } from "./Domains";
 
 export const FORMATS = [{ value: "ts", label: "MPEG-TS" }, { value: "m3u8", label: "HLS" }];
 // Resellers > Their own domain: "tv.example.com" or a full address
@@ -92,9 +92,10 @@ export function Lines() {
       rowActions={(r, ctx) => (
         <>
           <NoteBtn line={r} base="/admin" admin onDone={ctx.reload} />
-          <IconBtn icon={Link2} title="Copy M3U link" data-testid={`copy-m3u-${r.id}`} onClick={() => {
-            const items = linkBases(lk.domains, info.public_url, r.owner_dns && dnsBase(r.owner_dns)).map((b) => ({ label: b.label, url: m3uFor(b.base, r) }));
-            if (items.length > 1) setLinks({ line: r, items }); else copy(items[0].url, "M3U link");
+          <IconBtn icon={Link2} title="Playlist (M3U link)" data-testid={`copy-m3u-${r.id}`} onClick={() => {
+            const opts = playlistOptions(lk.domains, info.public_url, r.owner_dns && dnsBase(r.owner_dns));
+            if (!opts.length) return;
+            if (opts.length > 1 || opts[0].https) setLinks({ line: r, opts }); else copy(m3uFor(opts[0].http, r), "M3U link");
           }} />
           <IconBtn icon={CalendarPlus} title="Renew with a package" tone="success" data-testid={`extend-line-${r.id}`} onClick={() => setExt({ line: r, reload: ctx.reload })} />
           {r.owner_id && !r.is_trial && <RefundBtn line={r} base="/admin" onDone={ctx.reload} />}
@@ -102,7 +103,7 @@ export function Lines() {
       )}
     />
     <ExtendModal line={ext?.line} base="/admin" packages={lk.packages} toast={toast} onClose={() => setExt(null)} onDone={() => { ext.reload(); setExt(null); }} />
-    <LinksModal title={links ? `M3U links of ${links.line.username}` : ""} items={links?.items} onClose={() => setLinks(null)} />
+    <PlaylistModal title={links ? `Playlist of ${links.line.username}` : ""} opts={links?.opts} urlFor={(b) => (links ? m3uFor(b, links.line) : "")} onClose={() => setLinks(null)} />
     </>
   );
 }

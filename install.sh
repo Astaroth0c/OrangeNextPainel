@@ -352,6 +352,8 @@ Persistent=true
 WantedBy=timers.target
 EOF
 install -m 755 -o root -g root "$R/deploy/np-cert.sh" /usr/local/sbin/np-cert.sh
+# the system packages a module needs (accepted by the admin in its safety check)
+install -m 755 -o root -g root "$R/deploy/np-modpkg.sh" /usr/local/sbin/np-modpkg.sh
 # one-click updates: the panel drops a request file, systemd starts the updater as root
 install -m 755 -o root -g root "$R/deploy/nexpanel-update.sh" /usr/local/sbin/nexpanel-update
 cat > /etc/systemd/system/nexpanel-update.path <<'EOF'
@@ -388,7 +390,7 @@ Type=oneshot
 ExecStart=/usr/local/sbin/nexpanel-action
 TimeoutStartSec=45min
 EOF
-echo 'nexpanel ALL=(root) NOPASSWD: /usr/local/sbin/np-cert.sh' > /etc/sudoers.d/nexpanel
+echo 'nexpanel ALL=(root) NOPASSWD: /usr/local/sbin/np-cert.sh, /usr/local/sbin/np-modpkg.sh' > /etc/sudoers.d/nexpanel
 chmod 440 /etc/sudoers.d/nexpanel
 visudo -cf /etc/sudoers.d/nexpanel >/dev/null || die "sudoers check failed"
 # network limits: only raised, never lowered (a server shared with XC_VM keeps its own tuning)

@@ -1326,3 +1326,14 @@ DO $$ BEGIN
   END IF;
 END $$;
 CREATE INDEX IF NOT EXISTS domains_server_idx ON domains(server_id, position);
+
+-- 1.2.185: Edit server > Domains & IPs (main server): the domains offered when a line's playlist is downloaded (the
+-- first one always), and a Let's Encrypt certificate of its own per domain if wanted (served by name, renewed 30 days
+-- before it expires with the server's certificate)
+ALTER TABLE domains ADD COLUMN IF NOT EXISTS playlist boolean NOT NULL DEFAULT true;
+ALTER TABLE domains ADD COLUMN IF NOT EXISTS ssl_status text NOT NULL DEFAULT '';
+ALTER TABLE domains ADD COLUMN IF NOT EXISTS ssl_expires timestamptz;
+
+-- 1.2.185: modules: the libraries installed with them (requirements.txt, package.json, system packages), the result
+-- shown on their row
+ALTER TABLE modules ADD COLUMN IF NOT EXISTS libraries jsonb NOT NULL DEFAULT '{}';

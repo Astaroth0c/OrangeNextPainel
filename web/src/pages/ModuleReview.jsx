@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertOctagon, AlertTriangle, CheckCircle2, Info, Loader2, ShieldAlert, ShieldCheck, ShieldQuestion, User } from "lucide-react";
+import { AlertOctagon, AlertTriangle, CheckCircle2, Info, Loader2, Package, ShieldAlert, ShieldCheck, ShieldQuestion, User } from "lucide-react";
 import { api, fmt, ghUrl } from "../api";
 import { Button, Field, Input, Modal, cx, useToast } from "../ui";
 
@@ -12,7 +12,8 @@ const LEVEL = {
   info: { icon: Info, text: "text-slate-400", box: "border-white/10 bg-white/[0.02]", label: "Info" },
 };
 
-const STEPS = { queued: "Waiting", backup: "Copying the database", files: "Placing the files", database: "Updating the database", start: "Starting the module",
+const STEPS = { queued: "Waiting", backup: "Copying the database", files: "Placing the files", database: "Updating the database",
+  libraries: "Installing the libraries", start: "Starting the module",
   stop: "Stopping the module", restore: "Restoring the database copy" };
 
 // the creator's nickname, written by the creator in module.json
@@ -79,6 +80,28 @@ function Changes({ d }) {
   );
 }
 
+// what the panel installs with the module once the admin confirms (np_moddeps)
+function Libraries({ l }) {
+  if (!l || (!l.python && !l.node && !(l.system || []).length)) return null;
+  const list = (t) => <div className="font-mono text-[11px] text-slate-300 break-all">{t.join(", ")}</div>;
+  return (
+    <Field label="Libraries installed with it" hint="Installed by the panel after you confirm, before its program starts" as="div">
+      <div className="space-y-2" data-testid="module-libraries">
+        {(l.system || []).length > 0 && (
+          <div data-testid="module-libs-system">
+            <div className="text-[11px] text-slate-500 mb-1 flex items-center gap-1"><Package className="w-3 h-3" />System packages (apt, for the whole server)</div>
+            <div className="flex flex-wrap gap-1.5">{l.system.map((p) => (
+              <span key={p.name} data-testid={`module-lib-system-${p.name}`} data-installed={p.installed ? "1" : "0"}
+                className={cx("font-mono text-[10.5px] px-1.5 py-0.5 rounded", p.installed ? "bg-white/5 text-slate-400" : "bg-amber-500/15 text-amber-200")}>
+                {p.name}{p.installed ? " · already installed" : ""}{p.why ? ` · ${p.why}` : ""}</span>))}</div>
+          </div>)}
+        {l.python && <div data-testid="module-libs-python"><div className="text-[11px] text-slate-500 mb-1">Python, from {l.python.file} (in its own folder)</div>{list(l.python.packages)}</div>}
+        {l.node && <div data-testid="module-libs-node"><div className="text-[11px] text-slate-500 mb-1">Node.js, from {l.node.file} (in its own folder)</div>{list(l.node.packages)}</div>}
+      </div>
+    </Field>
+  );
+}
+
 export function Report({ rv }) {
   const r = rv.report || {};
   const m = rv.module || {};
@@ -93,6 +116,7 @@ export function Report({ rv }) {
       {rv.diff && <Changes d={rv.diff} />}
       <div className="space-y-1.5" data-testid="module-risks">{(r.risks || []).map((x, i) => <RiskRow key={i} x={x} i={i} />)}</div>
       {(r.hosts || []).length > 0 && <Field label="Outside addresses it contacts"><div className="font-mono text-[11px] text-slate-300" data-testid="module-hosts">{r.hosts.join(", ")}</div></Field>}
+      <Libraries l={r.libraries} />
       {(rv.migrations || []).length > 0 && <Field label="Database changes it will run"><div className="font-mono text-[11px] text-slate-300" data-testid="module-migrations">{rv.migrations.join(", ")}</div></Field>}
       {(r.own_tables || []).length > 0 && <div className="text-[11px] text-slate-500">Its own tables: {r.own_tables.join(", ")}</div>}
     </div>
@@ -154,7 +178,11 @@ export function ReviewModal({ rv, onClose, onDone }) {
   const st = useJob(job, (s) => {
     setBusy(false);
     if (s.error) toast(s.error, "err");
-    else { toast(`${s.result.name} ${s.result.version} ${s.result.updated ? "updated" : "installed"}`); onDone(); onClose(); }
+    else {
+      const bad = s.result.libraries?.ok === false;
+      toast(`${s.result.name} ${s.result.version} ${s.result.updated ? "updated" : "installed"}${bad ? ", but some libraries failed: see Libraries on its row" : ""}`, bad ? "err" : undefined);
+      onDone(); onClose();
+    }
   });
   if (!rv) return null;
   const m = rv.module;

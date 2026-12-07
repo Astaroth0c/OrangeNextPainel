@@ -9,6 +9,7 @@ import { useAuth } from "../App";
 import { can } from "../perms";
 import { ModuleView } from "../moduleUi";
 import { ModuleMarket } from "./ModuleMarket";
+import { LibrariesModal, LibsBadge } from "./ModuleLibraries";
 
 async function uploadZip(file) {
   const r = await fetch("/api/admin/modules/upload", { method: "POST", headers: { Authorization: "Bearer " + auth.token, "Content-Type": "application/zip" }, body: file });
@@ -141,6 +142,7 @@ function ModuleRow({ m, act, full }) {
         <div className="text-sm text-slate-100 font-medium flex flex-wrap items-center gap-x-2 gap-y-1">{m.name} <span className="font-mono text-[11px] text-slate-500" data-testid={`module-version-${m.id}`}>v{m.version}</span>
           <Creator name={m.author} url={m.author_url} testid={`module-author-${m.id}`} />
           <ScanBadge m={m} onOpen={act.report} />
+          <LibsBadge m={m} onOpen={act.libs} />
           {m.update_available && <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300" data-testid={`module-update-available-${m.id}`}>v{m.latest} available</span>}</div>
         <div className="text-[11px] text-slate-500 truncate">{m.description || "—"} · {m.source === "github" ? <a href={ghUrl(m.repo)} target="_blank" rel="noreferrer">{m.repo}</a> : ".zip"} · {fmt.dateTime(m.updated_at)}</div>
       </div>
@@ -193,6 +195,7 @@ export default function Modules() {
   const [rv, setRv] = useState(null);
   const [rep, setRep] = useState(null);
   const [back, setBack] = useState(null);
+  const [libs, setLibs] = useState(null);
   const add = useUrlAction("new");
   useEffect(() => { if (add && full) setInst(true); }, [add, full]);
   const load = useCallback(() => api("/admin/modules").then((d) => setRows(d.rows)).catch((e) => toast(e.message, "err")), [toast]);
@@ -201,7 +204,7 @@ export default function Modules() {
   const act = {
     enable: (m, v) => (v ? setEn(m) : run(api(`/admin/modules/${m.id}/enable`, { method: "POST", body: { enabled: false } }), `${m.name} disabled`)),
     update: (m) => api(`/admin/modules/${m.id}/update`, { method: "POST" }).then(setRv).catch((e) => toast(e.message, "err")),
-    settings: setSet, logs: setLg, remove: (m) => { setKeep(false); setDel(m); }, report: setRep, rollback: setBack,
+    settings: setSet, logs: setLg, remove: (m) => { setKeep(false); setDel(m); }, report: setRep, rollback: setBack, libs: setLibs,
   };
   const refresh = () => { load(); window.dispatchEvent(new Event("np-modules")); };
   return (
@@ -230,6 +233,7 @@ export default function Modules() {
       <ReviewModal rv={rv} onClose={() => setRv(null)} onDone={refresh} />
       <ReportModal m={rep} onClose={() => setRep(null)} />
       <RollbackModal m={back} onClose={() => setBack(null)} onDone={refresh} />
+      <LibrariesModal m={libs} full={full} onClose={() => setLibs(null)} onDone={refresh} />
       <SettingsModal m={set} onClose={() => setSet(null)} onSaved={load} />
       <LogsModal m={lg} onClose={() => setLg(null)} />
       <Modal open={!!del} onClose={() => setDel(null)} title={`Uninstall ${del?.name || ""}?`} testid="module-uninstall-modal"
