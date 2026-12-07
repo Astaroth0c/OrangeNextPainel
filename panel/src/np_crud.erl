@@ -55,16 +55,16 @@ spec(<<"bouquets">>) ->
     #{t => "bouquets", cols => [name, live_ids, movie_ids, series_ids, live_cats, movie_cats, series_cats], search => [id, name], filters => [], order => "t.id",
       extra => ", cardinality(t.live_ids) AS live_count, cardinality(t.movie_ids) AS movie_count, cardinality(t.series_ids) AS series_count"};
 spec(<<"packages">>) ->
-    #{t => "packages", cols => [name, is_trial, duration_days, trial_hours, max_connections, bouquet_ids, default_bouquet_ids, allowed_formats, credit_cost, enabled],
+    #{t => "packages", cols => [name, is_trial, duration_days, trial_hours, max_connections, bouquet_ids, default_bouquet_ids, allowed_formats, credit_cost, enabled, forced_country],
       search => [id, name], filters => [is_trial, enabled], order => "t.is_trial DESC, t.credit_cost, t.id", extra => ""};
 spec(<<"lines">>) ->
     #{t => "lines", cols => [username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, enabled, lock_ip, lock_ua, notes, is_restreamer,
-                               force_server_id, isp_lock, isp_asn, isp_name, admin_notes, contact, app_message, force_proxy],
+                               force_server_id, isp_lock, isp_asn, isp_name, admin_notes, contact, app_message, force_proxy, forced_country],
       search => [id, username, password, notes, contact, max_connections, "to_char(t.expires_at, 'YYYY-MM-DD')"], filters => [owner_id, is_trial, enabled, package_id, is_restreamer], order => "t.id DESC",
       extra => ", (SELECT username FROM users WHERE id = t.owner_id) AS owner_name, (SELECT dns FROM users WHERE id = t.owner_id) AS owner_dns, "
                "(SELECT name FROM packages WHERE id = t.package_id) AS package_name"};
 spec(<<"resellers">>) ->
-    #{t => "users", cols => [username, group_id, parent_id, enabled, email, notes, dns, package_prices], search => [id, username, email, notes, dns], filters => [enabled, group_id, parent_id],
+    #{t => "users", cols => [username, group_id, parent_id, enabled, email, notes, dns, package_prices, can_set_forced_country], search => [id, username, email, notes, dns], filters => [enabled, group_id, parent_id],
       order => "t.id DESC", scope => [{"t.role = 'reseller'", none}], hide => [<<"password_hash">>, <<"api_key">>],
       extra => ", (SELECT count(*) FROM lines WHERE owner_id = t.id) AS line_count, "
                "(SELECT count(*) FROM lines WHERE owner_id = t.id AND enabled AND (expires_at IS NULL OR expires_at > now())) AS active_lines, "

@@ -22,7 +22,8 @@ fields(<<"episodes">>) -> [{enabled, "boolean"}, {container, "text"}, {proxy_id,
                            {series_id, "bigint"}, {season, "int"}];
 fields(<<"lines">>) ->
     [{enabled, "boolean"}, {is_trial, "boolean"}, {max_connections, "int"}, {owner_id, "bigint"}, {package_id, "bigint"},
-     {expires_at, "timestamptz"}, {allowed_formats, "text[]"}, {lock_ip, "text"}, {lock_ua, "text"}, {notes, "text"}, {force_proxy, "boolean"}];
+     {expires_at, "timestamptz"}, {allowed_formats, "text[]"}, {lock_ip, "text"}, {lock_ua, "text"}, {notes, "text"}, {force_proxy, "boolean"},
+     {forced_country, "text"}];
 fields(_) -> [].
 
 %% relative changes: numbers go up or down (never below the minimum), notes get one more line

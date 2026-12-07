@@ -10,6 +10,7 @@ import { Button, Card, Confirm, Input, PageHead, Select, Tabs, Textarea, Toggle,
 import { FORMATS } from "./Business";
 import { KINDS, RENEW_SETS, ago, buildBody, fieldOf, keyLabel, missing, newChange, renewing, sentence, show } from "./massFields";
 import { AutoRestartField } from "./AutoRestart";
+import { CountrySelect } from "../countries";
 import { useUrlTab } from "../urlAction";
 
 // big pages to tick thousands of items at once (XC VM style)
@@ -81,6 +82,7 @@ function ChangeEditor({ kind, c, set, lookups }) {
       {f.type === "bool" && <Segmented value={c.value} options={[[true, f.on || "Yes"], [false, f.off || "No"]]} onChange={(value) => set({ value })} testid={tid} />}
       {f.type === "int" && <Input type="number" min={f.min ?? 0} className="w-32" value={c.value} onChange={(e) => set({ value: e.target.value })} data-testid={tid} />}
       {f.type === "text" && <Input value={c.value} onChange={(e) => set({ value: e.target.value })} placeholder="Empty = clear" data-testid={tid} />}
+      {f.type === "country" && <div className="w-72"><CountrySelect value={c.value} onChange={(value) => set({ value })} testid={tid} /></div>}
       {f.type === "notes" && <Textarea rows={2} value={c.value} onChange={(e) => set({ value: e.target.value })} placeholder={c.mode === "append" ? "Line added at the end" : "Empty = clear"} data-testid={tid} />}
       {f.type === "select" && <Select data-testid={tid} value={c.value === undefined ? "" : c.value === null ? "__none" : c.value} placeholder="Choose…"
         options={[...(f.none ? [{ value: "__none", label: f.none }] : []), ...f.options(lookups)]}

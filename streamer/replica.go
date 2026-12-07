@@ -41,6 +41,7 @@ type rLine struct {
 	IL  bool     `json:"il"`
 	IA  int64    `json:"ia"`
 	FP  bool     `json:"fp"`
+	FC  string   `json:"fc"` // Lines > Edit > Forced country (XC VM)
 }
 
 type rBouquet struct {
@@ -339,6 +340,7 @@ func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res 
 	l := r.Lines[lid]
 	var c *Content
 	var soft *httpErr
+	cc := viewerCC(ip)
 	switch {
 	case l == nil || subtle.ConstantTimeCompare([]byte(l.P), []byte(pass)) != 1:
 		soft = deny(401, "invalid credentials")
@@ -358,12 +360,16 @@ func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res 
 		soft = deny(403, "user agent locked")
 	case typ == "live" && len(l.Fm) > 0 && !slices.Contains(l.Fm, fmtx):
 		soft = deny(403, "output format not allowed")
-	case !s.ccAllowed(viewerCC(ip)) && !l.Rs:
-		soft = deny(403, "country not allowed")
+	case l.FC != "" && l.FC != "ALL" && cc != "" && !strings.EqualFold(cc, l.FC):
+		soft = deny(403, "country locked")
+	case l.FC == "" && !s.ccAllowed(cc) && !l.Rs:
+		soft = deny(403, "country not allowed") // a line with a forced country does not follow the allowed countries (XC VM)
 	case !l.Rs && s.netBlocked(netOf(ip)) != "":
 		soft = deny(403, s.netBlocked(netOf(ip)))
 	case s.ispLock() && l.IL && (l.IA == 0 || ispOther(ip, l.IA)):
 		soft = deny(403, "isp locked") // first connection (the panel records the network) or another network
+	case s.CountryFirst && l.FC == "" && l.Max == 1 && cc != "" && wsUp.Load():
+		soft = deny(403, "country locked") // first connection: the panel records its country
 	case typ == "live" && l.Fs != 0 && l.Fs != nodeID:
 		soft = deny(409, "line plays from another server") // the panel sends the viewer there
 	default:

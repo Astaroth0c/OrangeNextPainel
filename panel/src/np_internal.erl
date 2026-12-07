@@ -20,7 +20,7 @@
                       <<"restreamer_prebuffer_s">>, <<"disable_ts_allow_restream">>, <<"disable_hls_allow_restream">>,
                       <<"expiring_video_days">>, <<"max_vod_conns">>,
                       %% 1.2.97: one IP per line by subnet / up to N connections, ISP lock switch, allowed countries, hosting / VPN blocking
-                      <<"ip_subnet_match">>, <<"disallow_2nd_ip_max">>, <<"enable_isp_lock">>, <<"allow_countries">>,
+                      <<"ip_subnet_match">>, <<"disallow_2nd_ip_max">>, <<"enable_isp_lock">>, <<"allow_countries">>, <<"county_override_1st">>,
                       <<"block_streaming_servers">>, <<"block_proxies">>,
                       %% 1.2.100: Settings > Load balancing (XC VM cluster settings)
                       <<"lb_heartbeat_s">>, <<"lb_offline_admission">>, <<"lb_partition_tolerance_h">>,

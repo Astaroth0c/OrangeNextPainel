@@ -26,7 +26,8 @@ function adminMenu(user) {
 const resellerMenu = (user) => [["Reseller", [["/", "Dashboard", LayoutDashboard], ["/lines", "My Lines", Users],
   ...(can(user, "create_subresellers") || user.has_children ? [["/subresellers", "Sub-resellers", Network]] : []),
   ...(can(user, "view_content") ? [["/content", "Content", Tv]] : []),
-  ...(can(user, "view_connections") ? [["/connections", "Connections", Wifi]] : []), ["/devices", "MAG & Enigma2", Tv2], ["/tickets", "Tickets", LifeBuoy], ["/logs", "Activity", ScrollText]]]];
+  ...(can(user, "view_connections") ? [["/connections", "Connections", Wifi]] : []), ["/devices", "MAG & Enigma2", Tv2], ["/tickets", "Tickets", LifeBuoy], ["/logs", "Activity", ScrollText]]],
+  ["Account", [["/account", "My account", UserCircle]]]];
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const navId = (s) => s.toLowerCase().replace(/[^a-z]+/g, "-");
@@ -146,10 +147,10 @@ const Credits = ({ user }) => (
   </span>
 );
 const UserBox = ({ user }) => (
-  <div className="text-right leading-tight min-w-0 hidden sm:block">
+  <Link to="/account" title="My account" className="text-right leading-tight min-w-0 hidden sm:block rounded px-1.5 py-0.5 hover:bg-white/5 transition-colors" data-testid="topbar-account-link">
     <div className="text-xs font-semibold text-slate-200 truncate max-w-[140px]" data-testid="topbar-username">{user.username}</div>
     <div className="text-[10px] uppercase tracking-wider text-slate-500" data-testid="topbar-group">{user.group_name || user.role}</div>
-  </div>
+  </Link>
 );
 const LogoutBtn = ({ onClick }) => (
   <button title="Log out" onClick={onClick} className="p-2 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10" data-testid="logout-btn"><LogOut className="w-4 h-4" /></button>

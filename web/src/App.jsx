@@ -26,6 +26,7 @@ import Updates from "./pages/Updates";
 import MassEdit from "./pages/MassEdit";
 import { Tickets, Blocks, ResaleAlerts, Devices } from "./pages/Support";
 import { ResellerHome, ResellerLines, ResellerLogs, SubResellers, ResellerContent } from "./pages/Reseller";
+import ResellerAccount from "./pages/ResellerProfile";
 import { Groups, Admins, AccessCodes, MyAccount } from "./pages/Access";
 import { ApiPage } from "./pages/ApiKeys";
 import { ADMIN_PAGES, can, pageOk } from "./perms";
@@ -122,6 +123,7 @@ function ResellerRoutes({ user }) {
     ["/lines", <ResellerLines key="l" />, true], ["/connections", <Connections key="c" />, can(user, "view_connections")],
     ["/content", <ResellerContent key="ct" />, can(user, "view_content")], ["/subresellers", <SubResellers key="s" />, can(user, "create_subresellers") || user.has_children],
     ["/logs", <ResellerLogs key="lg" />, true], ["/devices", <Devices key="d" />, true], ["/tickets", <Tickets key="t" />, true],
+    ["/account", <ResellerAccount key="a" />, true],
   ];
   const home = <PageSlot path="/" own={<ResellerHome />} />;
   return (

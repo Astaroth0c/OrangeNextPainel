@@ -8,7 +8,7 @@
                <<"delete_duplicate_vod">>, <<"replace_movie_years">>, <<"replace_series_years">>, <<"tmdb_add_movies">>, <<"tmdb_refresh_movies">>,
                <<"tmdb_add_series">>, <<"tmdb_refresh_series">>, <<"rescan_watch_folders">>,
                <<"remove_expired_lines">>, <<"remove_trial_lines">>, <<"remove_expired_trial_lines">>, <<"block_trial_lines">>,
-               <<"unblock_trial_lines">>, <<"flush_ip_locks">>, <<"flush_ua_locks">>, <<"kill_all_connections">>,
+               <<"unblock_trial_lines">>, <<"flush_ip_locks">>, <<"flush_ua_locks">>, <<"flush_country_locks">>, <<"kill_all_connections">>,
                <<"remove_expired_devices">>, <<"remove_trial_devices">>, <<"flush_device_locks">>,
                <<"clear_activity_logs">>, <<"clear_stream_logs">>, <<"clear_connection_history">>, <<"clear_watch_logs">>,
                <<"clear_resale_alerts">>, <<"clear_login_flood">>,
@@ -113,6 +113,7 @@ tool(<<"block_trial_lines">>) ->
 tool(<<"unblock_trial_lines">>) ->
     N = q("UPDATE lines SET enabled = true, admin_locked = false WHERE is_trial AND NOT enabled", []), ok(N, [n(N), " trial line(s) enabled"]);
 tool(<<"flush_ip_locks">>) -> N = q("UPDATE lines SET lock_ip = '' WHERE lock_ip <> ''", []), ok(N, [n(N), " IP lock(s) removed"]);
+tool(<<"flush_country_locks">>) -> N = q("UPDATE lines SET forced_country = '' WHERE forced_country <> ''", []), ok(N, [n(N), " country lock(s) removed"]);
 tool(<<"flush_ua_locks">>) -> N = q("UPDATE lines SET lock_ua = '' WHERE lock_ua <> ''", []), ok(N, [n(N), " app (user agent) lock(s) removed"]);
 %% anti-block (match days): the proxies limited to some countries take their viewers again / stop taking them (lines with
 %% Force proxy keep using them, viewers already watching are not cut); proxies for every country are not touched

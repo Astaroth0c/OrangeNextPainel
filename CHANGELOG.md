@@ -3,6 +3,34 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.186
+
+### Country lock like XC VM
+- **Forced country per line** (Lines > Edit, Mass edit, the lines list shows it): viewers from another country are
+  refused; Off = the line follows Settings > Security > Allowed countries. ISP lock is unchanged.
+- **Override country with first connection** (Settings > Security): a line with 1 connection and no forced country
+  gets the country of its first connection, then other countries are refused. Quick tools > "Remove every country
+  lock" resets them all (the next connection locks them again).
+- **Forced country per package**: it wins over the line's choice, for the admin and for resellers.
+- **Reseller permission "Can set forced country"** (member groups): the reseller chooses the country of a line when
+  its package does not set one.
+- Load balancers apply it themselves too. The XC VM import brings each line's forced country.
+
+### Resellers: My account, their API key and a quick trial
+- **My account** (reseller menu and top bar): the reseller's own API key (hidden until Show, Copy), the Trial API and
+  Line API addresses, a **New key** button (the old key stops working at once), and optional **allowed IPs** (one IP
+  or range per line; empty = the key works from any IP). Changing the password moved here from the dashboard.
+- **The reseller API is on**: every reseller has a key (those without one get one), usable from anywhere by default.
+  The admin can still turn the API off for one reseller (Resellers > Edit > API key) and see or set its allowed IPs;
+  a reseller cannot turn it back on.
+- **Generate trial** (dashboard and My Lines): a small window with the trial package already chosen (a list only when
+  the group has several), username and password made for you and an optional note (e.g. the customer's email), then
+  one click or Enter. It shows the trials used and says when the limit is reached.
+
+### Fixes
+- Member group notices imported from XC VM no longer show HTML code to resellers (`&lt;p&gt;...`): they are turned
+  into plain text, for the notices already imported too.
+
 ## 1.2.185
 
 ### SSL certificates in Edit server

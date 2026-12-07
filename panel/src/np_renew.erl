@@ -36,7 +36,8 @@ quote(Id, Scope, {Days, MaxC}) ->
 update(C, Id, Scope, {Pid, Days, MaxC, Bq, Fmts}) ->
     {W, P} = scope(Scope, 7),
     np_db:cq(C, ["UPDATE lines t SET expires_at = ", exp_sql("$3", "$2"), ", package_id = $4, max_connections = $3, bouquet_ids = ", bq_sql("$5"),
-                 ", allowed_formats = $6, is_trial = false WHERE t.id = $1", W, " RETURNING t.username, to_jsonb(t.*)"],
+                 ", allowed_formats = $6, is_trial = false, "
+                 "forced_country = coalesce(nullif((SELECT p.forced_country FROM packages p WHERE p.id = $4), ''), t.forced_country) WHERE t.id = $1", W, " RETURNING t.username, to_jsonb(t.*)"],
              [Id, Days, MaxC, Pid, Bq, Fmts | P]).
 
 admin_pkg(Pid) ->

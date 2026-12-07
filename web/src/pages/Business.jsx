@@ -8,6 +8,7 @@ import { BouquetOrder, Button, CopyBtn, Field, Go, IconBtn, Input, Modal, Select
 import { RefundBtn } from "./Support";
 import { ExtendModal } from "../ExtendLine";
 import { PlaylistModal, ResellerDomain, playlistOptions } from "./Domains";
+import { CountrySelect, countryName } from "../countries";
 
 export const FORMATS = [{ value: "ts", label: "MPEG-TS" }, { value: "m3u8", label: "HLS" }];
 // Resellers > Their own domain: "tv.example.com" or a full address
@@ -32,6 +33,10 @@ export const ispFields = [
       {v.isp_asn && <Button variant="ghost" onClick={() => { set("isp_asn", null); set("isp_name", ""); }} data-testid="line-isp-reset-btn">Reset</Button>}
     </div>) },
 ];
+// Forced country (XC VM): viewers from another country are refused; the line no longer follows the allowed countries
+export const countryField = { key: "forced_country", label: "Forced country", type: "custom",
+  hint: "Viewers from another country are refused. Off = the line follows Settings > Security > Allowed countries. With \"Override country with first connection\" (Settings > Security), a line with 1 connection gets the country of its first connection: choose Off to reset it.",
+  render: (v, set) => <CountrySelect value={v.forced_country} onChange={(x) => set("forced_country", x)} testid="field-forced_country" /> };
 export const ipField = { key: "lock_ip", label: "Allowed IPs", placeholder: "Optional", hint: "One or more IPs or ranges (CIDR), separated by commas. Empty = any IP." };
 
 const bqField = { key: "bouquet_ids", label: "Bouquets (in order)", type: "custom", render: (v, set, l) => <BouquetOrder options={l?.bouquets || []} value={v.bouquet_ids} onChange={(x) => set("bouquet_ids", x)} testid="field-bouquet_ids" /> };
@@ -42,6 +47,7 @@ export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers
   { key: "status", label: "Status", render: (r) => (
     <span className="inline-flex items-center gap-1.5"><Status value={lineStatus(r)} testid={`line-status-${r.id}`} />
       {r.is_restreamer && <span className="px-1.5 py-0.5 rounded border border-cyan-500/30 bg-cyan-500/10 text-[10px] font-medium text-cyan-300" title="Restreamer line" data-testid={`line-restreamer-${r.id}`}>Restreamer</span>}
+      {r.forced_country && <span className="px-1.5 py-0.5 rounded border border-amber-500/30 bg-amber-500/10 text-[10px] font-mono font-medium text-amber-300" title={`Forced country: ${countryName(r.forced_country)}`} data-testid={`line-country-${r.id}`}>{r.forced_country}</span>}
       {r.admin_locked && !r.enabled && <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] font-medium text-rose-300" title="Disabled by an administrator: only an administrator can enable it again" data-testid={`line-admin-lock-${r.id}`}><Lock size={10} />Admin lock</span>}</span>) },
   ...(showOwner ? [{ key: "owner_name", label: "Owner", render: (r) => <Go to={ownerLink(r)} testid={`line-owner-${r.id}`} className="text-slate-400">{r.owner_name || "Admin"}</Go> }] : []),
   { key: "package_name", label: "Package", render: (r) => <Go to={showOwner === true && r.package_id ? `/packages?open=${r.package_id}` : null} testid={`line-package-${r.id}`} className="text-slate-400">{r.package_name || "—"}</Go> },
@@ -61,7 +67,7 @@ export function Lines() {
     <>
     <ResourcePage testid="lines-page" title="Lines" sub="Subscriber accounts used in TiviMate, IPTV Smarters and other Xtream apps" endpoint="/admin/lines"
       lookups={lk} createLabel="Add line" modalWide bulk={["enable", "disable", "extend", "delete"]}
-      defaults={{ enabled: true, is_trial: false, is_restreamer: false, max_connections: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [] }}
+      defaults={{ enabled: true, is_trial: false, is_restreamer: false, max_connections: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [], forced_country: "" }}
       toBody={(f) => { const b = { ...f }; ["owner_name", "owner_dns", "package_name", "active_cons", "last_seen", "last_ip", "last_isp", "last_asn", "_isp_info", "_orig"].forEach((k) => delete b[k]); return b; }}
       filters={[{ key: "status", label: "Any status", options: LINE_STATUS }, { key: "owner_id", label: "All owners", options: (l) => [{ value: "none", label: "Admin" }, ...(l.resellers || []).map((r) => ({ value: r.id, label: r.name }))] },
         { key: "package_id", label: "All packages", options: (l) => (l.packages || []).map((p) => ({ value: p.id, label: p.name })) }]}
@@ -78,6 +84,7 @@ export function Lines() {
         ipField,
         { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" },
         ...ispFields,
+        countryField,
         { key: "force_server_id", label: "Server", type: "select", placeholder: "Automatic (least loaded)", optionsFrom: (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.name })),
           hint: "Live channels always play from this server when it carries them and is online" },
         { key: "force_proxy", label: "Anti-block", type: "toggle", toggleLabel: "Force proxy", hint: "For a customer blocked by his internet provider: this line always goes through an online proxy of its server (straight to the server when none is online)" },
@@ -162,7 +169,7 @@ export const packageExpiry = (p, base) => {
 function PackagePick({ value, set, packages }) {
   const pick = (raw) => {
     const id = raw === "" ? null : Number(raw);
-    const o = value._orig ?? { package_id: value.package_id ?? null, max_connections: value.max_connections, expires_at: value.expires_at ?? null, bouquet_ids: value.bouquet_ids ?? [] };
+    const o = value._orig ?? { package_id: value.package_id ?? null, max_connections: value.max_connections, expires_at: value.expires_at ?? null, bouquet_ids: value.bouquet_ids ?? [], forced_country: value.forced_country || "" };
     const p = packages.find((x) => x.id === id);
     set("_orig", o);
     set("package_id", id);
@@ -173,6 +180,8 @@ function PackagePick({ value, set, packages }) {
     set("expires_at", (back ? o.expires_at : packageExpiry(p, value.id ? o.expires_at : null)) || packageExpiry(p, null));
     // pre-check the package's default bouquets (admin can still add/remove); none set -> all of the package's bouquets
     set("bouquet_ids", back ? o.bouquet_ids : (p.default_bouquet_ids?.length ? p.default_bouquet_ids : (p.bouquet_ids || [])));
+    // the package's forced country (XC VM)
+    set("forced_country", back || !p.forced_country ? o.forced_country : p.forced_country);
   };
   return <Select data-testid="field-package_id" value={value.package_id ?? ""} placeholder="— None —" onChange={(e) => pick(e.target.value)}
     options={packages.map((p) => ({ value: p.id, label: `${p.name} · ${p.is_trial ? `${p.trial_hours} h` : `${p.duration_days} days`} · ${p.max_connections} conn.` }))} />;
@@ -249,6 +258,7 @@ export function Resellers() {
               for (let grew = true; grew;) { grew = false; rs.forEach((r) => { if (r.parent_id && below.has(r.parent_id) && !below.has(r.id)) { below.add(r.id); grew = true; } }); }
               return rs.filter((r) => !below.has(r.id)).map((r) => ({ value: r.id, label: r.name })); } },
           { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Can sign in" },
+          { key: "can_set_forced_country", label: "Forced country", type: "toggle", toggleLabel: "Can set forced country", hint: "Like XC VM: this reseller chooses the country of a line when its package does not set one" },
           { key: "api_key_ui", label: "API key (Trial / Line API)", type: "custom", full: true, render: (v) => <ResellerApiKey id={v.id} /> },
           { key: "dns", label: "Their own domain", type: "custom", render: (v, set, l) => <ResellerDomain value={v.dns} onChange={(x) => set("dns", x)} domains={l?.domains} />,
             hint: "Written in the links and apps of their lines (not of their sub-resellers). Pick one of your domains or type theirs: pointed to the server, behind Cloudflare or a reverse proxy. Empty = the panel's default domain." },
@@ -276,7 +286,7 @@ export function Packages() {
   const [lk] = useLookups();
   return (
     <ResourcePage testid="packages-page" title="Packages" sub="What resellers can sell: duration, connections, bouquets and credit price" endpoint="/admin/packages" lookups={lk} createLabel="Add package"
-      defaults={{ enabled: true, is_trial: false, duration_days: 30, trial_hours: 24, max_connections: 1, credit_cost: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [], default_bouquet_ids: [] }}
+      defaults={{ enabled: true, is_trial: false, duration_days: 30, trial_hours: 24, max_connections: 1, credit_cost: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [], default_bouquet_ids: [], forced_country: "" }}
       fields={[
         { key: "name", label: "Name", required: true },
         { key: "is_trial", label: "Trial package", type: "toggle", toggleLabel: "Free trial (no credits)" },
@@ -289,6 +299,8 @@ export function Packages() {
           hint: "When a line uses this package, these bouquets start checked for you and your resellers; the package's other bouquets stay available to add. Leave empty = all of them.",
           render: (v, set, l) => <BouquetOrder options={(l?.bouquets || []).filter((b) => (v.bouquet_ids || []).includes(b.id))} value={(v.default_bouquet_ids || []).filter((id) => (v.bouquet_ids || []).includes(id))} onChange={(x) => set("default_bouquet_ids", x)} testid="field-default_bouquet_ids" /> },
         { key: "allowed_formats", label: "Allowed live formats", type: "multiselect", options: FORMATS },
+        { key: "forced_country", label: "Forced country", type: "custom", render: (v, set) => <CountrySelect value={v.forced_country} onChange={(x) => set("forced_country", x)} testid="field-package-forced_country" />,
+          hint: "Like XC VM: the lines created or renewed with this package get this country and resellers cannot change it. Off = the line keeps its own (resellers allowed to set one choose it)." },
         { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Visible to resellers" },
       ]}
       columns={[
@@ -298,6 +310,7 @@ export function Packages() {
         { key: "max_connections", label: "Connections", render: (r) => <span className="font-mono">{r.max_connections}</span> },
         { key: "credit_cost", label: "Cost", render: (r) => <span className="font-mono text-emerald-300">{r.is_trial ? "Free" : fmt.credits(r.credit_cost)}</span> },
         { key: "bouquets", label: "Bouquets", render: (r) => <span className="font-mono text-slate-400">{(r.bouquet_ids || []).length}</span> },
+        { key: "forced_country", label: "Country", render: (r) => <span className="font-mono text-slate-400" title={countryName(r.forced_country)} data-testid={`package-country-${r.id}`}>{r.forced_country || "—"}</span> },
         { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
       ]}
     />

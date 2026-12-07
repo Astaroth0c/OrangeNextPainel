@@ -3,6 +3,7 @@ import { fmt } from "../api";
 import { FORMATS, LINE_STATUS } from "./Business";
 import { DAYS, restartText, restartProblem } from "./AutoRestart";
 import { TMDB_LANGS } from "./Content";
+import { countryName } from "../countries";
 
 const CONTAINERS = ["mp4", "mkv", "avi", "ts", "m4v", "mov", "webm"].map((v) => ({ value: v, label: v }));
 const STATES = [["online", "Online"], ["down", "Down"], ["stopped", "Stopped"], ["starting", "Starting"], ["on_demand", "On demand"], ["timeshift", "Timeshift"]]
@@ -100,6 +101,7 @@ export const KINDS = {
       { key: "notes", label: "Notes", type: "notes", rel: true, group: "Account" },
       { ...F.bouquets, group: "Access" }, { key: "allowed_formats", label: "Allowed formats", type: "formats", group: "Access" },
       { key: "lock_ip", label: "Locked IP", type: "text", group: "Access", hint: "Empty = no IP lock" }, { key: "lock_ua", label: "Locked app (user agent)", type: "text", group: "Access", hint: "Empty = no app lock" },
+      { key: "forced_country", label: "Forced country", type: "country", group: "Access", hint: "Off = no country lock (the line follows the allowed countries)" },
     ],
   },
 };
@@ -119,6 +121,7 @@ export function newChange(f) {
     case "list": return { key: f.key, mode: "add", value: [] };
     case "expiry": return { key: f.key, mode: "extend", value: 30 };
     case "text": return { key: f.key, value: "" };
+    case "country": return { key: f.key, value: "" };
     case "restart": return { key: f.key, value: { days: DAYS.map(([d]) => d), at: "04:00" } };
     case "tmdb": return { key: f.key, mode: "fill" };
     default: return { key: f.key, value: undefined };
@@ -172,6 +175,7 @@ export function sentence(kind, c, l) {
     case "int": return c.mode === "set" ? `${f.label} = ${c.value}` : `${f.label} ${c.mode === "add" ? "+" : "−"}${c.value}`;
     case "notes": return c.mode === "append" ? `${f.label}: add “${c.value}”` : c.value ? `${f.label} replaced` : `${f.label} cleared`;
     case "bool": return `${f.label}: ${c.value ? f.on || "Yes" : f.off || "No"}`;
+    case "country": return `${f.label}: ${c.value ? `${countryName(c.value)} (${c.value})` : "Off"}`;
     case "restart": return `${f.label}: ${restartText(c.value) || "none"}`;
     case "tmdb": return c.mode === "replace" ? "Replace the info with TMDB" : "Fill the empty info from TMDB";
     case "series": return `Moved to series #${c.value}`;

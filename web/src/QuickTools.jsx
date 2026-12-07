@@ -33,6 +33,7 @@ export const QUICK_TOOLS = [
     ["unblock_trial_lines", "Enable trial lines", "Every disabled trial line is enabled again."],
     ["flush_ip_locks", "Remove every IP lock", "Lines locked to one IP address can be used from any IP."],
     ["flush_ua_locks", "Remove every app lock", "Lines locked to one app (user agent) can be used with any app."],
+    ["flush_country_locks", "Remove every country lock", "Lines locked to one country (forced country) can be used from any allowed country. With \"Override country with first connection\" on, the next connection locks them again."],
     ["kill_all_connections", "Disconnect everyone", "Every live connection is closed; players reconnect by themselves.", true],
   ]],
   ["MAG & Enigma2", Tv2, [

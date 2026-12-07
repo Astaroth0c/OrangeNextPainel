@@ -3,8 +3,9 @@
 -include_lib("kernel/include/file.hrl").
 
 %% XC VM compatibility: trial_api.php (trial lines) and line_api.php (paid lines), same requests and answers.
-%% Keyed by a user's API key (users.api_key, turned off by users.api_enabled), from this cluster's servers or the IPs of
-%% the API page (np_apikeys).
+%% Keyed by a user's API key (users.api_key, turned off by users.api_enabled). An administrator's key: from this
+%% cluster's servers or the IPs of the API page (np_apikeys). A reseller's key: from any IP, or only from the IPs the
+%% reseller set in My account.
 %% An admin key works on the admin's own lines (no owner), like XC VM's lines of the admin account.
 %% JSON file of /etc/nexpanel, decoded again only when it changes (#{} when missing or invalid)
 conf(F) ->
@@ -66,23 +67,34 @@ allowed_ips() ->
 %% {ok, User} | {ip, Ip, Checked} | {deny, Code, Error}; Kind: any, or the only role whose keys work (an API address)
 auth(Req, P, Kind) ->
     Ip = np_util:ip(Req),
+    case p(P, <<"api_key">>) of
+        <<>> -> cluster_ip(Ip, {deny, 401, <<"API_KEY_REQUIRED">>});
+        Key ->
+            case np_db:row("SELECT u.id, u.username, u.role, u.api_ips, coalesce(g.trials_allowed, 0) AS trials FROM users u "
+                           "LEFT JOIN member_groups g ON g.id = u.group_id WHERE u.api_key = $1 AND u.api_key <> '' AND u.enabled AND u.api_enabled", [Key]) of
+                undefined -> cluster_ip(Ip, {deny, 401, <<"INVALID_API_KEY">>});
+                #{<<"role">> := R} when Kind =/= any, R =/= Kind -> cluster_ip(Ip, {deny, 401, <<"INVALID_API_KEY">>});
+                #{<<"role">> := <<"reseller">>, <<"api_ips">> := W} = U0 when W =/= <<>> ->
+                    case np_util:ip_in(Ip, W) of
+                        true -> on(U0);
+                        false -> {ip, Ip, length(binary:split(W, <<",">>, [global, trim_all]))}
+                    end;
+                #{<<"role">> := <<"reseller">>} = U0 -> on(U0);
+                U0 -> cluster_ip(Ip, on(U0))
+            end
+    end.
+
+cluster_ip(Ip, Then) ->
     Ips = allowed_ips(),
     case lists:member(Ip, Ips) of
-        false -> {ip, Ip, length(Ips)};
-        true ->
-            case p(P, <<"api_key">>) of
-                <<>> -> {deny, 401, <<"API_KEY_REQUIRED">>};
-                Key ->
-                    case np_db:row("SELECT u.id, u.username, u.role, coalesce(g.trials_allowed, 0) AS trials FROM users u "
-                                   "LEFT JOIN member_groups g ON g.id = u.group_id WHERE u.api_key = $1 AND u.api_key <> '' AND u.enabled AND u.api_enabled", [Key]) of
-                        undefined -> {deny, 401, <<"INVALID_API_KEY">>};
-                        #{<<"role">> := R} when Kind =/= any, R =/= Kind -> {deny, 401, <<"INVALID_API_KEY">>};
-                        #{<<"role">> := R} = U0 -> case np_apikeys:role_on(R) of
-                                                      true -> role_ok(U0);
-                                                      false -> {deny, 403, <<"API_DISABLED">>}
-                                                  end
-                    end
-            end
+        true -> Then;
+        false -> {ip, Ip, length(Ips)}
+    end.
+
+on(#{<<"role">> := R} = U) ->
+    case np_apikeys:role_on(R) of
+        true -> role_ok(U);
+        false -> {deny, 403, <<"API_DISABLED">>}
     end.
 
 role_ok(#{<<"role">> := R} = U) when R =:= <<"admin">>; R =:= <<"reseller">> -> {ok, U#{admin => R =:= <<"admin">>}};

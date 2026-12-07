@@ -96,7 +96,7 @@ function ApiKeys({ d, setD, reload }) {
             <SecretKey value={a.api_key} onChange={(x) => adm(a.id, "api_key", x)} testid={`api-admin-${a.id}-key`} />
           </div>
         ))}
-        <IpList value={d.xc.ips} onChange={(x) => setD({ ...d, xc: { ips: x } })} testid="api-xc-ips" hint="The servers of the cluster and the panel itself are always allowed. Other callers get IP_NOT_ALLOWED." />
+        <IpList value={d.xc.ips} onChange={(x) => setD({ ...d, xc: { ips: x } })} testid="api-xc-ips" hint="For the administrators' keys: the servers of the cluster and the panel itself are always allowed, other callers get IP_NOT_ALLOWED. A reseller's key works from any IP, or only from the IPs set for it (its My account, or below)." />
       </Card>
       <Card className="p-5 space-y-4" data-testid="api-keys-xaapi">
         <H title="XAccel stream API">XAccel Engine API v1 (<span className="font-mono">/api/v1/streams/…</span>) and its former routes (<span className="font-mono">/xaapi/stream/…</span>) with <span className="font-mono">Authorization: Token …</span>: scripts read the channels, change their sources (dynamic URL, ClearKey, proxy, headers), start, stop and restart them.</H>
@@ -172,10 +172,10 @@ function ResellerKey({ id, init, children }) {
   const [k, setK] = useState(init);
   const [orig, setOrig] = useState(init);
   const [busy, setBusy] = useState(false);
-  const changed = k.api_key !== orig.api_key || k.api_enabled !== orig.api_enabled;
+  const changed = k.api_key !== orig.api_key || k.api_enabled !== orig.api_enabled || (k.api_ips || "") !== (orig.api_ips || "");
   const save = async () => {
     setBusy(true);
-    try { const r = await api(`/admin/resellers/${id}/api_key`, { method: "PUT", body: { api_key: k.api_key, api_enabled: k.api_enabled } }); setK(r); setOrig(r); toast("API key saved"); } catch (e) { toast(e.message, "err"); }
+    try { const r = await api(`/admin/resellers/${id}/api_key`, { method: "PUT", body: { api_key: k.api_key, api_enabled: k.api_enabled, api_ips: k.api_ips || "" } }); setK(r); setOrig(r); toast("API key saved"); } catch (e) { toast(e.message, "err"); }
     setBusy(false);
   };
   return (
@@ -185,6 +185,8 @@ function ResellerKey({ id, init, children }) {
         {changed && <Button variant="primary" icon={Save} loading={busy} onClick={save} data-testid={`reseller-api-save-btn-${id}`}>Save key</Button>}
       </div>
       <SecretKey value={k.api_key} onChange={(x) => setK({ ...k, api_key: x })} testid={`reseller-api-key-field-${id}`} />
+      <Input value={k.api_ips || ""} onChange={(e) => setK({ ...k, api_ips: e.target.value })} placeholder="Allowed IPs: any (the reseller can limit them in its My account)"
+        className="text-xs" data-testid={`reseller-api-ips-${id}`} />
     </div>
   );
 }
@@ -192,7 +194,7 @@ function ResellerKey({ id, init, children }) {
 function ResellerKeys({ rows }) {
   return (
     <Card className="p-5 space-y-4" data-testid="api-keys-resellers">
-      <H title="Reseller API keys">Each reseller's key for the Trial / Line API, created with the reseller. A reseller without a key has no API access.</H>
+      <H title="Reseller API keys">Each reseller's key for the Trial / Line API, created with the reseller and shown in its My account (where it can make a new one). It works from any IP, unless allowed IPs are set. Turn a reseller's API off to refuse its key.</H>
       {rows.length === 0 && <p className="text-xs text-slate-500" data-testid="api-resellers-empty">No reseller yet.</p>}
       {rows.map((r) => (
         <div key={r.id} className="rounded-md border border-slate-800 p-3">

@@ -11,8 +11,9 @@ import { Kpi } from "./Dashboard";
 import { LINE_STATUS, NoteBtn, ipField, ispFields, lineCols, m3uUrl } from "./Business";
 import { LogTable, activityCols, connCols, creditCols } from "./Logs";
 import { useBranchOwners } from "../Filters";
-import { PasswordCard } from "./Settings";
+import { TrialButton } from "./ResellerTrial";
 import { ExtendModal } from "../ExtendLine";
+import { CountrySelect, countryName } from "../countries";
 
 function usePackages() {
   const [p, setP] = useState([]);
@@ -47,7 +48,7 @@ function NewLineForm({ onCreated, compact }) {
   const toast = useToast();
   const { refresh, user } = useAuth();
   const pk = usePackages();
-  const [f, setF] = useState({ package_id: "", username: "", password: "", notes: "", bouquet_ids: null, lock_ip: "", lock_ua: "" });
+  const [f, setF] = useState({ package_id: "", username: "", password: "", notes: "", bouquet_ids: null, lock_ip: "", lock_ua: "", forced_country: "" });
   const pkg = pk.find((p) => String(p.id) === String(f.package_id));
   const [busy, setBusy] = useState(false);
   const submit = async () => {
@@ -81,6 +82,12 @@ function NewLineForm({ onCreated, compact }) {
           <Field label="Lock to user agent"><Input data-testid="new-line-lock-ua-input" value={f.lock_ua} onChange={(e) => setF({ ...f, lock_ua: e.target.value })} placeholder="Optional" /></Field>
         </div>
       )}
+      {user.can_set_forced_country && !compact && (
+        <Field label="Forced country" hint={pkg?.forced_country ? "Set by the package" : "Viewers from another country are refused. Off = any country."}>
+          {pkg?.forced_country ? <div className="text-sm text-slate-300 py-1.5" data-testid="new-line-country-package">{countryName(pkg.forced_country)} ({pkg.forced_country})</div>
+            : <CountrySelect value={f.forced_country} onChange={(x) => setF({ ...f, forced_country: x })} testid="new-line-country-select" />}
+        </Field>
+      )}
       {!compact && <Field label="Notes"><Textarea data-testid="new-line-notes-input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Customer name, phone…" /></Field>}
       <Button variant="primary" icon={Plus} loading={busy} onClick={submit} className="w-full h-9" data-testid="new-line-submit-btn">Create line</Button>
     </div>
@@ -97,7 +104,9 @@ export function ResellerHome() {
   const g = me?.group || {};
   return (
     <div className="space-y-5 rise" data-testid="reseller-dashboard">
-      <PageHead title={`Hello, ${user.username}`} sub="Create and renew your customers' lines" />
+      <PageHead title={`Hello, ${user.username}`} sub="Create and renew your customers' lines">
+        <TrialButton onCreated={(l) => { setCreated(l); load(); }} />
+      </PageHead>
       {me?.motd && <div className="rounded-lg p-3 border border-amber-500/30 bg-amber-500/5 text-xs text-amber-100 whitespace-pre-line" data-testid="reseller-motd">{me.motd}</div>}
       {g.notice && <div className="rounded-lg p-3 border border-blue-500/30 bg-blue-500/5 text-xs text-blue-100 whitespace-pre-line" data-testid="reseller-group-notice">{g.notice}</div>}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -117,7 +126,6 @@ export function ResellerHome() {
           <PackageList />
         </Card>
       </div>
-      <PasswordCard />
       <Created line={created} onClose={() => setCreated(null)} />
     </div>
   );
@@ -156,6 +164,10 @@ export function ResellerLines() {
     ...(lock ? [ipField, { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" }, ...ispFields] : []),
     ...(can(user, "edit_bouquets") ? [{ key: "bouquet_ids", label: "Bouquets (in order)", type: "custom", render: (v, set) => (
       <BouquetOrder options={pk.find((p) => p.id === v.package_id)?.bouquets || []} value={v.bouquet_ids} onChange={(x) => set("bouquet_ids", x)} testid="line-bouquets" />) }] : []),
+    ...(user.can_set_forced_country ? [{ key: "forced_country", label: "Forced country", hint: "Viewers from another country are refused. Off = any country.", type: "custom", render: (v, set) => {
+      const pc = pk.find((p) => p.id === v.package_id)?.forced_country;
+      return pc ? <div className="text-sm text-slate-300" data-testid="line-country-package">{countryName(pc)} ({pc}) · set by its package</div>
+        : <CountrySelect value={v.forced_country} onChange={(x) => set("forced_country", x)} testid="field-forced_country" />; } }] : []),
     ...(can(user, "anti_block") ? [{ key: "force_proxy", label: "Anti-block", type: "toggle", toggleLabel: "Force proxy", hint: "For a customer blocked by his internet provider: this line always goes through an online proxy of its server (straight to the server when none is online)" }] : []),
     { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect", hint: "A line disabled by an administrator can only be enabled again by an administrator" },
     { key: "contact", label: "Customer contact", placeholder: "Phone, email or Telegram" },
@@ -164,7 +176,7 @@ export function ResellerLines() {
   return (
     <>
       <ResourcePage testid="reseller-lines-page" title="My Lines" endpoint="/reseller/lines" canCreate={false} canDelete={del} reloadKey={rk} bulk={del ? ["enable", "disable", "delete"] : ["enable", "disable"]}
-        header={() => <Button variant="primary" icon={Plus} onClick={() => setNewOpen(true)} data-testid="reseller-new-line-btn">New line</Button>}
+        header={() => <><TrialButton onCreated={(l) => { setCreated(l); setRk((x) => x + 1); }} /><Button variant="primary" icon={Plus} onClick={() => setNewOpen(true)} data-testid="reseller-new-line-btn">New line</Button></>}
         filters={[{ key: "status", label: "Any status", options: LINE_STATUS }, ...(branch.length > 1 ? [{ key: "owner_id", label: "All owners", options: () => branch }] : [])]}
         fields={fields}
         toBody={(f) => ({ ...Object.fromEntries(fields.map((x) => [x.key, f[x.key]])), ...(lock ? { isp_asn: f.isp_asn ?? null } : {}) })}

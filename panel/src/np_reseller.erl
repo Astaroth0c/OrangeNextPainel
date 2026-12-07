@@ -75,9 +75,15 @@ handle(<<"GET">>, [<<"me">>], Req, U) ->
     np_util:ok(Req, U#{<<"stats">> => Stats#{<<"connections">> => Conns, <<"trials_used">> => trials_used(Uid, G)},
                        <<"group">> => maps:without([<<"package_ids">>, <<"subgroup_ids">>], G), <<"public_url">> => own_base(U, Req),
                        <<"motd">> => np_util:ss(<<"message_of_day">>), <<"trials_disabled">> => np_util:sb(<<"disable_trial">>)});
+%% My account > API key: the reseller's own key (seen, replaced) and the IPs allowed to use it
+handle(<<"GET">>, [<<"api_key">>], Req, U) -> np_util:ok(Req, np_apikeys:own(U));
+handle(<<"POST">>, [<<"api_key">>, <<"new">>], Req, U) -> np_util:ok(Req, np_apikeys:own_new_key(U, np_util:ip(Req)));
+handle(<<"PUT">>, [<<"api_key">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case np_apikeys:own_ips(U, B, np_util:ip(R)) of {ok, M} -> np_util:ok(R, M); {error, E} -> np_util:err(R, 400, E) end;
 handle(<<"GET">>, [<<"packages">>], Req, U) ->
     {ok, J} = np_db:json("SELECT coalesce(json_agg(p ORDER BY p.is_trial DESC, p.credit_cost), '[]') FROM "
-                         "(SELECT id, name, is_trial, duration_days, trial_hours, max_connections, allowed_formats, default_bouquet_ids, "
+                         "(SELECT id, name, is_trial, duration_days, trial_hours, max_connections, allowed_formats, default_bouquet_ids, forced_country, "
                          "coalesce((SELECT (package_prices->>k.id::text)::float8 FROM users WHERE id = $2), credit_cost::float8) AS credit_cost, "
                          "(SELECT coalesce(json_agg(json_build_object('id', b.id, 'name', b.name) ORDER BY array_position(k.bouquet_ids, b.id)), '[]') "
                          " FROM bouquets b WHERE b.id = ANY(k.bouquet_ids)) AS bouquets "
@@ -366,10 +372,10 @@ create_line(U, G, B) ->
     NoTrials = np_util:sb(<<"disable_trial">>),
     np_db:tx(fun(C) ->
         {Cost, Trial, Days, Hours, MaxC, Bq, Fmts, PName} = pkg(C, G, Pid, U),
-        DefBq = case np_db:cq(C, "SELECT default_bouquet_ids FROM packages WHERE id = $1", [Pid]) of
-                    {ok, _, [{D}]} when is_list(D) -> D;
-                    _ -> []
-                end,
+        {DefBq, PkgCc} = case np_db:cq(C, "SELECT default_bouquet_ids, forced_country FROM packages WHERE id = $1", [Pid]) of
+                             {ok, _, [{D, Pc}]} -> {case D of _ when is_list(D) -> D; _ -> [] end, Pc};
+                             _ -> {[], <<>>}
+                         end,
         User = cred(B, <<"username">>, maps:get(<<"min_username_length">>, G), <<"The username">>),
         Pass = cred(B, <<"password">>, maps:get(<<"min_password_length">>, G), <<"The password">>),
         case Trial of
@@ -386,10 +392,14 @@ create_line(U, G, B) ->
         Lock = fun(K) -> case Restrict of true -> maps:get(K, B, <<>>); false -> <<>> end end,
         Interval = case Trial of true -> {"make_interval(hours => $5)", Hours}; false -> {"make_interval(days => $5)", Days} end,
         Fp = can(U, <<"anti_block">>) andalso maps:get(<<"force_proxy">>, B, false) =:= true,
-        {ok, 1, _, [{Id, J}]} = np_db:cq(C, ["INSERT INTO lines(username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, notes, lock_ip, lock_ua, force_proxy) "
-                                             "VALUES ($1, $2, $3, $4, now() + ", element(1, Interval), ", $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id, to_jsonb(lines.*)"],
+        Cc = case PkgCc of
+                 <<>> -> case set_country(U) of true -> country(maps:get(<<"forced_country">>, B, <<>>)); false -> <<>> end;
+                 _ -> PkgCc
+             end,
+        {ok, 1, _, [{Id, J}]} = np_db:cq(C, ["INSERT INTO lines(username, password, owner_id, package_id, expires_at, max_connections, bouquet_ids, allowed_formats, is_trial, notes, lock_ip, lock_ua, force_proxy, forced_country) "
+                                             "VALUES ($1, $2, $3, $4, now() + ", element(1, Interval), ", $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id, to_jsonb(lines.*)"],
                                          [User, Pass, Uid, Pid, element(2, Interval), MaxC, pick_bouquets(U, B, Bq, DefBq), Fmts, Trial, maps:get(<<"notes">>, B, <<>>),
-                                          Lock(<<"lock_ip">>), Lock(<<"lock_ua">>), Fp]),
+                                          Lock(<<"lock_ip">>), Lock(<<"lock_ua">>), Fp, Cc]),
         _ = Trial andalso is_tuple(np_db:cq(C, "INSERT INTO activity_log(actor_id, actor_name, role, action, target_type, target_id) VALUES ($1, $2, 'reseller', 'create_trial', 'lines', $3)",
                                         [Uid, maps:get(<<"username">>, U), Id])),
         case Trial orelse Cost =< 0 of
@@ -412,15 +422,32 @@ line_changes(U, G, Id, B0) ->
     B = maps:filter(fun(K, V) -> not ((K =:= <<"username">> orelse K =:= <<"password">>) andalso V =:= <<>>) end, maps:with(Keys, B0)),
     _ = maps:is_key(<<"username">>, B) andalso cred(B, <<"username">>, maps:get(<<"min_username_length">>, G), <<"The username">>) =/= x,
     _ = maps:is_key(<<"password">>, B) andalso cred(B, <<"password">>, maps:get(<<"min_password_length">>, G), <<"The password">>) =/= x,
+    B1 = case set_country(U) andalso maps:get(<<"forced_country">>, B0, undefined) of
+             V when is_binary(V) ->
+                 case np_db:val("SELECT p.forced_country FROM lines l JOIN packages p ON p.id = l.package_id WHERE l.id = $1", [Id]) of
+                     P when is_binary(P), P =/= <<>> -> B;
+                     _ -> B#{<<"forced_country">> => country(V)}
+                 end;
+             _ -> B
+         end,
     case can(U, <<"edit_bouquets">>) andalso maps:get(<<"bouquet_ids">>, B0, undefined) of
         L when is_list(L) ->
             PkgBq = case np_db:val("SELECT p.bouquet_ids FROM lines l JOIN packages p ON p.id = l.package_id WHERE l.id = $1", [Id]) of
                         X when is_list(X) -> X;
                         _ -> biz(<<"This line has no package: ask the administrator to change its bouquets">>)
                     end,
-            B#{<<"bouquet_ids">> => pick_bouquets(U, B0, PkgBq)};
-        _ -> B
+            B1#{<<"bouquet_ids">> => pick_bouquets(U, B0, PkgBq)};
+        _ -> B1
     end.
+
+%% Resellers > Edit > "Can set forced country", like XC VM: the reseller chooses the country of a line when its package
+%% does not set one
+set_country(U) -> maps:get(<<"can_set_forced_country">>, U, false) =:= true.
+
+country(V) when is_binary(V) ->
+    C = string:uppercase(V),
+    case re:run(C, "^([A-Z]{2})?$") of nomatch -> biz(<<"Please choose a valid country">>); _ -> C end;
+country(_) -> biz(<<"Please choose a valid country">>).
 
 %% what a renewal costs and does (days left carried over only when the connection count stays the same)
 quote_line(U, G, Id, Pid) ->

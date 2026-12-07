@@ -1337,3 +1337,37 @@ ALTER TABLE domains ADD COLUMN IF NOT EXISTS ssl_expires timestamptz;
 -- 1.2.185: modules: the libraries installed with them (requirements.txt, package.json, system packages), the result
 -- shown on their row
 ALTER TABLE modules ADD COLUMN IF NOT EXISTS libraries jsonb NOT NULL DEFAULT '{}';
+
+-- 1.2.186: Country lock like XC VM: the Forced country of a line (viewers from another country are refused, the line no
+-- longer follows Settings > Security > Allowed countries), the one of a package given to its lines, and Settings >
+-- Security > "Override country with first connection" (a line with 1 connection and no country gets the country of its
+-- first connection)
+ALTER TABLE lines ADD COLUMN IF NOT EXISTS forced_country text NOT NULL DEFAULT '';
+ALTER TABLE packages ADD COLUMN IF NOT EXISTS forced_country text NOT NULL DEFAULT '';
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'lines_forced_country_ck') THEN
+    ALTER TABLE lines ADD CONSTRAINT lines_forced_country_ck CHECK (forced_country ~ '^([A-Z0-9]{2}|ALL)?$');
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'packages_forced_country_ck') THEN
+    ALTER TABLE packages ADD CONSTRAINT packages_forced_country_ck CHECK (forced_country ~ '^([A-Z0-9]{2}|ALL)?$');
+  END IF;
+END $$;
+INSERT INTO settings(key, value) VALUES ('county_override_1st', 'false') ON CONFLICT (key) DO NOTHING;
+-- the load balancers' copy of the lines also follows the forced country
+DROP TRIGGER IF EXISTS np_sync_u ON lines;
+CREATE TRIGGER np_sync_u AFTER UPDATE OF username, password, owner_id, expires_at, max_connections, bouquet_ids, allowed_formats, enabled, lock_ip, lock_ua,
+  is_restreamer, is_trial, force_server_id, isp_lock, isp_asn, force_proxy, forced_country ON lines FOR EACH ROW
+  WHEN (ROW(OLD.username, OLD.password, OLD.owner_id, OLD.expires_at, OLD.max_connections, OLD.bouquet_ids, OLD.allowed_formats, OLD.enabled, OLD.lock_ip,
+            OLD.lock_ua, OLD.is_restreamer, OLD.is_trial, OLD.force_server_id, OLD.isp_lock, OLD.isp_asn, OLD.force_proxy, OLD.forced_country)
+        IS DISTINCT FROM ROW(NEW.username, NEW.password, NEW.owner_id, NEW.expires_at, NEW.max_connections, NEW.bouquet_ids, NEW.allowed_formats, NEW.enabled,
+            NEW.lock_ip, NEW.lock_ua, NEW.is_restreamer, NEW.is_trial, NEW.force_server_id, NEW.isp_lock, NEW.isp_asn, NEW.force_proxy, NEW.forced_country))
+  EXECUTE FUNCTION np_sync_row();
+-- Resellers > Edit > "Can set forced country" (XC VM): the reseller chooses the country of its lines when the package does not
+ALTER TABLE users ADD COLUMN IF NOT EXISTS can_set_forced_country boolean NOT NULL DEFAULT false;
+-- Reseller API: a reseller's key works from any IP, or only from the IPs it sets in My account
+ALTER TABLE users ADD COLUMN IF NOT EXISTS api_ips text NOT NULL DEFAULT '';
+-- group notices imported from XC VM as escaped HTML (e.g. "&lt;p&gt;&lt;br&gt;&lt;/p&gt;" = empty): plain text
+UPDATE member_groups SET notice = btrim(regexp_replace(replace(replace(replace(replace(regexp_replace(regexp_replace(
+    replace(replace(replace(replace(replace(replace(replace(notice, '&lt;', '<'), '&gt;', '>'), '&quot;', '"'), '&#039;', ''''), '&#39;', ''''), '&nbsp;', ' '), '&amp;', '&'),
+    '<br\s*/?>|</p>|</div>|</li>', E'\n', 'gi'), '<[^>]*>', '', 'g'), '&lt;', '<'), '&gt;', '>'), '&nbsp;', ' '), '&amp;', '&'), E'\n\\s*\n(\\s*\n)+', E'\n\n', 'g'), E' \n\r\t')
+  WHERE import_ref IS NOT NULL AND notice ~ '(&lt;|<)/?[a-zA-Z]';

@@ -13,10 +13,14 @@ for XC VM keep working after the move to NexPanel without any change.
 
 - Authentication: `api_key` parameter (query string or form body), the API key of an enabled admin or reseller account.
   Keys are in **Settings > API keys** (administrators) and in each reseller's form (Resellers > Edit): Show, Copy,
-  Regenerate, and an *API on / off* switch (off refuses the key and keeps it). A fresh install gives the first
-  administrator a random key; every new reseller gets one.
-- Allowed callers: the servers of the cluster, `127.0.0.1`, and the IPs of **Settings > API keys** (until 1.2.149:
-  `/etc/nexpanel/xc_api.json`, read once by 1.2.150). Other IPs get `403 IP_NOT_ALLOWED`.
+  Regenerate, and an *API on / off* switch (off refuses the key and keeps it; a reseller cannot turn it back on). A
+  fresh install gives the first administrator a random key; every reseller has one.
+- Resellers see their own key in **My account** (Show, Copy, *New key*: the old key stops working at once) with the
+  Trial API and Line API addresses.
+- Allowed callers, admin keys: the servers of the cluster, `127.0.0.1`, and the IPs of **Settings > API keys** (until
+  1.2.149: `/etc/nexpanel/xc_api.json`, read once by 1.2.150). Other IPs get `403 IP_NOT_ALLOWED`.
+- Allowed callers, reseller keys (1.2.186): any IP by default. The reseller (My account) or the admin (Resellers >
+  Edit > API key) can limit the key to some IPs or ranges (CIDR); other IPs then get `403 IP_NOT_ALLOWED`.
 - An admin key works on lines without a reseller (created by the API or by an administrator); a reseller key works on
   its lines and those of its sub-resellers, and pays the package credits.
 

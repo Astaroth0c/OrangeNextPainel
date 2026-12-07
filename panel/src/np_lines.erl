@@ -129,7 +129,7 @@ login_ok(_) -> false.
 line_sql() ->
     W = case np_util:sb(<<"case_sensitive_line">>) of true -> "username = $1"; false -> "lower(username) = lower($1)" end,
     "SELECT id, username, password, enabled, owner_id, (expires_at IS NULL OR expires_at > now()) AS valid, max_connections, "
-    "bouquet_ids, allowed_formats, lock_ip, lock_ua, is_restreamer, is_trial, force_server_id, isp_lock, isp_asn, force_proxy, "
+    "bouquet_ids, allowed_formats, lock_ip, lock_ua, is_restreamer, is_trial, force_server_id, isp_lock, isp_asn, force_proxy, forced_country, "
     "coalesce(extract(epoch FROM expires_at)::bigint, 0) AS exp FROM lines WHERE " ++ W ++ " ORDER BY id LIMIT 1".
 
 %% Body: user, pass, type (live|movie|series), id, ip, ua, fmt, node
@@ -176,6 +176,7 @@ authorize1(B) ->
          (Fmt =:= <<"m3u8">> andalso np_util:sb(<<"disable_hls">>) andalso not rs(Row, <<"disable_hls_allow_restream">>))),
     IpOk = case Row of #{<<"lock_ip">> := LI} when is_binary(LI), LI =/= <<>> -> np_util:ip_in(Ip, LI); _ -> true end,
     IspOk = isp_ok(Row),
+    CcLock = country_ok(Row),
     Net = case maps:get(<<"net">>, B, <<>>) of N when is_binary(N) -> N; _ -> <<>> end,
     PassOk = case Row of #{<<"password">> := P0} -> np_util:same(P0, Pass); _ -> false end,
     case Row of
@@ -188,6 +189,7 @@ authorize1(B) ->
         _ when not IpOk -> deny(403, <<"ip locked">>);
         #{<<"lock_ua">> := L} when L =/= <<>>, L =/= Ua -> deny(403, <<"user agent locked">>);
         _ when not IspOk -> deny(403, <<"isp locked">>);
+        _ when not CcLock -> deny(403, <<"country locked">>);
         _ -> case place_ok(Row, Net) of
                  {error, _, _} = E -> E;
                  ok -> authorize2(Row, Type, Cid0, Ip, Ua, Fmt)
@@ -509,13 +511,15 @@ isp_ok(_) -> true.
 
 isp_on() -> np_db:setting(<<"enable_isp_lock">>) =/= false.
 
-%% Settings > Security > Allowed countries and hosting / VPN blocking (restreamer lines are not affected)
+%% Settings > Security > Allowed countries and hosting / VPN blocking (restreamer lines are not affected; like XC VM a line
+%% with a forced country does not follow the allowed countries)
 place_ok(L, Net) ->
     Rs = is_map(L) andalso maps:get(<<"is_restreamer">>, L, false) =:= true,
+    Forced = is_map(L) andalso case maps:get(<<"forced_country">>, L, <<>>) of F when is_binary(F) -> F =/= <<>>; _ -> false end,
     case Rs of
         true -> ok;
         false ->
-            case {cc_ok(cc()), Net} of
+            case {Forced orelse cc_ok(cc()), Net} of
                 {false, _} -> deny(403, <<"country not allowed">>);
                 {_, <<"hosting">>} -> case np_util:sb(<<"block_streaming_servers">>) of true -> deny(403, <<"connections from servers are not allowed">>); false -> ok end;
                 {_, <<"vpn">>} -> case np_util:sb(<<"block_proxies">>) of true -> deny(403, <<"VPN and proxy connections are not allowed">>); false -> ok end;
@@ -540,7 +544,7 @@ api_ok(L, Req) ->
         put(np_asn, np_util:int(np_util:geo_hdr(Req, <<"x-np-asn">>), 0)),
         (case maps:get(<<"lock_ip">>, L, <<>>) of LI when is_binary(LI), LI =/= <<>> -> np_util:ip_in(Ip, LI); _ -> true end)
             andalso (case maps:get(<<"lock_ua">>, L, <<>>) of LU when is_binary(LU), LU =/= <<>> -> LU =:= Ua; _ -> true end)
-            andalso isp_ok(L) andalso place_ok(L, np_util:geo_hdr(Req, <<"x-np-net">>)) =:= ok
+            andalso isp_ok(L) andalso country_ok(L) andalso place_ok(L, np_util:geo_hdr(Req, <<"x-np-net">>)) =:= ok
     end.
 
 record_isp(#{<<"isp_lock">> := true, <<"isp_asn">> := null, <<"id">> := Lid}) ->
@@ -551,6 +555,23 @@ record_isp(#{<<"isp_lock">> := true, <<"isp_asn">> := null, <<"id">> := Lid}) ->
         _ -> ok
     end;
 record_isp(_) -> ok.
+
+%% Lines > Edit > Forced country, like XC VM: a viewer from another country is refused (country unknown: allowed)
+country_ok(#{<<"forced_country">> := Fc}) when is_binary(Fc), Fc =/= <<>>, Fc =/= <<"ALL">> ->
+    case cc() of <<>> -> true; Cc -> string:uppercase(Cc) =:= string:uppercase(Fc) end;
+country_ok(_) -> true.
+
+%% Settings > Security > "Override country with first connection", like XC VM: a line with 1 connection and no forced
+%% country gets the country of its first connection
+record_country(#{<<"forced_country">> := <<>>, <<"max_connections">> := 1, <<"id">> := Lid}) ->
+    case cc() of
+        <<_:2/binary>> = Cc ->
+            _ = np_util:sb(<<"county_override_1st">>) andalso
+                np_db:q("UPDATE lines SET forced_country = $2 WHERE id = $1 AND forced_country = ''", [Lid, string:uppercase(Cc)]),
+            ok;
+        _ -> ok
+    end;
+record_country(_) -> ok.
 
 %% Settings > Movies & series downloads: simultaneous movie/episode connections per line
 vod_full(LidB, Cid, Type) ->
@@ -610,7 +631,7 @@ connect_here(L, C, Type, Id, Ip, Ua, Fmt) ->
                                         true -> deny(403, <<"line expiring soon">>);
                                         false ->
                                             case module_ok(L, maps:get(<<"name">>, C, null), Type, Id, Ip, Ua) of
-                                                ok -> record_isp(L), connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, LidB, Cid);
+                                                ok -> record_isp(L), record_country(L), connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, LidB, Cid);
                                                 {deny, Msg} -> deny(403, Msg)
                                             end
                                     end
@@ -742,11 +763,11 @@ opened(M, Node) ->
     put(np_cc, G(<<"cc">>)),
     put(np_asn, np_util:int(maps:get(<<"asn">>, M, 0), 0)),
     put(np_isp, G(<<"isp">>)),
-    case np_db:row("SELECT id, username, owner_id, max_connections, is_restreamer, isp_lock, isp_asn FROM lines WHERE id = $1", [np_util:int(maps:get(<<"l">>, M, 0), 0)]) of
+    case np_db:row("SELECT id, username, owner_id, max_connections, is_restreamer, isp_lock, isp_asn, forced_country FROM lines WHERE id = $1", [np_util:int(maps:get(<<"l">>, M, 0), 0)]) of
         undefined -> np_sync:push(Node, #{t => kill, ids => [Cid]});
         L ->
             Bad = np_kv:q(["EXISTS", <<"np:kill:", Cid/binary>>]) =:= <<"1">> orelse np_rsdetect:blocked(L, Ip, G(<<"ua">>)) orelse
-                  place_ok(L, G(<<"net">>)) =/= ok orelse
+                  not country_ok(L) orelse place_ok(L, G(<<"net">>)) =/= ok orelse
                   (no2nd(L) andalso other_ip(integer_to_binary(maps:get(<<"id">>, L)), Cid, Ip)) orelse
                   module_ok(L, G(<<"name">>), Type, Id, Ip, G(<<"ua">>)) =/= ok,
             F = started(fields(L, Type, Id, G(<<"name">>), Ip, G(<<"ua">>), G(<<"fmt">>)), M),
@@ -756,6 +777,7 @@ opened(M, Node) ->
                 {R, Close} ->
                     _ = Close =/= [] andalso np_sync:push(Node, #{t => kill, ids => Close}),
                     record_isp(L),
+                    record_country(L),
                     stats(R, L, Ip, G(<<"ua">>), Type, Id, Cid),
                     viewer(R, Cid, L, F)
             end

@@ -387,6 +387,7 @@ type Settings struct {
 	No2ndMax     int    `json:"disallow_2nd_ip_max"`
 	IspLock      *bool  `json:"enable_isp_lock"`
 	AllowCC      string `json:"allow_countries"`
+	CountryFirst bool   `json:"county_override_1st"` // XC VM "Override country with first connection"
 	BlockHosting bool   `json:"block_streaming_servers"`
 	BlockVPN     bool   `json:"block_proxies"`
 	// servers whose SSL is turned off in Servers > Domain & SSL
@@ -475,6 +476,7 @@ func applySettings(s Settings) {
 		set.ExpDays, set.MaxVod = s.ExpDays, s.MaxVod
 		set.SubnetMatch, set.No2ndMax, set.IspLock = s.SubnetMatch, max(0, s.No2ndMax), s.IspLock
 		set.AllowCC, set.BlockHosting, set.BlockVPN = s.AllowCC, s.BlockHosting, s.BlockVPN
+		set.CountryFirst = s.CountryFirst
 		set.DownRetry = max(0, s.DownRetry)
 		set.FastReconnect, set.HedgeClearKey, set.ProxySwitch = s.FastReconnect, s.HedgeClearKey, s.ProxySwitch
 		set.BackupStay = s.BackupStay

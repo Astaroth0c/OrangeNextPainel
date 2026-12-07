@@ -124,6 +124,7 @@ const SECTIONS = {
       N("disallow_2nd_ip_max", "…only for lines up to (connections)", "Lines with more connections than this can play from several IPs. 0 = every line."),
       T("ip_subnet_match", "Match IP by subnet", "Addresses of the same /24 (IPv4) or /64 (IPv6) count as the same IP for \"One IP per line\""),
       T("enable_isp_lock", "Enable ISP lock", "Off: the \"Lock to internet provider\" of every line is ignored"),
+      T("county_override_1st", "Override country with first connection", "Like XC VM: a line with 1 connection and no forced country gets the country of its first connection; viewers from other countries are then refused (Lines > Edit > Forced country, Off to reset it)"),
       T("restrict_playlists", "Restrictions on playlists & API", "The line's IP, user agent and ISP locks, the allowed countries and the server / VPN blocking also apply to playlists, the guide and the player API"),
     ]],
     ["Countries & networks", [
