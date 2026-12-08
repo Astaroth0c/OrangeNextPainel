@@ -169,11 +169,6 @@ func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{
 	var card *cardState
 	var cardSeen int64
 	for {
-		if t != nil && !t.relay {
-			if j := t.c.cardFor(&cardSeen); j != nil {
-				card = card.next(h, j)
-			}
-		}
 		select {
 		case <-hand:
 			if handTS(rw, r, h, t) {
@@ -194,6 +189,14 @@ func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{
 		}
 		off = noff
 		data := buf[:n]
+		// a card is taken with the channel's bytes (an on-demand channel starting: once it plays)
+		if t != nil && !t.relay {
+			if j := t.c.cardFor(&cardSeen); j != nil {
+				if card = card.next(h, j); card != nil && j.lead > 0 {
+					card.ready(2 * time.Second) // a renewal card not made ahead: its picture before the prebuffer goes
+				}
+			}
+		}
 		if card != nil {
 			if data = card.filter(data); card.idle() {
 				card = nil

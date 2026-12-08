@@ -36,6 +36,10 @@ Settings > Status videos > **Subscription expiring soon** shows the server's mes
 days of a subscription (MPEG-TS). With a renewal card, the clients concerned get that card over their channel
 instead (MPEG-TS and HLS), with the same days and once a day per line. Trials and restreamer lines never get it.
 
+The card comes 3 seconds after the channel's picture appears on the viewer's screen (the prebuffer counted), and
+counts as seen once the viewer still watches a few seconds after it began: a viewer who zaps before, or who is on a
+channel that cannot show it (not H.264), gets it on his next channel.
+
 Renewal cards are **off by default** (beta), also after an update: Cards > Renewal cards > **Renewal cards are
 on / off** turns them on or off on every server. While they are off, no card is shown (the admin's included), every
 client gets the server's message, the resellers see their Renewal Card tab greyed with a message, and the streaming

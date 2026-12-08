@@ -126,8 +126,8 @@ func TestRenewalExpiring(t *testing.T) {
 	if rn, clip := expiringNow(mine, "live", "m3u8", s); clip || rn == nil || rn.Owner != 40 || rn.Days != 3 || rn.Ver != 9 {
 		t.Fatalf("reseller card on HLS: %+v %v", rn, clip)
 	}
-	if rn, clip := expiringNow(mine, "live", "ts", s); rn != nil || clip {
-		t.Fatal("twice the same day")
+	if rn, clip := expiringNow(mine, "live", "ts", s); rn == nil || clip {
+		t.Fatal("the card again until its viewer had it on his screen (renewalCard, renewMark)")
 	}
 	other := &rLine{ID: 9002, O: 41, Exp: now + 86400}
 	if rn, clip := expiringNow(other, "live", "m3u8", s); rn != nil || clip {
@@ -156,22 +156,37 @@ func TestRenewalOnConnection(t *testing.T) {
 	res := &AuthResult{LineID: 5001, Renew: &renewReq{Owner: 77, Days: 2, Ver: 7}}
 	c1, c2 := &conn{}, &conn{}
 	renewalCard(c1, res)
-	renewalCard(c2, res)
 	j := c1.card.Load()
-	if j == nil || j.id >= 0 || j.secs != 12 || j.cache == nil {
+	if j == nil || j.id >= 0 || j.secs != 12 || j.cache == nil || j.lead != renewDelay {
 		t.Fatalf("job %+v", j)
 	}
+	renewalCard(c1, res)
+	if c1.card.Load() != j {
+		t.Fatal("the same viewer asking again: a second card")
+	}
+	var seen int64
+	if c1.cardFor(&seen) != j {
+		t.Fatal("the card is taken with the channel's first bytes (it waits on the channel's clock)")
+	}
+	// gone before it was shown (zapping): the line's next channel gets it; once seen, not again that day
+	jm := &cardJob{added: time.Now(), stat: map[string]int{}}
+	c1.killed = true
+	renewMark(c1, jm, 5001, 0, 5*time.Millisecond)
+	if renewSeenToday(5001) {
+		t.Fatal("counted while not shown")
+	}
+	c1.killed = false
+	jm.count("shown")
+	c1.refs = 1
+	renewMark(c1, jm, 5001, 0, 5*time.Millisecond)
+	if !renewSeenToday(5001) {
+		t.Fatal("seen, not counted")
+	}
+	renewalCard(c2, res)
 	if c2.card.Load() != nil {
 		t.Fatal("the same line got the card twice the same day")
 	}
-	var seen int64
-	if c1.cardFor(&seen) != nil || seen != 0 || j.start.Sub(j.added) != renewDelay {
-		t.Fatal("the card waits for the channel to play first")
-	}
-	j.start = time.Now()
-	if c1.cardFor(&seen) != j {
-		t.Fatal("the card after its delay")
-	}
+	c2 = &conn{}
 	renewalCard(c2, &AuthResult{LineID: 5002, Renew: &renewReq{Owner: 77, Days: 2, Ver: 7}})
 	j2 := c2.card.Load()
 	if j2 == nil || j2.cache != j.cache || j2.id == j.id {
@@ -200,6 +215,41 @@ func TestRenewalOnConnection(t *testing.T) {
 	}
 	if j.stat["shown"] != 1 {
 		t.Fatalf("stats %v", j.stat)
+	}
+}
+
+// the card on the channel's clock, as the viewer sees it: a prebuffer sent at once (one instant) still gives renewDelay
+// of the channel, then the card's seconds, then the channel at its next keyframe
+func TestRenewalOnChannelClock(t *testing.T) {
+	in, sps := cardTestTS(t)
+	now := time.Now()
+	j := &cardJob{id: -900, secs: 4, img: redCard(), added: now, start: now, lead: renewDelay, pics: map[string]*cardPic{}, stat: map[string]int{}}
+	pmt, vp := tsLayout(in)
+	s := cardStateFor(j, pmt, vp, func(int) []byte { return sps })
+	if s == nil {
+		t.Fatalf("no card: %v", j.stat)
+	}
+	<-s.pic.ready
+	s.now = func() time.Time { return now }
+	first, on, off := int64(-1), int64(-1), int64(-1)
+	for i := 0; i+188 <= len(in); i += 188 {
+		p := append([]byte(nil), in[i:i+188]...)
+		ts, ok := int64(0), false
+		if int(p[1]&0x1f)<<8|int(p[2]) == s.vpid && p[1]&0x40 != 0 {
+			if ts, ok = pesTime(p); ok && first < 0 {
+				first = ts
+			}
+		}
+		s.filter(p)
+		if ok && s.on && on < 0 {
+			on = ts - first
+		}
+		if ok && s.done && off < 0 {
+			off = ts - first
+		}
+	}
+	if on < 3*90000 || on > 3*90000+3600 || off < 7*90000 || off > 8*90000+3600 || j.stat["shown"] != 1 || j.stat["ended"] != 1 {
+		t.Fatalf("card from %.2f s to %.2f s of the channel, stats %v", float64(on)/90000, float64(off)/90000, j.stat)
 	}
 }
 

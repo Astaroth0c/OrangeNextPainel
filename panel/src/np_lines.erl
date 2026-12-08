@@ -1,5 +1,5 @@
 -module(np_lines).
--export([preview_url/4, rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, overlay/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
+-export([renewal_seen/1, preview_url/4, rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, overlay/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
 
 -define(STALE, 45).
 
@@ -591,15 +591,28 @@ expiring(L, Type, Fmt) ->
     Owner = case maps:get(<<"owner_id">>, L, null) of O when is_integer(O) -> O; _ -> 0 end,
     Ver = maps:get(integer_to_binary(Owner), np_rcards:vers(), 0),
     Card = Ver > 0 andalso (Fmt =:= <<"ts">> orelse Fmt =:= <<"m3u8">>),
+    K = <<"np:expv:", (integer_to_binary(maps:get(<<"id">>, L)))/binary>>,
     Due = Type =:= <<"live">> andalso (Fmt =:= <<"ts">> orelse Card) andalso Days > 0 andalso is_integer(Exp) andalso Exp > Now andalso Exp - Now < Days * 86400
         andalso maps:get(<<"is_restreamer">>, L, false) =/= true andalso maps:get(<<"is_trial">>, L, false) =/= true
-        andalso maps:get(<<"expiring">>, Videos, true) =/= false
-        andalso np_kv:q(["SET", <<"np:expv:", (integer_to_binary(maps:get(<<"id">>, L)))/binary>>, "1", "NX", "EX", 86400]) =:= <<"OK">>,
+        andalso maps:get(<<"expiring">>, Videos, true) =/= false,
+    %% the card: once a day once its viewer had it on his screen (the engine says so: renewal_seen/1); the clip: once given
     case Due of
         false -> false;
-        true when Card -> #{<<"owner">> => Owner, <<"days">> => (Exp - Now + 86399) div 86400, <<"ver">> => Ver};
-        true -> clip
+        true when Card ->
+            case np_kv:q(["EXISTS", K]) of
+                <<"0">> -> #{<<"owner">> => Owner, <<"days">> => (Exp - Now + 86399) div 86400, <<"ver">> => Ver};
+                _ -> false
+            end;
+        true ->
+            case np_kv:q(["SET", K, "1", "NX", "EX", 86400]) of
+                <<"OK">> -> clip;
+                _ -> false
+            end
     end.
+
+renewal_seen(Line) when is_integer(Line), Line > 0 ->
+    np_kv:q(["SET", <<"np:expv:", (integer_to_binary(Line))/binary>>, "1", "EX", 86400]), ok;
+renewal_seen(_) -> ok.
 
 renew({ok, M}, R) when is_map(R) -> {ok, M#{<<"renew">> => R}};
 renew(X, _) -> X.

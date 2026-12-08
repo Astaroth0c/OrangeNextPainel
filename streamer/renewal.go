@@ -63,7 +63,8 @@ type renewReq struct {
 const (
 	renewLogoW, renewLogoH = 320, 110
 	renewLogoMaxPx         = 2000
-	renewDelay             = 3 * time.Second
+	renewDelay             = 3 * time.Second // of the channel on the viewer's screen before the card (its clock: the prebuffer counts)
+	renewSeenAfter         = 4 * time.Second // the card on his screen this long (still watching): the day's card counts
 )
 
 type renewKey struct {
@@ -75,12 +76,12 @@ var (
 	renewMu   sync.Mutex
 	renewDefs = map[int64]*renewDef{}   // reseller -> his card (its version)
 	renewTpl  = map[renewKey]*cardJob{} // reseller, version, days left -> its pictures encoded per size
-	renewSeen = map[int64]time.Time{}   // line -> last renewal card on this server
+	renewSeen = map[int64]time.Time{}   // line -> last renewal card seen on this server (renewMark)
 	renewSeq  atomic.Int64
 	renewKick = make(chan struct{}, 1)
 )
 
-// renewalCard: the reseller's card for this viewer, once a day per line
+// renewalCard: the reseller's card for this viewer, once a day per line: counted once he had it on his screen (renewMark)
 func renewalCard(c *conn, res *AuthResult) {
 	rq := res.Renew
 	if rq == nil || rq.Owner < 0 {
@@ -90,23 +91,52 @@ func renewalCard(c *conn, res *AuthResult) {
 	if ver <= 0 {
 		ver = cfg().RenewVer[strconv.FormatInt(rq.Owner, 10)]
 	}
-	if ver <= 0 {
-		return
+	if o := c.card.Load(); ver <= 0 || renewSeenToday(res.LineID) || (o != nil && o.id < 0 && time.Since(o.added) < cardPendTTL) {
+		return // (a player asking again for the same channel: its card is already on the way)
 	}
-	renewMu.Lock()
-	if t, ok := renewSeen[res.LineID]; ok && time.Since(t) < 23*time.Hour {
-		renewMu.Unlock()
-		return
-	}
-	renewSeen[res.LineID] = time.Now()
-	renewMu.Unlock()
 	t := renewTemplate(rq.Owner, ver, max(1, rq.Days))
 	if t == nil {
 		return
 	}
-	// a few seconds after the channel starts: players see the channel first (its picture rate), then the card
+	// the channel first (renewDelay of its picture, on its own clock), then the card
 	now := time.Now()
-	c.card.Store(&cardJob{id: renewSeq.Add(-1), secs: t.secs, added: now, start: now.Add(renewDelay), cache: t, stat: map[string]int{}})
+	j := &cardJob{id: renewSeq.Add(-1), secs: t.secs, added: now, start: now, lead: renewDelay, cache: t, stat: map[string]int{}}
+	c.card.Store(j)
+	go renewMark(c, j, res.LineID, renewSeenAfter, time.Second)
+}
+
+func renewSeenToday(line int64) bool {
+	renewMu.Lock()
+	defer renewMu.Unlock()
+	t, ok := renewSeen[line]
+	return ok && time.Since(t) < 23*time.Hour
+}
+
+// renewMark: the day's card counts once its viewer still watches renewSeenAfter after it began; a viewer gone before
+// (zapping, a channel that cannot show it) gets it on his next channel. The panel is told (a viewer it authorizes).
+func renewMark(c *conn, j *cardJob, line int64, after, every time.Duration) {
+	tk := time.NewTicker(every)
+	defer tk.Stop()
+	for range tk.C {
+		age := time.Since(j.added)
+		connMu.Lock()
+		gone := c.killed || (c.id != "" && conns[c.id] != c)
+		watching := c.refs > 0 || c.last.After(j.added.Add(j.lead+after-every))
+		connMu.Unlock()
+		switch {
+		case gone || age > cardPendTTL+time.Duration(j.secs)*time.Second:
+			return
+		case age < j.lead+after || j.counted("shown") == 0 || !watching:
+			continue
+		}
+		renewMu.Lock()
+		renewSeen[line] = time.Now()
+		renewMu.Unlock()
+		if line > 0 {
+			go panelPost("/internal/renewal_seen", map[string]int64{"line": line}, nil)
+		}
+		return
+	}
 }
 
 // renewTemplate: the card of this reseller with these days left, made ahead (renewPrepare) or now; no picture is kept,

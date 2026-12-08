@@ -3,6 +3,20 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.3.2
+
+### Fixes
+- **The renewal card is seen by viewers who zap** (reported: a client with 2 days left, watching a channel a few
+  seconds then changing channel, never saw the card). The card waited 3 seconds of real time at the live edge, while
+  a viewer starts a prebuffer behind live (10 seconds by default): it came about 13 seconds after his picture, and
+  the day's card was counted as soon as the channel opened, even if he left before.
+- **The card now comes 3 seconds after the channel's picture** on the viewer's screen (on the channel's own clock,
+  the prebuffer counted) and lasts its seconds, MPEG-TS and HLS.
+- **Counted once seen**: the day's card counts only when the viewer still watches a few seconds after it began. A
+  viewer who zaps before, or who is on a channel that cannot show it (not H.264), gets it on his next channel; once
+  seen, not again that day. Same on the load balancers and on a server without load balancer.
+- A renewal card not made ahead yet (the first viewer of a new card) also comes at the right moment.
+
 ## 1.3.1
 
 ### Fixes

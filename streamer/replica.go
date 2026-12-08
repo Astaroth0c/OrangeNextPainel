@@ -523,6 +523,9 @@ func expiringNow(l *rLine, typ, fmtx string, s *Settings) (*renewReq, bool) {
 	} else if fmtx != "ts" {
 		return nil, false
 	}
+	if rn != nil { // the card: once a day once seen (renewalCard, renewMark)
+		return rn, false
+	}
 	expMu.Lock()
 	defer expMu.Unlock()
 	if t, ok := expShown[l.ID]; ok && now.Sub(t) < 24*time.Hour {
@@ -532,7 +535,7 @@ func expiringNow(l *rLine, typ, fmtx string, s *Settings) (*renewReq, bool) {
 		clear(expShown)
 	}
 	expShown[l.ID] = now
-	return rn, rn == nil
+	return nil, true
 }
 
 func connID(lid int64, ip, typ string, id int64) string {

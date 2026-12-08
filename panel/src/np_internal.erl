@@ -110,6 +110,11 @@ route([<<"internal">>, <<"renewal_card">>, Owner], Req, _Node) ->
         {ok, M} -> np_util:ok(Req, M);
         _ -> np_util:err(Req, 404, <<"No card">>)
     end;
+%% a viewer had his renewal card on his screen: not again today (np_lines:expiring/3)
+route([<<"internal">>, <<"renewal_seen">>], Req, _Node) ->
+    {B, R} = np_util:body(Req),
+    np_lines:renewal_seen(maps:get(<<"line">>, B, 0)),
+    np_util:ok(R, #{<<"ok">> => true});
 route([<<"internal">>, <<"security">>], Req, Node) ->
     {B, R} = np_util:body(Req),
     np_security:report(Node, maps:get(<<"events">>, B, [])),

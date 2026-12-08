@@ -33,7 +33,8 @@ type cardJob struct {
 	pics  map[string]*cardPic
 	stat  map[string]int
 	cache *cardJob            // a renewal card: its pictures are shared by every viewer (renewal.go)
-	start time.Time           // not before (a renewal card: once the channel plays)
+	start time.Time           // not before
+	lead  time.Duration       // a renewal card: this much of the channel on the viewer's screen first (its clock)
 	draw  func() *image.NRGBA // no img kept (a renewal card made ahead): drawn again for a new size
 }
 
@@ -52,6 +53,12 @@ func (j *cardJob) count(k string) {
 	j.mu.Lock()
 	j.stat[k]++
 	j.mu.Unlock()
+}
+
+func (j *cardJob) counted(k string) int {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.stat[k]
 }
 
 // POST /card {id, secs, title, body, style, brand, conns}: the card (drawn here, cardtext.go) for these connections
@@ -169,6 +176,9 @@ type cardState struct {
 	started bool
 	hls     bool // HLS viewer: segment by segment, no renumbering after the card (each segment stands alone)
 	picKey  string
+	lead    int64 // a renewal card: 90 kHz of the channel first, from the viewer's first picture (firstTS)
+	firstTS int64
+	untilTS int64 // a renewal card ends on the channel's clock (what the viewer sees, prebuffer included)
 }
 
 // newCardState: nil when this channel cannot show a card (the reason is counted)
@@ -195,7 +205,7 @@ func cardStateFor(j *cardJob, pmt []byte, vpid int, sps func(int) []byte) *cardS
 		j.count("not_h264")
 		return nil
 	}
-	s := &cardState{job: j, vpid: vpid, now: time.Now, last: -1, lastTS: -1}
+	s := &cardState{job: j, vpid: vpid, now: time.Now, last: -1, lastTS: -1, lead: int64(j.lead / time.Millisecond * 90), firstTS: -1, untilTS: -1}
 	if !s.fit(sps(vpid)) {
 		return nil
 	}
@@ -281,7 +291,7 @@ func (s *cardState) video(pkt []byte) {
 		return
 	}
 	if !s.on {
-		if !pusi || s.aus == nil {
+		if !pusi || !s.leadDone(pkt) || s.aus == nil {
 			if afc&1 != 0 {
 				s.last = cc
 			}
@@ -293,9 +303,12 @@ func (s *cardState) video(pkt []byte) {
 		}
 		// the card starts on a picture boundary of the channel
 		s.on, s.until, s.started = true, s.now().Add(time.Duration(s.job.secs)*time.Second), true
+		if ts, ok := pesTime(pkt); ok && s.lead > 0 {
+			s.untilTS = ts + int64(s.job.secs)*90000
+		}
 		s.job.count("shown")
 	}
-	if pusi && s.now().After(s.until) && (videoKey(pkt) || s.now().After(s.until.Add(cardMaxExtra))) {
+	if pusi && s.over(pkt) && (videoKey(pkt) || s.now().After(s.until.Add(cardMaxExtra))) {
 		// back to the channel at its keyframe: its counters continue the card's
 		s.done = true
 		if s.hls {
@@ -988,6 +1001,33 @@ func (s *hlsSess) cardHLS(b []byte, mk func(*cardJob) *cardState, refit func(*ca
 		s.card = nil
 	}
 	return out
+}
+
+// leadDone: a renewal card waits until the viewer had s.lead of the channel, on its clock from his first picture
+func (s *cardState) leadDone(pkt []byte) bool {
+	if s.lead <= 0 {
+		return true
+	}
+	ts, ok := pesTime(pkt)
+	switch {
+	case !ok:
+		return false
+	case s.firstTS < 0 || ts < s.firstTS-90000:
+		s.firstTS = ts
+		return false
+	case ts-s.firstTS > 60*90000: // the channel's clock jumped
+		return true
+	}
+	return ts-s.firstTS >= s.lead
+}
+
+// over: the card had its seconds (a renewal card: on the channel's clock, as the viewer sees it)
+func (s *cardState) over(pkt []byte) bool {
+	if s.untilTS <= 0 || s.now().After(s.until.Add(cardMaxExtra)) {
+		return s.now().After(s.until)
+	}
+	ts, ok := pesTime(pkt)
+	return ok && (ts >= s.untilTS || ts < s.untilTS-int64(s.job.secs+30)*90000)
 }
 
 // idle: nothing left to change in this viewer's bytes
