@@ -3,7 +3,8 @@ import { AlertTriangle } from "lucide-react";
 import { useAuth } from "../App";
 import ResourcePage, { useLookups } from "../Resource";
 import { CopyBtn, Input, PageHead, Status, Toggle, cx } from "../ui";
-import { ADMIN_PAGES, RESELLER_PERMS } from "../perms";
+import { ADMIN_PAGES, RESELLER_PERMS, can } from "../perms";
+import { AccountTabs } from "./RenewalCard";
 import { PasswordCard } from "./Settings";
 import { CodeInput, CodeSwitch, genCode } from "./codes";
 
@@ -155,7 +156,7 @@ export function MyAccount() {
   return (
     <div className="space-y-4 rise" data-testid="my-account-page">
       <PageHead title="My Account" sub={`Signed in as ${user.username} · ${user.group_name || user.role}`} />
-      <PasswordCard />
+      {can(user, "cards") ? <AccountTabs base="/admin/cards/renewal/mine" mine><PasswordCard /></AccountTabs> : <PasswordCard />}
     </div>
   );
 }

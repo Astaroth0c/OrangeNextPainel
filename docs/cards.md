@@ -3,8 +3,14 @@
 Both show a picture over the live channel for a few seconds, then the channel comes back live. The picture is
 drawn by the streaming server from text (Go fonts, accents included): there is no FFmpeg and no transcoding of
 the channel. The picture is encoded once per card and channel size, then only the video packets of the viewers
-concerned are swapped; the sound goes on. MPEG-TS and HLS (also the HLS of DASH channels), on the main server and
-on every load balancer. H.264 channels only.
+concerned are swapped; the sound goes on. MPEG-TS and HLS (also the HLS of DASH channels). H.264 channels only.
+
+## Where the cards run
+
+With load balancers, the cards never use the main server: the pictures (page previews, sent cards) are drawn by
+an online load balancer (the least busy one), and each load balancer makes and plays the cards of its own viewers.
+A server without viewers (the main of a cluster) makes and keeps no card. The main only sends the card's text to the
+servers concerned. A panel without load balancer does everything on its single server.
 
 ## Announcement Cards
 
@@ -30,8 +36,13 @@ Settings > Status videos > **Subscription expiring soon** shows the server's mes
 days of a subscription (MPEG-TS). With a renewal card, the clients concerned get that card over their channel
 instead (MPEG-TS and HLS), with the same days and once a day per line. Trials and restreamer lines never get it.
 
-- **Resellers**: Reseller > **Renewal Card**. A sub-reseller without his own card leaves his clients the server's message.
-- **Admin**: Cards > Renewal cards > **My renewal card**, for the clients without a reseller (shown as soon as it is saved).
+Renewal cards are **off by default** (beta), also after an update: Cards > Renewal cards > **Renewal cards are
+on / off** turns them on or off on every server. While they are off, no card is shown (the admin's included), every
+client gets the server's message, the resellers see their Renewal Card tab greyed with a message, and the streaming
+servers keep no card in memory. The cards already written are kept for when the feature is turned on again.
+
+- **Resellers**: My Account > **Renewal Card**. A sub-reseller without his own card leaves his clients the server's message.
+- **Admin**: My Account > **Renewal Card**, for the clients without a reseller (shown as soon as it is saved).
 
 The card holds what its owner writes: title, message, style, seconds on screen, a logo (PNG or JPG, 1 MB at most),
 up to 8 contacts (website, phone, WhatsApp, Telegram, Facebook, Messenger, Instagram, TikTok, email or anything
@@ -55,3 +66,24 @@ When a card is published, every streaming server makes it for each day left (for
 full HD and HD, and in the other sizes its channels showed cards in during the week: a viewer gets a picture
 already made. About 1.7 MB of memory and 2 seconds of one core per card on each server, once; a card turned off or
 changed leaves the memory.
+
+## Measured
+
+Test servers (16 cores), one 720p H.264 channel at 1.5 Mb/s, 100 viewers at the same time, 40 seconds, card 15 s
+(checked in recorded viewers: channel, card, channel again):
+
+| 100 viewers | CPU average / peak | Memory | Data per viewer |
+|---|---|---|---|
+| Regular channel, MPEG-TS | 0.05 / 0.11 core | +12 MB | 2.06 Mb/s |
+| Renewal card, MPEG-TS | 0.05 / 0.11 core | +31 MB | 2.27 Mb/s |
+| Announcement card, MPEG-TS | 0.05 / 0.19 core | +3 MB | 1.99 Mb/s |
+| Regular channel, HLS | 0.03 / 0.13 core | +1 MB | 2.21 Mb/s |
+| Renewal card, HLS | 0.05 / 0.18 core | +196 MB at the peak, freed after | 2.88 Mb/s |
+| Announcement card, HLS | 0.05 / 0.23 core | +177 MB at the peak, freed after | 2.61 Mb/s |
+
+- A card costs about the same CPU as the channel itself: nothing is transcoded, the pictures are made ahead.
+- HLS needs about 2 MB of memory per viewer during the card (each viewer's card segments), given back after it.
+- A renewal card made ahead: about 2 seconds of one core and 1.7 MB of memory per card, once, on each load balancer
+  with viewers.
+- An announcement picture: drawn in a few milliseconds, encoded once per channel size (0.07 s for 720p, 0.16 s for
+  1080p of one core).

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Users, ScrollText, Menu, LogOut, X, Wifi, UserCircle, Network, Tv, Tv2, LifeBuoy, ChevronRight, Puzzle, CalendarClock } from "lucide-react";
+import { LayoutDashboard, Users, ScrollText, Menu, LogOut, X, Wifi, UserCircle, Network, Tv, Tv2, LifeBuoy, ChevronRight, Puzzle } from "lucide-react";
 import { api } from "./api";
 import { ADMIN_PAGES, can, pageOk } from "./perms";
 import { useAuth } from "./App";
@@ -26,11 +26,10 @@ function adminMenu(user) {
 const resellerMenu = (user) => [["Reseller", [["/", "Dashboard", LayoutDashboard], ["/lines", "My Lines", Users],
   ...(can(user, "create_subresellers") || user.has_children ? [["/subresellers", "Sub-resellers", Network]] : []),
   ...(can(user, "view_content") ? [["/content", "Content", Tv]] : []),
-  ...(can(user, "view_connections") ? [["/connections", "Connections", Wifi]] : []), ["/devices", "MAG & Enigma2", Tv2], ["/renewal-card", "Renewal Card", CalendarClock], ["/tickets", "Tickets", LifeBuoy], ["/logs", "Activity", ScrollText]]],
+  ...(can(user, "view_connections") ? [["/connections", "Connections", Wifi]] : []), ["/devices", "MAG & Enigma2", Tv2], ["/tickets", "Tickets", LifeBuoy], ["/logs", "Activity", ScrollText]]],
   ["Account", [["/account", "My account", UserCircle]]]];
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
-const BETA = new Set(["/renewal-card"]);
 const navId = (s) => s.toLowerCase().replace(/[^a-z]+/g, "-");
 const NAV_ROW = "flex items-center gap-2.5 px-3 h-8 rounded-md text-xs font-medium transition-colors";
 const NAV_ON = "bg-blue-600/15 text-blue-300 shadow-[inset_2px_0_0_#3b82f6]";
@@ -124,7 +123,6 @@ function Nav({ onNav }) {
             <NavLink key={to} to={to} end={to === "/"} onClick={onNav} data-testid={`nav-${navId(label)}`}
               className={({ isActive }) => cx(NAV_ROW, isActive ? NAV_ON : NAV_OFF)}>
               <Icon className="w-4 h-4" />{label}
-              {BETA.has(to) && <span className="ml-auto text-[9px] font-mono font-semibold uppercase tracking-wider text-amber-300" data-testid={`nav-${navId(label)}-beta`}>Beta</span>}
             </NavLink>
           )))}
         </div>
@@ -180,8 +178,8 @@ function ModuleLayout({ fn }) {
     parts: { Brand, QuickToolsMenu, MassEditLink, CardsLink, ModuleUpdatesPill, TicketBell, ReloadBar, UpdateBanner, SafeBar, Credits, UserBox, LogoutBtn, Footer },
     el: {
       brand: <Brand name={info.service_name} />,
-      tools: [admin && can(user, "quick_tools") && <QuickToolsMenu key="qt" />, admin && can(user, "mass_edit") && <MassEditLink key="me" />, admin && can(user, "cards") && <CardsLink key="cd" />].filter(Boolean),
-      right: [user.role === "reseller" && <Credits key="cr" user={user} />, admin && can(user, "cards") && <RenewalApprovals key="ra" />, admin && can(user, "modules") && <ModuleUpdatesPill key="mu" />,
+      tools: [admin && can(user, "quick_tools") && <QuickToolsMenu key="qt" />, admin && can(user, "mass_edit") && <MassEditLink key="me" />, admin && can(user, "cards") && <CardsLink key="cd" />, admin && can(user, "cards") && <RenewalApprovals key="ra" />].filter(Boolean),
+      right: [user.role === "reseller" && <Credits key="cr" user={user} />, admin && can(user, "modules") && <ModuleUpdatesPill key="mu" />,
         (!admin || can(user, "tickets")) && <TicketBell key="tb" admin={admin} />, <UserBox key="ub" user={user} />, <LogoutBtn key="lo" onClick={out} />].filter(Boolean),
       banners: [<SafeBar key="sb" />, <ReloadBar key="rb" info={info} />, admin && can(user, "updates") && <UpdateBanner key="ub" />].filter(Boolean),
       headerLeft: <Slot name="header.left" ctx={{ user, info }} />, headerRight: <Slot name="header.right" ctx={{ user, info }} />,
@@ -225,13 +223,13 @@ function PanelLayout() {
             {user.role === "admin" && can(user, "quick_tools") && <QuickToolsMenu />}
             {user.role === "admin" && can(user, "mass_edit") && <MassEditLink />}
             {user.role === "admin" && can(user, "cards") && <CardsLink />}
+            {user.role === "admin" && can(user, "cards") && <RenewalApprovals />}
             <span className="text-xs text-slate-500 hidden xl:block font-mono">{user?.public_url || info.public_url}</span>
             <Slot name="header.left" ctx={{ user, info }} />
           </div>
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <Slot name="header.right" ctx={{ user, info }} />
             {user.role === "reseller" && <Credits user={user} />}
-            {user.role === "admin" && can(user, "cards") && <RenewalApprovals />}
             {user.role === "admin" && can(user, "modules") && <ModuleUpdatesPill />}
             {(user.role !== "admin" || can(user, "tickets")) && <TicketBell admin={user.role === "admin"} />}
             <UserBox user={user} />

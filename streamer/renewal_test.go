@@ -242,6 +242,29 @@ func TestCardJanitorFreesPictures(t *testing.T) {
 }
 
 // made ahead: one card per day left, encoded for the sizes in use; a viewer then gets a picture already made
+// a server without viewers (the main) makes no card ahead, and drops the ones it had
+func TestRenewalNotMadeWithoutViewers(t *testing.T) {
+	if connCount() != 0 {
+		t.Skip("connections open")
+	}
+	setMu.Lock()
+	old := set
+	set.ExpDays, set.RenewVer = 7, map[string]int64{"79": 7}
+	setMu.Unlock()
+	defer func() { setMu.Lock(); set = old; setMu.Unlock() }()
+	renewMu.Lock()
+	renewDefs[79] = testRenewDef(t)
+	renewMu.Unlock()
+	renewTemplate(79, 7, 2)
+	renewTick()
+	renewMu.Lock()
+	n := len(renewTpl)
+	renewMu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d cards kept on a server without viewers", n)
+	}
+}
+
 func TestRenewalMadeAhead(t *testing.T) {
 	setMu.Lock()
 	old := set

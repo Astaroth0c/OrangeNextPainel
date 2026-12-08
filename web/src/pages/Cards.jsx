@@ -279,17 +279,18 @@ export default function Cards() {
   const ready = (card.title.trim() || card.body.trim()) && (t.live || t.movie || t.series);
   const [sp, setSp] = useSearchParams();
   const tab = sp.get("tab") === "renewal" ? "renewal" : "send";
-  const [pending, setPending] = useState(0);
-  useEffect(() => { api("/admin/cards/renewal/options").then((o) => setPending(o.pending)).catch(() => {}); }, []);
+  const [ro, setRo] = useState(null);
+  useEffect(() => { api("/admin/cards/renewal/options").then(setRo).catch(() => {}); }, []);
+  const pending = ro?.pending || 0;
   const head = <PageHead title={<>Announcement Cards<Beta testid="cards-beta" /></>} sub="A message on the screen of the viewers you choose, for a few seconds, then their channel again live" />;
   const tabs = <Card className="p-2"><Tabs testid="cards-tab" value={tab} onChange={(k) => setSp(k === "renewal" ? { tab: k } : {})}
-    tabs={[["send", "Announcements", Megaphone], ["renewal", pending ? `Renewal cards (${pending} to approve)` : "Renewal cards", CalendarClock]]} /></Card>;
+    tabs={[["send", "Announcements", Megaphone], ["renewal", ro && !ro.on ? "Renewal cards (off)" : pending ? `Renewal cards (${pending} to approve)` : "Renewal cards", CalendarClock]]} /></Card>;
   if (tab === "renewal") {
     return (
       <div className="space-y-5" data-testid="cards-page">
         {head}
         {tabs}
-        <AdminRenewalCards onPending={setPending} />
+        <AdminRenewalCards onOptions={setRo} />
       </div>
     );
   }

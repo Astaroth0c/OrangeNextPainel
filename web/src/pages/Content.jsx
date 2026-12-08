@@ -416,11 +416,22 @@ export function Streams({ created = false }) {
   const [st, setSt] = useState({});
   usePoll(() => api("/admin/stream_status").then(setSt).catch(() => {}), 3000);
   const decorate = useCallback((rows) => rows.map((r) => ({ ...r, _st: st[r.id] })), [st]);
+  // Restart: "restarting" until the engine shows it playing again from its first source (15 s at most)
+  const [restarting, setRestarting] = useState({});
   const control = async (r, action, reload) => {
-    try { await api(`/admin/streams/${r.id}/control`, { method: "POST", body: { action } }); toast(`${r.name}: ${action}`); reload?.(); } catch (e) { toast(e.message, "err"); }
+    try {
+      await api(`/admin/streams/${r.id}/control`, { method: "POST", body: { action } });
+      if (action === "restart") setRestarting((x) => ({ ...x, [r.id]: Date.now() }));
+      toast(action === "restart" ? `${r.name}: restarting from its first source` : `${r.name}: ${action}`);
+      reload?.();
+    } catch (e) { toast(e.message, "err"); }
   };
   const halted = (r) => r.stopped && r.always_on;
-  const status = (r) => (!r.enabled ? "disabled" : halted(r) ? "stopped" : r._st ? r._st.status : "idle");
+  const isRestarting = (r) => {
+    const t = restarting[r.id], since = (Date.now() - t) / 1000;
+    return !!t && since < 15 && !(r._st?.status === "online" && r._st.uptime != null && r._st.uptime <= since + 1 && since > 1);
+  };
+  const status = (r) => (!r.enabled ? "disabled" : halted(r) ? "stopped" : isRestarting(r) ? "restarting" : r._st ? r._st.status : "idle");
   const [probe, setProbe] = useState(null);
   const [guide, setGuide] = useState(null);
   const [bulkMap, setBulkMap] = useState(null);
@@ -471,7 +482,7 @@ export function Streams({ created = false }) {
         <>
           <PreviewBtn kind="live" r={r} />
           {r.stream_type !== "created" && <IconBtn icon={Gauge} title="Stream information" data-testid={`stream-probe-${r.id}`} onClick={() => setProbe(r)} />}
-          <IconBtn icon={RotateCw} title="Restart" data-testid={`stream-restart-${r.id}`} onClick={() => control(r, "restart")} />
+          <IconBtn icon={RotateCw} title="Restart (from its first source, viewers stay connected)" data-testid={`stream-restart-${r.id}`} onClick={() => control(r, "restart", ctx.reload)} />
           {r.enabled && !halted(r)
             ? <IconBtn icon={Square} title={r.always_on ? "Stop (stays stopped until Start)" : "Stop (back to idle, starts with the next viewer)"} tone="danger" data-testid={`stream-stop-${r.id}`} onClick={() => control(r, "stop", ctx.reload)} />
             : <IconBtn icon={Play} title={r.enabled ? "Start" : "Enable & start"} tone="success" data-testid={`stream-start-${r.id}`} onClick={() => control(r, "start", ctx.reload)} />}

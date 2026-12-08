@@ -41,10 +41,11 @@ save_options(B, U, Ip) ->
             end
     end.
 
-%% the card's picture for the page (drawn by the main server's engine)
+%% the card's picture for the page (drawn by a load balancer, never by the main of a cluster: np_cluster:card_call)
 render(B) ->
-    case np_cluster:node_call(1, "/card_render", text(B), 15000) of
+    case np_cluster:card_call("/card_render", text(B), 15000) of
         {200, P = <<137, "PNG", _/binary>>} -> {ok, P};
+        {error, no_lb} -> {error, <<"No load balancer is online to draw the card">>};
         _ -> {error, <<"The streaming engine could not draw the card">>}
     end.
 

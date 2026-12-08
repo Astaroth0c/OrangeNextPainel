@@ -4,6 +4,7 @@ import { api } from "../api";
 import { useAuth } from "../App";
 import { Button, Card, Confirm, CopyBtn, Field, PageHead, Textarea, cx, useToast } from "../ui";
 import { PasswordCard } from "./Settings";
+import { AccountTabs } from "./RenewalCard";
 
 // My account (reseller): the API key of the Trial / Line API (seen, copied, replaced), the IPs allowed to use it, the password
 export default function ResellerAccount() {
@@ -11,8 +12,10 @@ export default function ResellerAccount() {
   return (
     <div className="space-y-4 rise" data-testid="reseller-account-page">
       <PageHead title="My account" sub={`Signed in as ${user.username}${user.group_name ? ` · ${user.group_name}` : ""}`} />
-      <ApiKeyCard />
-      <PasswordCard />
+      <AccountTabs base="/reseller/renewal_card">
+        <ApiKeyCard />
+        <PasswordCard />
+      </AccountTabs>
     </div>
   );
 }

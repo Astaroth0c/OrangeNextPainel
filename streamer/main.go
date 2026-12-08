@@ -448,7 +448,11 @@ func handleControl(w http.ResponseWriter, r *http.Request) {
 	}
 	// a channel stopped or changed also concerns the viewers the previous engine still serves
 	if req.Action != "start" && peerAlive.Load() && !fromPeer(r) {
-		go peerCall(peerPath, "POST", "/peer/control", req, nil, 5*time.Second)
+		pr := req
+		if pr.Action == "restart" { // this engine asks the source again itself: the previous one lets the channel go
+			pr.Action = "stop"
+		}
+		go peerCall(peerPath, "POST", "/peer/control", pr, nil, 5*time.Second)
 	}
 	if req.Action == "reload_all" {
 		hubsMu.RLock()
@@ -481,7 +485,7 @@ func controlOne(action string, id int64) {
 			if cfg, err := streamCfg(id); err == nil {
 				h.setCfg(cfg)
 			}
-			h.restart()
+			go h.restartAs(true)
 		} else if cfg, err := streamCfg(id); err == nil && cfg.Enabled && onNode(cfg) {
 			getHub(id, cfg).pinned.Store(true)
 		}

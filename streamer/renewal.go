@@ -144,9 +144,21 @@ func renewalLoop() {
 		case <-renewKick:
 		case <-t.C:
 		}
-		renewSweep()
-		renewPrepare()
+		renewTick()
 	}
+}
+
+// renewTick: a server without viewers (the main of a cluster) makes and keeps no card; a viewer arriving there still
+// gets his card, drawn for him
+func renewTick() {
+	renewSweep()
+	if connCount() == 0 {
+		renewMu.Lock()
+		clear(renewTpl)
+		renewMu.Unlock()
+		return
+	}
+	renewPrepare()
 }
 
 func renewPrepare() {

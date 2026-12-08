@@ -25,7 +25,6 @@ import Backups from "./pages/Backups";
 import Updates from "./pages/Updates";
 import MassEdit from "./pages/MassEdit";
 import Cards from "./pages/Cards";
-import RenewalCard from "./pages/RenewalCard";
 import { Tickets, Blocks, ResaleAlerts, Devices } from "./pages/Support";
 import { ResellerHome, ResellerLines, ResellerLogs, SubResellers, ResellerContent } from "./pages/Reseller";
 import ResellerAccount from "./pages/ResellerProfile";
@@ -125,7 +124,7 @@ function ResellerRoutes({ user }) {
     ["/lines", <ResellerLines key="l" />, true], ["/connections", <Connections key="c" />, can(user, "view_connections")],
     ["/content", <ResellerContent key="ct" />, can(user, "view_content")], ["/subresellers", <SubResellers key="s" />, can(user, "create_subresellers") || user.has_children],
     ["/logs", <ResellerLogs key="lg" />, true], ["/devices", <Devices key="d" />, true], ["/tickets", <Tickets key="t" />, true],
-    ["/renewal-card", <RenewalCard key="rc" />, true], ["/account", <ResellerAccount key="a" />, true],
+    ["/renewal-card", <Navigate key="rc" to="/account?tab=renewal" replace />, true], ["/account", <ResellerAccount key="a" />, true],
   ];
   const home = <PageSlot path="/" own={<ResellerHome />} />;
   return (

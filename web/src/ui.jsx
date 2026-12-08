@@ -104,6 +104,7 @@ const STATUS = {
   waiting: ["bg-amber-500/10 text-amber-300 border-amber-500/30", "bg-amber-400 animate-pulse"],
   pending: ["bg-slate-500/10 text-slate-400 border-slate-500/30", "bg-slate-500"],
   connecting: ["bg-blue-500/10 text-blue-300 border-blue-500/30", "bg-blue-400 animate-pulse"],
+  restarting: ["bg-blue-500/10 text-blue-300 border-blue-500/30", "bg-blue-400 animate-pulse"],
   trial: ["bg-amber-500/10 text-amber-300 border-amber-500/30", "bg-amber-400"],
   expired: ["bg-slate-500/10 text-slate-400 border-slate-500/30", "bg-slate-500"],
   idle: ["bg-slate-500/10 text-slate-400 border-slate-500/30", "bg-slate-500"],

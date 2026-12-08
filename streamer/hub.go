@@ -70,6 +70,7 @@ type Hub struct {
 	lat        atomic.Pointer[latProfile] // the DASH pull's delay / prebuffer / read-ahead (latency.go)
 	peerRelays atomic.Int32               // the new engine relaying this channel from here (draining engine)
 	peerDone   bool                       // the previous engine let this channel go (new engine)
+	restartMu  sync.Mutex                 // one restart at a time (a double tap)
 	relayStop  context.CancelFunc         // stops the relay from the previous engine (new engine: it plays the source itself now)
 	ownSrc     atomic.Bool                // the data comes from this engine's own source (not relayed from the previous engine)
 	inheritUp  time.Time                  // the channel was online on the previous engine since then (uptime kept, no "online" event)
@@ -257,11 +258,27 @@ func (h *Hub) openMove() {
 	}
 }
 
-func (h *Hub) restart() {
+// restart: the channel asks its sources again from the first one, its attempts and failures forgotten, its viewers
+// kept (like Stop then Start, without cutting them); own (the admin's Restart): no longer relayed from the previous
+// engine after an update, that engine lets the channel go
+func (h *Hub) restart() { h.restartAs(false) }
+
+func (h *Hub) restartAs(own bool) {
+	h.restartMu.Lock()
+	defer h.restartMu.Unlock()
 	h.cancel()
 	<-h.done
+	h.rmu.RLock()
+	gone := h.stopped
+	h.rmu.RUnlock()
+	if gone { // stopped meanwhile: not started again
+		return
+	}
 	h.mu.Lock()
-	h.tries = 0
+	h.tries, h.srcIdx, h.lastErr, h.lastKind, h.failFrom = 0, 0, "", "", time.Time{}
+	if own {
+		h.peerDone = true
+	}
 	h.mu.Unlock()
 	h.run()
 }

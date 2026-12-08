@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
-import { CalendarClock, Check, Eye, ImagePlus, Plus, QrCode, Save, ShieldCheck, Trash2, X } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import { CalendarClock, Check, Eye, ImagePlus, Plus, QrCode, Save, ShieldCheck, Trash2, UserCircle, X } from "lucide-react";
 import { api, auth, fmt } from "../api";
-import { Beta, Button, Card, Field, IconBtn, Input, Modal, PageHead, Select, Textarea, Toggle, cx, useToast } from "../ui";
+import { Beta, Button, Card, Field, IconBtn, Input, Modal, Select, Tabs, Textarea, Toggle, cx, useToast } from "../ui";
 
 const STYLES = { night: "Night", alert: "Notice", light: "Light" };
 
@@ -130,6 +131,7 @@ function When({ c, mine }) {
   const off = !c.server_on || !c.server_days;
   return (
     <div className="space-y-2">
+      {!c.feature_on && <Note tone="amber" testid="renewal-feature-off">Renewal cards (beta) are off: no card is shown, every client gets the server's message. <Link to="/cards?tab=renewal" className="underline underline-offset-2" data-testid="renewal-feature-off-link">Turn them on in Cards &gt; Renewal cards</Link>.</Note>}
       {c.admin_off && <Note tone="rose" testid="renewal-admin-off">The admin turned your card off: your clients get the server's message.</Note>}
       <Approval c={c} />
       {off ? <Note tone="amber" testid="renewal-server-off">The "subscription expiring soon" message is off (Settings &gt; Status videos): no card is shown for now.</Note>
@@ -170,11 +172,9 @@ function CardForm({ base, c, set, setC }) {
   );
 }
 // the card editor: base /reseller/renewal_card (a reseller's) or /admin/cards/renewal/mine (the admin's own)
-export function RenewalEditor({ base, mine }) {
+export function RenewalEditor({ base, mine, initial }) {
   const toast = useToast();
-  const [c, setC] = useState(null), [saving, setSaving] = useState(false);
-  useEffect(() => { api(base).then(setC).catch((e) => toast(e.message, "err")); }, [base, toast]);
-  if (!c) return null;
+  const [c, setC] = useState(initial), [saving, setSaving] = useState(false);
   const set = (p) => setC((x) => ({ ...x, ...p }));
   const save = async () => {
     setSaving(true);
@@ -200,12 +200,35 @@ export function RenewalEditor({ base, mine }) {
   );
 }
 
-export default function RenewalCard() {
+// My Account: the account, and the renewal card (?tab=renewal) of a reseller (/reseller/renewal_card) or the admin (/admin/cards/renewal/mine);
+// the feature off: the tab greyed, a reseller gets a message (the admin can still prepare his own card)
+export function AccountTabs({ base, mine, children }) {
+  const toast = useToast();
+  const [sp, setSp] = useSearchParams();
+  const [c, setC] = useState(null);
+  useEffect(() => { api(base).then(setC).catch((e) => toast(e.message, "err")); }, [base, toast]);
+  const tab = sp.get("tab") === "renewal" ? "renewal" : "account";
+  const off = c && !c.feature_on;
+  const label = <span className={cx("inline-flex items-center", off && "opacity-50")} title={off ? "Turned off by the admin" : undefined} data-testid="account-renewal-label">Renewal Card<Beta testid="account-renewal-beta" />{off && <span className="ml-1.5 text-[10px] font-mono uppercase" data-testid="account-renewal-off">Off</span>}</span>;
   return (
-    <div className="space-y-5" data-testid="renewal-card-page">
-      <PageHead title={<>Renewal Card<Beta /></>} sub="Your own card for your clients whose subscription ends soon, shown over their channel instead of the server's message" />
-      <RenewalEditor base="/reseller/renewal_card" />
-    </div>
+    <>
+      <Card className="p-2"><Tabs testid="account-tab" value={tab} onChange={(k) => setSp(k === "renewal" ? { tab: k } : {})}
+        tabs={[["account", "Account", UserCircle], ["renewal", label, CalendarClock]]} /></Card>
+      {tab !== "renewal" ? children : !c ? null : off && !mine ? (
+        <Card className="p-6 flex items-start gap-3" data-testid="renewal-turned-off">
+          <CalendarClock className="w-5 h-5 text-slate-500 shrink-0 mt-0.5" />
+          <div>
+            <p className="text-sm text-slate-200 font-medium">Renewal cards are turned off by the admin</p>
+            <p className="text-xs text-slate-400 mt-1">This feature is in beta. While it is off, your clients whose subscription ends soon get the server's message. You can make your card as soon as the admin turns it on.</p>
+          </div>
+        </Card>
+      ) : (
+        <div className="space-y-3" data-testid="renewal-card-page">
+          <p className="text-xs text-slate-400">{mine ? "Your own card for your clients without a reseller" : "Your own card for your clients"} whose subscription ends soon, shown over their channel instead of the server's message{mine ? "; shown as soon as you save it." : "."}</p>
+          <RenewalEditor base={base} mine={mine} initial={c} />
+        </div>
+      )}
+    </>
   );
 }
 
@@ -313,11 +336,28 @@ function ApprovalSwitch({ opts, onChange }) {
   );
 }
 
-export function AdminRenewalCards({ onPending }) {
+// the whole feature (beta), off by default: on every server at once
+function FeatureSwitch({ opts, onChange }) {
+  const toast = useToast();
+  const flip = async (on) => {
+    try { onChange(await api("/admin/cards/renewal/options", { method: "PUT", body: { on } })); toast(on ? "Renewal cards are on" : "Renewal cards are off: every client gets the server's message"); window.dispatchEvent(new Event("np-renewal")); } catch (e) { toast(e.message, "err"); }
+  };
+  return (
+    <div className="px-4 py-3 border-t border-white/5 space-y-1.5" data-testid="renewal-feature">
+      <Toggle checked={opts.on} onChange={flip} label={opts.on ? "Renewal cards are on" : "Renewal cards are off"} testid="renewal-feature-toggle" />
+      <p className="text-[11px] text-slate-500" data-testid="renewal-feature-hint">{opts.on
+        ? "The resellers make their card in My Account > Renewal Card, and their clients see it during the last days of their subscription."
+        : "Beta, off by default: no card is shown (yours included), every client whose subscription ends soon gets the server's message, and the resellers see their Renewal Card tab greyed."}</p>
+    </div>
+  );
+}
+
+export function AdminRenewalCards({ onOptions }) {
   const [rows, setRows] = useState(null), [opts, setOpts] = useState(null);
+  const put = (o) => { setOpts(o); onOptions?.(o); };
   const load = () => {
     api("/admin/cards/renewal").then(setRows).catch(() => setRows([]));
-    api("/admin/cards/renewal/options").then((o) => { setOpts(o); onPending?.(o.pending); }).catch(() => {});
+    api("/admin/cards/renewal/options").then(put).catch(() => {});
   };
   useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
@@ -327,15 +367,13 @@ export function AdminRenewalCards({ onPending }) {
           <div className="flex items-center gap-2"><CalendarClock className="w-4 h-4 text-blue-300" /><h2 className="font-mono text-sm font-semibold">Reseller renewal cards</h2><Beta testid="renewal-admin-beta" /></div>
           <p className="text-[11px] text-slate-500 mt-0.5">Each reseller's own card for his clients whose subscription ends soon (Settings &gt; Status videos &gt; Subscription expiring soon), instead of the server's message. Turn one off and his clients get the server's message.</p>
         </div>
-        {opts && <ApprovalSwitch opts={opts} onChange={(o) => { setOpts(o); onPending?.(o.pending); load(); }} />}
+        {opts && <FeatureSwitch opts={opts} onChange={(o) => { put(o); load(); }} />}
+        {opts?.on && <ApprovalSwitch opts={opts} onChange={(o) => { put(o); load(); }} />}
         {rows && rows.length === 0 && <p className="px-4 py-3 border-t border-white/5 text-xs text-slate-500" data-testid="renewal-admin-empty">No reseller has made a card yet.</p>}
         {(rows || []).map((r) => <AdminRow key={r.id} r={r} reload={load} />)}
       </Card>
-      <div className="space-y-3" data-testid="renewal-mine">
-        <div className="flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-blue-300" /><h2 className="font-mono text-sm font-semibold">My renewal card</h2></div>
-        <p className="text-[11px] text-slate-500 -mt-2">For your own clients: the lines without a reseller. Shown as soon as you save it.</p>
-        <RenewalEditor base="/admin/cards/renewal/mine" mine />
-      </div>
+      <p className="text-xs text-slate-400 flex items-center gap-1.5" data-testid="renewal-mine-link"><ShieldCheck className="w-3.5 h-3.5 text-blue-300" />Your own card, for the clients without a reseller:
+        <Link to="/account?tab=renewal" className="text-blue-300 hover:text-blue-200 underline underline-offset-2" data-testid="renewal-mine-open">My Account &gt; Renewal Card</Link></p>
     </div>
   );
 }

@@ -4,9 +4,9 @@
 %% (owner 0). The engines draw it (renewal.go) with the days left in the language chosen, the logo, contacts and a QR code,
 %% and show it over the channel (TS and HLS) instead of the server's clip. A sub-reseller without a card leaves the
 %% server's clip. With the admin's approval on, a reseller's change waits for it: the approved copy is the one shown
-%% (none yet: the server's clip). The admin can also turn a card off.
+%% (none yet: the server's clip). The admin can also turn a card off. The whole feature is off until the admin turns it on.
 -export([card/1, save/3, logo/3, render/2, vers/0, def/1, options/0, set_options/3, pending_count/0,
-         admin_list/0, admin_off/4, approve/3, reject/4, admin_image/2]).
+         admin_list/0, admin_off/4, approve/3, reject/4, admin_image/2, on/0]).
 
 -define(KINDS, [<<"website">>, <<"phone">>, <<"whatsapp">>, <<"telegram">>, <<"facebook">>, <<"messenger">>, <<"instagram">>,
                 <<"tiktok">>, <<"email">>, <<"other">>]).
@@ -18,27 +18,52 @@
 
 %% the owners whose card is shown -> the version of its approved copy (the engines' settings: renewal_card_ver)
 vers() ->
-    case np_db:setting(<<"renewal_card_ver">>) of M when is_map(M) -> M; _ -> #{} end.
+    case on() andalso np_db:setting(<<"renewal_card_ver">>) of M when is_map(M) -> M; _ -> #{} end.
+
+%% beta: off by default (and after an update from 1.3.0) until the admin turns it on
+on() -> np_db:setting(<<"renewal_cards_on">>) =:= true.
 
 approval() -> np_db:setting(<<"renewal_card_approval">>) =/= false.
 
-options() -> #{<<"approval">> => approval(), <<"pending">> => pending_count()}.
+options() -> #{<<"on">> => on(), <<"approval">> => approval(), <<"pending">> => pending_count()}.
 
 pending_count() ->
-    np_util:int(np_db:val("SELECT count(*) FROM reseller_cards c JOIN users u ON u.id = c.owner_id WHERE c.pending AND u.role = 'reseller'", []), 0).
+    case on() of
+        true -> np_util:int(np_db:val("SELECT count(*) FROM reseller_cards c JOIN users u ON u.id = c.owner_id WHERE c.pending AND u.role = 'reseller'", []), 0);
+        false -> 0
+    end.
 
-%% approval turned off: the changes waiting are shown at once
+put_setting(K, V) ->
+    np_db:q("INSERT INTO settings(key, value) VALUES ($1, $2::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [K, np_util:enc(V)]),
+    np_cache:ldel(settings).
+
+%% {on} turns the feature on/off on every server; {approval} off: the changes waiting are shown at once
 set_options(B, U, Ip) ->
-    On = maps:get(<<"approval">>, B, true) =/= false,
-    np_db:q("INSERT INTO settings(key, value) VALUES ('renewal_card_approval', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [np_util:enc(On)]),
-    np_cache:ldel(settings),
-    On orelse np_db:q("UPDATE reseller_cards SET approved = " ?SNAP ", approved_logo = logo, approved_ver = " ?VER ", pending = false, rejected = false WHERE pending", []),
-    publish(),
-    np_log:act(U, Ip, <<"renewal_card_approval">>, <<"settings">>, null, #{<<"approval">> => On}),
+    case maps:find(<<"on">>, B) of
+        {ok, F} ->
+            put_setting(<<"renewal_cards_on">>, F =:= true),
+            np_log:act(U, Ip, <<"renewal_cards_on">>, <<"settings">>, null, #{<<"on">> => F =:= true});
+        error -> ok
+    end,
+    case maps:find(<<"approval">>, B) of
+        {ok, A} ->
+            On = A =/= false,
+            put_setting(<<"renewal_card_approval">>, On),
+            On orelse np_db:q("UPDATE reseller_cards SET approved = " ?SNAP ", approved_logo = logo, approved_ver = " ?VER ", pending = false, rejected = false WHERE pending", []),
+            np_log:act(U, Ip, <<"renewal_card_approval">>, <<"settings">>, null, #{<<"approval">> => On});
+        error -> ok
+    end,
+    publish(maps:is_key(<<"on">>, B)),
     {ok, options()}.
 
+%% a reseller writes his card only while the feature is on (the admin can prepare his own)
+allowed(0) -> true;
+allowed(_) -> on().
+
+-define(OFF, {error, 403, <<"Renewal cards are turned off by the admin">>}).
+
 card(Owner) ->
-    Server = #{<<"server_days">> => np_util:si(<<"expiring_video_days">>, 7),
+    Server = #{<<"feature_on">> => on(), <<"server_days">> => np_util:si(<<"expiring_video_days">>, 7),
                <<"server_on">> => maps:get(<<"expiring">>, case np_db:setting(<<"status_videos">>) of V when is_map(V) -> V; _ -> #{} end, true) =/= false,
                <<"approval">> => Owner =/= 0 andalso approval()},
     C = case np_db:row("SELECT enabled, admin_off, title, body, contacts::text AS contacts, qr, style, secs, days_lang, logo IS NOT NULL AS has_logo, "
@@ -88,7 +113,13 @@ clean(B) ->
             end
     end.
 
-save(Owner, B, {U, Ip}) ->
+save(Owner, B, Who) ->
+    case allowed(Owner) of
+        true -> save_ok(Owner, B, Who);
+        false -> ?OFF
+    end.
+
+save_ok(Owner, B, {U, Ip}) ->
     case clean(B) of
         {error, _} = E -> E;
         {ok, #{<<"title">> := T, <<"body">> := Bo, <<"contacts">> := Cs, <<"qr">> := Qr, <<"style">> := St, <<"secs">> := Secs,
@@ -117,7 +148,13 @@ approve_row(Owner) ->
     np_db:q("UPDATE reseller_cards SET approved = " ?SNAP ", approved_logo = logo, approved_ver = " ?VER ", pending = false, rejected = false, reject_reason = '' WHERE owner_id = $1", [Owner]).
 
 %% {data: base64 PNG / JPG} sets the logo (checked by the engine that draws it), {data: null} removes it
-logo(Owner, B, {U, Ip}) ->
+logo(Owner, B, Who) ->
+    case allowed(Owner) of
+        true -> logo_ok(Owner, B, Who);
+        false -> ?OFF
+    end.
+
+logo_ok(Owner, B, {U, Ip}) ->
     case maps:get(<<"data">>, B, null) of
         null ->
             np_db:q("UPDATE reseller_cards SET logo = NULL, updated_at = now() WHERE owner_id = $1", [Owner]),
@@ -145,14 +182,16 @@ store_logo(Owner, Img, U, Ip) ->
 
 %% the picture of the card as written in the page (not saved yet), with the logo and 3 days left
 render(Owner, B) ->
-    case clean(B) of
+    case allowed(Owner) andalso clean(B) of
+        false -> ?OFF;
         {error, _} = E -> E;
         {ok, C} -> draw(C#{<<"logo">> => b64(np_db:val("SELECT logo FROM reseller_cards WHERE owner_id = $1", [Owner])), <<"days">> => 3})
     end.
 
 draw(C) ->
-    case np_cluster:node_call(1, "/renewal_render", C, 15000) of
+    case np_cluster:card_call("/renewal_render", C, 15000) of
         {200, P = <<137, "PNG", _/binary>>} -> {ok, P};
+        {error, no_lb} -> {error, <<"No load balancer is online to draw the card">>};
         {400, J} -> {error, try maps:get(<<"error">>, json:decode(J)) catch _:_ -> <<"The card could not be drawn">> end};
         _ -> {error, <<"The streaming engine could not draw the card">>}
     end.
@@ -162,24 +201,24 @@ b64(_) -> <<>>.
 
 %% the approved copy for an engine (only while it is shown)
 def(Owner) ->
-    case np_db:row("SELECT approved::text AS a, approved_logo AS l, approved_ver AS v FROM reseller_cards "
+    case on() andalso np_db:row("SELECT approved::text AS a, approved_logo AS l, approved_ver AS v FROM reseller_cards "
                    "WHERE owner_id = $1 AND enabled AND NOT admin_off AND approved_ver > 0", [Owner]) of
         #{<<"a">> := A, <<"l">> := L, <<"v">> := V} when is_binary(A) -> {ok, (json:decode(A))#{<<"logo">> => b64(L), <<"ver">> => V}};
         _ -> {error, not_found}
     end.
 
-%% the versions the engines follow; pushed to every server at once
-publish() ->
+%% the versions the engines follow (none while the feature is off: vers/0); pushed to every server at once
+publish() -> publish(false).
+
+publish(Force) ->
     M = maps:from_list([{integer_to_binary(I), V} || #{<<"owner_id">> := I, <<"approved_ver">> := V} <- np_db:rows(
         "SELECT c.owner_id, c.approved_ver FROM reseller_cards c WHERE c.enabled AND NOT c.admin_off AND c.approved_ver > 0 "
         "AND (c.owner_id = 0 OR EXISTS (SELECT 1 FROM users u WHERE u.id = c.owner_id AND u.role = 'reseller'))", [])]),
-    case M =:= vers() of
-        true -> ok;
-        false ->
-            np_db:q("INSERT INTO settings(key, value) VALUES ('renewal_card_ver', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [np_util:enc(M)]),
-            np_cache:ldel(settings),
-            spawn(fun() -> catch np_admin:ctrl_all("/reload_settings", #{}) end),
-            ok
+    Old = case np_db:setting(<<"renewal_card_ver">>) of X when is_map(X) -> X; _ -> #{} end,
+    M =:= Old orelse put_setting(<<"renewal_card_ver">>, M),
+    case M =/= Old orelse Force of
+        true -> spawn(fun() -> catch np_admin:ctrl_all("/reload_settings", #{}) end), ok;
+        false -> ok
     end.
 
 %% ---------- admin ----------

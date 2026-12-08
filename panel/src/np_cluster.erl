@@ -1,5 +1,5 @@
 -module(np_cluster).
--export([tls_url/1, redirect/1, redirect/2, via_proxy/2, anti_block_on/1, relay_base/1, gw_token/4, regions/0, relays/0, anti_block_status/0, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
+-export([card_call/3, tls_url/1, redirect/1, redirect/2, via_proxy/2, anti_block_on/1, relay_base/1, gw_token/4, regions/0, relays/0, anti_block_status/0, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
          install/4, join_new/1, join_http/2, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1,
          action/2, main_action/1, main_action_status/0]).
 
@@ -465,6 +465,24 @@ node_call(Id, Path, Body, Timeout) ->
                 {ok, {{_, Code, _}, _, RB}} -> {Code, RB};
                 {error, E} -> {error, E}
             end
+    end.
+
+%% the cards' pictures (np_cards, np_rcards) are drawn by a load balancer that reports, the least busy first: never by
+%% the main of a cluster (a server without load balancer draws them itself)
+card_call(Path, Body, Timeout) ->
+    Lbs = lists:sort([{C, I} || #{<<"id">> := I, <<"role">> := <<"lb">>, <<"enabled">> := true} <- servers(), {C, _, _} <- [node_brief(I)]]),
+    Any = [I || #{<<"id">> := I, <<"role">> := <<"lb">>} <- servers()],
+    case {Lbs, Any} of
+        {[], []} -> node_call(1, Path, Body, Timeout);
+        {[], _} -> {error, no_lb};
+        _ -> card_try([I || {_, I} <- Lbs], Path, Body, Timeout)
+    end.
+
+card_try([I | T], Path, Body, Timeout) ->
+    case node_call(I, Path, Body, Timeout) of
+        {C, _} = R when C =:= 200; C =:= 400 -> R;
+        R when T =:= [] -> R;
+        _ -> card_try(T, Path, Body, Timeout)
     end.
 
 %% send a control command to every load balancer currently reporting
