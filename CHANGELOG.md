@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.3.4
+
+### Fixes
+- **Reseller API keys refused with 403** (reported): the Trial / Line API now also reads the key and the other fields
+  from a JSON body and a multipart form (only the address and a classic form were read, so the key was "missing").
+- **A wrong or missing key is said so**: `INVALID_API_KEY` / `API_KEY_REQUIRED` (401) from any IP, instead of
+  `IP_NOT_ALLOWED` (403) that made resellers look for an IP problem. A valid admin key from another IP and a reseller
+  key outside its own allowed IPs are still refused with `IP_NOT_ALLOWED`.
+- **An API call sent to a load balancer's address with POST** reaches the panel with its form (307 instead of 302,
+  which made the caller send it again without its form).
+
 ## 1.3.3
 
 ### Fixes

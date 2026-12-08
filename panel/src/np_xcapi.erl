@@ -41,16 +41,45 @@ node_stat(Srv, Sid) ->
 
 %% ---- request ---------------------------------------------------------------------------------------------------------
 
-%% query string + form body, like PHP's $_REQUEST (the body wins)
+%% query string + body (form, multipart form or JSON object), like PHP's $_REQUEST (the body wins)
 params(Req) ->
     Q = cowboy_req:parse_qs(Req),
-    Form = cowboy_req:has_body(Req) andalso
-           binary:match(cowboy_req:header(<<"content-type">>, Req, <<>>), <<"x-www-form-urlencoded">>) =/= nomatch,
-    {B, Req2} = case Form of
-                    true -> try cowboy_req:read_urlencoded_body(Req) of {ok, L, R2} -> {L, R2} catch _:_ -> {[], Req} end;
+    {B, Req2} = case cowboy_req:has_body(Req) of
+                    true -> try body(string:lowercase(cowboy_req:header(<<"content-type">>, Req, <<>>)), Req) catch _:_ -> {[], Req} end;
                     false -> {[], Req}
                 end,
     {maps:from_list([{K, case V of true -> <<>>; _ -> V end} || {K, V} <- Q ++ B]), Req2}.
+
+body(CT, Req) ->
+    Has = fun(T) -> binary:match(CT, T) =/= nomatch end,
+    case {Has(<<"x-www-form-urlencoded">>), Has(<<"multipart/form-data">>), Has(<<"json">>)} of
+        {true, _, _} -> {ok, L, R} = cowboy_req:read_urlencoded_body(Req), {L, R};
+        {_, true, _} -> parts(Req, []);
+        {_, _, true} ->
+            {ok, J, R} = cowboy_req:read_body(Req, #{length => 65536}),
+            #{} = M = json:decode(J),
+            {[{K, case V of null -> <<>>; _ -> np_util:bin(V) end} || {K, V} <- maps:to_list(M), is_binary(V) orelse is_number(V) orelse is_boolean(V) orelse V =:= null], R};
+        _ -> {[], Req}
+    end.
+
+%% the fields of a multipart form (files skipped)
+parts(Req0, Acc) when length(Acc) < 100 ->
+    case cowboy_req:read_part(Req0) of
+        {ok, H, Req1} ->
+            {V, Req2} = part_body(Req1, <<>>),
+            case cow_multipart:form_data(H) of
+                {data, K} -> parts(Req2, [{K, V} | Acc]);
+                _ -> parts(Req2, Acc)
+            end;
+        {done, Req1} -> {lists:reverse(Acc), Req1}
+    end;
+parts(Req, Acc) -> {lists:reverse(Acc), Req}.
+
+part_body(Req0, Acc) when byte_size(Acc) < 65536 ->
+    case cowboy_req:read_part_body(Req0) of
+        {ok, D, Req} -> {<<Acc/binary, D/binary>>, Req};
+        {more, D, Req} -> part_body(Req, <<Acc/binary, D/binary>>)
+    end.
 
 p(P, K) -> string:trim(maps:get(K, P, <<>>)).
 
@@ -68,12 +97,13 @@ allowed_ips() ->
 auth(Req, P, Kind) ->
     Ip = np_util:ip(Req),
     case p(P, <<"api_key">>) of
-        <<>> -> cluster_ip(Ip, {deny, 401, <<"API_KEY_REQUIRED">>});
+        %% a missing or unknown key is said so from any IP (not hidden behind IP_NOT_ALLOWED): only a valid key is checked by IP
+        <<>> -> {deny, 401, <<"API_KEY_REQUIRED">>};
         Key ->
             case np_db:row("SELECT u.id, u.username, u.role, u.api_ips, coalesce(g.trials_allowed, 0) AS trials FROM users u "
                            "LEFT JOIN member_groups g ON g.id = u.group_id WHERE u.api_key = $1 AND u.api_key <> '' AND u.enabled AND u.api_enabled", [Key]) of
-                undefined -> cluster_ip(Ip, {deny, 401, <<"INVALID_API_KEY">>});
-                #{<<"role">> := R} when Kind =/= any, R =/= Kind -> cluster_ip(Ip, {deny, 401, <<"INVALID_API_KEY">>});
+                undefined -> {deny, 401, <<"INVALID_API_KEY">>};
+                #{<<"role">> := R} when Kind =/= any, R =/= Kind -> {deny, 401, <<"INVALID_API_KEY">>};
                 #{<<"role">> := <<"reseller">>, <<"api_ips">> := W} = U0 when W =/= <<>> ->
                     case np_util:ip_in(Ip, W) of
                         true -> on(U0);

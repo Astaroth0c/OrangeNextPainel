@@ -341,7 +341,12 @@ func edge(panel http.Handler) http.Handler {
 				http.Error(w, "forbidden", 403)
 				return
 			case !(streamPath[p[0]] || (len(p) == 3 && !reserved[p[0]])):
-				http.Redirect(w, r, panelAddr()+r.URL.RequestURI(), http.StatusFound)
+				// a form sent to a load balancer's address (an API call) reaches the panel as it was sent (307 keeps the method and the body)
+				code := http.StatusFound
+				if r.Method != http.MethodGet && r.Method != http.MethodHead {
+					code = http.StatusTemporaryRedirect
+				}
+				http.Redirect(w, r, panelAddr()+r.URL.RequestURI(), code)
 				return
 			}
 		}
