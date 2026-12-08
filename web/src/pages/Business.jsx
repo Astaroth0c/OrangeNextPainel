@@ -169,7 +169,7 @@ export const packageExpiry = (p, base) => {
 function PackagePick({ value, set, packages }) {
   const pick = (raw) => {
     const id = raw === "" ? null : Number(raw);
-    const o = value._orig ?? { package_id: value.package_id ?? null, max_connections: value.max_connections, expires_at: value.expires_at ?? null, bouquet_ids: value.bouquet_ids ?? [], forced_country: value.forced_country || "" };
+    const o = value._orig ?? { package_id: value.package_id ?? null, max_connections: value.max_connections, expires_at: value.expires_at ?? null, bouquet_ids: value.bouquet_ids ?? [], forced_country: value.forced_country || "", is_trial: !!value.is_trial };
     const p = packages.find((x) => x.id === id);
     set("_orig", o);
     set("package_id", id);
@@ -182,6 +182,8 @@ function PackagePick({ value, set, packages }) {
     set("bouquet_ids", back ? o.bouquet_ids : (p.default_bouquet_ids?.length ? p.default_bouquet_ids : (p.bouquet_ids || [])));
     // the package's forced country (XC VM)
     set("forced_country", back || !p.forced_country ? o.forced_country : p.forced_country);
+    // a trial line given a paid package becomes a paid line (and a trial package makes it a trial)
+    set("is_trial", back ? o.is_trial : !!p.is_trial);
   };
   return <Select data-testid="field-package_id" value={value.package_id ?? ""} placeholder="— None —" onChange={(e) => pick(e.target.value)}
     options={packages.map((p) => ({ value: p.id, label: `${p.name} · ${p.is_trial ? `${p.trial_hours} h` : `${p.duration_days} days`} · ${p.max_connections} conn.` }))} />;

@@ -7,11 +7,17 @@
 %% Words that start or end most names of a category (provider tags like "Telus", "PrimeVideo") are detected and
 %% ignored; guide names are also indexed without article ("Le Canal Vie"), without parenthesis and by abbreviation
 %% ("Réseau des Sports (RDS)"); quality twins ("Super Écran 3" / "Super Écran 3 HD") count as one programme.
+%% Channel names lose their country prefix ("CHILE : ", "LAT DEPORTE | ") and [tags]; US / Canadian locals are found by
+%% their call sign ("US : EL PASO TX KFOX" = "KFOX-DT"); a West feed looks for the guide's Pacific feed first.
 
 -define(TAGS, [<<"primevideo">>, <<"amazon">>, <<"prime">>, <<"dazn">>, <<"ott">>, <<"backup">>, <<"alt">>, <<"multi">>, <<"vip">>, <<"test">>]).
 -define(LANGS, [<<"fr">>, <<"en">>, <<"eng">>, <<"fra">>, <<"us">>, <<"usa">>, <<"uk">>, <<"ca">>, <<"qc">>]).
 -define(GENERIC, [<<"ici">>, <<"tv">>, <<"tele">>, <<"channel">>, <<"network">>, <<"canada">>, <<"canadian">>, <<"feed">>,
-                  <<"the">>, <<"le">>, <<"la">>, <<"les">>, <<"l">>]).
+                  <<"the">>, <<"le">>, <<"la">>, <<"les">>, <<"l">>, <<"english">>, <<"canal">>]).
+-define(PLAIN, [<<"tv">>, <<"channel">>]).
+-define(COUNTRIES, [<<"canada">>, <<"usa">>, <<"us">>, <<"uk">>, <<"america">>, <<"france">>, <<"brazil">>, <<"brasil">>, <<"mexico">>,
+                    <<"argentina">>, <<"chile">>, <<"peru">>, <<"colombia">>, <<"espana">>, <<"spain">>, <<"italia">>, <<"italy">>,
+                    <<"deutschland">>, <<"germany">>, <<"portugal">>, <<"polska">>, <<"poland">>, <<"latino">>, <<"latam">>]).
 -define(REGIONS, "pacific|east|west|est|ouest|mountain|atlantic|central|eastern|western|ontario|quebec").
 -define(ARTICLES, [<<"le">>, <<"la">>, <<"les">>, <<"l">>, <<"the">>]).
 -define(FUZZY_CTE, "WITH c AS (SELECT channel_id, display_name, icon, btrim(regexp_replace(regexp_replace(translate(lower(display_name), "
@@ -24,14 +30,34 @@ strip_accents(B) ->
         _ -> B
     end.
 
+%% the same word written two ways ("Sportsnet One" = "Sportsnet 1", "TNT Sport" = "TNT Sports", "Nat Geo")
+-define(SAME, [{"\\bsports\\b", "sport"}, {"\\bone\\b", "1"}, {"\\btwo\\b", "2"}, {"\\bthree\\b", "3"},
+               {"\\bnational geographic\\b", "nat geo"}, {"\\bsnet\\b", "sportsnet"}, {"\\bskysp\\b", "sky sport"},
+               {"\\btelevision\\b", "tv"}]).
+
 %% readable form used for similarity: lowercase, no accents, no country prefix or quality tags
 clean(B) ->
-    L = strip_accents(string:lowercase(np_util:bin(B))),
+    L = re:replace(strip_accents(string:lowercase(np_util:bin(B))), "\\s\\+\\s", " \\& ", [global, {return, binary}, unicode]),
     S1 = re:replace(L, "^\\s*(\\[[^\\]]*\\]|\\([^\\)]*\\)|[a-z]{2,3}\\s*[:|]|[a-z]{2,3}\\s+-\\s+)\\s*", "", [{return, binary}, unicode]),
     S2 = re:replace(S1, "\\b(fhd|uhd|hd|sd|4k|8k|hevc|h265|h264|1080p|1080i|720p|2160p|50fps|60fps|backup|raw|vip|hq|lq)\\b", " ", [global, {return, binary}, unicode]),
     S3 = re:replace(S2, "[^a-z0-9+&]+", " ", [global, {return, binary}, unicode]),
     S4 = re:replace(S3, "\\bprime video\\b", "primevideo", [global, {return, binary}]),
-    string:trim(re:replace(S4, "\\s+", " ", [global, {return, binary}])).
+    S5 = lists:foldl(fun({F, T}, X) -> re:replace(X, F, T, [global, {return, binary}]) end, S4, ?SAME),
+    string:trim(re:replace(S5, "\\s+", " ", [global, {return, binary}])).
+
+%% a channel's name: no long country prefix ("CHILE : ", "LAT DEPORTE | "), no [tags], no "(PR)" (a "(Pacific)" feed stays)
+chan(Name) ->
+    N0 = re:replace(np_util:bin(Name), "^\\s*\\p{L}[\\p{L} ]{1,23}[:|]\\s*(?=\\S)", "", [unicode, {return, binary}]),
+    N1 = re:replace(N0, "\\[[^\\]]*\\]", " ", [global, unicode, {return, binary}]),
+    case re:run(N1, "\\(([^)]*)\\)", [global, {capture, [0, 1], binary}, unicode]) of
+        {match, Ms} -> lists:foldl(fun([P, In], X) ->
+                                           case re:run(clean(In), "\\b(" ?REGIONS ")\\b") of
+                                               nomatch -> binary:replace(X, P, <<" ">>);
+                                               _ -> X
+                                           end
+                                   end, N1, Ms);
+        _ -> N1
+    end.
 
 key(Clean) -> binary:replace(binary:replace(binary:replace(Clean, <<"&">>, <<"and">>, [global]), <<"+">>, <<"plus">>, [global]), <<" ">>, <<>>, [global]).
 
@@ -51,7 +77,7 @@ dearticle(W) -> W.
 
 %% ---- prefixes / suffixes shared by many names of a category ----
 affixes(Names) ->
-    Ws = [W || W <- [words(clean(N)) || N <- Names], W =/= []],
+    Ws = [W || W <- [words(clean(chan(N))) || N <- Names], W =/= []],
     Whole = sets:from_list([T || [T] <- Ws], [{version, 2}]),
     learn(Ws, Whole, [], [], 3).
 
@@ -86,19 +112,38 @@ repeat(F, W, K) -> case F(W) of W -> W; W2 -> repeat(F, W2, K - 1) end.
 %% names to try, most faithful first: full, without suffix, without prefix, without both (+ without article)
 variants(Name, {Pre0, Suf0}) ->
     Pre = Pre0 ++ ?TAGS ++ ?LANGS, Suf = Suf0 ++ ?TAGS,
-    W = words(clean(Name)),
-    Ws = [W, repeat(fun(X) -> cut_suf(X, Suf) end, W), repeat(fun(X) -> cut_pre(X, Pre) end, W), repeat(fun(X) -> cut(X, Pre, Suf) end, W)],
+    W = words(clean(chan(Name))),
+    Cuts = [W, repeat(fun(X) -> cut_suf(X, Suf) end, W), repeat(fun(X) -> cut_pre(X, Pre) end, W), repeat(fun(X) -> cut(X, Pre, Suf) end, W)],
+    Ws = lists:append([[X | element(1, feed(X))] || X <- Cuts]),
     Ws1 = Ws ++ [dearticle(X) || X <- Ws],
-    uniq([join(X) || X <- Ws1 ++ [lists:droplast(X) || X <- Ws1, length(X) >= 2, lists:last(X) =:= <<"1">>], X =/= []]).
+    %% "Grit TV" = "Grit", "Sinema TV Aile" = "Sinema Aile"
+    Plain = [P || X <- Ws1, P <- [[Y || Y <- X, not lists:member(Y, ?PLAIN)]], P =/= X, byte_size(iolist_to_binary(P)) >= 3],
+    Ws2 = Ws1 ++ [lists:droplast(X) || X <- Ws1, length(X) >= 2, lists:last(X) =:= <<"1">>]
+        ++ [repeat(fun(Y) -> cut_suf(Y, ?COUNTRIES) end, X) || X <- Ws1] ++ Plain ++ lists:append([element(2, feed(X)) || X <- Cuts]),
+    uniq([join(X) || X <- Ws2, X =/= []]).
+
+%% the feed: West looks for the guide's Pacific feed (else the main one, last); East is the main feed
+-define(WEST, [<<"west">>, <<"ouest">>, <<"pacific">>]).
+-define(EAST, [<<"east">>, <<"est">>]).
+feed(W) ->
+    case {[X || X <- W, lists:member(X, ?WEST)], [X || X <- W, lists:member(X, ?EAST)]} of
+        {[_ | _], _} -> {[[case lists:member(X, ?WEST) of true -> <<"pacific">>; false -> X end || X <- W]], [W -- ?WEST]};
+        {[], [_ | _]} -> {[W -- ?EAST], []};
+        _ -> {[], []}
+    end.
 
 %% the name without any detected prefix / suffix (used for similarity)
-bare(Name, {Pre, Suf}) -> join(repeat(fun(X) -> cut(X, Pre ++ ?TAGS ++ ?LANGS, Suf ++ ?TAGS) end, words(clean(Name)))).
+bare(Name, {Pre, Suf}) -> join(repeat(fun(X) -> cut(X, Pre ++ ?TAGS ++ ?LANGS, Suf ++ ?TAGS ++ ?WEST ++ ?EAST) end, words(clean(chan(Name))))).
 
 uniq(L) -> uniq(L, []).
 uniq([], Acc) -> lists:reverse(Acc);
 uniq([H | T], Acc) -> case lists:member(H, Acc) of true -> uniq(T, Acc); false -> uniq(T, [H | Acc]) end.
 
-cat_affixes(Cat) -> affixes([N || #{<<"name">> := N} <- np_db:rows("SELECT name FROM streams WHERE category_id = $1", [Cat])]).
+cat_affixes(Cat) -> affixes([N || #{<<"name">> := N} <- np_db:rows("SELECT name FROM streams WHERE category_id = $1 OR $1 = ANY(category_ids)", [Cat])]).
+
+%% a channel follows the guide of its main category, else of the first of its other categories that has one
+-define(GUIDE_CAT, "CROSS JOIN LATERAL (SELECT c.id AS gcat, c.epg_source_id AS gsrc FROM categories c WHERE c.epg_source_id IS NOT NULL "
+                   "AND (c.id = s.category_id OR c.id = ANY(s.category_ids)) ORDER BY (c.id = s.category_id) DESC, c.id LIMIT 1) g ").
 
 %% ---- runs ----
 match_all() ->
@@ -110,15 +155,16 @@ match_source(Src) ->
 match_category(Cat) ->
     case np_db:row("SELECT epg_source_id FROM categories WHERE id = $1", [Cat]) of
         #{<<"epg_source_id">> := Src} when is_integer(Src) ->
-            match(Src, np_db:rows("SELECT id, name, epg_channel_id, epg_auto FROM streams WHERE category_id = $1 AND epg_auto NOT IN ('manual', 'none')", [Cat]),
+            match(Src, np_db:rows("SELECT s.id, s.name, s.epg_channel_id, s.epg_auto FROM streams s " ?GUIDE_CAT
+                                  "WHERE g.gcat = $1 AND s.epg_auto NOT IN ('manual', 'none')", [Cat]),
                   cat_affixes(Cat));
         _ -> sum([])
     end.
 
 match_streams([]) -> ok;
 match_streams(Ids) ->
-    Rows = np_db:rows("SELECT s.id, s.name, s.epg_channel_id, s.epg_auto, s.category_id, c.epg_source_id FROM streams s JOIN categories c ON c.id = s.category_id "
-                      "WHERE s.id = ANY($1::bigint[]) AND c.epg_source_id IS NOT NULL AND s.epg_auto NOT IN ('manual', 'none')", [Ids]),
+    Rows = np_db:rows("SELECT s.id, s.name, s.epg_channel_id, s.epg_auto, g.gcat AS category_id, g.gsrc AS epg_source_id FROM streams s " ?GUIDE_CAT
+                      "WHERE s.id = ANY($1::bigint[]) AND s.epg_auto NOT IN ('manual', 'none')", [Ids]),
     Groups = lists:foldl(fun(R = #{<<"epg_source_id">> := S, <<"category_id">> := C}, A) -> maps:update_with({S, C}, fun(L) -> [R | L] end, [R], A) end, #{}, Rows),
     sum([match(S, L, cat_affixes(C)) || {{S, C}, L} <- maps:to_list(Groups)]).
 
@@ -148,15 +194,35 @@ index(Chans) ->
                                         nomatch -> clean(re:replace(N, "\\([^)]*\\)|\\[[^\\]]*\\]", " ", [global, {return, binary}, unicode]));
                                         _ -> Cl
                                     end,
-                            Abbr = case re:run(N, "\\(([^)]*)\\)", [global, {capture, [1], binary}, unicode]) of
-                                       {match, Ms} -> [key(clean(X)) || [X] <- Ms];
+                            Abbr = case re:run(N, "\\(([^)]*)\\)|\\[([^\\]]*)\\]", [global, {capture, all_but_first, binary}, unicode]) of
+                                       {match, Ms} -> [key(clean(X)) || M <- Ms, X <- M, X =/= <<>>];
                                        _ -> []
                                    end,
-                            {Add([key(Cl), key(join(dearticle(words(Cl)))), id_norm(C), key(NoPar), key(join(dearticle(words(NoPar))))], C, P),
-                             Add(Abbr, C, S)}
+                            %% "Canal HBO Pop" = "HBO Pop" (not "Canal D", "Canal 13")
+                            Canal = case words(NoPar) of
+                                        [<<"canal">> | R = [_ | _]] ->
+                                            J = join(R),
+                                            [key(J) || byte_size(J) >= 2, not is_num(J), not lists:member(J, ?GENERIC)];
+                                        _ -> []
+                                    end,
+                            %% "BabyFirst TV" = "BabyFirst"
+                            Plain = [key(J) || [_ | _] = Wn <- [words(NoPar)], lists:member(lists:last(Wn), ?PLAIN), J <- [join(lists:droplast(Wn))], byte_size(J) >= 3],
+                            {Add([key(Cl), key(join(dearticle(words(Cl)))), id_norm(C), key(NoPar), key(join(dearticle(words(NoPar))))] ++ Plain, C, P),
+                             Add(Abbr ++ Canal, C, S)}
                     end, {#{}, #{}}, Chans),
+    %% call signs of local stations: "KFOX-DT", "WBGH-CD", "CHCH-DT" (the full-power -DT before its -LD / -CD relays)
+    Rank = #{<<"DT">> => 1, <<"CD">> => 2, <<"LD">> => 3, <<"LP">> => 4},
+    Calls = lists:foldl(fun(#{<<"channel_id">> := C, <<"display_name">> := N}, M) ->
+                                case re:run(N, "^\\s*([KWC][A-Z]{2,3})-(DT|LD|CD|LP|TV|CA|HD)\\s*$", [{capture, [1, 2], binary}]) of
+                                    {match, [K, T]} ->
+                                        E = {maps:get(T, Rank, 5), C},
+                                        maps:update_with(string:lowercase(K), fun(O) -> min(O, E) end, E, M);
+                                    _ -> M
+                                end
+                        end, #{}, Chans),
     {Prim, Sec, maps:from_list([{C, N} || #{<<"channel_id">> := C, <<"display_name">> := N} <- Chans]),
-     [{words(clean(N)), C} || #{<<"channel_id">> := C, <<"display_name">> := N} <- Chans]}.
+     [{GW, C} || #{<<"channel_id">> := C, <<"display_name">> := N} <- Chans, W0 <- [words(clean(N))], GW <- [W0 | [tl(W0) || W0 =/= [], hd(W0) =:= <<"canal">>, tl(W0) =/= []]]],
+     Calls}.
 
 one(Src, #{<<"id">> := Id, <<"name">> := Name, <<"epg_channel_id">> := Cur}, Ids, Idx, Aff) ->
     case Cur =/= <<>> andalso sets:is_element(Cur, Ids) of
@@ -168,46 +234,74 @@ one(Src, #{<<"id">> := Id, <<"name">> := Name, <<"epg_channel_id">> := Cur}, Ids
             end
     end.
 
-pick(Src, Name, {Prim, Sec, Names, Ws}, Aff) ->
-    Vs = variants(Name, Aff),
+pick(Src, Name, {Prim, Sec, Names, Ws, Calls}, Aff) ->
+    %% "Sportsnet 1" is not "Sportsnet" when the guide also has a "... 2"
+    Cw = words(clean(chan(Name))),
+    Vs = [V || V <- variants(Name, Aff), not (lists:last([<<>> | Cw]) =:= <<"1">> andalso words(V) =/= Cw andalso numbered(words(V), Ws))],
     HD = re:run(Name, "(?i)\\b(hd|fhd|uhd|4k)\\b") =/= nomatch,
+    R = fun(Cs) -> resolve(shift(Name, Cs, Names), Names, HD) end,
     case hit([key(V) || V <- Vs], Prim) of
-        {ok, Cs} -> resolve(Cs, Names, HD);
+        {ok, K, Cs} -> R(exact(K, Cs, Names));
         none ->
             case hit([key(V) || V <- Vs], Sec) of
-                {ok, Cs} -> resolve(Cs, Names, HD);
+                {ok, _, Cs} -> R(Cs);
                 none ->
                     B = bare(Name, Aff),
-                    case within(words(B), Ws) of
-                        [] -> fuzzy(Src, B, Names, HD);
-                        Cs -> resolve(Cs, Names, HD)
+                    case {calls(words(B) ++ words(clean(Name)), Calls), within(words(B), Ws)} of
+                        {[_ | _] = Cs, _} -> R(Cs);
+                        {[], []} -> fuzzy(Src, Name, B, Names, HD);
+                        {[], Cs} -> R(Cs)
                     end
             end
     end.
 
+%% a guide channel of the same words with another number after them
+numbered(Vw, Ws) -> lists:any(fun({W, _}) -> after_num(Vw, W) end, Ws).
+after_num(Vw, W) when length(W) > length(Vw) ->
+    case lists:prefix(Vw, W) of
+        true -> N = lists:nth(length(Vw) + 1, W), is_num(N) andalso N =/= <<"1">>;
+        false -> after_num(Vw, tl(W))
+    end;
+after_num(_, _) -> false.
+
+%% the guide channels whose own name is the key found (not only once their "(...)" is gone)
+exact(K, Cs, Names) -> case [C || C <- Cs, key(clean(maps:get(C, Names, <<>>))) =:= K] of [] -> Cs; E -> E end.
+
+%% a +1 channel (an hour later) only with a +1 guide channel, and the other way round
+shift(Name, Cs, Names) -> [C || C <- Cs, plus1(maps:get(C, Names, <<>>)) =:= plus1(Name)].
+plus1(N) -> re:run(N, "\\+\\s?1(?![0-9])") =/= nomatch.
+
+%% the guide's local stations named in the channel's name by their call sign
+calls(Ws, Calls) when map_size(Calls) > 0 ->
+    lists:usort([C || W <- Ws, re:run(W, "^[kwc][a-z]{2,3}$") =/= nomatch, {_, C} <- [maps:get(W, Calls, {0, none})], C =/= none]);
+calls(_, _) -> [].
+
 %% guide names that are the channel's name plus up to 2 generic words around it ("Explora" = "ICI Explora")
+%% (a short name only with a country: "AMC" = "AMC Canada")
 within(Bw, Ws) when length(Bw) >= 1 ->
-    case byte_size(iolist_to_binary(Bw)) >= 5 of
-        false -> [];
-        true -> [C || {W, C} <- Ws, around(Bw, W)]
+    case byte_size(iolist_to_binary(Bw)) of
+        N when N >= 4 -> [C || {W, C} <- Ws, around(Bw, W, ?GENERIC ++ ?COUNTRIES)];
+        N when N >= 3 -> [C || {W, C} <- Ws, around(Bw, W, ?COUNTRIES ++ ?PLAIN)];
+        _ -> []
     end;
 within(_, _) -> [].
 
-around(Bw, W) ->
+around(Bw, W, Gen) ->
     Extra = length(W) - length(Bw),
     Extra >= 1 andalso Extra =< 2 andalso
-        (lists:prefix(Bw, W) andalso generic(lists:nthtail(length(Bw), W))
-         orelse lists:suffix(Bw, W) andalso generic(lists:sublist(W, Extra))).
+        (lists:prefix(Bw, W) andalso generic(lists:nthtail(length(Bw), W), Gen)
+         orelse lists:suffix(Bw, W) andalso generic(lists:sublist(W, Extra), Gen)).
 
-generic(L) -> lists:all(fun(T) -> lists:member(T, ?GENERIC) end, L).
+generic(L, Gen) -> lists:all(fun(T) -> lists:member(T, Gen) end, L).
 
 hit([], _) -> none;
-hit([K | T], M) -> case maps:get(K, M, []) of [] -> hit(T, M); Cs -> {ok, lists:usort(Cs)} end.
+hit([K | T], M) -> case maps:get(K, M, []) of [] -> hit(T, M); Cs -> {ok, K, lists:usort(Cs)} end.
 
 %% several guide channels: fine only when they are quality twins of one programme
+resolve([], _, _) -> undefined;
 resolve([C], _, _) -> C;
 resolve(Cs, Names, HD) ->
-    case lists:usort([clean(maps:get(C, Names, <<>>)) || C <- Cs]) of
+    case lists:usort([key(clean(maps:get(C, Names, <<>>))) || C <- Cs]) of
         [_] -> quality(Cs, Names, HD);
         _ -> undefined
     end.
@@ -219,10 +313,14 @@ quality(Cs, Names, HD) ->
         [] -> hd(lists:sort(Cs))
     end.
 
-%% sure fuzzy match only: very similar and clearly better than the next (different) programme
-fuzzy(_, <<>>, _, _) -> undefined;
-fuzzy(Src, Q, Names, HD) ->
-    Rows = np_db:rows(fsql("SELECT channel_id, n, similarity(n, $2)::float8 AS s FROM c WHERE n % $2 ORDER BY s DESC, channel_id LIMIT 8"), [Src, Q]),
+%% sure fuzzy match only: very similar and clearly better than the next (different) programme, with the same numbers,
+%% every word of the channel's name (a close one: "Hystory") and the same +1
+fuzzy(_, _, <<>>, _, _) -> undefined;
+fuzzy(Src, Name, Q, Names, HD) ->
+    Qw = words(Q),
+    Ok = fun(N) -> nums(words(N)) =:= nums(Qw) andalso covered(Qw, words(N)) end,
+    Rows = [R || R = #{<<"channel_id">> := C, <<"n">> := N} <- np_db:rows(fsql("SELECT channel_id, n, similarity(n, $2)::float8 AS s FROM c WHERE n % $2 ORDER BY s DESC, channel_id LIMIT 8"), [Src, Q]),
+                 Ok(clean(N)), plus1(maps:get(C, Names, <<>>)) =:= plus1(Name)],
     Groups = lists:foldl(fun(#{<<"channel_id">> := C, <<"n">> := N, <<"s">> := S}, Acc) ->
                                  case lists:keyfind(N, 1, Acc) of
                                      {N, S0, L} -> lists:keyreplace(N, 1, Acc, {N, S0, [C | L]});
@@ -235,6 +333,12 @@ fuzzy(Src, Q, Names, HD) ->
         _ -> undefined
     end.
 
+nums(W) -> lists:usort([X || X <- W, is_num(X)]).
+
+covered(Qw, W) ->
+    lists:all(fun(X) -> is_num(X) orelse byte_size(X) < 2 orelse lists:member(X, ?GENERIC) orelse lists:member(X, W)
+                            orelse lists:any(fun(Y) -> jaccard(trigrams(X), trigrams(Y)) >= 0.3 end, W) end, Qw).
+
 %% the query holds accented letters: send it as UTF-8
 fsql(S) -> unicode:characters_to_binary(?FUZZY_CTE ++ S).
 
@@ -242,8 +346,8 @@ set(Id, Ch, Mode, Src) -> np_db:q("UPDATE streams SET epg_channel_id = $2, epg_a
 
 %% channels waiting for a decision, with the closest guide programmes (searched without the category's tags)
 unmatched() ->
-    Rows = np_db:rows("SELECT s.id, s.name, s.logo, s.category_id, c.name AS category_name, c.epg_source_id, e.name AS source_name "
-                      "FROM streams s JOIN categories c ON c.id = s.category_id JOIN epg_sources e ON e.id = c.epg_source_id "
+    Rows = np_db:rows("SELECT s.id, s.name, s.logo, g.gcat AS category_id, c.name AS category_name, g.gsrc AS epg_source_id, e.name AS source_name "
+                      "FROM streams s " ?GUIDE_CAT "JOIN categories c ON c.id = g.gcat JOIN epg_sources e ON e.id = g.gsrc "
                       "WHERE s.epg_auto = 'review' AND s.epg_channel_id = '' ORDER BY c.name, s.name LIMIT 300", []),
     Affs = maps:from_list([{C, cat_affixes(C)} || C <- lists:usort([C || #{<<"category_id">> := C} <- Rows])]),
     Guides = maps:from_list([{S, guide(S)} || S <- lists:usort([S || #{<<"epg_source_id">> := S} <- Rows])]),
@@ -370,7 +474,8 @@ search(Src, Q) ->
 assign(Id, <<>>, _) -> np_db:q("UPDATE streams SET epg_channel_id = '', epg_auto = 'none' WHERE id = $1", [Id]), np_cache:bump(), ok;
 assign(Id, Ch, Src) ->
     np_db:q("UPDATE streams s SET epg_channel_id = $2, epg_auto = 'manual', epg_lang = '', "
-            "epg_source_id = coalesce((SELECT id FROM epg_sources WHERE id = $3), (SELECT c.epg_source_id FROM categories c WHERE c.id = s.category_id)) WHERE id = $1", [Id, Ch, Src]),
+            "epg_source_id = coalesce((SELECT id FROM epg_sources WHERE id = $3), (SELECT c.epg_source_id FROM categories c WHERE c.epg_source_id IS NOT NULL "
+            "AND (c.id = s.category_id OR c.id = ANY(s.category_ids)) ORDER BY (c.id = s.category_id) DESC, c.id LIMIT 1)) WHERE id = $1", [Id, Ch, Src]),
     np_cache:bump(), ok.
 
 %% languages a guide channel has programmes in (for the per-channel guide form)

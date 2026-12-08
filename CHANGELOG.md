@@ -3,6 +3,29 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.3.3
+
+### Fixes
+- **Automatic EPG finds far more channels** (reported: a guide set on a category, and channels that are in the guide
+  still not found). Measured on a real panel (5,100 channels, 67 guides): 52% of the channels were found before,
+  87% now, with no more wrong matches.
+- **Local US / Canadian stations by their call sign**: "US : MI GRAND RAPIDS WOOD" finds "WOOD-DT" (the main
+  station before its low-power repeaters).
+- **Long country prefixes and tags are ignored**: "CHILE : ", "LAT DEPORTE | ", "[RAW]", "(PR)".
+- **East / West feeds**: a West channel takes the Pacific guide when there is one (else the main one), an East
+  channel the main guide.
+- **Same names written differently**: "Sports" / "Sport", "One" / "1", "Television" / "TV", "Nat Geo",
+  "SkySp", "Crime + Investigation" / "&", guides named "Canal X (Country)", a guide name with or without "TV" /
+  "Channel" / its country ("AMC" finds "AMC Canada HD").
+- **Fewer wrong guesses**: a "+1" channel never takes the guide without "+1" (and the reverse), "Fox Sports 1" no
+  longer takes "Fox Sports" when the guide has numbered ones, a close name with another number or a missing word
+  is left to review.
+- **A trial line renewed with a paid package becomes an active line** in every way (admin and resellers): the
+  Renew button, Mass edit, the line API, and now also the admin's Edit window when a paid package is chosen (the
+  Trial switch turns off at once; back to the line's own package puts it back).
+- **A channel in several categories** follows the guide of its main category, else of the first of its other
+  categories that has one.
+
 ## 1.3.2
 
 ### Fixes

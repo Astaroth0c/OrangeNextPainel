@@ -1063,7 +1063,7 @@ update_res(Res, Id, B00, R, U) ->
          end,
     _ = Res =:= <<"providers">> andalso put(np_old_provider, np_providers:row(np_util:int(Id))) =/= x,
     _ = Res =:= <<"epg_sources">> andalso put(np_old_epg, np_db:row("SELECT url, offset_min FROM epg_sources WHERE id = $1", [np_util:int(Id)])) =/= x,
-    {B, Extra} = prep(Res, update, auto_container(Res, Id, B0)),
+    {B, Extra} = prep(Res, update, auto_container(Res, Id, trial_renew(Res, Id, B0))),
     case np_crud_update(Res, np_util:int(Id), B, Extra) of
         {ok, <<"null">>} -> np_util:err(R, 404, <<"Not found">>);
         {ok, J} ->
@@ -1431,6 +1431,14 @@ prep(_, _, B) -> {B, []}.
 drm_prep(update, B = #{<<"drm_keys_clear">> := C}) when C =:= true; C =:= <<"true">>; C =:= 1 -> (maps:remove(<<"drm_keys_clear">>, B))#{<<"drm_keys">> => <<>>};
 drm_prep(update, B = #{<<"drm_keys">> := K}) when K =:= <<>>; K =:= null -> maps:without([<<"drm_keys">>, <<"drm_keys_clear">>], B);
 drm_prep(_, B) -> maps:remove(<<"drm_keys_clear">>, B).
+
+%% a trial line given a paid package (not the one it has) becomes a paid line, like a renewal
+trial_renew(<<"lines">>, Id, B = #{<<"package_id">> := P}) when is_integer(P) ->
+    case np_db:val("SELECT NOT p.is_trial AND l.package_id IS DISTINCT FROM p.id FROM packages p, lines l WHERE p.id = $1 AND l.id = $2", [P, np_util:int(Id)]) of
+        true -> B#{<<"is_trial">> => false};
+        _ -> B
+    end;
+trial_renew(_, _, B) -> B.
 
 after_write(Res, Op, Obj) ->
     _ = lists:member(Res, ?CATALOG) andalso np_cache:bump() =:= ok,
