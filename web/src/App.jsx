@@ -24,6 +24,8 @@ import Import from "./pages/Import";
 import Backups from "./pages/Backups";
 import Updates from "./pages/Updates";
 import MassEdit from "./pages/MassEdit";
+import Cards from "./pages/Cards";
+import RenewalCard from "./pages/RenewalCard";
 import { Tickets, Blocks, ResaleAlerts, Devices } from "./pages/Support";
 import { ResellerHome, ResellerLines, ResellerLogs, SubResellers, ResellerContent } from "./pages/Reseller";
 import ResellerAccount from "./pages/ResellerProfile";
@@ -92,7 +94,7 @@ const PAGES = {
   bouquets: <Bouquets />, epg: <Epg />, lines: <Lines />, resellers: <Resellers />, packages: <Packages />, proxies: <ProxiesHub />, logs: <Logs />,
   servers: <Servers />, watch_folders: <WatchFolders />, providers: <Providers />, settings: <SettingsPage />, groups: <Groups />, admins: <Admins />,
   access_codes: <AccessCodes />, api: <ApiPage />, recordings: <Recordings />, import: <Import />, backups: <Backups />, updates: <Updates />,
-  tickets: <Tickets admin />, blocks: <Blocks />, alerts: <ResaleAlerts />, devices: <Devices admin />, mass_edit: <MassEdit />,
+  tickets: <Tickets admin />, blocks: <Blocks />, alerts: <ResaleAlerts />, devices: <Devices admin />, mass_edit: <MassEdit />, cards: <Cards />,
   telegram: <TelegramBot />, security: <Security />,
 };
 
@@ -123,7 +125,7 @@ function ResellerRoutes({ user }) {
     ["/lines", <ResellerLines key="l" />, true], ["/connections", <Connections key="c" />, can(user, "view_connections")],
     ["/content", <ResellerContent key="ct" />, can(user, "view_content")], ["/subresellers", <SubResellers key="s" />, can(user, "create_subresellers") || user.has_children],
     ["/logs", <ResellerLogs key="lg" />, true], ["/devices", <Devices key="d" />, true], ["/tickets", <Tickets key="t" />, true],
-    ["/account", <ResellerAccount key="a" />, true],
+    ["/renewal-card", <RenewalCard key="rc" />, true], ["/account", <ResellerAccount key="a" />, true],
   ];
   const home = <PageSlot path="/" own={<ResellerHome />} />;
   return (

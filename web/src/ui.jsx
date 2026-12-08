@@ -231,6 +231,10 @@ export function usePoll(fn, ms, deps = []) {
   }, deps);
 }
 
+export const Beta = ({ testid = "beta-badge" }) => (
+  <span className="ml-2 align-middle inline-flex items-center px-1.5 h-5 rounded border border-amber-400/40 bg-amber-400/10 text-[10px] font-mono font-semibold uppercase tracking-wider text-amber-200" data-testid={testid}>Beta</span>
+);
+
 export const PageHead = ({ title, sub, children, small }) => (
   <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
     <div>

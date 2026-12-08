@@ -18,7 +18,7 @@
                       %% restreamer lines
                       <<"restreamer_multi_ip">>, <<"restreamer_no_flood">>, <<"restreamer_no_kick">>, <<"restreamer_own_prebuffer">>,
                       <<"restreamer_prebuffer_s">>, <<"disable_ts_allow_restream">>, <<"disable_hls_allow_restream">>,
-                      <<"expiring_video_days">>, <<"max_vod_conns">>,
+                      <<"expiring_video_days">>, <<"max_vod_conns">>, <<"renewal_card_ver">>,
                       %% 1.2.97: one IP per line by subnet / up to N connections, ISP lock switch, allowed countries, hosting / VPN blocking
                       <<"ip_subnet_match">>, <<"disallow_2nd_ip_max">>, <<"enable_isp_lock">>, <<"allow_countries">>, <<"county_override_1st">>,
                       <<"block_streaming_servers">>, <<"block_proxies">>,
@@ -104,6 +104,12 @@ route([<<"internal">>, <<"video">>, Kind], Req, _Node) ->
         _ -> np_util:err(Req, 404, <<"No video">>)
     end;
 route([<<"internal">>, <<"settings">>], Req, _Node) -> np_util:ok(Req, engine_settings());
+%% a reseller's renewal card (the engine draws it: renewal.go)
+route([<<"internal">>, <<"renewal_card">>, Owner], Req, _Node) ->
+    case np_rcards:def(np_util:int(Owner, 0)) of
+        {ok, M} -> np_util:ok(Req, M);
+        _ -> np_util:err(Req, 404, <<"No card">>)
+    end;
 route([<<"internal">>, <<"security">>], Req, Node) ->
     {B, R} = np_util:body(Req),
     np_security:report(Node, maps:get(<<"events">>, B, [])),

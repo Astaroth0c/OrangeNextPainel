@@ -580,16 +580,29 @@ vod_full(LidB, Cid, Type) ->
     Lim > 0 andalso Vod(Type) andalso
         length([C || #{<<"conn_id">> := C, <<"type">> := T} <- np_live:details(np_live:line_cids(LidB)), C =/= Cid, Vod(T)]) >= Lim.
 
-%% Status videos > Subscription expiring soon: once a day per line, the first live MPEG-TS connection plays it
+%% Status videos > Subscription expiring soon, once a day per line: the reseller's renewal card over the channel (TS and
+%% HLS, np_rcards) -> #{owner, days, ver}, else the server's clip on MPEG-TS -> clip
 expiring(L, Type, Fmt) ->
     Days = np_util:si(<<"expiring_video_days">>, 7),
     Exp = maps:get(<<"exp">>, L, 0),
     Now = np_util:now(),
     Videos = case np_db:setting(<<"status_videos">>) of V when is_map(V) -> V; _ -> #{} end,
-    Type =:= <<"live">> andalso Fmt =:= <<"ts">> andalso Days > 0 andalso is_integer(Exp) andalso Exp > Now andalso Exp - Now < Days * 86400
+    %% the line's reseller, 0: a line without one (the admin's own card)
+    Owner = case maps:get(<<"owner_id">>, L, null) of O when is_integer(O) -> O; _ -> 0 end,
+    Ver = maps:get(integer_to_binary(Owner), np_rcards:vers(), 0),
+    Card = Ver > 0 andalso (Fmt =:= <<"ts">> orelse Fmt =:= <<"m3u8">>),
+    Due = Type =:= <<"live">> andalso (Fmt =:= <<"ts">> orelse Card) andalso Days > 0 andalso is_integer(Exp) andalso Exp > Now andalso Exp - Now < Days * 86400
         andalso maps:get(<<"is_restreamer">>, L, false) =/= true andalso maps:get(<<"is_trial">>, L, false) =/= true
         andalso maps:get(<<"expiring">>, Videos, true) =/= false
-        andalso np_kv:q(["SET", <<"np:expv:", (integer_to_binary(maps:get(<<"id">>, L)))/binary>>, "1", "NX", "EX", 86400]) =:= <<"OK">>.
+        andalso np_kv:q(["SET", <<"np:expv:", (integer_to_binary(maps:get(<<"id">>, L)))/binary>>, "1", "NX", "EX", 86400]) =:= <<"OK">>,
+    case Due of
+        false -> false;
+        true when Card -> #{<<"owner">> => Owner, <<"days">> => (Exp - Now + 86399) div 86400, <<"ver">> => Ver};
+        true -> clip
+    end.
+
+renew({ok, M}, R) when is_map(R) -> {ok, M#{<<"renew">> => R}};
+renew(X, _) -> X.
 
 other_ip(LidB, Cid, Ip) -> lists:any(fun(X) -> not np_util:same_ip(X, Ip) end, np_live:other_ips(LidB, Cid)).
 
@@ -628,10 +641,10 @@ connect_here(L, C, Type, Id, Ip, Ua, Fmt) ->
                                 true -> deny(429, <<"too many movies at the same time">>);
                                 false ->
                                     case expiring(L, Type, Fmt) of
-                                        true -> deny(403, <<"line expiring soon">>);
-                                        false ->
+                                        clip -> deny(403, <<"line expiring soon">>);
+                                        Rn ->
                                             case module_ok(L, maps:get(<<"name">>, C, null), Type, Id, Ip, Ua) of
-                                                ok -> record_isp(L), record_country(L), connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, LidB, Cid);
+                                                ok -> record_isp(L), record_country(L), renew(connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, LidB, Cid), Rn);
                                                 {deny, Msg} -> deny(403, Msg)
                                             end
                                     end

@@ -124,6 +124,61 @@ handle(<<"DELETE">>, [<<"connections">>, Cid], Req, U) ->
     np_lines:kill(Cid),
     np_log:act(U, np_util:ip(Req), <<"kill_connection">>, <<"connection">>, null, #{<<"conn">> => Cid}),
     np_util:ok(Req, #{<<"ok">> => true});
+%% Announcement cards: a picture for a few seconds to chosen viewers (np_cards); renewal cards (np_rcards): the
+%% resellers' (approval, turn off) and the admin's own (owner 0, for the lines without a reseller)
+handle(<<"GET">>, [<<"cards">>, <<"renewal">>], Req, _U) -> np_util:ok(Req, np_rcards:admin_list());
+handle(<<"GET">>, [<<"cards">>, <<"renewal">>, <<"options">>], Req, _U) -> np_util:ok(Req, np_rcards:options());
+handle(<<"PUT">>, [<<"cards">>, <<"renewal">>, <<"options">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    {ok, M} = np_rcards:set_options(B, U, np_util:ip(R)),
+    np_util:ok(R, M);
+handle(<<"GET">>, [<<"cards">>, <<"renewal">>, <<"mine">>], Req, _U) -> np_util:ok(Req, np_rcards:card(0));
+handle(<<"PUT">>, [<<"cards">>, <<"renewal">>, <<"mine">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case np_rcards:save(0, B, {U, np_util:ip(R)}) of {ok, M} -> np_util:ok(R, M); {error, E} -> np_util:err(R, 400, E) end;
+handle(<<"PUT">>, [<<"cards">>, <<"renewal">>, <<"mine">>, <<"logo">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case np_rcards:logo(0, B, {U, np_util:ip(R)}) of {ok, M} -> np_util:ok(R, M); {error, E} -> np_util:err(R, 400, E) end;
+handle(<<"POST">>, [<<"cards">>, <<"renewal">>, <<"mine">>, <<"preview">>], Req, _U) ->
+    {B, R} = np_util:body(Req),
+    case np_rcards:render(0, B) of {ok, P} -> np_util:reply(R, 200, P, <<"image/png">>); {error, E} -> np_util:err(R, 400, E) end;
+handle(<<"POST">>, [<<"cards">>, <<"renewal">>, Id, <<"approve">>], Req, U) ->
+    {_, R} = np_util:body(Req),
+    case np_rcards:approve(np_util:int(Id, 0), U, np_util:ip(R)) of ok -> np_util:ok(R, #{<<"ok">> => true}); {error, E} -> np_util:err(R, 409, E) end;
+handle(<<"POST">>, [<<"cards">>, <<"renewal">>, Id, <<"reject">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case np_rcards:reject(np_util:int(Id, 0), maps:get(<<"reason">>, B, <<>>), U, np_util:ip(R)) of
+        ok -> np_util:ok(R, #{<<"ok">> => true});
+        {error, E = <<"The reason", _/binary>>} -> np_util:err(R, 400, E);
+        {error, E} -> np_util:err(R, 409, E)
+    end;
+handle(<<"PUT">>, [<<"cards">>, <<"renewal">>, Id], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case np_rcards:admin_off(np_util:int(Id, 0), maps:get(<<"admin_off">>, B, false) =:= true, U, np_util:ip(R)) of
+        ok -> np_util:ok(R, #{<<"ok">> => true});
+        {error, E} -> np_util:err(R, 404, E)
+    end;
+handle(<<"GET">>, [<<"cards">>, <<"renewal">>, Id, <<"image">>], Req, _U) ->
+    Which = proplists:get_value(<<"which">>, cowboy_req:parse_qs(Req), <<"approved">>),
+    case np_rcards:admin_image(np_util:int(Id, 0), Which) of {ok, P} -> np_util:reply(Req, 200, P, <<"image/png">>); {error, _} -> np_util:err(Req, 404, <<"Not found">>) end;
+handle(<<"GET">>, [<<"cards">>], Req, _U) -> np_util:ok(Req, np_cards:list());
+handle(<<"GET">>, [<<"cards">>, <<"options">>], Req, _U) -> np_util:ok(Req, np_cards:options());
+handle(<<"PUT">>, [<<"cards">>, <<"options">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case np_cards:save_options(B, U, np_util:ip(R)) of {ok, M} -> np_util:ok(R, M); {error, E} -> np_util:err(R, 400, E) end;
+handle(<<"POST">>, [<<"cards">>, <<"render">>], Req, _U) ->
+    {B, R} = np_util:body(Req),
+    case np_cards:render(B) of {ok, P} -> np_util:reply(R, 200, P, <<"image/png">>); {error, E} -> np_util:err(R, 502, E) end;
+handle(<<"POST">>, [<<"cards">>, <<"preview">>], Req, _U) ->
+    {B, R} = np_util:body(Req),
+    case np_cards:preview(B) of {ok, M} -> np_util:ok(R, M); {error, E} -> np_util:err(R, 400, E) end;
+handle(<<"POST">>, [<<"cards">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case np_cards:send(B, U, np_util:ip(R)) of {ok, M} -> np_util:ok(R, M); {error, E} -> np_util:err(R, 400, E) end;
+handle(<<"GET">>, [<<"cards">>, Id, <<"status">>], Req, _U) ->
+    case np_cards:status(np_util:int(Id)) of {ok, M} -> np_util:ok(Req, M); {error, _} -> np_util:err(Req, 404, <<"Not found">>) end;
+handle(<<"GET">>, [<<"cards">>, Id, <<"image">>], Req, _U) ->
+    case np_cards:image(np_util:int(Id)) of {ok, P} -> np_util:reply(Req, 200, P, <<"image/png">>); {error, _} -> np_util:err(Req, 404, <<"Not found">>) end;
 handle(<<"GET">>, [<<"servers">>], Req, _U) -> np_util:ok(Req, servers_json());
 handle(<<"GET">>, [<<"anti_block_status">>], Req, _U) -> np_util:ok(Req, np_cluster:anti_block_status());
 handle(<<"GET">>, [<<"servers">>, Id], Req, _U) -> np_util:ok(Req, server_row(np_util:int(Id)));
@@ -892,11 +947,11 @@ handle(M, [Res | Rest], Req, U) ->
     end;
 handle(_, _, Req, _) -> np_util:err(Req, 404, <<"Not found">>).
 
-lookup_pages(<<"categories">>) -> [<<"mass_edit">>, <<"streams">>, <<"movies">>, <<"series">>, <<"categories">>, <<"providers">>, <<"watch_folders">>, <<"epg">>, <<"recordings">>];
+lookup_pages(<<"categories">>) -> [<<"cards">>, <<"mass_edit">>, <<"streams">>, <<"movies">>, <<"series">>, <<"categories">>, <<"providers">>, <<"watch_folders">>, <<"epg">>, <<"recordings">>];
 lookup_pages(<<"bouquets">>) -> [<<"mass_edit">>, <<"bouquets">>, <<"lines">>, <<"packages">>, <<"providers">>, <<"watch_folders">>, <<"recordings">>];
 lookup_pages(<<"proxies">>) -> [<<"mass_edit">>, <<"streams">>, <<"movies">>, <<"series">>, <<"providers">>, <<"proxies">>];
 lookup_pages(<<"packages">>) -> [<<"mass_edit">>, <<"packages">>, <<"lines">>, <<"groups">>, <<"resellers">>];
-lookup_pages(<<"resellers">>) -> [<<"mass_edit">>, <<"lines">>, <<"resellers">>];
+lookup_pages(<<"resellers">>) -> [<<"cards">>, <<"mass_edit">>, <<"lines">>, <<"resellers">>];
 lookup_pages(<<"groups">>) -> [<<"groups">>, <<"admins">>, <<"access_codes">>, <<"resellers">>];
 lookup_pages(<<"servers">>) -> [<<"mass_edit">>, <<"lines">>, <<"servers">>, <<"connections">>, <<"streams">>, <<"movies">>, <<"series">>, <<"providers">>, <<"watch_folders">>, <<"recordings">>];
 lookup_pages(<<"providers">>) -> [<<"providers">>, <<"streams">>, <<"movies">>, <<"series">>];

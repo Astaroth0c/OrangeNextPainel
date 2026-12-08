@@ -124,6 +124,10 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
 - Lines (connections, formats, IP / user-agent lock, expiry), packages, resellers and unlimited sub-resellers with credits,
   member groups with page-by-page admin permissions and reseller rights, access codes (secret panel URL).
 - MAG / Ministra portal and Enigma2, tickets with top-bar notifications, resale alerts, refunds.
+- Announcement Cards (beta): a message turned into a picture, shown a few seconds over the live channel to the viewers
+  you choose (lines, resellers' clients, everyone, by channel or category), MPEG-TS and HLS, no transcoding.
+- Renewal Cards (beta): each reseller's own card (logo, contacts, QR code, days left in 5 languages) over the channel
+  for his clients whose subscription ends soon, with the admin's approval. See [Cards](docs/cards.md).
 - Live connections, connection history, activity logs, blocks (IP / CIDR, country, ASN, user agent), flood protection.
 
 **Infrastructure**
@@ -152,6 +156,7 @@ Running the installer again also updates. See [docs/updates.md](docs/updates.md)
 - [Updates](docs/updates.md)
 - [Load balancers, proxy servers and source proxies](docs/servers-and-proxies.md)
 - [XC VM compatible APIs (trial, line, XAccel)](docs/xc-compatible-apis.md)
+- [Announcement Cards and Renewal Cards](docs/cards.md)
 - [Writing a module](examples/modules/README.md)
 - [Development, building and releasing](docs/development.md)
 - [Changelog](CHANGELOG.md)

@@ -389,7 +389,8 @@ func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res 
 	if fmtx == "sub" {
 		return &AuthResult{LineID: l.ID, Content: *c}, nil, true
 	}
-	if expiringNow(l, typ, fmtx, s.ExpDays) {
+	rn, clip := expiringNow(l, typ, fmtx, &s)
+	if clip {
 		return nil, deny(403, "line expiring soon"), true
 	}
 	cid := connID(l.ID, ip, typ, id)
@@ -405,7 +406,7 @@ func localAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string) (res 
 	if e := admitLocal(lim, cid, ip, ua, typ, id, fmtx, name, s.no2nd(l)); e != nil {
 		return nil, e, true
 	}
-	return &AuthResult{ConnID: cid, LineID: l.ID, Content: *c, Restreamer: l.Rs}, nil, true
+	return &AuthResult{ConnID: cid, LineID: l.ID, Content: *c, Restreamer: l.Rs, Renew: rn}, nil, true
 }
 
 // content this server serves itself; anything else (other server, not synced yet) is asked to the panel
@@ -503,27 +504,35 @@ func ispOther(ip string, want int64) bool {
 	return asn != 0 && int64(asn) != want
 }
 
-// Status videos > Subscription expiring soon: once a day per line, on a live MPEG-TS connection
+// Status videos > Subscription expiring soon, once a day per line: the reseller's renewal card over the channel
+// (TS and HLS, renewal.go), else the server's clip (MPEG-TS)
 var (
 	expMu    sync.Mutex
 	expShown = map[int64]time.Time{}
 )
 
-func expiringNow(l *rLine, typ, fmtx string, days int) bool {
+func expiringNow(l *rLine, typ, fmtx string, s *Settings) (*renewReq, bool) {
 	now := time.Now()
-	if typ != "live" || fmtx != "ts" || days <= 0 || l.Rs || l.Tr || l.Exp <= now.Unix() || l.Exp-now.Unix() >= int64(days)*86400 || statusVideo("expiring") == nil {
-		return false
+	left := l.Exp - now.Unix()
+	if typ != "live" || s.ExpDays <= 0 || l.Rs || l.Tr || left <= 0 || left >= int64(s.ExpDays)*86400 || statusVideo("expiring") == nil {
+		return nil, false
+	}
+	var rn *renewReq
+	if v := s.RenewVer[strconv.FormatInt(l.O, 10)]; v > 0 && (fmtx == "ts" || fmtx == "m3u8") { // O 0: the admin's own card
+		rn = &renewReq{Owner: l.O, Days: int((left + 86399) / 86400), Ver: v}
+	} else if fmtx != "ts" {
+		return nil, false
 	}
 	expMu.Lock()
 	defer expMu.Unlock()
 	if t, ok := expShown[l.ID]; ok && now.Sub(t) < 24*time.Hour {
-		return false
+		return nil, false
 	}
 	if len(expShown) > 100000 {
 		clear(expShown)
 	}
 	expShown[l.ID] = now
-	return true
+	return rn, rn == nil
 }
 
 func connID(lid int64, ip, typ string, id int64) string {

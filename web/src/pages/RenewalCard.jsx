@@ -1,0 +1,341 @@
+import { useEffect, useRef, useState } from "react";
+import { CalendarClock, Check, Eye, ImagePlus, Plus, QrCode, Save, ShieldCheck, Trash2, X } from "lucide-react";
+import { api, auth, fmt } from "../api";
+import { Beta, Button, Card, Field, IconBtn, Input, Modal, PageHead, Select, Textarea, Toggle, cx, useToast } from "../ui";
+
+const STYLES = { night: "Night", alert: "Notice", light: "Light" };
+
+// Renewal Card (beta): a reseller's own card for his clients whose subscription ends soon (or the admin's, for the lines
+// without a reseller), drawn by the engine (renewal.go) and shown over their channel instead of the server's message (np_rcards)
+const KINDS = [
+  ["website", "Website", "example.com"], ["phone", "Phone", "+1 514 555 0100"], ["whatsapp", "WhatsApp", "+1 514 555 0100"],
+  ["telegram", "Telegram", "@yourname"], ["facebook", "Facebook", "facebook.com/yourpage"], ["messenger", "Messenger", "yourpage"],
+  ["instagram", "Instagram", "@yourname"], ["tiktok", "TikTok", "@yourname"], ["email", "Email", "support@example.com"], ["other", "Other", "Anything else"],
+];
+// the days left in the language chosen (the same words as the engine's)
+const LANGS = [
+  ["en", "English", "Your subscription ends in 3 days"], ["fr", "Français", "Votre abonnement se termine dans 3 jours"],
+  ["es", "Español", "Su suscripción termina en 3 días"], ["pt", "Português", "Sua assinatura termina em 3 dias"],
+  ["de", "Deutsch", "Ihr Abonnement endet in 3 Tagen"], ["off", "Do not show", ""],
+];
+const kindOf = (k) => KINDS.find((x) => x[0] === k) || KINDS[KINDS.length - 1];
+const nameOf = (x) => x.label || (x.kind === "other" ? "Other" : kindOf(x.kind)[1]);
+const pick = (r) => ({ has_logo: r.has_logo, updated_at: r.updated_at, pending: r.pending, rejected: r.rejected, reject_reason: r.reject_reason, approved: r.approved });
+const form = (c) => ({ enabled: c.enabled, title: c.title, body: c.body, contacts: c.contacts, qr: c.qr, style: c.style, secs: Number(c.secs), days_lang: c.days_lang });
+const png = async (url, opts) => {
+  const r = await fetch(url, { ...opts, headers: { "Content-Type": "application/json", Authorization: "Bearer " + auth.token } });
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "The card could not be drawn");
+  return URL.createObjectURL(await r.blob());
+};
+
+// the picture as the engine draws it, with the saved logo and 3 days left
+function RenewalPreview({ base, value, logoVer }) {
+  const [url, setUrl] = useState(null), [err, setErr] = useState("");
+  const key = JSON.stringify(value);
+  useEffect(() => {
+    let gone = false;
+    const t = setTimeout(async () => {
+      try {
+        const made = await png(`/api${base}/preview`, { method: "POST", body: key });
+        if (!gone) { setUrl((old) => { if (old) URL.revokeObjectURL(old); return made; }); setErr(""); }
+      } catch (e) { if (!gone) setErr(e.message); }
+    }, 450);
+    return () => { gone = true; clearTimeout(t); };
+  }, [base, key, logoVer]);
+  return (
+    <div className="relative w-full aspect-video rounded-md border border-white/10 bg-black overflow-hidden" data-testid="renewal-preview">
+      {url && <img src={url} alt="Renewal card preview" className={cx("w-full h-full object-contain transition-opacity", err && "opacity-40")} data-testid="renewal-preview-image" />}
+      {err && <p className="absolute inset-x-0 bottom-0 p-2 text-[11px] text-rose-300 bg-black/75" data-testid="renewal-preview-error">{err}</p>}
+    </div>
+  );
+}
+
+function ContactRow({ c, i, qr, set, remove, setQr }) {
+  const [, name, hint] = kindOf(c.kind);
+  return (
+    <div className="flex flex-wrap md:flex-nowrap items-center gap-2" data-testid={`renewal-contact-${i}`}>
+      <div className="w-32 shrink-0"><Select value={c.kind} onChange={(e) => set({ kind: e.target.value })} options={KINDS.map(([v, l]) => ({ value: v, label: l }))} data-testid={`renewal-contact-kind-${i}`} /></div>
+      <div className="w-36 shrink-0"><Input value={c.label} maxLength={24} onChange={(e) => set({ label: e.target.value })} placeholder={c.kind === "other" ? "Name (e.g. Discord)" : `Name: ${name.toUpperCase()}`} title="The name shown on the card" data-testid={`renewal-contact-label-${i}`} /></div>
+      <div className="flex-1 min-w-[10rem]"><Input value={c.value} maxLength={120} onChange={(e) => set({ value: e.target.value })} placeholder={hint} aria-label={name} data-testid={`renewal-contact-value-${i}`} /></div>
+      <button type="button" onClick={setQr} title="Use for the QR code" data-testid={`renewal-contact-qr-${i}`}
+        className={cx("inline-flex items-center gap-1 h-8 px-2 rounded-md border text-[11px] transition-colors", qr ? "border-blue-500/60 bg-blue-600/20 text-blue-100" : "border-white/10 text-slate-400 hover:text-slate-200")}>
+        <QrCode className="w-3.5 h-3.5" />QR
+      </button>
+      <IconBtn icon={Trash2} title="Remove" tone="danger" onClick={remove} data-testid={`renewal-contact-remove-${i}`} />
+    </div>
+  );
+}
+
+function Contacts({ c, set }) {
+  const list = c.contacts;
+  const put = (i, p) => set({ contacts: list.map((x, j) => (j === i ? { ...x, ...p } : x)) });
+  const remove = (i) => set({ contacts: list.filter((_, j) => j !== i), qr: c.qr === i ? -1 : c.qr > i ? c.qr - 1 : c.qr });
+  return (
+    <Field label="Contacts" hint="Up to 8. The name is yours to write (in any language); empty, the type's name is shown. Tap QR on the one your clients scan with their phone (4 contacts read best with a QR code)" as="div">
+      <div className="space-y-2" data-testid="renewal-contacts">
+        {list.map((x, i) => <ContactRow key={i} c={x} i={i} qr={c.qr === i} set={(p) => put(i, p)} remove={() => remove(i)} setQr={() => set({ qr: c.qr === i ? -1 : i })} />)}
+        {list.length < 8 && <Button icon={Plus} onClick={() => set({ contacts: [...list, { kind: list.length ? "phone" : "website", label: "", value: "" }] })} data-testid="renewal-contact-add-btn">Add contact</Button>}
+        <p className="text-[11px] text-slate-500" data-testid="renewal-qr-status">{c.qr >= 0 && list[c.qr] ? `QR code: ${nameOf(list[c.qr])}` : "No QR code"}</p>
+      </div>
+    </Field>
+  );
+}
+
+function Logo({ base, has, onDone }) {
+  const toast = useToast();
+  const input = useRef(null);
+  const [busy, setBusy] = useState(false);
+  const send = async (data) => {
+    setBusy(true);
+    try { onDone(await api(`${base}/logo`, { method: "PUT", body: { data } })); toast(data ? "Logo saved" : "Logo removed"); } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+  };
+  const pick = (f) => {
+    if (!f) return;
+    if (!["image/png", "image/jpeg"].includes(f.type) || f.size > 1048576) { toast("The logo must be a PNG or JPG picture of 1 MB at most", "err"); return; }
+    const r = new FileReader();
+    r.onload = () => send(String(r.result).split(",")[1]);
+    r.readAsDataURL(f);
+  };
+  return (
+    <Field label="Logo" hint="PNG or JPG, 1 MB at most; shown at the top left (a transparent PNG looks best)" as="div">
+      <div className="flex items-center gap-2">
+        <input ref={input} type="file" accept="image/png,image/jpeg" className="hidden" onChange={(e) => { pick(e.target.files[0]); e.target.value = ""; }} data-testid="renewal-logo-input" />
+        <Button icon={ImagePlus} loading={busy} onClick={() => input.current.click()} data-testid="renewal-logo-btn">{has ? "Change logo" : "Add logo"}</Button>
+        {has && <Button variant="ghost" icon={Trash2} disabled={busy} onClick={() => send(null)} data-testid="renewal-logo-remove-btn">Remove</Button>}
+      </div>
+    </Field>
+  );
+}
+
+const Note = ({ tone, testid, children }) => (
+  <p className={cx("px-3 py-2 rounded-md border text-xs", { rose: "border-rose-500/30 bg-rose-500/10 text-rose-200", amber: "border-amber-500/30 bg-amber-500/10 text-amber-200", emerald: "border-emerald-500/30 bg-emerald-500/10 text-emerald-200" }[tone])} data-testid={testid}>{children}</p>
+);
+
+// what the clients see while a change waits for the admin
+function Approval({ c }) {
+  if (!c.approval || !c.updated_at) return null;
+  const meanwhile = c.approved ? "your clients see your last approved card" : "your clients get the server's message";
+  if (c.pending) return <Note tone="amber" testid="renewal-pending">Waiting for the admin's approval. Meanwhile {meanwhile}.</Note>;
+  if (c.rejected) return (
+    <Note tone="rose" testid="renewal-rejected">
+      The admin did not approve your last changes: {meanwhile}. Change your card and save it to ask again.
+      {c.reject_reason && <span className="block mt-1.5 text-rose-100" data-testid="renewal-reject-reason">Reason: {c.reject_reason}</span>}
+    </Note>
+  );
+  return c.approved ? <Note tone="emerald" testid="renewal-approved">Approved by the admin: this is the card your clients see.</Note> : null;
+}
+
+function When({ c, mine }) {
+  const off = !c.server_on || !c.server_days;
+  return (
+    <div className="space-y-2">
+      {c.admin_off && <Note tone="rose" testid="renewal-admin-off">The admin turned your card off: your clients get the server's message.</Note>}
+      <Approval c={c} />
+      {off ? <Note tone="amber" testid="renewal-server-off">The "subscription expiring soon" message is off (Settings &gt; Status videos): no card is shown for now.</Note>
+        : <p className="text-xs text-slate-400" data-testid="renewal-when">During the last <b className="text-slate-200">{c.server_days} days</b> of a subscription, once a day, when {mine ? "a client without a reseller" : "your client"} opens a live channel (MPEG-TS or HLS): this card over the channel for {Number(c.secs) || 15} seconds, the sound goes on. Trials and restreamer lines never get it{mine ? "; the resellers' clients get their reseller's card, or the server's message" : "; your sub-resellers' clients get their own card, or the server's message"}.</p>}
+    </div>
+  );
+}
+
+function DaysLang({ c, set }) {
+  const ex = (LANGS.find((x) => x[0] === c.days_lang) || LANGS[0])[2];
+  return (
+    <Field label="Days left" hint={ex ? `On the card: ${ex}` : "The days left are not shown"}>
+      <Select value={c.days_lang} onChange={(e) => set({ days_lang: e.target.value })} options={LANGS.map(([v, l]) => ({ value: v, label: l }))} className="w-full" data-testid="renewal-days-lang-select" />
+    </Field>
+  );
+}
+
+function CardForm({ base, c, set, setC }) {
+  const [logoVer, setLogoVer] = useState(0);
+  return (
+    <div className="grid xl:grid-cols-2 gap-5 items-start">
+      <Card className="p-4 space-y-4">
+        <Field label="Title"><Input value={c.title} maxLength={80} onChange={(e) => set({ title: e.target.value })} className="w-full" data-testid="renewal-title-input" /></Field>
+        <Field label="Message"><Textarea rows={3} value={c.body} maxLength={300} onChange={(e) => set({ body: e.target.value })} className="w-full" data-testid="renewal-body-input" /></Field>
+        <div className="grid sm:grid-cols-3 gap-3">
+          <Field label="Style"><Select value={c.style} onChange={(e) => set({ style: e.target.value })} options={Object.entries(STYLES).map(([k, l]) => ({ value: k, label: l }))} className="w-full" data-testid="renewal-style-select" /></Field>
+          <Field label="On screen (seconds)" hint="5 to 60"><Input type="number" min={5} max={60} value={c.secs} onChange={(e) => set({ secs: e.target.value })} className="w-full" data-testid="renewal-secs-input" /></Field>
+          <DaysLang c={c} set={set} />
+        </div>
+        <Logo base={base} has={c.has_logo} onDone={(r) => { setC((x) => ({ ...x, ...pick(r) })); setLogoVer((v) => v + 1); }} />
+        <Contacts c={c} set={set} />
+      </Card>
+      <div className="space-y-2 xl:sticky xl:top-4">
+        <RenewalPreview base={base} value={form(c)} logoVer={logoVer} />
+        <p className="text-[11px] text-slate-500">Drawn by the streaming server, here with 3 days left. Not saved until you press Save card.</p>
+      </div>
+    </div>
+  );
+}
+// the card editor: base /reseller/renewal_card (a reseller's) or /admin/cards/renewal/mine (the admin's own)
+export function RenewalEditor({ base, mine }) {
+  const toast = useToast();
+  const [c, setC] = useState(null), [saving, setSaving] = useState(false);
+  useEffect(() => { api(base).then(setC).catch((e) => toast(e.message, "err")); }, [base, toast]);
+  if (!c) return null;
+  const set = (p) => setC((x) => ({ ...x, ...p }));
+  const save = async () => {
+    setSaving(true);
+    try {
+      const r = await api(base, { method: "PUT", body: form(c) });
+      setC(r);
+      toast(r.pending ? "Card saved: it waits for the admin's approval" : "Renewal card saved");
+    } catch (e) { toast(e.message, "err"); }
+    setSaving(false);
+  };
+  return (
+    <div className="space-y-5" data-testid="renewal-editor">
+      <Card className="p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <Toggle checked={c.enabled} onChange={(enabled) => set({ enabled })} testid="renewal-enabled-toggle"
+            label={c.enabled ? "My card is on for my clients" : "My card is off: my clients get the server's message"} />
+          <Button variant="primary" icon={Save} loading={saving} onClick={save} data-testid="renewal-save-btn">Save card</Button>
+        </div>
+        <When c={c} mine={mine} />
+      </Card>
+      <CardForm base={base} c={c} set={set} setC={setC} />
+    </div>
+  );
+}
+
+export default function RenewalCard() {
+  return (
+    <div className="space-y-5" data-testid="renewal-card-page">
+      <PageHead title={<>Renewal Card<Beta /></>} sub="Your own card for your clients whose subscription ends soon, shown over their channel instead of the server's message" />
+      <RenewalEditor base="/reseller/renewal_card" />
+    </div>
+  );
+}
+
+// ---------- admin (Announcement Cards > Renewal cards) ----------
+
+function Shot({ id, which, label }) {
+  const [url, setUrl] = useState(null), [err, setErr] = useState("");
+  useEffect(() => { png(`/api/admin/cards/renewal/${id}/image?which=${which}`).then(setUrl).catch((e) => setErr(e.message)); }, [id, which]);
+  return (
+    <div className="space-y-1.5 min-w-0" data-testid={`renewal-admin-shot-${which}-${id}`}>
+      <div className="text-[11px] font-mono uppercase tracking-wider text-slate-400">{label}</div>
+      {url ? <img src={url} alt={label} className="w-full rounded-md border border-white/10" data-testid={`renewal-admin-image-${which}-${id}`} />
+        : <div className="aspect-video rounded-md border border-white/10 bg-black/40 grid place-items-center text-xs text-slate-500">{err || "Drawing..."}</div>}
+    </div>
+  );
+}
+
+function AdminPicture({ r }) {
+  const [open, setOpen] = useState(false);
+  const both = r.pending && r.approved;
+  return (
+    <>
+      <Button variant="ghost" icon={Eye} onClick={() => setOpen(true)} data-testid={`renewal-admin-view-${r.id}`}>Picture</Button>
+      <Modal open={open} onClose={() => setOpen(false)} title={`Renewal card of ${r.reseller}`} wide testid={`renewal-admin-modal-${r.id}`}>
+        {open && <div className={cx("grid gap-4", both && "md:grid-cols-2")}>
+          {(r.pending || !r.approved) && <Shot id={r.id} which="draft" label={r.pending ? "Waiting for your approval" : "As written (not approved)"} />}
+          {r.approved && <Shot id={r.id} which="approved" label={r.pending ? "Shown now (approved)" : "Shown to his clients"} />}
+        </div>}
+      </Modal>
+    </>
+  );
+}
+
+const STATES = { pending: ["Waiting for approval", "text-amber-200 border-amber-500/40 bg-amber-500/10"], rejected: ["Not approved", "text-rose-200 border-rose-500/40 bg-rose-500/10"],
+  approved: ["Approved", "text-emerald-200 border-emerald-500/40 bg-emerald-500/10"], none: ["Never approved", "text-slate-300 border-white/10"] };
+const stateOf = (r) => (r.pending ? "pending" : r.rejected ? "rejected" : r.approved ? "approved" : "none");
+
+// Reject: with a reason the reseller sees until his next change (optional)
+function RejectButton({ r, busy, onReject }) {
+  const [open, setOpen] = useState(false), [why, setWhy] = useState("");
+  return (
+    <>
+      <Button variant="ghost" icon={X} loading={busy} onClick={() => { setWhy(""); setOpen(true); }} data-testid={`renewal-admin-reject-${r.id}`}>Reject</Button>
+      <Modal open={open} onClose={() => setOpen(false)} title={`Reject the changes of ${r.reseller}`} testid={`renewal-admin-reject-modal-${r.id}`}>
+        <div className="space-y-3">
+          <Field label="Reason (optional)" hint="The reseller sees it on his Renewal Card page until he changes his card. 300 characters at most">
+            <Textarea rows={3} maxLength={300} value={why} onChange={(e) => setWhy(e.target.value)} className="w-full" placeholder="e.g. Remove the phone number, it is not yours" data-testid={`renewal-admin-reject-reason-${r.id}`} />
+          </Field>
+          <p className="text-[11px] text-slate-500">His clients keep his last approved card, or the server's message if none was approved yet.</p>
+          <div className="flex justify-end gap-2">
+            <Button variant="ghost" onClick={() => setOpen(false)} data-testid={`renewal-admin-reject-cancel-${r.id}`}>Cancel</Button>
+            <Button variant="danger" icon={X} onClick={() => { setOpen(false); onReject(why); }} data-testid={`renewal-admin-reject-confirm-${r.id}`}>Reject changes</Button>
+          </div>
+        </div>
+      </Modal>
+    </>
+  );
+}
+
+function AdminRow({ r, reload }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState("");
+  const act = async (what, call, done) => {
+    setBusy(what);
+    try { await call(); toast(done); reload(); window.dispatchEvent(new Event("np-renewal")); } catch (e) { toast(e.message, "err"); }
+    setBusy("");
+  };
+  const [label, tone] = STATES[stateOf(r)];
+  return (
+    <div className="flex flex-col lg:flex-row lg:items-center gap-3 px-4 py-3 border-t border-white/5" data-testid={`renewal-admin-row-${r.id}`}>
+      <div className="lg:w-44 shrink-0">
+        <div className="text-sm text-slate-200 font-medium truncate">{r.reseller}</div>
+        <div className="text-[11px] text-slate-500 font-mono">{fmt.dateTime(r.updated_at)}</div>
+      </div>
+      <div className="flex-1 min-w-0 text-xs text-slate-400">
+        <div className="truncate text-slate-300">{r.title || "(no title)"}</div>
+        <div className="truncate">{r.contacts.length} contact{r.contacts.length === 1 ? "" : "s"}{r.contacts.length ? `: ${r.contacts.map((x) => x.value).join(" · ")}` : ""}{r.has_logo ? " · logo" : ""}</div>
+        {r.rejected && r.reject_reason && <div className="truncate text-rose-300" title={r.reject_reason} data-testid={`renewal-admin-reason-${r.id}`}>Reason: {r.reject_reason}</div>}
+      </div>
+      <span className={cx("inline-flex items-center h-6 px-2 rounded border text-[11px] font-mono shrink-0", tone)} data-testid={`renewal-admin-approval-${r.id}`}>{label}</span>
+      <span className={cx("text-[11px] font-mono shrink-0", r.enabled ? "text-emerald-300" : "text-slate-500")} data-testid={`renewal-admin-state-${r.id}`}>{r.enabled ? "On by the reseller" : "Off by the reseller"}</span>
+      {r.pending && <div className="flex gap-1.5 shrink-0">
+        <Button variant="primary" icon={Check} loading={busy === "a"} onClick={() => act("a", () => api(`/admin/cards/renewal/${r.id}/approve`, { method: "POST", body: {} }), `${r.reseller}: card approved`)} data-testid={`renewal-admin-approve-${r.id}`}>Approve</Button>
+        <RejectButton r={r} busy={busy === "r"} onReject={(reason) => act("r", () => api(`/admin/cards/renewal/${r.id}/reject`, { method: "POST", body: { reason } }), `${r.reseller}: changes not approved`)} />
+      </div>}
+      <Toggle checked={!r.admin_off} onChange={(on) => act("o", () => api(`/admin/cards/renewal/${r.id}`, { method: "PUT", body: { admin_off: !on } }), on ? `${r.reseller}: card allowed` : `${r.reseller}: card turned off`)}
+        label={r.admin_off ? "Turned off by you" : "Allowed"} testid={`renewal-admin-allow-${r.id}`} />
+      <AdminPicture r={r} />
+    </div>
+  );
+}
+
+function ApprovalSwitch({ opts, onChange }) {
+  const toast = useToast();
+  const flip = async (approval) => {
+    try { onChange(await api("/admin/cards/renewal/options", { method: "PUT", body: { approval } })); toast(approval ? "Each change now waits for your approval" : "Changes now show at once"); window.dispatchEvent(new Event("np-renewal")); } catch (e) { toast(e.message, "err"); }
+  };
+  return (
+    <div className="px-4 py-3 border-t border-white/5 space-y-1.5" data-testid="renewal-approval">
+      <Toggle checked={opts.approval} onChange={flip} label="Approve each change of a reseller's card" testid="renewal-approval-toggle" />
+      <p className="text-[11px] text-slate-500" data-testid="renewal-approval-hint">{opts.approval
+        ? "A reseller's change waits for you; meanwhile his clients see his last approved card, or the server's message if none was approved yet."
+        : "A reseller's change shows at once. Turning approval off shows the changes waiting now."}</p>
+    </div>
+  );
+}
+
+export function AdminRenewalCards({ onPending }) {
+  const [rows, setRows] = useState(null), [opts, setOpts] = useState(null);
+  const load = () => {
+    api("/admin/cards/renewal").then(setRows).catch(() => setRows([]));
+    api("/admin/cards/renewal/options").then((o) => { setOpts(o); onPending?.(o.pending); }).catch(() => {});
+  };
+  useEffect(() => { load(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <div className="space-y-5">
+      <Card data-testid="renewal-admin">
+        <div className="px-4 py-3">
+          <div className="flex items-center gap-2"><CalendarClock className="w-4 h-4 text-blue-300" /><h2 className="font-mono text-sm font-semibold">Reseller renewal cards</h2><Beta testid="renewal-admin-beta" /></div>
+          <p className="text-[11px] text-slate-500 mt-0.5">Each reseller's own card for his clients whose subscription ends soon (Settings &gt; Status videos &gt; Subscription expiring soon), instead of the server's message. Turn one off and his clients get the server's message.</p>
+        </div>
+        {opts && <ApprovalSwitch opts={opts} onChange={(o) => { setOpts(o); onPending?.(o.pending); load(); }} />}
+        {rows && rows.length === 0 && <p className="px-4 py-3 border-t border-white/5 text-xs text-slate-500" data-testid="renewal-admin-empty">No reseller has made a card yet.</p>}
+        {(rows || []).map((r) => <AdminRow key={r.id} r={r} reload={load} />)}
+      </Card>
+      <div className="space-y-3" data-testid="renewal-mine">
+        <div className="flex items-center gap-2"><ShieldCheck className="w-4 h-4 text-blue-300" /><h2 className="font-mono text-sm font-semibold">My renewal card</h2></div>
+        <p className="text-[11px] text-slate-500 -mt-2">For your own clients: the lines without a reseller. Shown as soon as you save it.</p>
+        <RenewalEditor base="/admin/cards/renewal/mine" mine />
+      </div>
+    </div>
+  );
+}

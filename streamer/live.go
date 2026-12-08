@@ -18,6 +18,10 @@ type hlsSess struct {
 	last  time.Time
 	peer  bool // came from the previous engine (its segment numbers are served by it)
 	moved bool // taken by the new engine (draining engine)
+
+	cardMu   sync.Mutex
+	card     *cardState // announcement card showing (card.go)
+	cardSeen int64      // last card this session had
 }
 
 var (
@@ -64,6 +68,7 @@ func serveLive(w http.ResponseWriter, r *http.Request, user, pass, idext string)
 	}
 	c := acquire(res, 3*time.Second)
 	defer c.release()
+	renewalCard(c, res)
 	h.join()
 	defer h.leave()
 	w.Header().Set("Content-Type", "video/mp2t")
@@ -161,7 +166,14 @@ func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{
 	}
 	buf := getBuf(188 * 700)
 	defer putBuf(buf)
+	var card *cardState
+	var cardSeen int64
 	for {
+		if t != nil && !t.relay {
+			if j := t.c.cardFor(&cardSeen); j != nil {
+				card = card.next(h, j)
+			}
+		}
 		select {
 		case <-hand:
 			if handTS(rw, r, h, t) {
@@ -181,7 +193,13 @@ func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{
 			continue
 		}
 		off = noff
-		if _, err := w.Write(buf[:n]); err != nil {
+		data := buf[:n]
+		if card != nil {
+			if data = card.filter(data); card.idle() {
+				card = nil
+			}
+		}
+		if _, err := w.Write(data); err != nil {
 			return
 		}
 		select {
@@ -201,6 +219,7 @@ func newToken() string {
 func serveHLSPlaylist(w http.ResponseWriter, r *http.Request, h *Hub, res *AuthResult) {
 	c := acquire(res, 30*time.Second)
 	c.release()
+	renewalCard(c, res)
 	hlsMu.Lock()
 	s, ok := hlsByCid[res.ConnID]
 	if !ok || s.c != c {
@@ -278,10 +297,11 @@ func serveSegment(w http.ResponseWriter, r *http.Request, token, file string) {
 		return
 	}
 	defer sb.unref()
+	data := s.cardSegment(h, sb.b)
 	w.Header().Set("Content-Type", "video/mp2t")
-	w.Header().Set("Content-Length", strconv.Itoa(len(sb.b)))
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	out(w, liveIdle, s.c.kill).Write(sb.b)
+	out(w, liveIdle, s.c.kill).Write(data)
 }
 
 // hlsCounts: HLS viewers per channel, in one pass (stats of every channel every few seconds)

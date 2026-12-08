@@ -92,16 +92,17 @@ func (c Content) srcName(idx int) string {
 }
 
 type AuthResult struct {
-	ConnID      string   `json:"conn_id"`
-	LineID      int64    `json:"line_id"`
-	Content     Content  `json:"content"`
-	Redirect    string   `json:"redirect"`
-	NoCache     bool     `json:"no_cache"`
-	Direct      string   `json:"direct"` // direct source: the player goes to the source URL itself
-	RedirectTLS string   `json:"redirect_tls"`
-	Close       []string `json:"close"` // older connections of the line replaced by this one (zapping on a full line)
-	Restreamer  bool     `json:"restreamer,omitempty"`
-	Preview     bool     `json:"preview,omitempty"` // the panel's quick preview (a web browser plays it)
+	ConnID      string    `json:"conn_id"`
+	LineID      int64     `json:"line_id"`
+	Content     Content   `json:"content"`
+	Redirect    string    `json:"redirect"`
+	NoCache     bool      `json:"no_cache"`
+	Direct      string    `json:"direct"` // direct source: the player goes to the source URL itself
+	RedirectTLS string    `json:"redirect_tls"`
+	Close       []string  `json:"close"` // older connections of the line replaced by this one (zapping on a full line)
+	Restreamer  bool      `json:"restreamer,omitempty"`
+	Preview     bool      `json:"preview,omitempty"` // the panel's quick preview (a web browser plays it)
+	Renew       *renewReq `json:"renew,omitempty"`   // subscription ending soon: the reseller's renewal card (renewal.go)
 }
 
 type httpErr struct {
@@ -373,15 +374,16 @@ type Settings struct {
 	Videos   map[string]bool  `json:"status_videos"`
 	VideoVer map[string]int64 `json:"status_video_ver"`
 	// restreamer lines: several IPs, no anti-flood, no auto-kick, their own prebuffer
-	RsMultiIP   bool `json:"restreamer_multi_ip"`
-	RsNoFlood   bool `json:"restreamer_no_flood"`
-	RsNoKick    bool `json:"restreamer_no_kick"`
-	RsOwnPrebuf bool `json:"restreamer_own_prebuffer"`
-	RsPrebuffer int  `json:"restreamer_prebuffer_s"`
-	RsTS        bool `json:"disable_ts_allow_restream"`
-	ExpDays     int  `json:"expiring_video_days"`
-	MaxVod      int  `json:"max_vod_conns"`
-	RsHLS       bool `json:"disable_hls_allow_restream"`
+	RsMultiIP   bool             `json:"restreamer_multi_ip"`
+	RsNoFlood   bool             `json:"restreamer_no_flood"`
+	RsNoKick    bool             `json:"restreamer_no_kick"`
+	RsOwnPrebuf bool             `json:"restreamer_own_prebuffer"`
+	RsPrebuffer int              `json:"restreamer_prebuffer_s"`
+	RsTS        bool             `json:"disable_ts_allow_restream"`
+	ExpDays     int              `json:"expiring_video_days"`
+	RenewVer    map[string]int64 `json:"renewal_card_ver"` // resellers with a renewal card on -> its version
+	MaxVod      int              `json:"max_vod_conns"`
+	RsHLS       bool             `json:"disable_hls_allow_restream"`
 	// one IP per line by subnet / only up to N connections, ISP lock switch, allowed countries, hosting / VPN networks blocked
 	SubnetMatch  bool   `json:"ip_subnet_match"`
 	No2ndMax     int    `json:"disallow_2nd_ip_max"`
@@ -473,7 +475,7 @@ func applySettings(s Settings) {
 		set.RsMultiIP, set.RsNoFlood, set.RsNoKick, set.RsOwnPrebuf = s.RsMultiIP, s.RsNoFlood, s.RsNoKick, s.RsOwnPrebuf
 		set.RsPrebuffer = max(0, s.RsPrebuffer)
 		set.RsTS, set.RsHLS = s.RsTS, s.RsHLS
-		set.ExpDays, set.MaxVod = s.ExpDays, s.MaxVod
+		set.ExpDays, set.MaxVod, set.RenewVer = s.ExpDays, s.MaxVod, s.RenewVer
 		set.SubnetMatch, set.No2ndMax, set.IspLock = s.SubnetMatch, max(0, s.No2ndMax), s.IspLock
 		set.AllowCC, set.BlockHosting, set.BlockVPN = s.AllowCC, s.BlockHosting, s.BlockVPN
 		set.CountryFirst = s.CountryFirst
@@ -490,6 +492,7 @@ func applySettings(s Settings) {
 		}
 		setMu.Unlock()
 	}
+	renewWake()
 }
 
 func (s Settings) fastReconnect() bool { return s.FastReconnect == nil || *s.FastReconnect }

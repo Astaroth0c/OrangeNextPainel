@@ -77,6 +77,17 @@ handle(<<"GET">>, [<<"me">>], Req, U) ->
                        <<"motd">> => np_util:ss(<<"message_of_day">>), <<"trials_disabled">> => np_util:sb(<<"disable_trial">>)});
 %% My account > API key: the reseller's own key (seen, replaced) and the IPs allowed to use it
 handle(<<"GET">>, [<<"api_key">>], Req, U) -> np_util:ok(Req, np_apikeys:own(U));
+%% Renewal Card: the reseller's own card for his clients whose subscription ends soon (np_rcards)
+handle(<<"GET">>, [<<"renewal_card">>], Req, U) -> np_util:ok(Req, np_rcards:card(uid(U)));
+handle(<<"PUT">>, [<<"renewal_card">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    res(R, np_rcards:save(uid(U), B, {U, np_util:ip(R)}));
+handle(<<"PUT">>, [<<"renewal_card">>, <<"logo">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    res(R, np_rcards:logo(uid(U), B, {U, np_util:ip(R)}));
+handle(<<"POST">>, [<<"renewal_card">>, <<"preview">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case np_rcards:render(uid(U), B) of {ok, P} -> np_util:reply(R, 200, P, <<"image/png">>); E -> res(R, E) end;
 handle(<<"POST">>, [<<"api_key">>, <<"new">>], Req, U) -> np_util:ok(Req, np_apikeys:own_new_key(U, np_util:ip(Req)));
 handle(<<"PUT">>, [<<"api_key">>], Req, U) ->
     {B, R} = np_util:body(Req),

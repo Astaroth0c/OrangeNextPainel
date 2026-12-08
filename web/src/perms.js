@@ -1,5 +1,5 @@
 import { LayoutDashboard, Radio, Film, Clapperboard, FolderTree, Layers, CalendarClock, Users, Store, Package, Activity, ScrollText,
-  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, ShieldAlert, CircleArrowUp, Zap, ListChecks, ListVideo, Puzzle, TvMinimalPlay, Webhook } from "lucide-react";
+  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, ShieldAlert, CircleArrowUp, Zap, ListChecks, ListVideo, Puzzle, TvMinimalPlay, Webhook, Megaphone } from "lucide-react";
 
 export const can = (user, k) => { const p = user?.permissions || []; return p.includes("*") || p.includes(k); };
 export const pageOk = (user, pg) => (pg.any || [pg.key]).some((k) => can(user, k));
@@ -47,6 +47,7 @@ export const ADMIN_PAGES = [
   // top bar menus (not in the sidebar)
   { key: "quick_tools", label: "Quick Tools", icon: Zap, group: "Tools", top: true },
   { key: "mass_edit", path: "/mass-edit", label: "Mass Edit", icon: ListChecks, group: "Tools", top: true },
+  { key: "cards", path: "/cards", label: "Announcement Cards", icon: Megaphone, group: "Tools", top: true },
 ];
 
 export const RESELLER_PERMS = [

@@ -335,6 +335,9 @@ func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
 	if ext == ".vtt" {
 		w.Header().Set("Content-Type", "text/vtt; charset=utf-8")
 	} else {
+		if sl.kind == "video" && s != nil {
+			data = s.cardDashSegment(data) // announcement card (card.go): this viewer's copy
+		}
 		w.Header().Set("Content-Type", "video/mp2t")
 	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(data)))

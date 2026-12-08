@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Zap, ChevronDown, Radio, Film, Users, Tv2, ScrollText, Wrench, ListChecks, Shield } from "lucide-react";
+import { Zap, ChevronDown, Radio, Film, Users, Tv2, ScrollText, Wrench, ListChecks, Shield, Megaphone, BellRing } from "lucide-react";
 import { NavLink } from "react-router-dom";
 import { api } from "./api";
 import { Button, Modal, cx, useToast } from "./ui";
@@ -141,6 +141,37 @@ export function MassEditLink() {
       className={({ isActive }) => cx("inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium border transition-colors",
         isActive ? "bg-blue-600/15 border-blue-500/40 text-blue-200" : "border-white/10 text-slate-300 hover:text-blue-200 hover:border-blue-400/30")}>
       <ListChecks className="w-3.5 h-3.5" />Mass Edit
+    </NavLink>
+  );
+}
+
+// Announcement cards (np_cards / engine card.go)
+export function CardsLink() {
+  return (
+    <NavLink to="/cards" data-testid="topbar-cards-link" title="Announcement Cards"
+      className={({ isActive }) => cx("inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium border transition-colors",
+        isActive ? "bg-blue-600/15 border-blue-500/40 text-blue-200" : "border-white/10 text-slate-300 hover:text-blue-200 hover:border-blue-400/30")}>
+      <Megaphone className="w-3.5 h-3.5" /><span className="hidden sm:inline">Cards</span>
+      <span className="hidden sm:inline text-[9px] font-mono font-semibold uppercase tracking-wider text-amber-300" data-testid="topbar-cards-beta">Beta</span>
+    </NavLink>
+  );
+}
+
+// the resellers' renewal cards waiting for the admin's approval (np_rcards)
+export function RenewalApprovals() {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const load = () => api("/admin/cards/renewal/options").then((o) => setN(o.pending || 0)).catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    window.addEventListener("np-renewal", load);
+    return () => { clearInterval(t); window.removeEventListener("np-renewal", load); };
+  }, []);
+  if (!n) return null;
+  return (
+    <NavLink to="/cards?tab=renewal" data-testid="topbar-renewal-approvals" title="Reseller renewal cards waiting for your approval"
+      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium border border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 transition-colors">
+      <BellRing className="w-3.5 h-3.5" /><span data-testid="topbar-renewal-approvals-count">{n}</span><span className="hidden sm:inline">card{n === 1 ? "" : "s"} to approve</span>
     </NavLink>
   );
 }

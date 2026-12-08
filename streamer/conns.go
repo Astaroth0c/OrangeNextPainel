@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -23,7 +24,8 @@ type conn struct {
 	kicked  bool
 	moved   bool // served by the other engine since a handover: neither alive nor closed here
 	started time.Time
-	rs      bool // restreamer line
+	rs      bool                    // restreamer line
+	card    atomic.Pointer[cardJob] // announcement card waiting for this viewer (card.go)
 }
 
 var (
@@ -186,7 +188,7 @@ func closeConnsLocal(ids []string) {
 // engineVersion: the engine's own version, raised only when the engine code changes (an update that does not change
 // the engine leaves it running, channels stay on their sources). engineBuild: hash of the engine sources, set by the
 // release build (-ldflags "-X main.engineBuild=..."): the panel compares it to know whether an engine must be replaced.
-var engineVersion = "1.2.188"
+var engineVersion = "1.3.0"
 var engineBuild = "dev"
 
 var cpuPrev [2]uint64

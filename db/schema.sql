@@ -1371,3 +1371,40 @@ UPDATE member_groups SET notice = btrim(regexp_replace(replace(replace(replace(r
     replace(replace(replace(replace(replace(replace(replace(notice, '&lt;', '<'), '&gt;', '>'), '&quot;', '"'), '&#039;', ''''), '&#39;', ''''), '&nbsp;', ' '), '&amp;', '&'),
     '<br\s*/?>|</p>|</div>|</li>', E'\n', 'gi'), '<[^>]*>', '', 'g'), '&lt;', '<'), '&gt;', '>'), '&nbsp;', ' '), '&amp;', '&'), E'\n\\s*\n(\\s*\n)+', E'\n\n', 'g'), E' \n\r\t')
   WHERE import_ref IS NOT NULL AND notice ~ '(&lt;|<)/?[a-zA-Z]';
+-- Announcement cards (admin): a picture made from the admin's text, shown a few seconds to chosen viewers in place of the
+-- channel's picture (MAG boxes watching films / series: the text), with who it was for and what became of it
+CREATE TABLE IF NOT EXISTS announcement_cards (
+  id bigserial PRIMARY KEY,
+  title text NOT NULL DEFAULT '',
+  body text NOT NULL DEFAULT '',
+  secs int NOT NULL DEFAULT 15 CHECK (secs BETWEEN 5 AND 60),
+  image bytea NOT NULL,
+  target jsonb NOT NULL DEFAULT '{}',
+  result jsonb NOT NULL DEFAULT '{}',
+  created_by bigint REFERENCES users(id) ON DELETE SET NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- Renewal cards: each reseller's own card for his clients whose subscription ends soon (owner_id 0: the admin's card for
+-- the lines without a reseller). With the admin's approval on, a change waits for it: the approved copy is the one shown
+-- (np_rcards, renewal.go)
+CREATE TABLE IF NOT EXISTS reseller_cards (
+  owner_id bigint PRIMARY KEY,
+  enabled boolean NOT NULL DEFAULT false,
+  admin_off boolean NOT NULL DEFAULT false,
+  title text NOT NULL DEFAULT '',
+  body text NOT NULL DEFAULT '',
+  contacts jsonb NOT NULL DEFAULT '[]',
+  qr int NOT NULL DEFAULT -1,
+  style text NOT NULL DEFAULT 'night',
+  secs int NOT NULL DEFAULT 15 CHECK (secs BETWEEN 5 AND 60),
+  days_lang text NOT NULL DEFAULT 'en',
+  logo bytea,
+  pending boolean NOT NULL DEFAULT false,
+  rejected boolean NOT NULL DEFAULT false,
+  reject_reason text NOT NULL DEFAULT '',
+  approved jsonb,
+  approved_logo bytea,
+  approved_ver bigint NOT NULL DEFAULT 0,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);

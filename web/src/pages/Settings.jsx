@@ -245,7 +245,7 @@ const SECTIONS = {
   ]],
   videos: ["Status videos", Film, [
     ["Subscription expiring soon", [
-      N("expiring_video_days", "Show it during the last (days)", "Played once a day on the first channel opened in MPEG-TS, then the channel plays. Never for trials and restreamers. 0 = never."),
+      N("expiring_video_days", "Show it during the last (days)", "Played once a day on the first channel opened in MPEG-TS, then the channel plays. A reseller with his own Renewal Card (or your own, for the clients without a reseller): that card over the channel instead (MPEG-TS and HLS). Never for trials and restreamers. 0 = never."),
     ]],
   ]],
   logs: ["Logs", ScrollText, [

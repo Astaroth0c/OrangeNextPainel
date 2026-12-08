@@ -3,6 +3,44 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.3.0
+
+### Announcement Cards (beta)
+- **A message on the screen of the viewers you choose** (Announcement Cards, top bar link "Cards"): the admin
+  writes a title and a message, the streaming server turns it into a picture (3 styles, accents, your service name)
+  and shows it for 5 to 60 seconds (15 by default) over the live channel, then the channel comes back live. The
+  sound goes on. Nothing is transcoded: the picture is encoded once per card and channel size, then only the video
+  packets of the chosen viewers are swapped.
+- **Who gets it**: chosen lines (every device of the line), the clients of chosen resellers (with their
+  sub-resellers) or everyone; only some channels or categories if you want. "Who gets it now" counts the viewers
+  before sending.
+- **MPEG-TS and HLS**, including the HLS of DASH channels, on every load balancer.
+- **MAG boxes on films / series** get the text as a box message (other apps cannot be paused by the server, so
+  films and series are only reached on MAG boxes).
+- **Exclusions**: apps by user agent, and restreamer lines (left out by default when sending to everyone or to a
+  reseller's clients).
+- **Sent cards**: the last 5, with their picture and Status (shown, back to the channel, not possible and why).
+  Nothing piles up on the servers: a card's picture leaves the streaming servers once its viewers had their time,
+  and older cards leave the database.
+
+### Renewal Cards (beta)
+- **Each reseller makes his own renewal card** (Reseller > Renewal Card): shown over the live channel (MPEG-TS and
+  HLS) to his clients whose subscription ends soon, instead of the server's "subscription expiring soon" message
+  (Settings > Status videos: same number of days, once a day per line; trials and restreamer lines never get it).
+  A sub-reseller without a card leaves his clients the server's message.
+- **The reseller writes all of it**: title, message, style, seconds on screen, his logo (PNG / JPG), up to 8 contacts
+  (website, phone, WhatsApp, Telegram, Facebook, Messenger, Instagram, TikTok, email or anything else), each with the
+  name he wants on the card, a QR code to one of them, and the days left in English, French, Spanish, Portuguese or
+  German (or not shown). The preview is drawn by the streaming server.
+- **The admin's own card** (Announcement Cards > Renewal cards > My renewal card) for the clients without a reseller.
+- **Approval** (on by default, one switch): each change of a reseller's card waits for the admin; meanwhile his
+  clients see his last approved card, or the server's message if none was approved yet. The top bar shows how many
+  cards wait. The admin sees the card shown now and the one waiting, approves or rejects it with a reason the
+  reseller reads, and can turn any reseller's card off. Turning approval off shows the changes waiting.
+- **Made ahead**: as soon as a card is published, every streaming server makes it for each day left (for example
+  7 days to 1 day) in full HD and HD (and the other sizes its channels use): a viewer gets a picture already made.
+  About 1.7 MB of memory per card on each server; a card turned off or changed leaves the memory.
+
 ## 1.2.188
 
 ### Fixes
