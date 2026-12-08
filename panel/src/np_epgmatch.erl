@@ -32,12 +32,14 @@ strip_accents(B) ->
 
 %% the same word written two ways ("Sportsnet One" = "Sportsnet 1", "TNT Sport" = "TNT Sports", "Nat Geo")
 -define(SAME, [{"\\bsports\\b", "sport"}, {"\\bone\\b", "1"}, {"\\btwo\\b", "2"}, {"\\bthree\\b", "3"},
-               {"\\bnational geographic\\b", "nat geo"}, {"\\bsnet\\b", "sportsnet"}, {"\\bskysp\\b", "sky sport"},
+               {"\\bnational geographic\\b", "nat geo"}, {"\\bsnet\\b", "sportsnet"}, {"\\bsky ?sp\\b", "sky sport"},
                {"\\btelevision\\b", "tv"}]).
 
 %% readable form used for similarity: lowercase, no accents, no country prefix or quality tags
 clean(B) ->
-    L = re:replace(strip_accents(string:lowercase(np_util:bin(B))), "\\s\\+\\s", " \\& ", [global, {return, binary}, unicode]),
+    %% glued words of guide names: "CalgaryFlames" = "Calgary Flames"
+    B1 = re:replace(np_util:bin(B), "(?<=\\p{Ll})(?=\\p{Lu})", " ", [global, {return, binary}, unicode]),
+    L = re:replace(strip_accents(string:lowercase(B1)), "\\s\\+\\s", " \\& ", [global, {return, binary}, unicode]),
     S1 = re:replace(L, "^\\s*(\\[[^\\]]*\\]|\\([^\\)]*\\)|[a-z]{2,3}\\s*[:|]|[a-z]{2,3}\\s+-\\s+)\\s*", "", [{return, binary}, unicode]),
     S2 = re:replace(S1, "\\b(fhd|uhd|hd|sd|4k|8k|hevc|h265|h264|1080p|1080i|720p|2160p|50fps|60fps|backup|raw|vip|hq|lq)\\b", " ", [global, {return, binary}, unicode]),
     S3 = re:replace(S2, "[^a-z0-9+&]+", " ", [global, {return, binary}, unicode]),
@@ -178,7 +180,9 @@ match(_, [], _) -> sum([]);
 match(Src, Streams, Aff = {P, S}) ->
     Chans = np_db:rows("SELECT channel_id, display_name FROM epg_channels WHERE source_id = $1", [Src]),
     Ids = sets:from_list([C || #{<<"channel_id">> := C} <- Chans], [{version, 2}]),
-    Idx = index(Chans),
+    %% guide channels with programmes ahead: a channel never takes (nor keeps, when better exists) an empty one
+    Live = sets:from_list([C || #{<<"channel_id">> := C} <- np_db:rows("SELECT DISTINCT channel_id FROM epg_programmes WHERE source_id = $1 AND stop_at > now()", [Src])], [{version, 2}]),
+    Idx = erlang:append_element(index(Chans), Live),
     Res = [one(Src, St, Ids, Idx, Aff) || St <- Streams],
     #{<<"matched">> => length([x || matched <- Res]), <<"review">> => length([x || review <- Res]),
       <<"kept">> => length([x || kept <- Res]), <<"ignored">> => lists:usort(P ++ S)}.
@@ -224,22 +228,37 @@ index(Chans) ->
      [{GW, C} || #{<<"channel_id">> := C, <<"display_name">> := N} <- Chans, W0 <- [words(clean(N))], GW <- [W0 | [tl(W0) || W0 =/= [], hd(W0) =:= <<"canal">>, tl(W0) =/= []]]],
      Calls}.
 
+%% a guide channel the channel already has (from its provider, an import) is kept when it has programmes and fits the
+%% name; else the guide's own match replaces it ("Calgary Flames" on the provider's empty "ppv.5202": "CalgaryFlames.nhl")
 one(Src, #{<<"id">> := Id, <<"name">> := Name, <<"epg_channel_id">> := Cur}, Ids, Idx, Aff) ->
-    case Cur =/= <<>> andalso sets:is_element(Cur, Ids) of
+    Live = element(6, Idx),
+    In = Cur =/= <<>> andalso sets:is_element(Cur, Ids),
+    case In andalso sets:is_element(Cur, Live) andalso fits(Name, Cur, element(3, Idx), Aff) of
         true -> kept;
         false ->
             case pick(Src, Name, Idx, Aff) of
+                undefined when In -> kept;
                 undefined -> set(Id, <<>>, <<"review">>, null), review;
+                Cur -> kept;
+                C when In ->
+                    case sets:is_element(C, Live) orelse not sets:is_element(Cur, Live) of
+                        true -> set(Id, C, <<"auto">>, Src), matched;
+                        false -> kept
+                    end;
                 C -> set(Id, C, <<"auto">>, Src), matched
             end
     end.
 
-pick(Src, Name, {Prim, Sec, Names, Ws, Calls}, Aff) ->
+fits(Name, Cur, Names, Aff) ->
+    Ks = [key(V) || V <- variants(Name, Aff)],
+    lists:member(key(clean(maps:get(Cur, Names, <<>>))), Ks) orelse lists:member(id_norm(Cur), Ks).
+
+pick(Src, Name, {Prim, Sec, Names, Ws, Calls, Live}, Aff) ->
     %% "Sportsnet 1" is not "Sportsnet" when the guide also has a "... 2"
     Cw = words(clean(chan(Name))),
     Vs = [V || V <- variants(Name, Aff), not (lists:last([<<>> | Cw]) =:= <<"1">> andalso words(V) =/= Cw andalso numbered(words(V), Ws))],
     HD = re:run(Name, "(?i)\\b(hd|fhd|uhd|4k)\\b") =/= nomatch,
-    R = fun(Cs) -> resolve(shift(Name, Cs, Names), Names, HD) end,
+    R = fun(Cs) -> resolve(shift(Name, Cs, Names), Names, HD, Live) end,
     case hit([key(V) || V <- Vs], Prim) of
         {ok, K, Cs} -> R(exact(K, Cs, Names));
         none ->
@@ -249,7 +268,7 @@ pick(Src, Name, {Prim, Sec, Names, Ws, Calls}, Aff) ->
                     B = bare(Name, Aff),
                     case {calls(words(B) ++ words(clean(Name)), Calls), within(words(B), Ws)} of
                         {[_ | _] = Cs, _} -> R(Cs);
-                        {[], []} -> fuzzy(Src, Name, B, Names, HD);
+                        {[], []} -> fuzzy(Src, Name, B, Names, HD, Live);
                         {[], Cs} -> R(Cs)
                     end
             end
@@ -298,15 +317,17 @@ hit([], _) -> none;
 hit([K | T], M) -> case maps:get(K, M, []) of [] -> hit(T, M); Cs -> {ok, K, lists:usort(Cs)} end.
 
 %% several guide channels: fine only when they are quality twins of one programme
-resolve([], _, _) -> undefined;
-resolve([C], _, _) -> C;
-resolve(Cs, Names, HD) ->
+resolve([], _, _, _) -> undefined;
+resolve([C], _, _, _) -> C;
+resolve(Cs, Names, HD, Live) ->
     case lists:usort([key(clean(maps:get(C, Names, <<>>))) || C <- Cs]) of
-        [_] -> quality(Cs, Names, HD);
+        [_] -> quality(Cs, Names, HD, Live);
         _ -> undefined
     end.
 
-quality(Cs, Names, HD) ->
+%% twins of one programme: the one with programmes ahead, then the right quality
+quality(Cs0, Names, HD, Live) ->
+    Cs = case [C || C <- Cs0, sets:is_element(C, Live)] of [] -> Cs0; L -> L end,
     IsHD = fun(C) -> re:run(maps:get(C, Names, <<>>), "(?i)\\b(hd|fhd|uhd|4k)\\b") =/= nomatch end,
     case [C || C <- lists:sort(Cs), IsHD(C) =:= HD] of
         [C | _] -> C;
@@ -315,8 +336,8 @@ quality(Cs, Names, HD) ->
 
 %% sure fuzzy match only: very similar and clearly better than the next (different) programme, with the same numbers,
 %% every word of the channel's name (a close one: "Hystory") and the same +1
-fuzzy(_, _, <<>>, _, _) -> undefined;
-fuzzy(Src, Name, Q, Names, HD) ->
+fuzzy(_, _, <<>>, _, _, _) -> undefined;
+fuzzy(Src, Name, Q, Names, HD, Live) ->
     Qw = words(Q),
     Ok = fun(N) -> nums(words(N)) =:= nums(Qw) andalso covered(Qw, words(N)) end,
     Rows = [R || R = #{<<"channel_id">> := C, <<"n">> := N} <- np_db:rows(fsql("SELECT channel_id, n, similarity(n, $2)::float8 AS s FROM c WHERE n % $2 ORDER BY s DESC, channel_id LIMIT 8"), [Src, Q]),
@@ -328,8 +349,8 @@ fuzzy(Src, Name, Q, Names, HD) ->
                                  end
                          end, [], Rows),
     case Groups of
-        [{_, S, Cs}] when S >= 0.75 -> quality(Cs, Names, HD);
-        [{_, S, Cs}, {_, S2, _} | _] when S >= 0.75, S - S2 >= 0.15 -> quality(Cs, Names, HD);
+        [{_, S, Cs}] when S >= 0.75 -> quality(Cs, Names, HD, Live);
+        [{_, S, Cs}, {_, S2, _} | _] when S >= 0.75, S - S2 >= 0.15 -> quality(Cs, Names, HD, Live);
         _ -> undefined
     end.
 
@@ -411,7 +432,7 @@ others(Name, Aff, Src, Names) ->
 
 entry(S, #{rows := L}, HD) ->
     Names = maps:from_list([{C, N} || #{<<"channel_id">> := C, <<"display_name">> := N} <- L]),
-    C = quality([C || #{<<"channel_id">> := C} <- L], Names, HD),
+    C = quality([C || #{<<"channel_id">> := C} <- L], Names, HD, sets:new([{version, 2}])),
     [R] = [R || R = #{<<"channel_id">> := C1} <- L, C1 =:= C],
     R#{<<"score">> => round(min(S, 1.0) * 100) / 100, <<"twins">> => length(L) - 1}.
 

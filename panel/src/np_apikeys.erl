@@ -10,7 +10,8 @@
 -define(XC_FILE, "/etc/nexpanel/xc_api.json").
 -define(XA_FILE, "/etc/nexpanel/xaapi.json").
 -define(KEYS, [<<"xc_api_ips">>, <<"api_admin_enabled">>, <<"api_reseller_enabled">>, <<"xaapi_enabled">>, <<"xaapi_token">>, <<"xaapi_ips">>, <<"xaapi_write_enabled">>,
-               <<"xaapi_apply_wait_ms">>, <<"api_keys_ready">>, <<"reseller_keys_hard">>, <<"o11_enabled">>, <<"o11_user">>, <<"o11_password">>, <<"o11_ips">>]).
+               <<"xaapi_apply_wait_ms">>, <<"api_keys_ready">>, <<"reseller_keys_hard">>, <<"o11_enabled">>, <<"o11_user">>, <<"o11_password">>, <<"o11_ips">>,
+               <<"reseller_api_base">>]).
 
 %% settings kept out of the generic Settings form (their own page)
 keys() -> ?KEYS.
@@ -86,7 +87,27 @@ role_on(<<"admin">>) -> np_db:setting(<<"api_admin_enabled">>) =/= false;
 role_on(<<"reseller">>) -> np_db:setting(<<"api_reseller_enabled">>) =/= false;
 role_on(_) -> false.
 
-xc() -> #{<<"ips">> => xc_ips(), <<"admin_enabled">> => role_on(<<"admin">>), <<"reseller_enabled">> => role_on(<<"reseller">>)}.
+xc() -> #{<<"ips">> => xc_ips(), <<"admin_enabled">> => role_on(<<"admin">>), <<"reseller_enabled">> => role_on(<<"reseller">>),
+          <<"reseller_base">> => reseller_base()}.
+
+%% the addresses the admin can show to the resellers for the API: the main server's domains, by HTTPS (certificate) and HTTP
+bases() ->
+    Cf = maps:from_list([{A, S} || #{<<"address">> := A, <<"check_status">> := S} <- np_db:rows("SELECT address, check_status FROM domains WHERE server_id = 1", [])]),
+    [#{<<"base">> => Url, <<"address">> => A, <<"cloudflare">> => maps:get(A, Cf, <<>>) =:= <<"cloudflare">>}
+     || #{<<"address">> := A, <<"http">> := H, <<"https">> := S} <- np_domains:links(none), Url <- [S, H], is_binary(Url)].
+
+%% API > Reseller API keys > Address shown to resellers: <<>> = the address they sign in with (also when its domain is gone)
+reseller_base() ->
+    case np_db:setting(<<"reseller_api_base">>) of
+        B when is_binary(B), B =/= <<>> -> case lists:any(fun(#{<<"base">> := X}) -> X =:= B end, bases()) of true -> B; false -> <<>> end;
+        _ -> <<>>
+    end.
+
+reseller_base_of(<<>>) -> <<>>;
+reseller_base_of(B) when is_binary(B) ->
+    lists:any(fun(#{<<"base">> := X}) -> X =:= B end, bases()) orelse throw(<<"Address shown to resellers: choose one of the main server's domains">>),
+    B;
+reseller_base_of(_) -> throw(<<"Address shown to resellers: choose one of the main server's domains">>).
 
 %% the XAccel API's configuration, as the file had it
 xaapi() ->
@@ -106,6 +127,7 @@ info() ->
     #{<<"xc">> => xc(),
       <<"xaapi">> => xaapi(),
       <<"o11">> => o11(),
+      <<"reseller_bases">> => bases(),
       <<"admins">> => np_db:rows("SELECT id, username, enabled, api_key, api_enabled FROM users WHERE role = 'admin' ORDER BY id", []),
       <<"resellers">> => np_db:rows("SELECT id, username, enabled, api_key, api_enabled, api_ips FROM users WHERE role = 'reseller' ORDER BY username", [])}.
 
@@ -123,6 +145,7 @@ save(B, Ip, U) ->
         OUser = login_name(maps:get(<<"user">>, O1, maps:get(<<"user">>, OldO))),
         OPw = key(maps:get(<<"password">>, O1, maps:get(<<"password">>, OldO)), maps:get(<<"password">>, OldO), <<"O11 password">>),
         XcIps = ips(maps:get(<<"ips">>, Xc, xc_ips()), <<"Trial / Line API">>),
+        RBase = reseller_base_of(maps:get(<<"reseller_base">>, Xc, maps:get(<<"reseller_base">>, OldXc))),
         XaIps = ips(maps:get(<<"ips">>, Xa, maps:get(<<"ips">>, Old)), <<"XAccel API">>),
         Tok = key(maps:get(<<"token">>, Xa, maps:get(<<"token">>, Old)), maps:get(<<"token">>, Old), <<"XAccel token">>),
         Wait = case maps:get(<<"apply_wait_ms">>, Xa, maps:get(<<"apply_wait_ms">>, Old)) of
@@ -134,7 +157,7 @@ save(B, Ip, U) ->
         New = [K || {_, K, _, _} <- Admins, K =/= <<>>],
         length(New) =:= length(lists:usort(New)) orelse throw(<<"Two administrators cannot have the same API key">>),
         [unused(K, Id) || {Id, K, _, _} <- Admins, K =/= <<>>],
-        set(#{<<"xc_api_ips">> => XcIps,
+        set(#{<<"xc_api_ips">> => XcIps, <<"reseller_api_base">> => RBase,
               <<"api_admin_enabled">> => bool(maps:get(<<"admin_enabled">>, Xc, maps:get(<<"admin_enabled">>, OldXc))),
               <<"api_reseller_enabled">> => bool(maps:get(<<"reseller_enabled">>, Xc, maps:get(<<"reseller_enabled">>, OldXc))),
               <<"xaapi_enabled">> => bool(maps:get(<<"enabled">>, Xa, maps:get(<<"enabled">>, Old))),
@@ -150,7 +173,7 @@ save(B, Ip, U) ->
         New2 = xc(),
         np_log:act(U, Ip, <<"update_api_keys">>, <<"settings">>, null,
                    #{<<"keys_changed">> => Changed, <<"xc_api_ips">> => length(XcIps), <<"xaapi_ips">> => length(XaIps),
-                     <<"admin_api">> => maps:get(<<"admin_enabled">>, New2), <<"reseller_api">> => maps:get(<<"reseller_enabled">>, New2),
+                     <<"admin_api">> => maps:get(<<"admin_enabled">>, New2), <<"reseller_api_base">> => RBase, <<"reseller_api">> => maps:get(<<"reseller_enabled">>, New2),
                      <<"xaapi">> => maps:get(<<"enabled">>, xaapi()), <<"o11">> => maps:get(<<"enabled">>, o11()), <<"o11_ips">> => length(OIps)}),
         {ok, info()}
     catch throw:E -> {error, E}
@@ -193,7 +216,7 @@ save_reseller(Id, B, Ip, U) ->
 %% wants; only the administrator turns its API off or on
 own(U) ->
     {ok, R} = reseller(maps:get(<<"id">>, U)),
-    R#{<<"api_on">> => role_on(<<"reseller">>)}.
+    R#{<<"api_on">> => role_on(<<"reseller">>), <<"api_base">> => reseller_base()}.
 
 own_new_key(U, Ip) ->
     Id = maps:get(<<"id">>, U),

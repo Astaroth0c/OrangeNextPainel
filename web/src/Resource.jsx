@@ -277,9 +277,10 @@ export default function ResourcePage(props) {
 
   const onLoadRef = useRef(onLoad);
   onLoadRef.current = onLoad;
+  const search = () => ({ ...baseQuery, q, ...Object.fromEntries(Object.entries(fv).filter(([, v]) => v)) });
   const load = useCallback(() => {
     setLoading(true);
-    api(endpoint, { query: { ...baseQuery, q, page, per_page: per, ...Object.fromEntries(Object.entries(fv).filter(([, v]) => v)), ...(sort ? { sort: sort.key, dir: sort.dir } : {}) } })
+    api(endpoint, { query: { ...search(), page, per_page: per, ...(sort ? { sort: sort.key, dir: sort.dir } : {}) } })
       .then((d) => { setData({ rows: d.rows || [], total: d.total || 0 }); onLoadRef.current?.(d.rows || []); })
       .catch((e) => toast(e.message, "err"))
       .finally(() => setLoading(false));
@@ -313,6 +314,18 @@ export default function ResourcePage(props) {
       toast(edit.id ? "Saved" : "Created");
       setEdit(null);
       load();
+    } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+  };
+
+  // the whole page is ticked: tick every item the search and filters match, on all the pages
+  const pageAll = rows.length > 0 && rows.every((r) => sel.includes(r.id));
+  const selectAll = async () => {
+    setBusy(true);
+    try {
+      const r = await api(endpoint, { query: { ...search(), ids_only: 1 } });
+      if (!Array.isArray(r.ids)) throw new Error("This list cannot select all its pages");
+      setSel(r.ids);
     } catch (e) { toast(e.message, "err"); }
     setBusy(false);
   };
@@ -374,7 +387,10 @@ export default function ResourcePage(props) {
           {filtered && <Button icon={X} onClick={() => { setQ(""); setFv({}); setPage(1); }} data-testid="filters-clear-btn">Clear</Button>}
           {sel.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 ml-auto" data-testid="bulk-bar">
-              <span className="text-[11px] text-slate-400 font-mono">{sel.length} selected</span>
+              <span className="text-[11px] text-slate-400 font-mono" data-testid="bulk-count">{sel.length} selected</span>
+              {pageAll && data.total > sel.length && (
+                <Button variant="ghost" loading={busy} onClick={selectAll} data-testid="bulk-select-all-btn">Select all {data.total}{filtered ? " matching" : ""}</Button>
+              )}
               {bulkExtra?.(sel, () => { setSel([]); load(); })}
               {mods.bulkButtons(sel)}
               {bulk.map((b) => (

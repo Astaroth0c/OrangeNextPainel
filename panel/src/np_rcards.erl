@@ -193,6 +193,7 @@ draw(C) ->
         {200, P = <<137, "PNG", _/binary>>} -> {ok, P};
         {error, no_lb} -> {error, <<"No load balancer is online to draw the card">>};
         {400, J} -> {error, try maps:get(<<"error">>, json:decode(J)) catch _:_ -> <<"The card could not be drawn">> end};
+        {error, {lbs, F}} -> {error, np_cluster:card_error(F)};
         _ -> {error, <<"The streaming engine could not draw the card">>}
     end.
 

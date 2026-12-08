@@ -231,8 +231,16 @@ problem_cond() ->
 cat_cond() ->
     {<<"category_id">>, fun(<<"none">>) -> {"t.category_id IS NULL", none}; (V) -> {"?::bigint = ANY(t.category_id || t.category_ids)", np_util:int(V)} end}.
 
+%% ids_only=1 (bulk bar > Select all): every id the search and filters match, on every page
 list(Spec, Req, Scope) ->
     {W, P} = where(Spec, Req, Scope),
+    case np_util:qv(Req, <<"ids_only">>) of
+        <<"1">> -> np_db:json(iolist_to_binary(["SELECT json_build_object('ids', coalesce((SELECT json_agg(t.id ORDER BY t.id) FROM ", maps:get(t, Spec),
+                                                " t WHERE ", W, "), '[]'::json))"]), P);
+        _ -> page(Spec, Req, W, P)
+    end.
+
+page(Spec, Req, W, P) ->
     Per = min(max(np_util:int(np_util:qv(Req, <<"per_page">>), 50), 1), 5000),
     Page = max(np_util:int(np_util:qv(Req, <<"page">>), 1), 1),
     SortCols = [atom_to_binary(C) || C <- maps:get(cols, Spec)] ++ [<<"id">>, <<"created_at">>, <<"credits">>, <<"last_seen">>],

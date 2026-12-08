@@ -41,7 +41,24 @@ export const ipField = { key: "lock_ip", label: "Allowed IPs", placeholder: "Opt
 
 const bqField = { key: "bouquet_ids", label: "Bouquets (in order)", type: "custom", render: (v, set, l) => <BouquetOrder options={l?.bouquets || []} value={v.bouquet_ids} onChange={(x) => set("bouquet_ids", x)} testid="field-bouquet_ids" /> };
 
-export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers?open=${r.owner_id}` : null)) => [
+// Manage Lines > IP / ISP: the newest connection now (country), or the line's last IP and provider in grey
+function LineGeo({ r }) {
+  const l = r.live;
+  const ip = l?.ip || r.last_ip;
+  const isp = l ? l.isp : r.last_isp;
+  if (!ip) return <span className="text-slate-600" data-testid={`line-geo-${r.id}`}>—</span>;
+  return (
+    <div className="leading-tight" title={l ? "Watching now" : "Last connection"} data-testid={`line-geo-${r.id}`}>
+      <div className="flex items-center gap-1.5">
+        <span className={l ? "font-mono text-[11px] text-slate-200" : "font-mono text-[11px] text-slate-500"} data-testid={`line-geo-ip-${r.id}`}>{ip}</span>
+        {l?.cc && <span className="px-1 py-px rounded border border-white/10 bg-white/5 font-mono text-[10px] text-slate-300" title={countryName(l.cc)} data-testid={`line-geo-cc-${r.id}`}>{l.cc}</span>}
+      </div>
+      {isp && <div className="text-[10px] text-slate-500 truncate max-w-[170px]" data-testid={`line-geo-isp-${r.id}`}>{isp}</div>}
+    </div>
+  );
+}
+
+export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers?open=${r.owner_id}` : null), geo = true) => [
   { key: "username", label: "Username", sort: true, render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-blue-300">{r.username}</span><CopyBtn text={r.username} what="Username" testid={`copy-user-${r.id}`} /></span> },
   { key: "password", label: "Password", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-slate-400">{r.password}</span><CopyBtn text={r.password} what="Password" testid={`copy-pass-${r.id}`} /></span> },
   { key: "status", label: "Status", render: (r) => (
@@ -53,6 +70,7 @@ export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers
   { key: "package_name", label: "Package", render: (r) => <Go to={showOwner === true && r.package_id ? `/packages?open=${r.package_id}` : null} testid={`line-package-${r.id}`} className="text-slate-400">{r.package_name || "—"}</Go> },
   { key: "expires_at", label: "Expires", sort: true, render: (r) => <span className="font-mono" data-testid={`line-expires-${r.id}`}>{r.expires_at ? fmt.expiry(r.expires_at) : "Never"}</span> },
   { key: "conns", label: "Conn.", render: (r) => <span className="font-mono"><span className={r.active_cons ? "text-emerald-300" : "text-slate-500"}>{r.active_cons ?? 0}</span><span className="text-slate-600">/{r.max_connections}</span></span> },
+  ...(geo ? [{ key: "live", label: "IP / ISP", render: (r) => <LineGeo r={r} /> }] : []),
   { key: "last_seen", label: "Last seen", render: (r) => <span className="font-mono text-slate-500">{fmt.dateTime(r.last_seen)}</span> },
 ];
 

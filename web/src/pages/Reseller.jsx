@@ -159,8 +159,8 @@ export function ResellerLines() {
   const lock = can(user, "line_restrictions");
   const branch = useBranchOwners(user);
   const fields = [
-    ...(can(user, "change_usernames") ? [{ key: "username", label: "Username" }] : []),
-    ...(can(user, "change_passwords") ? [{ key: "password", label: "Password" }] : []),
+    ...(can(user, "change_usernames") ? [{ key: "username", label: "Username", placeholder: "Leave empty to generate" }] : []),
+    ...(can(user, "change_passwords") ? [{ key: "password", label: "Password", placeholder: "Leave empty to generate" }] : []),
     ...(lock ? [ipField, { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" }, ...ispFields] : []),
     ...(can(user, "edit_bouquets") ? [{ key: "bouquet_ids", label: "Bouquets (in order)", type: "custom", render: (v, set) => (
       <BouquetOrder options={pk.find((p) => p.id === v.package_id)?.bouquets || []} value={v.bouquet_ids} onChange={(x) => set("bouquet_ids", x)} testid="line-bouquets" />) }] : []),
@@ -180,7 +180,7 @@ export function ResellerLines() {
         filters={[{ key: "status", label: "Any status", options: LINE_STATUS }, ...(branch.length > 1 ? [{ key: "owner_id", label: "All owners", options: () => branch }] : [])]}
         fields={fields}
         toBody={(f) => ({ ...Object.fromEntries(fields.map((x) => [x.key, f[x.key]])), ...(lock ? { isp_asn: f.isp_asn ?? null } : {}) })}
-        columns={lineCols(user.has_children ? "reseller" : false, () => null)}
+        columns={lineCols(user.has_children ? "reseller" : false, () => null, can(user, "view_connections"))}
         rowActions={(r) => (
           <>
             <NoteBtn line={r} base="/reseller" onDone={() => setRk((x) => x + 1)} />

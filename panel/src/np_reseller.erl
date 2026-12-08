@@ -107,7 +107,7 @@ handle(<<"GET">>, [<<"connections">>], Req, U) ->
     end;
 handle(<<"GET">>, [<<"lines">>], Req, U) ->
     case np_crud:list(lspec(), Req, scope(U)) of
-        {ok, J} -> np_util:ok(Req, np_lines:with_active(J));
+        {ok, J} -> np_util:ok(Req, np_lines:with_active(J, can(U, <<"view_connections">>)));
         E -> np_api:db_error(Req, E)
     end;
 handle(<<"GET">>, [<<"tickets">>], Req, U) ->
@@ -430,9 +430,10 @@ line_changes(U, G, Id, B0) ->
         ++ [<<"contact">>]
         ++ [K || can(U, <<"line_restrictions">>), K <- [<<"lock_ip">>, <<"lock_ua">>, <<"isp_lock">>, <<"isp_asn">>]]
         ++ [<<"force_proxy">> || can(U, <<"anti_block">>)],
-    B = maps:filter(fun(K, V) -> not ((K =:= <<"username">> orelse K =:= <<"password">>) andalso V =:= <<>>) end, maps:with(Keys, B0)),
-    _ = maps:is_key(<<"username">>, B) andalso cred(B, <<"username">>, maps:get(<<"min_username_length">>, G), <<"The username">>) =/= x,
-    _ = maps:is_key(<<"password">>, B) andalso cred(B, <<"password">>, maps:get(<<"min_password_length">>, G), <<"The password">>) =/= x,
+    %% an emptied username / password gets a new one (group's minimum length), like a new line
+    B = maps:map(fun(<<"username">>, _) -> cred(B0, <<"username">>, maps:get(<<"min_username_length">>, G), <<"The username">>);
+                    (<<"password">>, _) -> cred(B0, <<"password">>, maps:get(<<"min_password_length">>, G), <<"The password">>);
+                    (_, V) -> V end, maps:with(Keys, B0)),
     B1 = case set_country(U) andalso maps:get(<<"forced_country">>, B0, undefined) of
              V when is_binary(V) ->
                  case np_db:val("SELECT p.forced_country FROM lines l JOIN packages p ON p.id = l.package_id WHERE l.id = $1", [Id]) of

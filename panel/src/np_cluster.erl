@@ -1,5 +1,5 @@
 -module(np_cluster).
--export([card_call/3, tls_url/1, redirect/1, redirect/2, via_proxy/2, anti_block_on/1, relay_base/1, gw_token/4, regions/0, relays/0, anti_block_status/0, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
+-export([card_call/3, card_error/1, tls_url/1, redirect/1, redirect/2, via_proxy/2, anti_block_on/1, relay_base/1, gw_token/4, regions/0, relays/0, anti_block_status/0, role/1, proxy_msg/1, push_proxies/0, lb_ssl/4, sslip/1, relay/3, node_call/4, servers/0, invalidate/0, node_by_key/2, pick/1, pick/2, live_port/3, node_stats/1, node_put/3, all_node_stats/0, broadcast/2,
          install/4, join_new/1, join_http/2, update/1, update_sync/1, uninstall/2, ssl_issue/3, ensure_main/0, ensure_key/0, pubkey/0, check_ports/3, open_ports/1,
          action/2, main_action/1, main_action_status/0]).
 
@@ -475,15 +475,23 @@ card_call(Path, Body, Timeout) ->
     case {Lbs, Any} of
         {[], []} -> node_call(1, Path, Body, Timeout);
         {[], _} -> {error, no_lb};
-        _ -> card_try([I || {_, I} <- Lbs], Path, Body, Timeout)
+        _ -> card_try([I || {_, I} <- Lbs], Path, Body, Timeout, [])
     end.
 
-card_try([I | T], Path, Body, Timeout) ->
+card_try([I | T], Path, Body, Timeout, Fails) ->
     case node_call(I, Path, Body, Timeout) of
         {C, _} = R when C =:= 200; C =:= 400 -> R;
-        R when T =:= [] -> R;
-        _ -> card_try(T, Path, Body, Timeout)
-    end.
+        R -> card_try(T, Path, Body, Timeout, [{I, R} | Fails])
+    end;
+card_try([], _, _, _, Fails) -> {error, {lbs, lists:reverse(Fails)}}.
+
+%% why no load balancer drew the card, by server (an engine older than the main's has no card drawing: update it)
+card_error(Fails) ->
+    Name = fun(I) -> case [N || #{<<"id">> := X, <<"name">> := N} <- servers(), X =:= I] of [N] -> N; _ -> <<"server ", (integer_to_binary(I))/binary>> end end,
+    Why = fun({404, _}) -> <<"its engine is older than the main's: update it (Updates page)">>;
+             ({C, _}) when is_integer(C) -> <<"it answered HTTP ", (integer_to_binary(C))/binary>>;
+             (_) -> <<"the main server cannot reach it">> end,
+    iolist_to_binary([<<"No load balancer could draw the card: ">>, lists:join(<<"; ">>, [[Name(I), <<": ">>, Why(R)] || {I, R} <- Fails])]).
 
 %% send a control command to every load balancer currently reporting
 broadcast(Path, Body) ->

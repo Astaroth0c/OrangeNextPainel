@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Eye, EyeOff, RefreshCw, Save, KeyRound } from "lucide-react";
+import { Eye, EyeOff, RefreshCw, Save, KeyRound, AlertTriangle } from "lucide-react";
 import { api } from "../api";
 import { useAuth } from "../App";
 import ResourcePage from "../Resource";
-import { Button, Card, Confirm, CopyBtn, Field, Go, Input, PageHead, Textarea, Toggle, useToast } from "../ui";
+import { Button, Card, Confirm, CopyBtn, Field, Go, Input, PageHead, Select, Textarea, Toggle, cx, useToast } from "../ui";
 import { CodeInput, CodeSwitch, genCode } from "./codes";
 
 // letters and digits without the look-alikes (l, o, I, O, 0, 1), as the panel's own keys
@@ -101,7 +101,7 @@ function ApiKeys({ d, setD, reload }) {
             <SecretKey value={a.api_key} onChange={(x) => adm(a.id, "api_key", x)} testid={`api-admin-${a.id}-key`} />
           </div>
         ))}
-        <IpList value={d.xc.ips} onChange={(x) => setD({ ...d, xc: { ips: x } })} testid="api-xc-ips" hint="For the administrators' keys: the servers of the cluster and the panel itself are always allowed, other callers get IP_NOT_ALLOWED. A reseller's key works from any IP, or only from the IPs set for it (its My account, or below)." />
+        <IpList value={d.xc.ips} onChange={(x) => setD({ ...d, xc: { ...d.xc, ips: x } })} testid="api-xc-ips" hint="For the administrators' keys: the servers of the cluster and the panel itself are always allowed, other callers get IP_NOT_ALLOWED. A reseller's key works from any IP, or only from the IPs set for it (its My account, or below)." />
       </Card>
       <Card className="p-5 space-y-4" data-testid="api-keys-xaapi">
         <H title="XAccel stream API">XAccel Engine API v1 (<span className="font-mono">/api/v1/streams/…</span>) and its former routes (<span className="font-mono">/xaapi/stream/…</span>) with <span className="font-mono">Authorization: Token …</span>: scripts read the channels, change their sources (dynamic URL, ClearKey, proxy, headers), start, stop and restart them.</H>
@@ -196,10 +196,41 @@ function ResellerKey({ id, init, children }) {
   );
 }
 
-function ResellerKeys({ rows }) {
+// the one address every reseller sees in My account for the Trial / Line API (the others keep answering)
+function ResellerBase({ d, reload }) {
+  const toast = useToast();
+  const opts = d.reseller_bases || [];
+  const [v, setV] = useState(d.xc.reseller_base || "");
+  const [busy, setBusy] = useState(false);
+  const cf = opts.find((o) => o.base === v)?.cloudflare;
+  const save = async () => {
+    setBusy(true);
+    try { await api("/admin/api_keys", { method: "PUT", body: { xc: { reseller_base: v } } }); toast("Address shown to resellers saved"); reload(); } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+  };
+  return (
+    <div className="rounded-md border border-slate-800 bg-black/20 p-3 space-y-2" data-testid="api-reseller-base">
+      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Address shown to resellers</div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Select className="flex-1 min-w-[260px]" value={v} onChange={(e) => setV(e.target.value)} data-testid="api-reseller-base-select"
+          placeholder="Automatic: the address the reseller signs in with"
+          options={opts.map((o) => ({ value: o.base, label: `${o.base}${o.cloudflare ? " · Cloudflare" : ""}` }))} />
+        <Button variant="primary" icon={Save} loading={busy} disabled={v === (d.xc.reseller_base || "")} onClick={save} data-testid="api-reseller-base-save-btn">Save</Button>
+      </div>
+      <p className="text-[11px] text-slate-400">Every reseller sees this address for the Trial / Line API in its My account. The panel's other addresses keep answering the API. The choices are the main server's domains (Servers &gt; Edit &gt; Domains).</p>
+      <p className={cx("text-[11px] flex items-start gap-1.5", cf ? "text-rose-300" : "text-amber-300/90")} data-testid="api-reseller-base-cloudflare">
+        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
+        {cf ? "This domain goes through Cloudflare: the API calls of the resellers' websites, shops and bots may be blocked or challenged. Prefer a domain that points straight to the server." : "A domain behind Cloudflare (orange cloud) may not work for the API: Cloudflare can block or challenge the calls of websites, shops and bots. Prefer a domain that points straight to the server (grey cloud)."}
+      </p>
+    </div>
+  );
+}
+
+function ResellerKeys({ rows, d, reload }) {
   return (
     <Card className="p-5 space-y-4" data-testid="api-keys-resellers">
       <H title="Reseller API keys">Each reseller's key for the Trial / Line API, created with the reseller and shown in its My account (where it can make a new one). It works from any IP, unless allowed IPs are set. Turn a reseller's API off to refuse its key.</H>
+      <ResellerBase d={d} reload={reload} />
       {rows.length === 0 && <p className="text-xs text-slate-500" data-testid="api-resellers-empty">No reseller yet.</p>}
       {rows.map((r) => (
         <div key={r.id} className="rounded-md border border-slate-800 p-3">
@@ -255,7 +286,7 @@ export function ApiPage() {
       {d && (
         <div className="space-y-4" key={n} data-testid="api-keys">
           <ApiKeys d={d} setD={setD} reload={() => setN((x) => x + 1)} />
-          <ResellerKeys rows={d.resellers || []} />
+          <ResellerKeys rows={d.resellers || []} d={d} reload={() => setN((x) => x + 1)} />
         </div>
       )}
     </div>

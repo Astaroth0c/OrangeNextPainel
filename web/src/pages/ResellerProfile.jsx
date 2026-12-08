@@ -34,7 +34,7 @@ function ApiKeyCard() {
   useEffect(() => { api("/reseller/api_key").then(put).catch((e) => toast(e.message, "err")); }, [toast]);
   if (!k) return null;
   const [st, label] = state(k);
-  const base = String(info.public_url || window.location.origin).replace(/\/+$/, "");
+  const base = String(k.api_base || info.public_url || window.location.origin).replace(/\/+$/, "");
   const renew = async () => {
     setBusy(true);
     try { put(await api("/reseller/api_key/new", { method: "POST", body: {} })); setShown(true); toast("New API key ready: the old one no longer works"); } catch (e) { toast(e.message, "err"); }

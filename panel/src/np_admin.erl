@@ -961,7 +961,7 @@ lookup_pages(_) -> [].
 
 crud(<<"GET">>, Res, [], Req, U) ->
     case np_crud:list(read_spec(Res, U), Req, live_scope(Res, Req)) of
-        {ok, J} when Res =:= <<"lines">> -> np_util:ok(Req, np_lines:with_active(J));
+        {ok, J} when Res =:= <<"lines">> -> np_util:ok(Req, np_lines:with_active(J, true));
         {ok, J} -> np_util:ok(Req, J);
         E -> np_api:db_error(Req, E)
     end;
@@ -1404,8 +1404,15 @@ prep(<<"lines">>, create, B) ->
                       <<"allowed_formats">> => np_db:setting(<<"new_line_formats">>)}, maps:filter(fun(_, V) -> V =/= <<>> end, B)),
     B2 = case maps:get(<<"username">>, B1, <<>>) of <<>> -> B1#{<<"username">> => np_util:rand_str(10)}; _ -> B1 end,
     {B2#{<<"admin_locked">> => maps:get(<<"enabled">>, B2, true) =:= false}, [admin_locked]};
-%% a line disabled by an admin can only be enabled again by an admin
-prep(<<"lines">>, update, B = #{<<"enabled">> := E}) when is_boolean(E) -> {B#{<<"admin_locked">> => not E}, [admin_locked]};
+%% an emptied username / password gets a new one (like a new line); a line disabled by an admin can only be enabled
+%% again by an admin
+prep(<<"lines">>, update, B0) ->
+    B = maps:map(fun(K, V) when (K =:= <<"username">> orelse K =:= <<"password">>) andalso (V =:= <<>> orelse V =:= null) -> np_util:rand_str(10);
+                    (_, V) -> V end, B0),
+    case B of
+        #{<<"enabled">> := E} when is_boolean(E) -> {B#{<<"admin_locked">> => not E}, [admin_locked]};
+        _ -> {B, []}
+    end;
 %% XC VM server tree: the ticked servers deliver it (least loaded); a file keeps the server it was picked on among them,
 %% a link has no holder. Nothing ticked: the file's server, or the main server for a link.
 prep(Res, _, B) when Res =:= <<"movies">>; Res =:= <<"episodes">> ->
@@ -1478,7 +1485,7 @@ before_delete(Res, Ids) ->
     _ = lists:member(Res, ?CATALOG) andalso np_cache:bump() =:= ok,
     before_delete1(Res, Ids).
 
-before_delete1(<<"streams">>, Ids) -> [ctrl_all("/control", #{<<"action">> => <<"stop">>, <<"id">> => I}) || I <- Ids];
+before_delete1(<<"streams">>, Ids) -> ctrl_ids(<<"stop">>, Ids);
 before_delete1(<<"lines">>, Ids) -> [np_lines:kill_line(I) || I <- Ids];
 %% movies / series / episodes: only removed from the panel, their files are never deleted (a watch folder does not add them again)
 before_delete1(Res, Ids) when Res =:= <<"movies">>; Res =:= <<"series">>; Res =:= <<"episodes">> -> np_watch:forget(Res, Ids);

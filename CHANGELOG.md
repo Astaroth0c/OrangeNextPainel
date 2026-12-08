@@ -3,6 +3,36 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.3.5
+
+### New
+- **API > Reseller API keys > Address shown to resellers**: the administrator picks which of the main server's
+  domains every reseller sees for the Trial / Line API in its My account (Automatic = the address the reseller signs
+  in with). Only the address shown changes: the panel's other addresses keep answering the API. A domain behind
+  Cloudflare is marked: Cloudflare can block or challenge the calls of websites, shops and bots, so a domain that
+  points straight to the server is the safer choice.
+- **Manage Lines > IP / ISP column** (requested): the IP of the line's newest connection with its country, and the
+  internet provider below it; a line not watching shows its last IP and provider in grey. Resellers see it when their
+  group may view connections.
+- **Select all, on every page** (requested: "mass delete more than 250 channels"): once the whole page is ticked, the
+  bulk bar offers "Select all N matching" (the search and filters), and Delete, Enable, Disable and the other bulk
+  actions apply to all of them. Deleting many channels stops them with one message per server.
+
+### Fixes
+- **Emptying a line's username or password in Edit gives it a new one** (reported), like a new line, instead of
+  saving it empty. Resellers get one of their group's minimum length.
+- **"The streaming engine could not draw the card" says why** (reported): the message names each load balancer that
+  could not draw it and the reason (its engine is older than the main's: update it, it answered an error, or the main
+  server cannot reach it).
+- **Automatic EPG: a channel no longer stays on a wrong, empty guide channel** (reported with an "NHL TEAM"
+  category): channels added from a provider came with the provider's guide id ("ppv.5202") and kept it because it
+  exists in the guide, even with no programme and another name, while their own channel ("CalgaryFlames.nhl") was
+  there. A channel keeps the guide id it has only when that one has programmes and fits its name; otherwise the
+  guide's own match replaces it (never by a channel without programmes). Fixed at the next guide update, or at once
+  with Automatic match.
+- **Between twins of a programme, the one with programmes is chosen** ("CBC HD" empty, "CBC" full: "CBC").
+- **Glued guide names are read as words** ("CalgaryFlames", "NatGeoWild"): better matches and suggestions.
+
 ## 1.3.4
 
 ### Fixes

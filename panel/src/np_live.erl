@@ -1,5 +1,5 @@
 -module(np_live).
--export([redis/0, admit/3, other_ips/2, refresh/1, remove/1, details/1, all/0, field/2, line_cids/1, counts/1, active/1, total/0,
+-export([redis/0, admit/3, other_ips/2, refresh/1, remove/1, details/1, all/0, field/2, line_cids/1, counts/1, peek/1, active/1, total/0,
          kill_mark/2, take_kills/1, forget/1, migrate/2]).
 
 %% Live connection store: Redis/Valkey (default) or PostgreSQL when Redis is disabled in Settings.
@@ -152,6 +152,27 @@ counts(Lids) ->
                 "SELECT line_id, count(*) AS n FROM live_conns WHERE line_id = ANY($1::bigint[]) AND last_seen >= $2 GROUP BY line_id",
                 [[np_util:int(L) || L <- Lids], Min])]),
             [maps:get(np_util:int(L), M, 0) || L <- Lids]
+    end.
+
+%% Manage Lines > IP / ISP: the newest live connection of each line (same order) as #{ip, cc, isp}, or null
+peek([]) -> [];
+peek(Lids) ->
+    Min = np_util:now() - stale(),
+    G = fun(M) -> maps:with([<<"ip">>, <<"cc">>, <<"isp">>], M) end,
+    case redis() of
+        true ->
+            Cids = [case R of [C | _] -> C; _ -> null end
+                    || R <- rqp([["ZREVRANGEBYSCORE", <<"np:lc:", (b(L))/binary>>, "+inf", Min, "LIMIT", 0, 1] || L <- Lids])],
+            D = case [C || C <- Cids, C =/= null] of
+                    [] -> #{};
+                    Live -> maps:from_list([{C, G(M)} || M = #{<<"conn_id">> := C} <- details(true, Live)])
+                end,
+            [maps:get(C, D, null) || C <- Cids];
+        false ->
+            M = maps:from_list([{L, G(R)} || R = #{<<"line_id">> := L} <- np_db:rows(
+                "SELECT DISTINCT ON (line_id) line_id, ip, cc, isp FROM live_conns WHERE line_id = ANY($1::bigint[]) AND last_seen >= $2 "
+                "ORDER BY line_id, last_seen DESC", [[np_util:int(L) || L <- Lids], Min])]),
+            [maps:get(np_util:int(L), M, null) || L <- Lids]
     end.
 
 active(Lid) -> hd(counts([Lid])).

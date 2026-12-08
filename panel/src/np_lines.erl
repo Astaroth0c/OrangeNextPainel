@@ -1,5 +1,5 @@
 -module(np_lines).
--export([renewal_seen/1, preview_url/4, rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, overlay/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/1, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
+-export([renewal_seen/1, preview_url/4, rs/2, node_content/2, module_sql/0, module_ref/1, tracks/1, overlay/1, authorize/1, opened/2, remote_ban/1, heartbeat/2, connections/1, kill/1, kill_line/1, with_active/2, dns/1, banned/1, auth_fail/2, auth_fail/3, login_ok/1, brute/4, api_ok/2, line_sql/0, bans/0, unban/1, ban/3, block_ttl/0]).
 
 -define(STALE, 45).
 
@@ -926,12 +926,14 @@ kill_line(Lid) ->
     [kill(C) || C <- np_live:line_cids(Lid)],
     ok.
 
-%% add live connection counts to a lines list response
-with_active(J) ->
+%% add live connection counts to a lines list response, and (Geo) the IP, country and ISP of each line's newest connection
+with_active(J, Geo) ->
     M = json:decode(J),
     Rows = maps:get(<<"rows">>, M, []),
-    Counts = np_live:counts([maps:get(<<"id">>, R) || R <- Rows]),
-    np_util:enc(M#{<<"rows">> => [dns(R#{<<"active_cons">> => C}) || {R, C} <- lists:zip(Rows, Counts)]}).
+    Ids = [maps:get(<<"id">>, R) || R <- Rows],
+    Counts = np_live:counts(Ids),
+    Live = case Geo of true -> np_live:peek(Ids); false -> [null || _ <- Ids] end,
+    np_util:enc(M#{<<"rows">> => [dns(R#{<<"active_cons">> => C, <<"live">> => L}) || {R, C, L} <- lists:zip3(Rows, Counts, Live)]}).
 
 %% the reseller's own domain as a full address (scheme and port) for its lines' playlist links
 dns(#{<<"owner_dns">> := D} = R) when is_binary(D), D =/= <<>> -> R#{<<"owner_dns">> => np_reseller:dns_base(D)};
