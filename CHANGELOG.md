@@ -3,6 +3,30 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.3.1
+
+### Fixes
+- **Restart starts the channel again from its first source** (Streams > Restart, also on a phone): after a switch to
+  a backup source, Restart used to start it again on that backup, so it seemed to do nothing; it now does what
+  Stop then Start did, without cutting the viewers. The row shows "Restarting" then "Online". Scheduled restarts and
+  Quick Tools restarts also start again from the first source.
+
+### Renewal Cards (beta)
+- **Optional, off by default** (also after an update from 1.3.0): Announcement Cards > Renewal cards > "Renewal
+  cards are on / off" turns them on or off on every server. While off, no card is shown (the admin's included),
+  every client gets the server's message, the resellers see their Renewal Card tab greyed with a message, and the
+  streaming servers keep no card in memory. Cards already written are kept.
+- **The renewal card is in My Account > Renewal Card**, for the admin (his card for the clients without a reseller)
+  and for every reseller.
+- **Cards waiting for approval are shown in the top bar, next to Cards** (the number waiting; a click opens them).
+
+### Cards never on the main server of a cluster
+- With load balancers, the pictures (page previews, sent cards) are drawn by an online load balancer (the least
+  busy one), never by the main; each load balancer makes and plays the cards of its own viewers. A server without
+  viewers makes and keeps no card. A panel without load balancer does everything on its single server.
+- **Measured** (docs/cards.md): 100 viewers at the same time on one channel, a card costs about the same CPU as the
+  channel itself; HLS needs about 2 MB of memory per viewer during the card, given back after it.
+
 ## 1.3.0
 
 ### Announcement Cards (beta)
