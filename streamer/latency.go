@@ -6,8 +6,8 @@ import (
 	"time"
 )
 
-// Latency profiles (Settings > latency_profile). "" (default) keeps dash_live_delay_s / client_prebuffer_s and the
-// 30 s read-ahead as they are. "auto": each DASH channel gets one of the three when its pull starts (a start or a
+// Latency profiles (Settings > latency_profile). "" (default) keeps dash_buffer_s / client_prebuffer_s as set: the
+// buffer is downloaded ahead and played as far behind live. "auto": each DASH channel gets one of the three when its pull starts (a start or a
 // reconnect, never in the middle of a stream: going further back would stall the viewers, coming closer would skip
 // media), from its buffer health: one step up after a CRITICAL in the last 30 min, one step down after 30 min
 // without a WARNING.
@@ -17,9 +17,9 @@ type latProfile struct {
 }
 
 var latProfiles = map[string]latProfile{
-	"stability": {"stability", 60, 10, 30},
-	"balanced":  {"balanced", 36, 8, 24},
-	"low":       {"low", 20, 6, 10},
+	"stability": {"stability", 60, 10, 60},
+	"balanced":  {"balanced", 36, 8, 36},
+	"low":       {"low", 20, 6, 20},
 }
 
 var autoLevels = [...]string{"low", "balanced", "stability"}
@@ -27,15 +27,15 @@ var autoLevels = [...]string{"low", "balanced", "stability"}
 const autoWindow = 30 * time.Minute
 
 // applyProfile (settings ingestion): a named profile sets the delay, prebuffer and read-ahead of every channel;
-// auto keeps the widest window (per channel the pull picks its level)
+// auto keeps the widest window (per channel the pull picks its level); custom: the DASH buffer is both
 func applyProfile(s *Settings) {
-	s.AheadS = 0
 	if lp, ok := latProfiles[s.LatencyProfile]; ok {
 		s.DashDelay, s.Prebuffer, s.AheadS = lp.Delay, lp.Prebuf, lp.Ahead
 	} else if s.LatencyProfile == "auto" {
-		s.DashDelay, s.Prebuffer, s.AheadS = 60, 8, 30
+		s.DashDelay, s.Prebuffer, s.AheadS = 60, 8, 60
 	} else {
 		s.LatencyProfile = ""
+		s.DashDelay, s.AheadS = s.DashBuffer, s.DashBuffer
 	}
 }
 

@@ -310,7 +310,8 @@ type Settings struct {
 	ReconnTries    int    `json:"reconnect_attempts"`
 	StallTimeout   int    `json:"stall_timeout_s"`
 	DefaultUA      string `json:"default_user_agent"`
-	DashDelay      int    `json:"dash_live_delay_s"` // DASH live: the engine plays that far behind the live edge and downloads the gap ahead (like XUI's 60 s)
+	DashBuffer     int    `json:"dash_buffer_s"` // DASH live (Custom profile): downloaded ahead, and played as far behind the live edge
+	DashDelay      int    `json:"-"`             // the delay of the profile (latency.go)
 	HLSSegment     int    `json:"hls_segment_s"`
 	HLSList        int    `json:"hls_list_size"`
 	OnDemandWait   int    `json:"on_demand_wait_s"`
@@ -330,12 +331,13 @@ type Settings struct {
 	BackupStay    *bool `json:"backup_stay_watched"` // source 1 back: switch only once nobody watches (nil = on)
 	// ClearKey channels: a slow segment is asked a second time on another connection (off by default: twice the bandwidth)
 	HedgeClearKey *bool `json:"dash_hedge_clearkey"`
-	ProxySwitch   bool  `json:"dash_proxy_switch"` // pathhealth.go: late segments / failing proxies may go by the other proxies of the group
+	ProxySwitch   bool  `json:"dash_proxy_switch"`   // pathhealth.go: late segments / failing proxies may go by the other proxies of the group
+	ProxyFailover bool  `json:"dash_proxy_failover"` // pathhealth.go: only a proxy that fails (cannot reach the source) gives way to its group
 	// DASH buffer health manager: observe (default) | on | off
 	BufferHealth string `json:"dash_buffer_health"`
 	// memory manager (memmgr.go): RAM of the channels at most (0 = no limit, measured only)
 	MemLimitMB int `json:"stream_mem_limit_mb"`
-	// latency.go: "" (dash_live_delay_s / client_prebuffer_s as set), stability, balanced, low, auto
+	// latency.go: "" (dash_buffer_s / client_prebuffer_s as set), stability, balanced, low, auto
 	LatencyProfile string `json:"latency_profile"`
 	AheadS         int    `json:"-"`            // read-ahead of the profile (0: readAhead)
 	Adaptive       bool   `json:"mem_adaptive"` // memmgr.go: standby of unwatched channels, rings sized to the bitrate
@@ -404,7 +406,7 @@ type Settings struct {
 
 var (
 	setMu sync.RWMutex
-	set   = Settings{IdleTimeout: 60, ReconnDelay: 3, ReconnTries: 3, StallTimeout: 15, DefaultUA: "VLC/3.0.21 LibVLC/3.0.21", DashDelay: 60, HLSSegment: 4,
+	set   = Settings{IdleTimeout: 60, ReconnDelay: 3, ReconnTries: 3, StallTimeout: 15, DefaultUA: "VLC/3.0.21 LibVLC/3.0.21", DashBuffer: 30, DashDelay: 30, AheadS: 30, HLSSegment: 4,
 		HLSList: 6, OnDemandWait: 20, Prebuffer: 10, PriorityBackup: true, FloodSeconds: 2, ArchiveStopPct: 90, PrimaryCheck: 60, CaseSensitive: true, AuthFloodLimit: 10, AuthFloodSeconds: 60, BanMinutes: 15}
 )
 
@@ -435,8 +437,8 @@ func applySettings(s Settings) {
 		if s.DefaultUA != "" {
 			set.DefaultUA = s.DefaultUA
 		}
-		if s.DashDelay > 0 {
-			set.DashDelay = min(max(s.DashDelay, 6), 120)
+		if s.DashBuffer > 0 {
+			set.DashBuffer = min(max(s.DashBuffer, 6), 120)
 		}
 		if s.HLSSegment > 0 {
 			set.HLSSegment = s.HLSSegment
@@ -480,7 +482,7 @@ func applySettings(s Settings) {
 		set.AllowCC, set.BlockHosting, set.BlockVPN = s.AllowCC, s.BlockHosting, s.BlockVPN
 		set.CountryFirst = s.CountryFirst
 		set.DownRetry = max(0, s.DownRetry)
-		set.FastReconnect, set.HedgeClearKey, set.ProxySwitch = s.FastReconnect, s.HedgeClearKey, s.ProxySwitch
+		set.FastReconnect, set.HedgeClearKey, set.ProxySwitch, set.ProxyFailover = s.FastReconnect, s.HedgeClearKey, s.ProxySwitch, s.ProxyFailover
 		set.BackupStay = s.BackupStay
 		set.BufferHealth = s.BufferHealth
 		set.MemLimitMB, set.Adaptive = max(0, s.MemLimitMB), s.Adaptive

@@ -677,6 +677,8 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		case firstRound:
 		case s.DownRetry > 0:
 			delay = time.Duration(s.DownRetry) * time.Second // every source failed: the admin's pace for a down channel
+		case h.kind.Load() == "dash":
+			delay = retryAfter(h.tries - rt*len(list)) // go2rtc's pace; a viewer arriving still makes a new attempt at once
 		default:
 			// every source failed: asked again less and less often (up to 2 min) instead of every few seconds for
 			// ever, like the open source restreamers; a viewer arriving still makes a new attempt at once
@@ -692,6 +694,20 @@ func (h *Hub) loop(ctx context.Context, done chan struct{}) {
 		h.mu.Unlock()
 		h.nap(ctx, delay)
 	}
+}
+
+// retryAfter: go2rtc's pace for a source that keeps failing, by attempt after the first round: 1 s five times, 5 s
+// five times, 10 s ten times, then every minute
+func retryAfter(n int) time.Duration {
+	switch {
+	case n < 5:
+		return time.Second
+	case n < 10:
+		return 5 * time.Second
+	case n < 20:
+		return 10 * time.Second
+	}
+	return time.Minute
 }
 
 // nap waits before the next attempt; a viewer arriving on the dead channel cuts it short. A DASH channel keeps its

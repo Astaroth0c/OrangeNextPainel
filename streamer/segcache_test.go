@@ -111,8 +111,8 @@ func TestSegCacheCap(t *testing.T) {
 	}
 	d.cache["downloading"] = &segEntry{done: make(chan struct{}), urgent: make(chan struct{}), at: time.Now()}
 	sweep(d)
-	if got := d.cacheBytes.Load(); got > segCacheMax*4/5 || got < segCacheMax*4/5-int64(mb) {
-		t.Fatalf("kept %d MB, cap %d MB", got>>20, segCacheMax>>20)
+	if got := d.cacheBytes.Load(); got > segCacheMax()*4/5 || got < segCacheMax()*4/5-int64(mb) {
+		t.Fatalf("kept %d MB, cap %d MB", got>>20, segCacheMax()>>20)
 	}
 	// 250 MB -> 153 MB: the 97 played longest ago go, the 3 just played and everything ahead stay
 	for i := 0; i < 100; i++ {
@@ -174,14 +174,14 @@ func TestSegCacheBounded(t *testing.T) {
 	for i := 0; i < 400; i++ {
 		e := d.start(srv.URL+"/"+strings.Repeat("n", i%7)+string(rune('A'+i%50))+strings.Repeat("z", i/50)+".m4s", "", 10*time.Second, time.Second, 20*time.Second)
 		<-e.done
-		if b := d.cacheBytes.Load(); b > segCacheMax {
+		if b := d.cacheBytes.Load(); b > segCacheMax() {
 			t.Fatalf("segment %d: %d MB kept", i, b>>20)
 		}
 	}
 	d.mu.Lock()
 	n := len(d.cache)
 	d.mu.Unlock()
-	if n > segCacheMax>>20+1 {
+	if int64(n) > segCacheMax()>>20+1 {
 		t.Fatalf("%d segments of 1 MB kept", n)
 	}
 }

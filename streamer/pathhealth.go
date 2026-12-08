@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,7 +14,9 @@ import (
 // dash.js with several CDNs: a path that keeps failing is set aside pathExclude, its channels go by the others meanwhile (no
 // restart), and the duplicate of a late segment leaves by another path. A source that refuses another exit (401 / 403 by
 // another path) keeps its own proxy only. Settings > dash_proxy_switch (off by default): off, every channel stays on its
-// own proxy (retries and duplicates included), like 1.2.144.
+// own proxy (retries and duplicates included), like 1.2.144. Settings > dash_proxy_failover (on by default): like dash.js /
+// Shaka base URL failover, a proxy that fails (unreachable, or it cannot reach the source) gives way to the others of its
+// group, set aside 5 min; a slow proxy keeps its channels and their duplicates.
 const (
 	pathFails   = 3               // late / failed in a row on a path before it is set aside
 	pathExclude = 5 * time.Minute // ExoPlayer's exclusion of a failing base URL
@@ -75,7 +79,7 @@ func (s *pathState) load() float64 {
 // pathsOf: the channel's own proxy then the others of its group (current list: the panel may change it while it plays)
 func (d *dashSession) pathsOf() []string {
 	ps := []string{d.c.Proxy}
-	if d.alts == nil || !cfg().ProxySwitch || d.altRefused.Load() || d.c.Proxy == "" {
+	if d.alts == nil || !cfg().ProxySwitch && !cfg().ProxyFailover || d.altRefused.Load() || d.c.Proxy == "" {
 		return ps
 	}
 	for _, a := range d.alts() {
@@ -118,6 +122,9 @@ func (d *dashSession) primaryPath() string {
 
 // hedgePath: another path for the duplicate (the same one when the channel has no group)
 func (d *dashSession) hedgePath(primary string) string {
+	if !cfg().ProxySwitch {
+		return primary // failover only: a duplicate is about lateness, it stays on the channel's path
+	}
 	if p, ok := bestPath(d.pathsOf(), primary); ok {
 		return p
 	}
@@ -140,10 +147,32 @@ func (d *dashSession) pathResult(p string, err error, took time.Duration) {
 	case p != d.c.Proxy && (httpCode(err) == 401 || httpCode(err) == 403):
 		d.altRefused.Store(true) // the source wants its own exit (address-bound links): no other path for this channel
 	case errors.Is(err, errLate) || httpCode(err) == 0 && !errors.Is(err, context.Canceled) && !errors.Is(err, errNoKey):
+		sw := cfg().ProxySwitch
+		if !sw && !proxyDown(err) {
+			return // failover only: late or slow is not a failure of the proxy
+		}
 		if len(d.pathsOf()) > 1 && pathOf(p).fail() { // nothing to set aside for when the channel has a single path
-			streamEvent(d.c.ID, "warning", "a source proxy keeps answering late: its channels go by the other proxies of its group for 5 min")
+			msg := "a source proxy keeps answering late: its channels go by the other proxies of its group for 5 min"
+			if !sw {
+				msg = "a source proxy cannot reach the source (" + shortErr(err).Error() + "): its channels go by the other proxies of its group for 5 min"
+			}
+			streamEvent(d.c.ID, "warning", msg)
 		}
 	}
+}
+
+// proxyDown: the proxy itself failed, not the source being slow: it cannot be reached (proxyconnect), or it answers the
+// tunnel request with 502 / 503 / 504 (it could not reach the source: a WARP tunnel without Internet)
+func proxyDown(err error) bool {
+	if err == nil || httpCode(err) != 0 {
+		return false
+	}
+	var oe *net.OpError
+	if errors.As(err, &oe) && oe.Op == "proxyconnect" {
+		return true
+	}
+	s := err.Error()
+	return strings.HasSuffix(s, "Bad Gateway") || strings.HasSuffix(s, "Service Unavailable") || strings.HasSuffix(s, "Gateway Timeout")
 }
 
 // errLate: beaten by the same request on another path

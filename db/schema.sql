@@ -926,8 +926,11 @@ ON CONFLICT (key) DO NOTHING;
 WITH m AS (INSERT INTO settings(key, value) VALUES ('prebuffer_default_10', 'true') ON CONFLICT (key) DO NOTHING RETURNING key)
 UPDATE settings SET value = '10' WHERE key = 'client_prebuffer_s' AND value = '4' AND EXISTS (SELECT 1 FROM m);
 
--- 1.2.111: DASH live plays 60 s behind the live edge (the gap downloads ahead), like XUI's MPD proxy
-INSERT INTO settings(key, value) VALUES ('dash_live_delay_s', '60') ON CONFLICT (key) DO NOTHING;
+-- 1.3.6: a proxy that fails (cannot reach the source) gives way to the others of its group; slowness does not
+INSERT INTO settings(key, value) VALUES ('dash_proxy_failover', 'true') ON CONFLICT (key) DO NOTHING;
+-- 1.3.6: the DASH buffer (dash_buffer_s, 30 s) replaces the DASH live delay: downloaded ahead, played as far behind live
+INSERT INTO settings(key, value) VALUES ('dash_buffer_s', '30') ON CONFLICT (key) DO NOTHING;
+DELETE FROM settings WHERE key = 'dash_live_delay_s';
 -- 1.2.124: ClearKey channels download each segment once (the duplicate download is an option: twice the bandwidth)
 INSERT INTO settings(key, value) VALUES ('dash_hedge_clearkey', 'false') ON CONFLICT (key) DO NOTHING;
 -- 1.2.144: the duplicate download is back on ClearKey channels, only for a segment at risk of coming too late (about 10 % of
@@ -1220,7 +1223,7 @@ CREATE TRIGGER np_sync_u AFTER UPDATE OF username, password, owner_id, expires_a
             NEW.lock_ip, NEW.lock_ua, NEW.is_restreamer, NEW.is_trial, NEW.force_server_id, NEW.isp_lock, NEW.isp_asn, NEW.force_proxy))
   EXECUTE FUNCTION np_sync_row();
 
--- NexStream phase 2: latency profile ("custom" = dash_live_delay_s / client_prebuffer_s as set), buffer health measured
+-- NexStream phase 2: latency profile ("custom" = dash_buffer_s / client_prebuffer_s as set), buffer health measured
 -- and shown only, memory manager accounting only (no limit, no standby) until turned on
 INSERT INTO settings(key, value) VALUES ('latency_profile', '"custom"'), ('dash_buffer_health', '"observe"'), ('stream_mem_limit_mb', '0'),
   ('mem_adaptive', 'false') ON CONFLICT (key) DO NOTHING;

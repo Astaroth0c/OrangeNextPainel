@@ -11,10 +11,10 @@ func TestApplyProfile(t *testing.T) {
 		delay, prebuf, ahead int
 		keep                 string
 	}{
-		{"", 45, 7, 0, ""}, {"custom", 45, 7, 0, ""}, {"stability", 60, 10, 30, "stability"}, {"balanced", 36, 8, 24, "balanced"},
-		{"low", 20, 6, 10, "low"}, {"auto", 60, 8, 30, "auto"}, {"bogus", 45, 7, 0, ""},
+		{"", 45, 7, 45, ""}, {"custom", 45, 7, 45, ""}, {"stability", 60, 10, 60, "stability"}, {"balanced", 36, 8, 36, "balanced"},
+		{"low", 20, 6, 20, "low"}, {"auto", 60, 8, 60, "auto"}, {"bogus", 45, 7, 45, ""},
 	} {
-		s := Settings{DashDelay: 45, Prebuffer: 7, LatencyProfile: c.name, AheadS: 99}
+		s := Settings{DashBuffer: 45, DashDelay: 99, Prebuffer: 7, LatencyProfile: c.name, AheadS: 99}
 		applyProfile(&s)
 		if s.DashDelay != c.delay || s.Prebuffer != c.prebuf || s.AheadS != c.ahead || s.LatencyProfile != c.keep {
 			t.Fatalf("%q: delay %d prebuf %d ahead %d profile %q", c.name, s.DashDelay, s.Prebuffer, s.AheadS, s.LatencyProfile)

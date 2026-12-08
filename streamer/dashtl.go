@@ -585,14 +585,14 @@ func (d *dashSession) start(u, rng string, budget, slow, playIn time.Duration) *
 	return e
 }
 
-// segCacheMax: RAM of one channel's segments at most (a 4K channel read 30 s ahead fits)
-const segCacheMax = 192 << 20
+// segCacheMax: RAM of one channel's segments at most (192 MB per 30 s of read-ahead: a 4K channel fits)
+func segCacheMax() int64 { return max(192<<20, int64(192<<20)*int64(aheadWin())/int64(readAhead)) }
 
-// sweepLocked (d.mu held): a played segment goes after usedKeep, any segment after readAhead + 45 s (what was downloaded
+// sweepLocked (d.mu held): a played segment goes after usedKeep, any segment after the read-ahead + 45 s (what was downloaded
 // ahead stays until played); past segCacheMax the played ones go first (oldest first), then the ones that play last.
 // A segment still downloading holds no data: not counted, removed only by time (its download ends with its deadline)
 func (d *dashSession) sweepLocked(now time.Time) {
-	keep := readAhead + 45*time.Second
+	keep := max(readAhead, aheadWin()) + 45*time.Second
 	played := d.keepPlayed(now)
 	d.sweepRendLocked(now, played)
 	type held struct {
@@ -625,7 +625,7 @@ func (d *dashSession) sweepLocked(now time.Time) {
 		default:
 		}
 	}
-	if total > segCacheMax {
+	if total > segCacheMax() {
 		slices.SortFunc(done, func(a, b held) int {
 			if ap, bp := !a.e.used.IsZero(), !b.e.used.IsZero(); ap != bp {
 				if ap {
@@ -638,7 +638,7 @@ func (d *dashSession) sweepLocked(now time.Time) {
 			return b.e.needAt().Compare(a.e.needAt())
 		})
 		for _, x := range done {
-			if total <= segCacheMax*4/5 {
+			if total <= segCacheMax()*4/5 {
 				break
 			}
 			delete(d.cache, x.k)
@@ -778,6 +778,7 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 		}
 	}()
 	var lastPath string
+	var lastErr error
 	netFail := false
 	for try := 0; ; try++ {
 		// one place of the server per attempt: a segment waiting before its next try does not hold one
@@ -790,7 +791,7 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 		}
 		// asked again after a network failure: by another proxy of the group when there is one (dash.js / Shaka base URL failover)
 		primary := d.primaryPath()
-		if try > 0 && netFail {
+		if try > 0 && (netFail && cfg().ProxySwitch || proxyDown(lastErr)) {
 			if p, ok := bestPath(d.pathsOf(), lastPath); ok {
 				primary = p
 			}
@@ -809,19 +810,19 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 			return b, nil
 		}
 		e.fail(err)
-		netFail = httpCode(err) == 0
+		lastErr, netFail = err, httpCode(err) == 0
 		if !d.again(err) {
 			return nil, err
 		}
 		left := time.Until(by)
-		wait := backoffJitter(min(try, 3), err)
+		wait := backoffJitter(min(try, 3)+1, err) // Shaka: 1 s x 2, fuzz 0.5
 		// network trouble while a player waits for it: asked again about every second, like a rebuffering player, and
 		// at once when a player starts waiting (not at the end of a long backoff: the picture stays frozen meanwhile)
 		var wake <-chan struct{}
 		if netFail {
 			select {
 			case <-e.urgent:
-				wait = min(wait, backoffJitter(0, err))
+				wait = min(wait, backoffJitter(1, err))
 			default:
 				wake = e.urgent
 			}
@@ -1319,6 +1320,9 @@ func (h *Hub) pullDASH(ctx context.Context, src, at string, c *Content, onData f
 func (h *Hub) bridge(ctx context.Context) (stop func()) {
 	o := h.dout
 	stall := time.Duration(cfg().StallTimeout) * time.Second
+	if lp := h.lat.Load(); lp != nil {
+		stall = dryHold(stall, time.Duration(lp.Delay)*time.Second)
+	}
 	if o == nil || !o.started || o.paceWall.IsZero() || time.Since(o.realAt) >= stall {
 		return func() {}
 	}
@@ -1449,7 +1453,7 @@ func (p *dashPull) run(ctx context.Context) error {
 				pos = pc.end
 				continue
 			}
-			e := p.failed(pc, err, stall, i >= len(lead)-3, adBreak(lead, i))
+			e := p.failed(pc, err, dryHold(stall, delay), i >= len(lead)-3, adBreak(lead, i))
 			if errors.Is(e, errJump) {
 				pos = periodAfter(lead, i)
 				continue
@@ -1578,8 +1582,9 @@ func (p *dashPull) frozen(pc piece) []muxSample {
 // fetch: the samples of the lead piece, then a wait until it is due; once the output is paced, a piece not
 // there at its time (+ grace, taken from the viewers' prebuffer) is given up so the stream goes on. A piece late
 // before it is even asked for (a stall, a reconnect: the viewers ran dry) is not given up for it: like a player
-// rebuffering, it is waited for (up to the stall timeout) and the output goes on from it (p.dry); past maxBehind
-// (far: a jump is possible) errBehind
+// rebuffering, it is waited for (the channel's buffer, the stall timeout at least: no restart of the channel, which
+// would ask the manifest, init and keys again) and the output goes on from it (p.dry); past maxBehind (far: a jump is
+// possible) errBehind
 func (p *dashPull) fetch(ctx context.Context, pc piece, delay, prebuf, grace, stall time.Duration, far bool) (*mp4Track, []mp4Sample, error) {
 	o := p.o
 	p.deadline = time.Time{}
@@ -1602,9 +1607,13 @@ func (p *dashPull) fetch(ctx context.Context, pc piece, delay, prebuf, grace, st
 	}
 	if at < o.paceOut || p.dry {
 		// filling the prebuffer (nobody waits on it yet) or rebuffering: as long as the source takes, up to the stall
-		// timeout; a rebuffer shows the last picture meanwhile (for a stall timeout at most: a channel really down
-		// goes quiet, so viewers and the panels relaying it see it)
-		end := p.lastOK.Add(stall)
+		// timeout (a rebuffer: the buffer's length, see dryHold); a rebuffer shows the last picture meanwhile (that
+		// long at most: a channel really down goes quiet, so viewers and the panels relaying it see it)
+		hold := stall
+		if p.dry {
+			hold = dryHold(stall, delay)
+		}
+		end := p.lastOK.Add(hold)
 		for {
 			by := time.Now().Add(time.Second)
 			if end.Before(by) {
@@ -1620,7 +1629,7 @@ func (p *dashPull) fetch(ctx context.Context, pc piece, delay, prebuf, grace, st
 			if !waited {
 				sleepCtx(ctx, time.Until(by)) // a download that gave up (network trouble): asked again, a second later
 			}
-			if p.dry && time.Since(o.realAt) < stall {
+			if p.dry && time.Since(o.realAt) < hold {
 				p.still()
 			}
 		}
@@ -1640,6 +1649,10 @@ func (p *dashPull) fetch(ctx context.Context, pc piece, delay, prebuf, grace, st
 }
 
 var errSegLate = errors.New("segment late")
+
+// dryHold: how long a DASH channel waits for its source on the last picture before it restarts: the buffer's length
+// (its live delay), like a player rebuffering on its position, and the stall timeout at least
+func dryHold(stall, delay time.Duration) time.Duration { return max(stall, delay) }
 
 // errBehind: the output ran dry with the margin to live past maxBehind (a stuck position cannot hold the channel
 // either: the margin grows past it while it waits)
@@ -1831,7 +1844,7 @@ func (p *dashPull) ahead(lead []piece, i int, win time.Duration) {
 	}
 }
 
-// window: what is downloaded ahead now, the delay's share (readAhead) or less when the memory manager caps it
+// window: what is downloaded ahead now, the profile's read-ahead (the delay) or less when the memory manager caps it
 func (p *dashPull) window(delay time.Duration) time.Duration {
 	w := min(delay, readAhead)
 	if p.lat.Ahead > 0 {
@@ -1848,8 +1861,8 @@ func (p *dashPull) window(delay time.Duration) time.Duration {
 // failed: a lead piece could not be had in time; skipped, unless the channel is clearly down
 var errJump = errors.New("start further")
 
-// readAhead: how much of the delay is downloaded in advance (RAM: ~1 MB/s per 1080p channel); the rest of the
-// delay is margin (manifest outages, segments long published); usedKeep: a played segment stays for HLS viewers
+// readAhead: the read-ahead when none is set, and the unit of the segment cache (RAM: ~1 MB/s per 1080p channel);
+// usedKeep: a played segment stays for HLS viewers
 const (
 	readAhead = 30 * time.Second
 	usedKeep  = 15 * time.Second

@@ -49,7 +49,8 @@ func hardErr(err error) bool {
 	if errors.As(err, &de) && de.IsNotFound {
 		return true
 	}
-	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH)
+	// the source's own refusal; the channel's proxy refusing is a failing proxy (pathhealth.go), worth another try
+	return !proxyDown(err) && (errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.ENETUNREACH))
 }
 
 // transient: worth asking again (timeout, reset, overloaded or rate-limited source), not a refused or missing file

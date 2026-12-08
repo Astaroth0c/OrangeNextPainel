@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -197,5 +200,127 @@ func TestProxySwitchSetting(t *testing.T) {
 		if cfg().ProxySwitch != c.want {
 			t.Fatalf("%s: switching %v", c.js, cfg().ProxySwitch)
 		}
+	}
+}
+
+func setFailover(t *testing.T, on bool) {
+	setMu.Lock()
+	old := set.ProxyFailover
+	set.ProxyFailover = on
+	setMu.Unlock()
+	t.Cleanup(func() { setMu.Lock(); set.ProxyFailover = old; setMu.Unlock() })
+}
+
+// a proxy address nobody listens on (a proxy server that is down)
+func deadProxy(t *testing.T) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := "http://" + l.Addr().String()
+	l.Close()
+	return u
+}
+
+// what counts as a failing proxy: unreachable, or its tunnel refused with 502 (a WARP tunnel without Internet); not a
+// source answering 502, not a slow answer
+func TestProxyDownKinds(t *testing.T) {
+	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(502) }))
+	defer gw.Close()
+	for _, c := range []struct {
+		proxy string
+		want  bool
+	}{{gw.URL, true}, {deadProxy(t), true}} {
+		pu, _ := url.Parse(c.proxy)
+		cl := &http.Client{Transport: &http.Transport{Proxy: http.ProxyURL(pu)}, Timeout: 5 * time.Second}
+		_, err := cl.Get("https://source.invalid/seg.m4s")
+		if err == nil || proxyDown(err) != c.want {
+			t.Fatalf("proxy %s: %v, proxyDown %v", c.proxy, err, proxyDown(err))
+		}
+	}
+	if proxyDown(&statusErr{code: 502}) || proxyDown(context.DeadlineExceeded) || proxyDown(errors.New("unexpected EOF")) {
+		t.Fatal("a source's 502, a timeout or a cut download counted as a failing proxy")
+	}
+}
+
+// failover only: a channel whose proxy is down gets its segment by another proxy of the group within one retry, the dead
+// proxy is set aside after 3 failures and the channel's requests go by the other one
+func TestProxyFailoverDead(t *testing.T) {
+	setSwitch(t, false)
+	setFailover(t, true)
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("seg")) }))
+	defer src.Close()
+	var okHits atomic.Int32
+	dead, alive := deadProxy(t), fwdProxy(t, 0, &okHits)
+	d := groupSession(src.URL, dead, alive)
+	t0 := time.Now()
+	b, err := d.load(context.Background(), src.URL+"/1.m4s", "", 10*time.Second, 2*time.Second)
+	if err != nil || string(b) != "seg" || time.Since(t0) > 3*time.Second || okHits.Load() != 1 {
+		t.Fatalf("segment by the group: %q %v after %v, other proxy asked %d", b, err, time.Since(t0), okHits.Load())
+	}
+	for i := 0; i < 2; i++ {
+		d.hedged(context.Background(), src.URL+"/2.m4s", "", 3*time.Second, time.Second, nil)
+	}
+	if !pathOf(dead).excluded() || d.primaryPath() != alive {
+		t.Fatalf("dead proxy set aside %v, primary %q", pathOf(dead).excluded(), d.primaryPath())
+	}
+	if b, err := d.hedged(context.Background(), src.URL+"/3.m4s", "", 3*time.Second, time.Second, nil); err != nil || string(b) != "seg" {
+		t.Fatalf("after set aside: %q %v", b, err)
+	}
+}
+
+// failover only: a slow proxy is not a failing one, the channel and its duplicates stay on it
+func TestProxyFailoverSlowStays(t *testing.T) {
+	setSwitch(t, false)
+	setFailover(t, true)
+	src := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("seg")) }))
+	defer src.Close()
+	var slowHits, fastHits atomic.Int32
+	slow := fwdProxy(t, 300*time.Millisecond, &slowHits)
+	fast := fwdProxy(t, 0, &fastHits)
+	d := groupSession(src.URL, slow, fast)
+	for i := 0; i < 4; i++ {
+		if b, err := d.hedged(context.Background(), src.URL+"/1.m4s", "", 10*time.Second, 50*time.Millisecond, nil); err != nil || string(b) != "seg" {
+			t.Fatalf("segment %d: %q %v", i, b, err)
+		}
+	}
+	if fastHits.Load() != 0 || pathOf(slow).excluded() || d.primaryPath() != slow || d.hedgePath(slow) != slow {
+		t.Fatalf("own %d, other %d, set aside %v, primary %q", slowHits.Load(), fastHits.Load(), pathOf(slow).excluded(), d.primaryPath())
+	}
+}
+
+// go2rtc's pace for a dead DASH channel, and Shaka's 1 s x 2 (fuzz 0.5) between the tries of a segment
+func TestRetryPaces(t *testing.T) {
+	for n, want := range map[int]time.Duration{1: time.Second, 4: time.Second, 5: 5 * time.Second, 9: 5 * time.Second, 10: 10 * time.Second, 19: 10 * time.Second, 20: time.Minute, 500: time.Minute} {
+		if got := retryAfter(n); got != want {
+			t.Fatalf("attempt %d: %v, want %v", n, got, want)
+		}
+	}
+	for try, base := range []time.Duration{time.Second, 2 * time.Second, 4 * time.Second} {
+		for i := 0; i < 200; i++ {
+			if w := backoffJitter(try+1, errors.New("timeout")); w < base/2 || w > base*3/2 {
+				t.Fatalf("try %d: %v outside %v +- 50 %%", try, w, base)
+			}
+		}
+	}
+}
+
+// a ClearKey channel whose proxy is down plays by another proxy of its group (manifest, init, key and segments), and the
+// dead proxy is set aside
+func TestProxyFailoverChannel(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	setSwitch(t, false)
+	setFailover(t, true)
+	o := newCencOrigin(t, 1500)
+	var hits atomic.Int32
+	dead, alive := deadProxy(t), fwdProxy(t, 0, &hits)
+	id := int64(9701)
+	h := getHub(id, Content{ID: id, Sources: []string{o.url()}, Enabled: true, DRMKeys: cencKID + ":" + cencKey, Proxy: dead, ProxyAlts: []string{alive}})
+	t.Cleanup(func() { stopHub(id, true) })
+	waitPlaying(t, h, 15*time.Second)
+	if hits.Load() == 0 || !pathOf(dead).excluded() {
+		t.Fatalf("other proxy asked %d times, dead one set aside %v", hits.Load(), pathOf(dead).excluded())
 	}
 }

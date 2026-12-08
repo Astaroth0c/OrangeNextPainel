@@ -78,6 +78,7 @@ func TestRenditionOnce(t *testing.T) {
 // a viewer leaving does not stop the conversion the others wait for; an error reaches every waiter and is answered
 // from memory for rendFailTTL (no new download), then asked again
 func TestRenditionWaitersAndErrors(t *testing.T) {
+	testSettings(t, func(s *Settings) { s.DashDelay = 60 }) // 60 s behind, 30 s read ahead: the newest segments are not downloaded ahead
 	o := newCencOrigin(t, 1500)
 	var refuse, slow atomic.Int64
 	refuse.Store(-1)

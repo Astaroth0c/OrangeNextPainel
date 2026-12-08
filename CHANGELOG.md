@@ -3,6 +3,27 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.3.6
+
+### Changed
+- **Settings > Streaming > DASH buffer (seconds)** replaces the DASH live delay (requested): DASH / ClearKey channels
+  download that many seconds ahead and play the same number of seconds behind live, from 6 to 120 s (30 s after the
+  update). A source that sends nothing for less than the buffer no longer reaches the viewers: before, the read-ahead
+  stopped at 30 s whatever the delay. About 1 MB of RAM per second for each 1080p channel; the segment cache of a
+  channel grows with it. The latency profiles do the same: Stability 60 s, Balanced 36 s, Low 20 s, buffer and delay.
+- **DASH / ClearKey: no restart on a late segment.** When the buffer runs dry, a channel now waits on its last picture
+  for the buffer's length (the stall timeout at least) on the same session and position, like dash.js, Shaka and
+  ExoPlayer rebuffering, instead of restarting the whole channel after the stall timeout (manifest, init and keys asked
+  again through the slow path). It plays on the moment the segment arrives.
+- **Settings > Streaming > Proxy failover (failures only)**, on by default: a channel whose proxy fails (unreachable,
+  or Bad Gateway because it cannot reach the source, e.g. a WARP tunnel without Internet) goes by another proxy of its
+  group, and the failing proxy is set aside 5 min (dash.js / Shaka base URL failover). A slow proxy keeps its channels
+  and their duplicates; "Proxy switching inside a proxy group" (also on lateness) stays off by default. A proxy that
+  refuses the connection no longer counts as the source refusing it.
+- DASH segment retries follow Shaka (1 s, 2 s, 4 s, fuzz 0.5; the manifest keeps dash.js' quick retries) and a DASH channel whose sources all failed is asked again like
+  go2rtc (1 s five times, 5 s five times, 10 s ten times, then every minute instead of up to 2 min).
+
+
 ## 1.3.5
 
 ### New

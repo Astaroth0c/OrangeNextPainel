@@ -782,6 +782,7 @@ func (d *dashSession) refresh(ctx context.Context) error {
 // balancer sending each request to another CDN edge would change every segment URL; it fails -> the source's address
 func (d *dashSession) fetchManifest(ctx context.Context) ([]byte, string, string, error) {
 	var date string
+	down := ""
 	get := func(u string) ([]byte, string, error) {
 		req, err := newUpstreamReq("GET", u, &d.c)
 		if err != nil {
@@ -790,8 +791,16 @@ func (d *dashSession) fetchManifest(ctx context.Context) ([]byte, string, string
 		rctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		p := d.primaryPath()
+		if p == down {
+			if alt, ok := bestPath(d.pathsOf(), p); ok {
+				p = alt // its proxy failed a moment ago: the next try by another of its group
+			}
+		}
 		resp, err := chanClient(p, d.c.ID).Do(req.WithContext(rctx))
 		if err != nil {
+			if proxyDown(err) {
+				down = p
+			}
 			d.pathResult(p, err, 0)
 			return nil, "", shortErr(err)
 		}
