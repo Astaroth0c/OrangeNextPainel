@@ -33,6 +33,35 @@ services; opens the ports in ufw when ufw is active; starts everything and print
 Running it again on an installed server updates it: ports, data and passwords are kept, the engine is only restarted
 when its binary changed.
 
+## When the install command fails
+
+| Message | Cause | Fix |
+|---|---|---|
+| `curl: (60) SSL certificate problem`, `certificate is not yet valid`, `certificate has expired` | the server's clock is wrong, or its trusted certificates are missing / too old | `sudo apt-get update && sudo apt-get install -y --reinstall ca-certificates && sudo timedatectl set-ntp true`, check `date`, run the command again |
+| `curl: (77) error setting certificate` | the trusted certificates are missing | same as above |
+| `curl: command not found` | curl is not installed | `sudo apt-get update && sudo apt-get install -y curl ca-certificates` |
+| `curl: (6) Could not resolve host`, `(7) Failed to connect`, `(35) ... reset by peer` | GitHub is unreachable or blocked from this server (DNS, firewall, provider, country) | fix the DNS / firewall, or [install without access to GitHub](#install-without-access-to-github) |
+| `Ubuntu 22.04 or 24.04 is required` | another system | reinstall the server with Ubuntu 22.04 or 24.04 |
+
+Once it runs, the installer repairs these HTTPS problems itself: when a download is refused it sets the clock from the
+internet and puts the trusted certificates back (from Ubuntu's own mirrors, whose packages are signed), then tries
+again. GitHub only answers over HTTPS (`http://` is redirected to `https://`), so there is no plain HTTP install: it
+would not be safe anyway, whoever sits between the server and GitHub could change what runs as root. Plain HTTP is only
+used where what comes is checked: the PostgreSQL repository (its key is checked against its fingerprint, apt checks
+every package) and the public IP address shown at the end.
+
+### Install without access to GitHub
+
+On another computer, download `nexpanel-linux-amd64.tar.gz` and `install.sh` from the
+[latest release](https://github.com/Mightyjay396/nexpanel/releases/latest), copy both to the server (for example with
+`scp`), then on the server:
+
+```bash
+sudo bash install.sh --file nexpanel-linux-amd64.tar.gz
+```
+
+The server still needs Ubuntu's package mirrors and the PostgreSQL repository (both work over HTTP).
+
 ## Ports
 
 | Port | Listens on | |

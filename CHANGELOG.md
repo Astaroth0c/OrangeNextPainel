@@ -3,6 +3,31 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.5.1
+
+### Fixed
+- **Adaptive quality (beta) measured the connection too low and went down further than needed.** The engine downloads
+  several segments of a channel at once, and each one only gets its share of the connection: on 3 Mb/s with 4 at once,
+  each saw 0.75 Mb/s, so a channel offering 180p / 480p / 720p fell to 180p. The bandwidth is now measured for the
+  whole channel (all its downloads together, as the bytes come), so on 3 Mb/s it goes straight to 480p, then up again
+  or further down as the connection changes.
+- Adaptive quality no longer goes down when the connection is not the cause: a short buffer kept short by the source
+  itself (segments published late, a short live window) is not helped by a lower quality, and the quality now stays.
+- **The installer repairs a server that refuses HTTPS** (GitHub #10): when a download fails on the certificate or the
+  secure connection, it sets the server's clock from the internet when it is wrong and puts the trusted certificates
+  back (from Ubuntu's own mirrors), then tries again. GitHub only answers over HTTPS, so there is no plain HTTP install
+  (it would not be safe either); when PostgreSQL's site refuses HTTPS, its repository is used over HTTP, its key being
+  checked against its known fingerprint and every package by apt. When GitHub cannot be reached at all, the installer
+  explains how to install from the downloaded files (`--file`). See "When the install command fails" in
+  docs/installation.md.
+
+### Changed
+- Adaptive quality: going down picks a quality that leaves room to fill the buffer again (80% of the bandwidth at
+  most); downloads of the quality left that are still far from done are dropped, so the new quality comes sooner; one
+  more step down follows after 2 s when the buffer is almost empty; going up needs the bandwidth held over the last
+  minute (a short burst no longer takes it up); a channel that reconnects to the same source within 2 minutes starts
+  again at the quality it had, not at the top one.
+
 ## 1.5.0
 
 ### Added

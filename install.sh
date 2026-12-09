@@ -115,6 +115,49 @@ fi
 
 T=$(mktemp -d)
 
+# ---- downloads ----
+# GitHub serves NexPanel only over HTTPS (http:// is redirected to https://), so there is no plain HTTP way to it, and
+# none would be safe: whoever sits between the server and GitHub could change what runs here as root. When a server
+# refuses HTTPS, the usual causes are fixed once (its clock, its trusted certificates), then the download is retried.
+# Plain HTTP is only used where what comes is checked anyway: the signed PostgreSQL packages, the public IP shown.
+TLS_FIXED=0
+tls_fix() {
+  [ "$TLS_FIXED" = 0 ] || return 1
+  TLS_FIXED=1
+  warn "this server refuses HTTPS ($1): checking its clock and its trusted certificates"
+  local d web off
+  d=$(curl -sI --max-time 10 http://archive.ubuntu.com/ 2>/dev/null | tr -d '\r' | sed -n 's/^[Dd]ate: //p' | head -1 || true)
+  if [ -n "$d" ] && web=$(date -d "$d" +%s 2>/dev/null); then
+    off=$(( $(date +%s) - web )); off=${off#-}
+    if [ "$off" -gt 300 ]; then
+      warn "the server clock is wrong by $off s (it says $(date -u '+%F %T') UTC, the internet $d): setting it"
+      timedatectl set-ntp true >/dev/null 2>&1 || true
+      date -s "$d" >/dev/null 2>&1 || warn "the clock could not be set here: set it (timedatectl / your provider's panel), then run the installer again"
+    fi
+  fi
+  # Ubuntu's own mirrors answer over HTTP (their packages are signed): the certificates can always be put back
+  apt-get update -qq >/dev/null 2>&1 || true
+  apt-get install -y -qq --reinstall ca-certificates >/dev/null 2>&1 || true
+  update-ca-certificates >/dev/null 2>&1 || true
+}
+# fetch URL FILE: over HTTPS; once more after tls_fix when it is HTTPS itself that failed (handshake, certificate)
+fetch() {
+  local rc=0 err
+  err=$(curl -fsSL --retry 3 -o "$2" "$1" 2>&1) || rc=$?
+  [ "$rc" != 0 ] || return 0
+  case "$rc" in
+    35|51|53|54|58|59|60|64|66|77|80|82|83|90|91)
+      if tls_fix "curl error $rc"; then
+        err=$(curl -fsSL --retry 3 -o "$2" "$1" 2>&1) && return 0
+      fi ;;
+  esac
+  printf '%s\n' "$err" >&2
+  return 1
+}
+offline_hint() {
+  printf 'Without HTTPS to GitHub from this server: on another computer download nexpanel-linux-amd64.tar.gz and install.sh\nfrom https://github.com/%s/releases, copy both here, then run: sudo bash install.sh --file nexpanel-linux-amd64.tar.gz\n' "$REPO" >&2
+}
+
 # ---- release ----
 if [ -n "$FILE" ]; then
   [ -f "$FILE" ] || die "file not found: $FILE"
@@ -123,8 +166,8 @@ else
   command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null; }
   if [ "$VERSION" = latest ]; then BASE="https://github.com/$REPO/releases/latest/download"; else BASE="https://github.com/$REPO/releases/download/$VERSION"; fi
   say "Downloading NexPanel ($VERSION)"
-  curl -fsSL --retry 3 -o "$T/nexpanel.tar.gz" "$BASE/nexpanel-linux-amd64.tar.gz" || die "download failed: $BASE/nexpanel-linux-amd64.tar.gz"
-  if curl -fsSL --retry 3 -o "$T/SHA256SUMS" "$BASE/SHA256SUMS"; then
+  fetch "$BASE/nexpanel-linux-amd64.tar.gz" "$T/nexpanel.tar.gz" || { offline_hint; die "download failed: $BASE/nexpanel-linux-amd64.tar.gz"; }
+  if fetch "$BASE/SHA256SUMS" "$T/SHA256SUMS" 2>/dev/null; then
     (cd "$T" && sed 's/nexpanel-linux-amd64.tar.gz/nexpanel.tar.gz/' SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch, download again"
   fi
 fi
@@ -146,8 +189,17 @@ if [ -n "$PKGS" ]; then
 fi
 if [ ! -x /usr/lib/postgresql/17/bin/postgres ]; then
   install -d /usr/share/postgresql-common/pgdg
-  curl -fsSL -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
-  echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(os VERSION_CODENAME)-pgdg main" > /etc/apt/sources.list.d/pgdg.list
+  PGK=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+  PGDG=https://apt.postgresql.org/pub/repos/apt
+  if ! fetch https://www.postgresql.org/media/keys/ACCC4CF8.asc "$PGK" 2>/dev/null; then
+    warn "PostgreSQL's site refuses HTTPS here: its repository is used over HTTP (its key is checked below, apt checks every package)"
+    PGDG=http://apt.postgresql.org/pub/repos/apt
+    curl -fsSL --retry 3 -o "$PGK" "$PGDG/ACCC4CF8.asc" || die "the PostgreSQL repository cannot be reached from this server"
+  fi
+  install -d -m 700 "$T/gpg"
+  [ "$(gpg --homedir "$T/gpg" --show-keys --with-colons "$PGK" 2>/dev/null | awk -F: '$1 == "fpr" {print $10; exit}')" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 ] ||
+    die "the PostgreSQL repository key is not the expected one (B97B0AFC...ACCC4CF8): download stopped"
+  echo "deb [signed-by=$PGK] $PGDG $(os VERSION_CODENAME)-pgdg main" > /etc/apt/sources.list.d/pgdg.list
   apt-get update -qq
   apt-get install -y -qq postgresql-17 >/dev/null
 fi
@@ -168,7 +220,7 @@ install -d -m 755 /var/lib/nexpanel-update /var/lib/nexpanel-action
 
 gen() { head -c 96 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c "$1"; }
 if [ ! -f "$ENV_FILE" ]; then
-  IP=$(curl -4fs --max-time 5 https://api.ipify.org || true)
+  IP=$(curl -4fs --max-time 5 https://api.ipify.org || curl -4fs --max-time 5 http://api.ipify.org || true)
   [ -n "$IP" ] || IP=$(hostname -I | awk '{print $1}')
   cat > "$ENV_FILE" <<EOF
 NP_DB_HOST=127.0.0.1

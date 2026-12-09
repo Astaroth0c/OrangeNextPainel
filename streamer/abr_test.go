@@ -4,7 +4,9 @@ import (
 	"encoding/xml"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -237,11 +239,13 @@ func TestAbrFrameRate(t *testing.T) {
 	low60 := []*dashRep{q(540, 60, 2.5), q(720, 30, 3), q(1080, 60, 6)}
 	tiny60 := []*dashRep{q(360, 60, 1), q(720, 30, 3), q(1080, 60, 6)}
 	for _, x := range []c{
-		{"telus no 60 fps under 1080p", telus, 3, mb(4.5), true, 2},
+		{"telus no 60 fps under 1080p", telus, 3, mb(5), true, 2},
+		{"3 Mb/s: 480p", telus, 3, mb(3), true, 1},
+		{"3 Mb/s from 720p: 480p", telus, 2, mb(3), true, 1},
 		{"telus nothing fits", telus, 3, mb(0.3), true, 0},
-		{"sports 720p60 fits", sports, 3, mb(5), true, 2},
+		{"sports 720p60 fits", sports, 3, mb(6), true, 2},
 		{"sports unknown bandwidth", sports, 3, 0, false, 2},
-		{"sports only 30 fps fits", sports, 3, mb(3.5), true, 1},
+		{"sports only 30 fps fits", sports, 3, mb(4), true, 1},
 		{"540p60 before 720p30", low60, 2, 0, false, 0},
 		{"360p60 is too small for 720p30", tiny60, 2, 0, false, 1},
 		{"from 30 fps: plain step", sports, 1, 0, false, 0},
@@ -268,5 +272,235 @@ func TestAbrFrameRate(t *testing.T) {
 		if got := stepUp(x.l, x.k, x.est, x.known, x.fail); got != x.up {
 			t.Errorf("%s: up to %d, want %d", x.name, got, x.up)
 		}
+	}
+}
+
+// the estimate is the connection's speed even when several downloads share it (each only gets its share), and
+// stays the download's own speed when they run one at a time; a short burst does not make the up estimate jump
+func TestBwEstShared(t *testing.T) {
+	now := time.Unix(1000, 0)
+	b := &bwEst{clock: func() time.Time { return now }}
+	at := func(ms int) { now = time.Unix(1000, 0).Add(time.Duration(ms) * time.Millisecond) }
+	// 4 at once on a 3 Mb/s connection: each 375 KB segment takes 4 s, they end 1 s apart (a new one starts each time)
+	for i := 0; i < 4; i++ {
+		b.begin()
+	}
+	ms := 0
+	for i := 0; i < 40; i++ {
+		ms += 1000
+		at(ms)
+		b.add(375000)
+		b.end()
+		b.begin()
+	}
+	e, ok := b.estimate()
+	if !ok || e < 2.7e6 || e > 3.3e6 {
+		t.Fatalf("shared 3 Mb/s measured %.2f Mb/s", e/1e6)
+	}
+	// one at a time, 1 s each, 1 s apart: 3 Mb/s while it runs, the idle time between does not count
+	c := &bwEst{clock: func() time.Time { return now }}
+	for i := 0; i < 20; i++ {
+		ms += 1000
+		at(ms)
+		c.begin()
+		ms += 1000
+		at(ms)
+		c.add(375000)
+		c.end()
+	}
+	if e, _ := c.estimate(); e < 2.9e6 || e > 3.1e6 {
+		t.Fatalf("alone 3 Mb/s measured %.2f Mb/s", e/1e6)
+	}
+	// then 3 s of bursts at 30 Mb/s: the estimate follows, going up still sees the 3 Mb/s of the last minute
+	for i := 0; i < 3; i++ {
+		ms += 1000
+		at(ms)
+		c.begin()
+		ms += 100
+		at(ms)
+		c.add(375000)
+		c.end()
+	}
+	e2, _ := c.estimate()
+	up, _ := c.upEstimate(time.Minute)
+	if up >= e2 || up > 3.3e6 {
+		t.Fatalf("burst: estimate %.1f, up estimate %.1f Mb/s", e2/1e6, up/1e6)
+	}
+	// 10 Mb/s held (2 min): going up sees it once the last minute had it all along
+	for i := 0; i < 120; i++ {
+		ms += 700
+		at(ms)
+		c.begin()
+		ms += 300
+		at(ms)
+		c.add(375000)
+		c.end()
+	}
+	if up, _ := c.upEstimate(time.Minute); up < 9e6 || up > 11e6 {
+		t.Fatalf("held 10 Mb/s: up estimate %.1f Mb/s", up/1e6)
+	}
+	// a minute at 20 Mb/s, then the connection falls to 3 Mb/s: the estimate shows it within 4 s
+	f := &bwEst{clock: func() time.Time { return now }}
+	for i := 0; i < 60; i++ {
+		ms += 850
+		at(ms)
+		f.begin()
+		ms += 150
+		at(ms)
+		f.add(375000)
+		f.end()
+	}
+	f.begin()
+	for i := 0; i < 24; i++ {
+		ms += 170
+		at(ms)
+		f.add(64000)
+	}
+	if e, _ := f.estimate(); e > 3.6e6 {
+		t.Fatalf("fell to 3 Mb/s: estimate still %.1f Mb/s 4 s later", e/1e6)
+	}
+}
+
+// shared link: the source's connection limited for everything the channel downloads at once (like a slow proxy)
+type linkLimit struct {
+	mu   sync.Mutex
+	kbps atomic.Int64 // 0: no limit
+	next time.Time
+}
+
+func (l *linkLimit) write(w http.ResponseWriter, b []byte) {
+	f, _ := w.(http.Flusher)
+	for len(b) > 0 {
+		n := min(len(b), 8192)
+		if r := l.kbps.Load(); r > 0 {
+			l.mu.Lock()
+			now := time.Now()
+			if l.next.Before(now.Add(-100 * time.Millisecond)) {
+				l.next = now.Add(-100 * time.Millisecond) // at most 0.1 s of burst after a pause
+			}
+			l.next = l.next.Add(time.Duration(float64(n*8) / float64(r*1000) * float64(time.Second)))
+			wait := time.Until(l.next)
+			l.mu.Unlock()
+			if wait > 0 {
+				time.Sleep(wait)
+			}
+		}
+		if _, err := w.Write(b[:n]); err != nil {
+			return
+		}
+		if f != nil {
+			f.Flush()
+		}
+		b = b[n:]
+	}
+}
+
+// on a 3 Mb/s connection the channel settles on the best quality it carries (540p at 1.5 Mb/s), not the lowest: the
+// engine downloads several segments at once and measures their sum; at 0.9 Mb/s it goes lower; with the connection
+// back (20 Mb/s) it goes up again. The picture never stops
+func TestAdaptiveSharedLink(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(s *Settings) {
+		s.LatencyProfile, s.DashBuffer, s.Prebuffer, s.StallTimeout = "", 20, 4, 15
+		applyProfile(s)
+	})
+	ui, uu := abrInterval, abrUpAfter
+	abrInterval, abrUpAfter = 3*time.Second, 20*time.Second
+	t.Cleanup(func() { abrInterval, abrUpAfter = ui, uu })
+	o := newCencOrigin(t, 4000)
+	lo, _ := cencFixture(t, 400)
+	mid, _ := cencFixture(t, 1500)
+	o.ladder = []*ladderRep{{"l", 400, 640, 360, lo}, {"m", 1500, 960, 540, mid}, {"h", 4000, 1280, 720, o.v}}
+	var link linkLimit
+	serve := o.srv.Config.Handler
+	o.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, ".m4s") {
+			serve.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		serve.ServeHTTP(rec, r)
+		time.Sleep(20 * time.Millisecond) // the time to answer over the internet
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		link.write(w, rec.Body.Bytes())
+	})
+	link.kbps.Store(20000) // a good connection: downloads take real time, like over the internet
+	h := perfChannel(t, o, 9831)
+	h.mu.Lock()
+	h.cfg.Tracks.Adaptive = true
+	h.mu.Unlock()
+	ds := waitPlaying(t, h, 30*time.Second)
+	var most time.Duration
+	last, since := h.dashPos.Load(), time.Now()
+	seen := map[string]bool{}
+	watch := func(d time.Duration, done func() bool) bool {
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if p := h.dashPos.Load(); p != last {
+				last, since = p, time.Now()
+			}
+			most = max(most, time.Since(since))
+			if q, _ := ds.abrPlay.Load().(string); q != "" {
+				seen[q] = true
+			}
+			if done != nil && done() {
+				return true
+			}
+		}
+		return false
+	}
+	playing := func() string { q, _ := ds.abrPlay.Load().(string); return q }
+	watch(25*time.Second, func() bool { return h.health().readyMs.Load() >= 16000 })
+	if p := playing(); p != "720p25" {
+		t.Fatalf("not on the top quality at 20 Mb/s: %s", p)
+	}
+	t.Logf("20 Mb/s: %v", ds.abrStats())
+	link.kbps.Store(3000)
+	if !watch(60*time.Second, func() bool { return playing() == "540p25" }) {
+		t.Fatalf("3 Mb/s: playing %s (estimate %v)", playing(), ds.abrStats())
+	}
+	watch(30*time.Second, nil)
+	if p := playing(); p != "540p25" || seen["360p25"] {
+		t.Fatalf("3 Mb/s: went to %s (360p seen: %v), stats %v", p, seen["360p25"], ds.abrStats())
+	}
+	t.Logf("3 Mb/s: %v", ds.abrStats())
+	link.kbps.Store(900)
+	if !watch(60*time.Second, func() bool { return playing() == "360p25" }) {
+		t.Fatalf("0.9 Mb/s: playing %s, stats %v", playing(), ds.abrStats())
+	}
+	link.kbps.Store(20000)
+	if !watch(120*time.Second, func() bool { return playing() == "720p25" }) {
+		t.Fatalf("no limit again: playing %s, stats %v", playing(), ds.abrStats())
+	}
+	t.Logf("switches %d, longest pause %v, rebuffered %d, stats %v", ds.abrSwitches.Load(), most.Round(10*time.Millisecond), ds.st.rebuffered.Load(), ds.abrStats())
+	if most > 2500*time.Millisecond || ds.st.rebuffered.Load() != 0 {
+		t.Fatal("the picture stopped")
+	}
+}
+
+// a reconnect to the same source within 2 minutes starts at the quality and bandwidth the last connection had
+func TestAbrResume(t *testing.T) {
+	old := newDashSession("http://x/a.mpd", Content{})
+	if c := old.carry(); !c.at.IsZero() {
+		t.Fatalf("nothing measured: carried %+v", c)
+	}
+	old.bw.seed(2.9e6)
+	old.stepTo("480p", 0)
+	c := old.carry()
+	ds := newDashSession("http://x/a.mpd", Content{})
+	ds.resume(c)
+	e, ok := ds.bw.estimate()
+	if !ok || e < 2.8e6 || e > 3e6 || len(ds.steps) != 1 || ds.steps[0].q != "480p" {
+		t.Fatalf("resumed: estimate %.2f Mb/s (%v), steps %+v", e/1e6, ok, ds.steps)
+	}
+	c.at = time.Now().Add(-3 * time.Minute)
+	ds = newDashSession("http://x/a.mpd", Content{})
+	ds.resume(c)
+	if _, ok := ds.bw.estimate(); ok || len(ds.steps) != 0 {
+		t.Fatalf("3 minutes later: still resumed (%v, %+v)", ok, ds.steps)
 	}
 }

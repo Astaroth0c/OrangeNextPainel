@@ -84,6 +84,7 @@ type Hub struct {
 	fastAt     time.Time             // last reconnect made at once without counting an attempt (loop goroutine only)
 	dinits     map[string]*initEntry // DASH inits kept across reconnects to the same source (pull goroutine only)
 	dinitSrc   string
+	abrLast    abrCarry     // adaptive quality where the last connection was (pull goroutine only)
 	dashPos    atomic.Int64 // DASH: source time (90 kHz) the TS output reached; HLS lists up to there
 	numMu      sync.Mutex
 	hlsNums    map[string]*hlsNum // DASH HLS renditions: sequence / discontinuity numbers
@@ -283,7 +284,7 @@ func (h *Hub) restartWith(own, fresh bool) {
 	}
 	if fresh {
 		dropClients(h.id)
-		h.dinits, h.dinitSrc = nil, ""
+		h.dinits, h.dinitSrc, h.abrLast = nil, "", abrCarry{}
 	}
 	h.mu.Lock()
 	h.tries, h.srcIdx, h.lastErr, h.lastKind, h.failFrom = 0, 0, "", "", time.Time{}

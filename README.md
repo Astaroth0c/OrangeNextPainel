@@ -96,6 +96,18 @@ curl -fsSL https://raw.githubusercontent.com/Mightyjay396/nexpanel/main/install.
 Ports can be changed later in **Servers > Edit server**, without disconnecting viewers.
 See [docs/installation.md](docs/installation.md) for every option.
 
+**The command fails with an HTTPS error** (`curl: (60) SSL certificate problem`, `certificate is not yet valid`,
+`certificate has expired`, `curl: (77)`)? The server's clock or its list of trusted certificates is wrong. Fix both,
+then run the install command again:
+
+```bash
+sudo apt-get update && sudo apt-get install -y --reinstall ca-certificates curl && sudo timedatectl set-ntp true
+date   # must show the right date and time
+```
+
+GitHub only answers over HTTPS, so there is no plain HTTP install. When GitHub is blocked from the server, install
+from the downloaded files: [Install without access to GitHub](docs/installation.md#install-without-access-to-github).
+
 ## Update
 
 When a new release is published here, a notice appears at the top of every page of the panel:

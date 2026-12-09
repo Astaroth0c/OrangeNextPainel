@@ -314,13 +314,13 @@ func TestDashInitProbe(t *testing.T) {
 				continue
 			}
 			if n := len(r.segs); n > 0 {
-				b, err := ds.fetchOnce(context.Background(), client(""), r.segURL(r.segs[n-1]), "")
+				b, err := ds.fetch(context.Background(), client(""), r.segURL(r.segs[n-1]), "", nil)
 				t.Logf("period %d/%d newest segment: %d bytes err=%v", pi+1, len(ds.periods), len(b), err)
 			}
 			for try := 0; try < 2; try++ {
 				t0 := time.Now()
-				b, err := ds.fetchOnce(context.Background(), client(""), r.initU(), r.initRng)
-				h2, err2 := ds.fetchOnce(context.Background(), hedgeClient(""), r.initU(), r.initRng)
+				b, err := ds.fetch(context.Background(), client(""), r.initU(), r.initRng, nil)
+				h2, err2 := ds.fetch(context.Background(), hedgeClient(""), r.initU(), r.initRng, nil)
 				t.Logf("period %d/%d start=%.1f segs=%d init try %d: %d bytes err=%v (%s) | fresh conn: %d bytes err=%v", pi+1, len(ds.periods), p.start, len(r.segs), try, len(b), err, time.Since(t0).Round(time.Millisecond), len(h2), err2)
 				time.Sleep(time.Second)
 			}

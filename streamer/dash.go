@@ -596,7 +596,9 @@ type segEntry struct {
 	fails     atomic.Int32
 	failSince atomic.Int64
 	rep       atomic.Pointer[dashRep] // a video segment's quality (adaptive quality: bandwidth estimate, failures)
-	netAt     atomic.Int64            // the last request sent (unix ns), after waiting for a place
+	got       atomic.Int64            // bytes received so far
+	stop      context.CancelFunc      // cancels its download
+	dropped   atomic.Bool             // let go by adaptive quality going down (not a failure)
 	lastErr   atomic.Value
 	src       atomic.Pointer[string] // its address in the newest manifest: asked there at the next try
 	// its samples, parsed and decrypted once in data itself, shared read-only by the TS pull and the HLS renditions

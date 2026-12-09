@@ -14,11 +14,19 @@ import (
 )
 
 // Adaptive quality (channel option, DASH with several video qualities), aligned on the players:
-//   - bandwidth estimate: Shaka's (two EWMAs weighted by download time, half-lives 2 s / 5 s, the lower one wins,
-//     trusted after 128 KB; samples under 16 KB ignored), fed by the video segments downloaded
-//   - choice: Shaka SimpleAbrManager (a quality fits when its bitrate is at most 0.95 x the estimate to stay, 0.85 x to
-//     go up), at least 8 s between two changes (switchInterval); never up to a lower frame rate (hls.js), and down
+//   - bandwidth estimate: Shaka's (two EWMAs weighted by time, half-lives 2 s / 5 s, the lower one wins, trusted after
+//     128 KB; samples under 16 KB ignored), fed by what the channel's video downloads bring in TOGETHER per second of
+//     network busy time, measured as the bytes come: a player downloads one segment at a time, the engine several
+//     (read-ahead), and each of them only gets its share of the connection (4 at once on 3 Mb/s: 0.75 Mb/s each, not
+//     the connection's speed). Going up needs the estimate held over the last minute (a short burst does not take it up)
+//   - down only when the connection cannot carry the quality playing (or its downloads fail): a buffer that stays short
+//     while the bandwidth is plenty (the source publishes late, a short live window) is not helped by a lower quality
+//   - choice: Shaka SimpleAbrManager (a quality stays while its bitrate is at most 0.95 x the estimate, goes up at
+//     0.85 x), down to the best one using 0.8 x at most (room to fill the buffer again), the downloads still far in
+//     the quality left cancelled (dash.js AbandonRequestsRule); at least 8 s between two changes (switchInterval),
+//     2 s for one more step down when the buffer is almost empty; never up to a lower frame rate (hls.js), and down
 //     from 60 fps to a quality keeping 60 fps first when the source has one that fits (stepDown)
+//   - a reconnect to the same source within 2 minutes starts at the quality and the bandwidth the last one had
 //   - buffer rules (ExoPlayer AdaptiveTrackSelection, dash.js InsufficientBufferRule): down only while the buffer
 //     empties under half its target, up only with a full healthy buffer, a minute after the last change, never to a
 //     quality whose downloads failed in that minute (ExoPlayer excludes a failing track for 60 s)
@@ -26,8 +34,9 @@ import (
 //     first segment not asked yet, on the same session, clock and audio; only the adaptation set of the channel's own
 //     quality is used (no codec change), never above that quality
 const (
-	abrDown = 0.95
-	abrUp   = 0.85
+	abrDown   = 0.95
+	abrDownTo = 0.8 // going down: a quality using 80% of the bandwidth at most, the rest fills the buffer again
+	abrUp     = 0.85
 )
 
 var abrInterval, abrUpAfter = 8 * time.Second, time.Minute
@@ -48,21 +57,121 @@ type bwEst struct {
 	mu         sync.Mutex
 	fast, slow ewma
 	bytes      int64
+	clock      func() time.Time // tests
+	active     int              // video downloads in progress
+	since      time.Time        // start of the current busy time (active > 0)
+	busy       time.Duration    // busy time not measured yet
+	pend       int64            // bytes not measured yet
+	hist       []bwPoint        // the estimate, its lowest of each second (10 minutes kept)
+	last       []bwSample       // the measures of the last 3 s
 }
 
+type bwPoint struct {
+	at time.Time
+	v  float64
+}
+
+type bwSample struct {
+	at   time.Time
+	n    int64
+	took time.Duration
+}
+
+func (b *bwEst) now() time.Time {
+	if b.clock != nil {
+		return b.clock()
+	}
+	return time.Now()
+}
+
+// begin / end: one video download of the channel (from its request to its last byte)
+func (b *bwEst) begin() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.active == 0 {
+		b.since = b.now()
+	}
+	b.active++
+}
+
+// add: n bytes of a video download came (counted as they come: a download cut or beaten by a duplicate used the
+// connection too). Measured every 64 KB / 250 ms while downloads run, not only when one ends: several at once on a
+// slow connection each take long, the estimate must not wait for them
+func (b *bwEst) add(n int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.pend += int64(n)
+	if b.active > 0 && b.pend >= 64000 {
+		b.measureLocked(250 * time.Millisecond)
+	}
+}
+
+func (b *bwEst) end() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.measureLocked(20 * time.Millisecond)
+	b.active--
+	if b.active == 0 {
+		b.busy += b.now().Sub(b.since)
+	}
+}
+
+// measureLocked: what came over the busy time since the last measure, once there is enough of both
+func (b *bwEst) measureLocked(least time.Duration) {
+	now := b.now()
+	busy := b.busy
+	if b.active > 0 {
+		busy += now.Sub(b.since)
+	}
+	if b.pend < 16000 || busy < least {
+		return
+	}
+	b.addLocked(b.pend, busy)
+	b.pend, b.busy, b.since = 0, 0, now
+}
+
+// seed: the estimate starts at v (bit/s), as measured for 2 s
+func (b *bwEst) seed(v float64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.addLocked(int64(v/4), 2*time.Second)
+	b.bytes = max(b.bytes, 128000)
+}
+
+// sample: n bytes in took (one download alone)
 func (b *bwEst) sample(n int, took time.Duration) {
 	if n < 16000 || took <= 0 {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.addLocked(int64(n), took)
+}
+
+func (b *bwEst) addLocked(n int64, took time.Duration) {
 	if b.fast.alpha == 0 {
 		b.fast, b.slow = newEwma(2), newEwma(5)
 	}
-	w, v := took.Seconds(), float64(n)*8/took.Seconds()
+	// weighted by its time, half a second at least: on a fast connection each download takes little, the estimate
+	// must still follow within a few of them
+	w, v := max(took.Seconds(), 0.5), float64(n)*8/took.Seconds()
 	b.fast.add(w, v)
 	b.slow.add(w, v)
-	b.bytes += int64(n)
+	b.bytes += n
+	now := b.now()
+	b.last = append(b.last, bwSample{now, n, took})
+	for len(b.last) > 0 && now.Sub(b.last[0].at) > 3*time.Second {
+		b.last = b.last[1:]
+	}
+	e := b.estimateLocked()
+	if k := len(b.hist); k > 0 && now.Sub(b.hist[k-1].at) < time.Second {
+		b.hist[k-1].v = min(b.hist[k-1].v, e)
+		return
+	}
+	for len(b.hist) > 0 && now.Sub(b.hist[0].at) > 10*time.Minute {
+		b.hist = b.hist[1:]
+	}
+	b.hist = append(b.hist, bwPoint{now, e})
 }
 
 // estimate in bit/s (false until 128 KB were measured)
@@ -72,7 +181,42 @@ func (b *bwEst) estimate() (float64, bool) {
 	if b.bytes < 128000 {
 		return 0, false
 	}
-	return min(b.fast.get(), b.slow.get()), true
+	return b.estimateLocked(), true
+}
+
+// estimateLocked: the lower EWMA, or what the last 3 s brought when lower (half a second and 64 KB measured at
+// least): a connection slowing down at once shows in seconds, not after the averages forget the fast time before
+func (b *bwEst) estimateLocked() float64 {
+	e := min(b.fast.get(), b.slow.get())
+	var n int64
+	var took time.Duration
+	from := b.now().Add(-3 * time.Second)
+	for _, s := range b.last {
+		if !s.at.Before(from) {
+			n, took = n+s.n, took+s.took
+		}
+	}
+	if n >= 64000 && took >= 500*time.Millisecond {
+		e = min(e, float64(n)*8/took.Seconds())
+	}
+	return e
+}
+
+// upEstimate: what going up relies on, the lowest the estimate was over the last `over` (held, not a burst)
+func (b *bwEst) upEstimate(over time.Duration) (float64, bool) {
+	e, ok := b.estimate()
+	if !ok {
+		return 0, false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	from := b.now().Add(-over)
+	for _, p := range b.hist {
+		if !p.at.Before(from) {
+			e = min(e, p.v)
+		}
+	}
+	return e, true
 }
 
 // qStep: from that time on (90 kHz) the video plays in quality q ("" = the channel's own quality)
@@ -200,6 +344,66 @@ func (d *dashSession) stepTo(q string, from int64) {
 	d.mu.Unlock()
 }
 
+// abandon: going down, the video downloads from `from` on still in the quality that cannot keep up are cancelled
+// unless half there: on a slow connection they would keep its bandwidth from the new quality
+func (d *dashSession) abandon(lead []piece, from int64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, pc := range lead {
+		if pc.start < from || pc.rep == nil {
+			continue
+		}
+		e, ok := d.cache[pc.rep.segKey(pc.seg)]
+		if !ok || e.rep.Load() == nil || e.stop == nil {
+			continue
+		}
+		select {
+		case <-e.done:
+			continue
+		default:
+		}
+		size := int64(pc.rep.bw) / 8 * (pc.end - pc.start) / 90000
+		if size > 0 && e.got.Load()*2 >= size {
+			continue
+		}
+		e.dropped.Store(true)
+		e.stop()
+	}
+}
+
+// abrCarry: what a reconnect to the same source starts from: the quality last asked for and the bandwidth measured
+type abrCarry struct {
+	q  string
+	bw float64
+	at time.Time
+}
+
+func (d *dashSession) carry() abrCarry {
+	e, ok := d.bw.estimate()
+	if !ok {
+		return abrCarry{}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	q := ""
+	if n := len(d.steps); n > 0 {
+		q = d.steps[n-1].q
+	}
+	return abrCarry{q, e, time.Now()}
+}
+
+// resume: within 2 minutes the new connection starts where the last one was (not back on the top quality the
+// connection could not carry), its measure going on from the last one
+func (d *dashSession) resume(c abrCarry) {
+	if c.at.IsZero() || time.Since(c.at) > 2*time.Minute {
+		return
+	}
+	d.bw.seed(c.bw)
+	if c.q != "" {
+		d.stepTo(c.q, 0)
+	}
+}
+
 // firstNotReady: start of the first lead segment from i on not downloaded (nor downloading, unless abandon): where a
 // new quality starts
 func (d *dashSession) firstNotReady(lead []piece, i int, abandon bool) int64 {
@@ -296,24 +500,28 @@ func (p *dashPull) adapt(lead []piece, pc piece, st bhState, win time.Duration) 
 	if p.abrAt.IsZero() {
 		p.abrAt = now
 	}
-	if now.Sub(p.abrAt) < abrInterval {
+	since := now.Sub(p.abrAt)
+	if since < abrInterval && (!p.abrFell || since < 2*time.Second) {
 		return
 	}
 	hl := p.h.health()
 	ready := time.Duration(hl.readyMs.Load()) * time.Millisecond
 	full := min(win, time.Duration(hl.listedMs.Load())*time.Millisecond)
-	if full <= 0 {
-		return
+	if full <= 0 || since < abrInterval && ready >= full/4 {
+		return // right after going down, only a buffer almost empty goes down again at once
 	}
 	sd := time.Duration(pc.end-pc.start) * time.Second / 90000
 	est, known := ds.bw.estimate()
 	want := k
 	switch {
-	case k > 0 && ready < full/2 && (st == bhWarning || st == bhCritical || hl.tauX100.Load() < 90):
-		want = stepDown(l, k, est, known) // the buffer empties
+	case k > 0 && ready < full/2 && (st == bhWarning || st == bhCritical || hl.tauX100.Load() < 90) &&
+		(!known || float64(l[k].bw) > abrDown*est || ds.failedLately(l[k])):
+		want = stepDown(l, k, est, known) // the buffer empties and the connection (or this quality) is the cause
 	case k < len(l)-1 && st == bhHealthy && ready >= full-2*sd && now.Sub(p.abrAt) >= abrUpAfter:
-		if j := stepUp(l, k, est, known, ds.failedLately); j > k {
+		upEst, _ := ds.bw.upEstimate(abrUpAfter)
+		if j := stepUp(l, k, upEst, known, ds.failedLately); j > k {
 			want = j
+			est = upEst
 		}
 	}
 	if want == k {
@@ -324,8 +532,12 @@ func (p *dashPull) adapt(lead []piece, pc piece, st bhState, win time.Duration) 
 		q = levelID(l, want)
 	}
 	// down: what is downloading in the quality that cannot keep up is not waited for (dash.js AbandonRequestsRule)
-	ds.stepTo(q, ds.firstNotReady(lead, i, want < k))
-	p.abrAt = now
+	from := ds.firstNotReady(lead, i, want < k)
+	if want < k {
+		ds.abandon(lead, from)
+	}
+	ds.stepTo(q, from)
+	p.abrAt, p.abrFell = now, want < k
 	ds.abrSwitches.Add(1)
 	m := fmt.Sprintf("adaptive quality: %s -> %s (buffer %.0f s of %.0f s", qLabel(l[k]), qLabel(l[want]), ready.Seconds(), full.Seconds())
 	if known {
@@ -342,11 +554,12 @@ func highFPS(r *dashRep) bool { return r.fps >= 48 }
 // lowerFPS: r's frame rate is clearly under cur's (both known)
 func lowerFPS(cur, r *dashRep) bool { return cur.fps > 0 && r.fps > 0 && r.fps < cur.fps*0.9 }
 
-// stepDown: the quality to go down to from l[k]: the best one under it the measured bandwidth carries (one step at
-// least, the lowest when none does). From a high frame rate, a quality keeping it comes first when one fits and keeps
-// 2/3 of the height of the other choice (1080p60 -> 720p60 or 540p60 before 720p30, never 360p60 before 720p30)
+// stepDown: the quality to go down to from l[k]: the best one under it the measured bandwidth carries with room to
+// fill the buffer again (one step at least, the lowest when none does). From a high frame rate, a quality keeping it
+// comes first when one fits and keeps 2/3 of the height of the other choice (1080p60 -> 720p60 or 540p60 before
+// 720p30, never 360p60 before 720p30)
 func stepDown(l []*dashRep, k int, est float64, known bool) int {
-	fits := func(j int) bool { return !known || float64(l[j].bw) <= abrDown*est }
+	fits := func(j int) bool { return !known || float64(l[j].bw) <= abrDownTo*est }
 	best, keep := 0, -1
 	for j := k - 1; j >= 0; j-- {
 		if fits(j) {

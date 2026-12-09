@@ -602,19 +602,26 @@ func (d *dashSession) start(u, rng string, budget, slow, playIn time.Duration) *
 	}
 	d.sweepLocked(e.at)
 	d.cache[k] = e
+	ectx, stop := context.WithCancel(d.ctx)
+	e.stop = stop
 	go func() {
-		data, err := d.download(d.ctx, u, rng, time.Now().Add(budget), slow, e)
+		data, err := d.download(ectx, u, rng, time.Now().Add(budget), slow, e)
+		stop()
 		e.data, e.err = data, err
+		dropped := err != nil && e.dropped.Load()
 		if err == nil {
 			d.st.segOK.Add(1)
 			d.st.bytesIn.Add(int64(len(data)))
-			if at := e.netAt.Load(); e.rep.Load() != nil && at > 0 {
-				d.bw.sample(len(data), time.Since(time.Unix(0, at)))
-			}
-		} else if d.ctx.Err() == nil {
+		} else if d.ctx.Err() == nil && !dropped {
 			d.st.segFailed.Add(1)
 		}
-		if err != nil {
+		if dropped {
+			d.mu.Lock()
+			if d.cache[k] == e {
+				delete(d.cache, k) // let go by adaptive quality: no failure, asked again if wanted
+			}
+			d.mu.Unlock()
+		} else if err != nil {
 			d.mu.Lock()
 			if d.cache[k] == e {
 				delete(d.cache, k)
@@ -842,7 +849,6 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 		case <-late.C:
 			return nil, errQueuedLate
 		}
-		e.netAt.Store(time.Now().UnixNano()) // the bandwidth sample is the request that answered, not the waits before it
 		// asked again after a network failure: by another proxy of the group when there is one (dash.js / Shaka base URL failover)
 		primary := d.primaryPath()
 		if try > 0 && (netFail && cfg().ProxySwitch || proxyDown(lastErr)) {
@@ -854,7 +860,14 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 		if p := e.src.Load(); p != nil {
 			u = *p
 		}
+		video := e.rep.Load() != nil
+		if video {
+			d.bw.begin() // the bandwidth: what the video downloads bring in together while at least one runs
+		}
 		b, err := d.hedgedVia(ctx, primary, u, rng, max(time.Until(by), 3*time.Second), slow, e)
+		if video {
+			d.bw.end()
+		}
 		<-segSlots
 		if held {
 			held = false
@@ -921,8 +934,18 @@ func (d *dashSession) hedgedVia(ctx context.Context, primary, u, rng string, lim
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	t0 := time.Now()
+	var bw *bwEst
+	var seen *atomic.Int64
+	if e != nil {
+		seen = &e.got
+		if e.rep.Load() != nil {
+			bw = &d.bw
+		}
+	}
 	if !d.keys.empty() && !cfg().hedgeClearKey() {
-		b, err := d.via(primary, func() ([]byte, error) { return d.fetchOnce(ctx, chanClient(primary, d.c.ID), u, rng) })
+		b, err := d.via(primary, func() ([]byte, error) {
+			return d.fetch(ctx, chanClient(primary, d.c.ID), u, rng, &fetchProgress{bw: bw, seen: seen})
+		})
 		d.pathResult(primary, err, time.Since(t0))
 		return b, err
 	}
@@ -932,7 +955,7 @@ func (d *dashSession) hedgedVia(ctx context.Context, primary, u, rng string, lim
 		hedge bool
 	}
 	ch := make(chan res, 2)
-	pr := &fetchProgress{}
+	pr := &fetchProgress{bw: bw, seen: seen}
 	go func() {
 		b, err := d.via(primary, func() ([]byte, error) { return d.fetch(ctx, chanClient(primary, d.c.ID), u, rng, pr) })
 		ch <- res{b, err, false}
@@ -995,7 +1018,9 @@ func (d *dashSession) hedgedVia(ctx context.Context, primary, u, rng string, lim
 			hp, ht0 = d.hedgePath(primary), time.Now()
 			go func() {
 				defer d.hedgeDone()
-				b, err := d.via(hp, func() ([]byte, error) { return d.fetchOnce(ctx, hedgeClient(hp), u, rng) })
+				b, err := d.via(hp, func() ([]byte, error) {
+					return d.fetch(ctx, hedgeClient(hp), u, rng, &fetchProgress{bw: bw, seen: seen})
+				})
 				ch <- res{b, err, true}
 			}()
 		}
@@ -1004,7 +1029,9 @@ func (d *dashSession) hedgedVia(ctx context.Context, primary, u, rng string, lim
 
 // fetchProgress: the first request of a segment as it comes (to tell a slow but timely download from a late one)
 type fetchProgress struct {
-	got, total, last atomic.Int64 // bytes received, Content-Length (-1: not given), when the last byte came
+	got, total, last atomic.Int64  // bytes received, Content-Length (-1: not given), when the last byte came
+	bw               *bwEst        // a video download: its bytes feed the channel's bandwidth as they come
+	seen             *atomic.Int64 // the segment's bytes received so far, all its requests together
 }
 
 // late: nothing came yet, nothing for `slow` (1 s at least), or at its pace it still needs more than `slow` and ends after
@@ -1068,10 +1095,6 @@ func (d *dashSession) hedgeDone() {
 	d.hedging.Store(false)
 }
 
-func (d *dashSession) fetchOnce(ctx context.Context, cl *http.Client, u, rng string) ([]byte, error) {
-	return d.fetch(ctx, cl, u, rng, nil)
-}
-
 func (d *dashSession) fetch(ctx context.Context, cl *http.Client, u, rng string, pr *fetchProgress) ([]byte, error) {
 	req, err := newUpstreamReq("GET", u, &d.c)
 	if err != nil {
@@ -1123,6 +1146,12 @@ func readQuiet(resp *http.Response, limit int64, quiet *time.Timer, pr *fetchPro
 			if pr != nil {
 				pr.got.Store(int64(len(buf)))
 				pr.last.Store(time.Now().UnixNano())
+				if pr.seen != nil {
+					pr.seen.Add(int64(k))
+				}
+				if pr.bw != nil {
+					pr.bw.add(k)
+				}
 			}
 		}
 		if int64(len(buf)) > limit {
@@ -1325,8 +1354,9 @@ type dashPull struct {
 	readyEnd int64
 	pause    bool
 	// adaptive quality (abr.go): last change, "one quality" told
-	abrAt  time.Time
-	abrOne bool
+	abrAt   time.Time
+	abrOne  bool
+	abrFell bool // the last change went down
 }
 
 // at: where src redirected the manifest just now (a script source), asked first, src once it fails
@@ -1340,8 +1370,11 @@ func (h *Hub) pullDASH(ctx context.Context, src, at string, c *Content, onData f
 	ds.ctx, ds.onKID = ctx, h.noteKID
 	if h.dinitSrc == src {
 		maps.Copy(ds.inits, h.dinits) // a reconnect: the inits already had are not asked again
+		if c.Tracks.Adaptive {
+			ds.resume(h.abrLast)
+		}
 	}
-	defer func() { h.dinits, h.dinitSrc = ds.goodInits(), src }()
+	defer func() { h.dinits, h.dinitSrc, h.abrLast = ds.goodInits(), src, ds.carry() }()
 	ds.alts = func() []string {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -2220,4 +2253,8 @@ func (p *dashPull) addAudio(batch []muxSample, k int, ap piece, tr *mp4Track, ss
 		o.outEnd = max(o.outEnd, min(end, o.aEnd[k]))
 	}
 	return batch
+}
+
+func (d *dashSession) fetchOnce(ctx context.Context, cl *http.Client, u, rng string) ([]byte, error) {
+	return d.fetch(ctx, cl, u, rng, nil)
 }

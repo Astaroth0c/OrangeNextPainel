@@ -152,9 +152,18 @@ type cencOrigin struct {
 	e     *cencTrack // E-AC-3 track, when withEC3
 	noAAC bool       // the AAC track is not listed (E-AC-3 only)
 	hi    bool       // a second video quality "w" (1080p) is listed, served with the same media
-	hooks atomic.Pointer[originHooks]
-	hits  atomic.Int64
-	bytes atomic.Int64
+	// ladder: video qualities with their own media (their own size), listed instead of "v" / "w"
+	ladder []*ladderRep
+	hooks  atomic.Pointer[originHooks]
+	hits   atomic.Int64
+	bytes  atomic.Int64
+}
+
+type ladderRep struct {
+	id   string
+	kbps int
+	w, h int
+	tr   *cencTrack
 }
 
 // originHooks: delay or refuse a segment (rep "v" / "a", segment number); set with setHooks while it serves
@@ -196,6 +205,8 @@ func (o *cencOrigin) serve(w http.ResponseWriter, r *http.Request) {
 	case rep == "e" && o.e != nil:
 		tr = o.e
 	case rep == "w" && o.hi:
+	case o.ladderTrack(rep) != nil:
+		tr = o.ladderTrack(rep)
 	case rep != "v":
 		http.NotFound(w, r)
 		return
@@ -251,9 +262,9 @@ func (o *cencOrigin) mpd() string {
 <Period id="p0" start="PT0S">
 <AdaptationSet id="1" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1">%s
 <SegmentTemplate timescale="%d" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/$Time$.m4s">%s</SegmentTemplate>
-<Representation id="v" bandwidth="%d" codecs="avc1.42c01f" width="1280" height="720" frameRate="25"/>%s
+%s
 </AdaptationSet>
-%s`, o.ast.UTC().Format("2006-01-02T15:04:05Z"), time.Now().UTC().Format("2006-01-02T15:04:05Z"), cp, o.v.ts, tl(o.v), 3000000, o.hiRep(), o.aacSet(cp, tl(o.a)))
+%s`, o.ast.UTC().Format("2006-01-02T15:04:05Z"), time.Now().UTC().Format("2006-01-02T15:04:05Z"), cp, o.v.ts, tl(o.v), o.videoReps(), o.aacSet(cp, tl(o.a)))
 	if o.e != nil {
 		fmt.Fprintf(&b, `<AdaptationSet id="3" contentType="audio" mimeType="audio/mp4" lang="fr" segmentAlignment="true">%s
 <SegmentTemplate timescale="%d" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/$Time$.m4s">%s</SegmentTemplate>
@@ -291,6 +302,29 @@ func TestCencOriginServe(t *testing.T) {
 	srv.Start()
 	t.Logf("origin on http://%s/live/manifest.mpd keys %s:%s", addr, cencKID, cencKey)
 	select {}
+}
+
+func (o *cencOrigin) ladderTrack(id string) *cencTrack {
+	for _, r := range o.ladder {
+		if r.id == id {
+			return r.tr
+		}
+	}
+	return nil
+}
+
+func (o *cencOrigin) videoReps() string {
+	if len(o.ladder) == 0 {
+		return `<Representation id="v" bandwidth="3000000" codecs="avc1.42c01f" width="1280" height="720" frameRate="25"/>` + o.hiRep()
+	}
+	var b strings.Builder
+	for i, r := range o.ladder {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		fmt.Fprintf(&b, `<Representation id="%s" bandwidth="%d" codecs="avc1.42c01f" width="%d" height="%d" frameRate="25"/>`, r.id, r.kbps*1000, r.w, r.h)
+	}
+	return b.String()
 }
 
 func (o *cencOrigin) hiRep() string {
