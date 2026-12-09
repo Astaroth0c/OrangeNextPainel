@@ -516,7 +516,7 @@ func restartRunning(ids []int64) int {
 			if cfg, err := streamCfg(h.id); err == nil {
 				h.setCfg(cfg)
 			}
-			h.restart()
+			h.restartFresh()
 		}
 	}()
 	return len(list)

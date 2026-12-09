@@ -13,7 +13,7 @@ const pretty = (id) => {
 const isRule = (l) => (l || []).some((x) => x.includes("*"));
 const OFF = "-";
 const subsText = (l) => (!l?.length ? "all subtitles offered" : l[0] === OFF ? "no subtitles" : `subtitles ${l.map(pretty).join(", ")}`);
-const summary = (t) => [t.video ? `${t.video.split("@")[0]}p` : "Best quality", t.audio?.length ? t.audio.map(pretty).join(", ") : "first audio track", subsText(t.subs)].join(" · ");
+const summary = (t) => [(t.video ? `${t.video.split("@")[0]}p` : "Best quality") + (t.adaptive ? ", adaptive" : ""), t.audio?.length ? t.audio.map(pretty).join(", ") : "first audio track", subsText(t.subs)].join(" · ");
 
 function Choice({ on, radio, label, sub, onClick, testid }) {
   return (
@@ -33,6 +33,21 @@ function Group({ icon: Icon, title, note, children, testid }) {
       <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400"><Icon className="w-3.5 h-3.5" />{title}</div>
       <div className="grid sm:grid-cols-2 gap-1.5">{children}</div>
       {note && <p className="text-[11px] text-amber-300/90">{note}</p>}
+    </div>
+  );
+}
+
+/* Adaptive quality: only for DASH sources with several qualities (the engine ignores it elsewhere) */
+function Adaptive({ scan, t, put }) {
+  const can = scan.kind === "dash" && scan.video.length > 1;
+  if (!can && !t.adaptive) return null;
+  return (
+    <div className="space-y-1.5" data-testid="tracks-adaptive">
+      {can && <Toggle checked={!!t.adaptive} onChange={(x) => put("adaptive", x)} label="Adaptive quality (beta)" testid="tracks-adaptive-toggle" />}
+      <p className="text-[11px] text-slate-500" data-testid="tracks-adaptive-note">{can
+        ? "For a server that is slow or lags towards its source. Lowers the quality only when the buffer runs low (from 60 fps, to a 60 fps quality first when the source has one), then goes back up after a stable minute, never to a lower frame rate. Never above the quality chosen here; what is already downloaded plays as it is."
+        : "Adaptive quality is on, but this source has a single quality: it has no effect."}</p>
+      {!can && <button type="button" className="text-[11px] text-blue-400 hover:underline" onClick={() => put("adaptive", false)} data-testid="tracks-adaptive-off-btn">Turn it off</button>}
     </div>
   );
 }
@@ -60,6 +75,7 @@ function ScanChoices({ scan, t, put, toast }) {
           {scan.video.map((x, i) => <Choice radio key={x.id} on={vOn(x)} label={x.label} onClick={() => put("video", x.id)} testid={`tracks-video-${i}`} />)}
         </Group>
       )}
+      <Adaptive scan={scan} t={t} put={put} />
       {scan.audio.length > 0 && (
         <Group icon={AudioLines} title="Audio tracks" testid="tracks-audio" note={aNote}>
           {scan.audio.map((x, i) => <Choice key={x.id} on={effA.includes(x.id)} label={x.label} sub={[x.codec, x.kbps ? `${x.kbps} kb/s` : ""].filter(Boolean).join(" · ")} onClick={() => flipA(x.id)} testid={`tracks-audio-${i}`} />)}
@@ -105,6 +121,7 @@ const KEEP = "keep";
 const QUALITIES = [[KEEP, "Don't change"], ["", "Best available"], ...["2160", "1080", "720", "576", "540", "480", "360"].map((h) => [h, `${h}p (or the closest lower)`])];
 const AUDIO_MODES = [[KEEP, "Don't change"], ["first", "First track only (default)"], ["all", "Every track"], ["rule", "By language / format…"]];
 const FORMATS = [["*", "Any format"], ["aac", "AAC"], ["eac3", "E-AC-3 (Dolby)"], ["ac3", "AC-3"], ["mp3", "MP3"]];
+const ADAPTIVE = [[KEEP, "Don't change"], ["on", "On (slow server or source lag; DASH with several qualities)"], ["off", "Off"]];
 const SUB_MODES = [[KEEP, "Don't change"], ["default", "Default (all offered)"], ["off", "Off"], ["all", "Every subtitle"], ["rule", "By language…"]];
 const langs = (s) => [...new Set((s || "").toLowerCase().split(/[\s,;]+/).filter((x) => /^[a-z]{2,3}$/.test(x)))];
 const opts = (l) => l.map(([value, label]) => ({ value, label }));
@@ -112,6 +129,7 @@ const opts = (l) => l.map(([value, label]) => ({ value, label }));
 function bulkSet(f) {
   const set = {};
   if (f.video !== KEEP) set.video = f.video;
+  if (f.adaptive !== KEEP) set.adaptive = f.adaptive === "on";
   if (f.audio === "first") set.audio = [];
   if (f.audio === "all") set.audio = ["*:*:*"];
   if (f.audio === "rule") set.audio = (langs(f.aLang).length ? langs(f.aLang) : ["*"]).map((l) => `${l}:${f.aFmt}:${f.aAD ? "*" : ""}`);
@@ -124,7 +142,7 @@ function bulkSet(f) {
 
 export function BulkMap({ open, ids, cats, onClose, onDone }) {
   const toast = useToast();
-  const [f, setF] = useState({ scope: "sel", cat: "", video: KEEP, audio: KEEP, aLang: "", aFmt: "aac", aAD: false, subs: KEEP, sLang: "" });
+  const [f, setF] = useState({ scope: "sel", cat: "", video: KEEP, adaptive: KEEP, audio: KEEP, aLang: "", aFmt: "aac", aAD: false, subs: KEEP, sLang: "" });
   const [busy, setBusy] = useState(false);
   const up = (k) => (e) => setF({ ...f, [k]: e?.target ? e.target.value : e });
   const scope = ids.length ? f.scope : "cat";
@@ -144,7 +162,8 @@ export function BulkMap({ open, ids, cats, onClose, onDone }) {
       <div className="grid sm:grid-cols-2 gap-3">
         <Field label="Apply to"><Select value={scope} onChange={up("scope")} data-testid="bulk-map-scope" options={opts([...(ids.length ? [["sel", `The ${ids.length} selected channel(s)`]] : []), ["cat", "Every channel of a category"]])} /></Field>
         {scope === "cat" && <Field label="Category"><Select value={f.cat} onChange={up("cat")} placeholder="Choose…" data-testid="bulk-map-category" options={cats} /></Field>}
-        <Field label="Video quality" className="sm:col-span-2"><Select value={f.video} onChange={up("video")} data-testid="bulk-map-video" options={opts(QUALITIES)} /></Field>
+        <Field label="Video quality"><Select value={f.video} onChange={up("video")} data-testid="bulk-map-video" options={opts(QUALITIES)} /></Field>
+        <Field label="Adaptive quality (beta)"><Select value={f.adaptive} onChange={up("adaptive")} data-testid="bulk-map-adaptive" options={opts(ADAPTIVE)} /></Field>
         <Field label="Audio"><Select value={f.audio} onChange={up("audio")} data-testid="bulk-map-audio" options={opts(AUDIO_MODES)} /></Field>
         {f.audio === "rule" && <Field label="Audio format"><Select value={f.aFmt} onChange={up("aFmt")} data-testid="bulk-map-audio-format" options={opts(FORMATS)} /></Field>}
         {f.audio === "rule" && <Field label="Audio languages (empty = any)"><Input value={f.aLang} onChange={up("aLang")} placeholder="fra, eng" data-testid="bulk-map-audio-lang" /></Field>}
@@ -152,7 +171,7 @@ export function BulkMap({ open, ids, cats, onClose, onDone }) {
         <Field label="Subtitles"><Select value={f.subs} onChange={up("subs")} data-testid="bulk-map-subs" options={opts(SUB_MODES)} /></Field>
         {f.subs === "rule" && <Field label="Subtitle languages"><Input value={f.sLang} onChange={up("sLang")} placeholder="fra" data-testid="bulk-map-subs-lang" /></Field>}
       </div>
-      <p className="text-[11px] text-slate-500" data-testid="bulk-map-summary">{Object.keys(set).length ? `Sets ${[set.video !== undefined && (set.video ? `${set.video}p` : "best quality"), set.audio && (set.audio.length ? `audio ${set.audio.map(pretty).join(", ")}` : "first audio track"), set.subs && subsText(set.subs)].filter(Boolean).join(" · ")}. ` : "Nothing to change yet. "}A channel without a matching audio track sends its first one; a missing quality uses the closest lower one. Live channels only.</p>
+      <p className="text-[11px] text-slate-500" data-testid="bulk-map-summary">{Object.keys(set).length ? `Sets ${[set.video !== undefined && (set.video ? `${set.video}p` : "best quality"), set.adaptive !== undefined && `adaptive quality ${set.adaptive ? "on" : "off"}`, set.audio && (set.audio.length ? `audio ${set.audio.map(pretty).join(", ")}` : "first audio track"), set.subs && subsText(set.subs)].filter(Boolean).join(" · ")}. ` : "Nothing to change yet. "}A channel without a matching audio track sends its first one; a missing quality uses the closest lower one. Live channels only.</p>
     </Modal>
   );
 }

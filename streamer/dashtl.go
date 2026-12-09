@@ -52,10 +52,34 @@ type slot struct{ kind, id string }
 
 func (s slot) key() string { return s.kind + ":" + s.id }
 
+// video: the quality asked now (changed live, without a restart), else the channel's setting
+func (d *dashSession) video() string {
+	if q := d.vq.Load(); q != nil {
+		return *q
+	}
+	return d.c.Tracks.Video
+}
+
+// setVideo: another quality from the first segment not downloaded after pos on (what is downloaded plays, Shaka's
+// clearBuffer false), in the same session: the output goes on at its key frame (new picture settings sent with it,
+// same clock and audio), the way players switch quality
+func (d *dashSession) setVideo(q string, pos int64) {
+	d.mu.Lock()
+	from := pos
+	if l := d.lines[slot{kind: "video"}.key()]; len(l) > 0 {
+		from = d.firstNotReadyLocked(l, nextPiece(l, pos), false)
+	}
+	d.vqPrev, d.vqFrom = d.video(), from
+	d.vq.Store(&q)
+	d.steps = nil
+	clear(d.lines)
+	d.mu.Unlock()
+}
+
 func (d *dashSession) pick(reps []*dashRep, s slot) *dashRep {
 	switch s.kind {
 	case "video":
-		return selVideo(reps, d.c.Tracks.Video)
+		return selVideo(reps, d.video())
 	case "audio":
 		return matchID(hlsAudio(reps), audioIDs, s.id, true)
 	}
@@ -127,7 +151,7 @@ func chosenIDs(ids, want []string, firstIfNone bool) []string {
 func (d *dashSession) tsSlots() []slot {
 	reps := d.refPeriod()
 	var out []slot
-	if selVideo(reps, d.c.Tracks.Video) != nil {
+	if selVideo(reps, d.video()) != nil {
 		out = append(out, slot{kind: "video"})
 	}
 	for _, id := range chosenIDs(audioIDs(hlsAudio(reps)), d.c.Tracks.Audio, true) {
@@ -173,7 +197,25 @@ func (d *dashSession) line(s slot) []piece {
 				r, segs, fill = c, c.segs, true
 			}
 		}
+		var lad []*dashRep
+		var prev *dashRep
+		if s.kind == "video" && s.id == "" && !fill {
+			if len(d.steps) > 0 {
+				lad = d.ladderLocked(p.reps, r) // adaptive quality: the quality asked for each time
+			}
+			if prev = selVideo(p.reps, d.vqPrev); prev == r || d.vqFrom == 0 {
+				prev = nil
+			}
+		}
 		for _, sg := range segs {
+			r, sg := r, sg
+			if t := r.at90(sg.t); prev != nil && t < d.vqFrom {
+				if ps, ok := prev.segAt(t); ok {
+					r, sg = prev, ps // downloaded before the quality changed
+				}
+			} else if lad != nil {
+				r, sg = d.mixLocked(lad, r, sg)
+			}
 			st := max(r.at90(sg.t), pst) // what a segment holds before its period start is not shown (MSE append window)
 			en := min(st+to90k(sg.d, r.ts), end)
 			n := len(l)
@@ -566,6 +608,9 @@ func (d *dashSession) start(u, rng string, budget, slow, playIn time.Duration) *
 		if err == nil {
 			d.st.segOK.Add(1)
 			d.st.bytesIn.Add(int64(len(data)))
+			if at := e.netAt.Load(); e.rep.Load() != nil && at > 0 {
+				d.bw.sample(len(data), time.Since(time.Unix(0, at)))
+			}
 		} else if d.ctx.Err() == nil {
 			d.st.segFailed.Add(1)
 		}
@@ -577,6 +622,12 @@ func (d *dashSession) start(u, rng string, budget, slow, playIn time.Duration) *
 					d.failed = map[string]time.Time{}
 				}
 				d.failed[k] = time.Now() // shown as missing by the buffer health until asked again
+				if r := e.rep.Load(); r != nil && d.ctx.Err() == nil {
+					if d.vfail == nil {
+						d.vfail = map[string]time.Time{}
+					}
+					d.vfail[r.key] = time.Now()
+				}
 			}
 			d.mu.Unlock()
 		}
@@ -729,7 +780,9 @@ func (d *dashSession) warm(p piece, budget, playIn time.Duration) {
 		}()
 	}
 	_, slow := segTimes(float64(p.seg.d) / float64(max(p.rep.ts, 1)))
-	d.start(p.rep.segURL(p.seg), p.seg.rng, budget, slow, playIn)
+	if e := d.start(p.rep.segURL(p.seg), p.seg.rng, budget, slow, playIn); p.rep.kind == "video" {
+		e.rep.Store(p.rep)
+	}
 }
 
 func dashDelay() int { return max(cfg().DashDelay, 2) }
@@ -789,6 +842,7 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 		case <-late.C:
 			return nil, errQueuedLate
 		}
+		e.netAt.Store(time.Now().UnixNano()) // the bandwidth sample is the request that answered, not the waits before it
 		// asked again after a network failure: by another proxy of the group when there is one (dash.js / Shaka base URL failover)
 		primary := d.primaryPath()
 		if try > 0 && (netFail && cfg().ProxySwitch || proxyDown(lastErr)) {
@@ -1270,6 +1324,9 @@ type dashPull struct {
 	// buffer health (health.go): end of the media ready ahead, read-ahead paused while the buffer is full
 	readyEnd int64
 	pause    bool
+	// adaptive quality (abr.go): last change, "one quality" told
+	abrAt  time.Time
+	abrOne bool
 }
 
 // at: where src redirected the manifest just now (a script source), asked first, src once it fails
@@ -1401,6 +1458,7 @@ func (p *dashPull) run(ctx context.Context) error {
 		// buffer health, measured as the piece leaves (the low point of the cycle): what is ready behind it
 		st := p.observe(ds.line(p.slots[0]), pc, win, prebuf)
 		p.steer(ds.line(p.slots[0]), pc, st, win)
+		p.adapt(ds.line(p.slots[0]), pc, st, win)
 		p.renew(st, pc)
 		if err == nil && p.streams == nil {
 			if err := p.setup(ctx, pc, tr); err != nil {

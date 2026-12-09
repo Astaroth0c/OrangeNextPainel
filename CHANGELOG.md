@@ -3,6 +3,37 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.4.0
+
+### Added
+- **Live stream > Map > Adaptive quality (beta)** (per channel, off by default; also in "Map for many channels"): for a
+  server that is slow or lags towards its source. A DASH / ClearKey channel whose source has several qualities steps
+  down when its buffer runs low because the source cannot be downloaded fast enough, and goes back up once the buffer
+  is full again, without a restart and without the viewers noticing more than the new quality. Aligned with the big
+  players: Shaka's bandwidth estimate (two averages, the lower one; up below 85 %, down above 95 % of it, 8 s at least
+  between changes), ExoPlayer's buffer rules (down only while the buffer empties under half its size, up only with a
+  full buffer a minute after the last change, never back to a quality whose downloads failed in that minute) and their
+  way of switching: what is already downloaded plays as it is, only the next segments come in the new quality (a
+  download of the quality that cannot keep up is not waited for, dash.js AbandonRequestsRule). Never above the quality
+  chosen for the channel, only qualities it can decrypt, only segments starting at the same time in both qualities.
+  **The frame rate is kept when the source allows it**: from 60 fps it steps down to a quality still at 60 fps first
+  (1080p60 -> 720p60 or 540p60 before 720p30) when one fits the measured bandwidth and keeps 2/3 of the height of the
+  30 fps choice, and it never goes up to a lower frame rate (hls.js); a source without another 60 fps quality goes to
+  30 fps only when nothing else keeps the picture going.
+  The scan shows the switch only for a DASH source with two qualities or more. Each change goes to the channel's log
+  with the buffer, the measured bandwidth and the frame rates (some sources halve it on the lower qualities, e.g.
+  1080p at 60 fps, 720p at 30 fps); the engine stats show the quality playing.
+
+### Changed
+- **Choosing another video quality for a playing DASH / ClearKey channel no longer restarts it**: the next segments
+  come in the new quality on the same session, its viewers stay.
+- DASH trick-play tracks (fast-forward thumbnails, e.g. 1 picture every 2 s) are no longer listed as a video quality.
+
+### Fixed
+- **A scheduled restart now starts a DASH / ClearKey channel over like a new one**: new connections and cookies to the
+  source and its init segments asked again (before, the session was new but the old connections, cookies and init
+  segments were kept). Its viewers stay on it.
+
 ## 1.3.6
 
 ### Changed

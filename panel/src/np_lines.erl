@@ -410,7 +410,9 @@ overlay(_) -> overlay(#{}).
 tracks(T) when is_binary(T) -> tracks(try json:decode(T) catch _:_ -> #{} end);
 tracks(T) when is_map(T) ->
     Strs = fun(K) -> case maps:get(K, T, []) of L when is_list(L) -> [X || X <- L, is_binary(X)]; _ -> [] end end,
-    #{<<"video">> => case maps:get(<<"video">>, T, <<>>) of V when is_binary(V) -> V; _ -> <<>> end, <<"audio">> => Strs(<<"audio">>), <<"subs">> => Strs(<<"subs">>)};
+    %% adaptive: lower qualities when the buffer runs low (DASH sources with several qualities, the engine checks)
+    #{<<"video">> => case maps:get(<<"video">>, T, <<>>) of V when is_binary(V) -> V; _ -> <<>> end, <<"audio">> => Strs(<<"audio">>), <<"subs">> => Strs(<<"subs">>),
+      <<"adaptive">> => maps:get(<<"adaptive">>, T, false) =:= true};
 tracks(_) -> tracks(#{}).
 
 %% the files a created channel plays on this server, in order (series = all their episodes); files kept on another server are skipped;

@@ -56,6 +56,7 @@ type mpdRep struct {
 	Height    int         `xml:"height,attr"`
 	Codecs    string      `xml:"codecs,attr"`
 	MimeType  string      `xml:"mimeType,attr"`
+	FrameRate string      `xml:"frameRate,attr"`
 	BaseURL   []string    `xml:"BaseURL"`
 	Tmpl      *mpdTmpl    `xml:"SegmentTemplate"`
 }
@@ -73,7 +74,42 @@ type mpdAS struct {
 	Roles       []struct {
 		Value string `xml:"value,attr"`
 	} `xml:"Role"`
-	Labels []string `xml:"Label"`
+	Labels    []string  `xml:"Label"`
+	FrameRate string    `xml:"frameRate,attr"`
+	Props     []mpdProp `xml:"EssentialProperty"`
+}
+
+type mpdProp struct {
+	Scheme string `xml:"schemeIdUri,attr"`
+}
+
+// trickPlay: an adaptation set for fast forward / thumbnails (DASH-IF trick mode, or under 5 frames/s), which players
+// never play as the picture
+func trickPlay(as *mpdAS, rp *mpdRep) bool {
+	for _, p := range as.Props {
+		if strings.Contains(strings.ToLower(p.Scheme), "trickmode") {
+			return true
+		}
+	}
+	f := parseFPS(firstNonEmpty(rp.FrameRate, as.FrameRate))
+	return f > 0 && f < 5
+}
+
+// parseFPS: "25", "30000/1001", "1/2" -> frames per second (0 when unknown)
+func parseFPS(s string) float64 {
+	n, d, ok := strings.Cut(strings.TrimSpace(s), "/")
+	a, err := strconv.ParseFloat(n, 64)
+	if err != nil || a <= 0 {
+		return 0
+	}
+	if !ok {
+		return a
+	}
+	b, err := strconv.ParseFloat(d, 64)
+	if err != nil || b <= 0 {
+		return 0
+	}
+	return a / b
 }
 
 type mpdPeriod struct {
@@ -142,6 +178,7 @@ type dashRep struct {
 	width    int
 	height   int
 	codecs   string
+	fps      float64
 	lang     string
 	label    string
 	role     string
@@ -352,13 +389,19 @@ func buildPeriods(doc *mpdDoc, mpdURL string, now time.Time) ([]dashPeriod, erro
 func periodReps(p *mpdPeriod, base string, pstart, pend float64, ast, now time.Time, live bool, total float64) []*dashRep {
 	closed := !math.IsInf(pend, 1)
 	var reps []*dashRep
+	plain := false // trick play sets are left out when the period has another video
+	for ai := range p.AS {
+		for ri := range p.AS[ai].Reps {
+			plain = plain || asKind(&p.AS[ai], &p.AS[ai].Reps[ri]) == "video" && !trickPlay(&p.AS[ai], &p.AS[ai].Reps[ri])
+		}
+	}
 	for ai := range p.AS {
 		as := &p.AS[ai]
 		ab := joinBase(base, as.BaseURL)
 		for ri := range as.Reps {
 			rp := &as.Reps[ri]
 			kind := asKind(as, rp)
-			if kind == "" {
+			if kind == "" || kind == "video" && plain && trickPlay(as, rp) {
 				continue
 			}
 			t := mergeTmpl(p.Tmpl, as.Tmpl, rp.Tmpl)
@@ -379,7 +422,7 @@ func periodReps(p *mpdPeriod, base string, pstart, pend float64, ast, now time.T
 			r := &dashRep{key: fmt.Sprintf("%d/%s", ai, rp.ID), kind: kind, id: rp.ID, bw: rp.Bandwidth, width: rp.Width, height: rp.Height,
 				codecs: firstNonEmpty(rp.Codecs, as.Codecs), lang: as.Lang, label: firstNonEmpty(as.Label, strings.Join(as.Labels, " ")), role: asRole(as),
 				ts: uint32(atoiDef(t.Timescale, 1)), pto: atoiDef(t.PTO, 0), pstart: pstart, pend: pend, initURL: t.Initialization, mediaTpl: t.Media,
-				base: joinBase(ab, rp.BaseURL)}
+				base: joinBase(ab, rp.BaseURL), fps: parseFPS(firstNonEmpty(rp.FrameRate, as.FrameRate))}
 			if r.ts == 0 {
 				r.ts = 1
 			}
@@ -466,6 +509,7 @@ type dashSession struct {
 	ctx      context.Context // the pull: downloads started ahead or by HLS viewers stop with it
 	url      string
 	c        Content
+	vq       atomic.Pointer[string] // video quality changed while playing (setVideo)
 	keys     *keySet
 	doc      *mpdDoc
 	reps     []*dashRep   // last period
@@ -510,6 +554,15 @@ type dashSession struct {
 	st       dashStats
 	refused  map[float64]time.Time        // ad breaks (period start) the ad server refuses: the programme under them plays
 	fillReal map[string]map[int64]dashSeg // programme segments under those breaks, on their real time (by init, number)
+	// adaptive quality (abr.go)
+	steps       []qStep // d.mu
+	vqPrev      string  // d.mu: the video quality before the last setVideo, played up to vqFrom (90 kHz)
+	vqFrom      int64
+	bw          bwEst
+	vfail       map[string]time.Time // d.mu: video qualities whose download failed lately (rep key)
+	abrOn       atomic.Bool
+	abrSwitches atomic.Int64
+	abrPlay     atomic.Value
 }
 
 // dashStats: how hard the source made us work (shown in the channel stats)
@@ -542,6 +595,8 @@ type segEntry struct {
 	// still being asked again: failures so far, since when, and the last error
 	fails     atomic.Int32
 	failSince atomic.Int64
+	rep       atomic.Pointer[dashRep] // a video segment's quality (adaptive quality: bandwidth estimate, failures)
+	netAt     atomic.Int64            // the last request sent (unix ns), after waiting for a place
 	lastErr   atomic.Value
 	src       atomic.Pointer[string] // its address in the newest manifest: asked there at the next try
 	// its samples, parsed and decrypted once in data itself, shared read-only by the TS pull and the HLS renditions

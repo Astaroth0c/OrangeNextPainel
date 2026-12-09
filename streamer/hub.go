@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"net/http"
 	"net/url"
@@ -261,9 +262,15 @@ func (h *Hub) openMove() {
 // restart: the channel asks its sources again from the first one, its attempts and failures forgotten, its viewers
 // kept (like Stop then Start, without cutting them); own (the admin's Restart): no longer relayed from the previous
 // engine after an update, that engine lets the channel go
-func (h *Hub) restart() { h.restartAs(false) }
+func (h *Hub) restart() { h.restartWith(false, false) }
 
-func (h *Hub) restartAs(own bool) {
+func (h *Hub) restartAs(own bool) { h.restartWith(own, false) }
+
+// restartFresh (scheduled restart): the channel starts over like a new one, new connections and cookies to the source
+// and its init segments asked again (DASH / ClearKey included); its viewers stay on it
+func (h *Hub) restartFresh() { h.restartWith(false, true) }
+
+func (h *Hub) restartWith(own, fresh bool) {
 	h.restartMu.Lock()
 	defer h.restartMu.Unlock()
 	h.cancel()
@@ -273,6 +280,10 @@ func (h *Hub) restartAs(own bool) {
 	h.rmu.RUnlock()
 	if gone { // stopped meanwhile: not started again
 		return
+	}
+	if fresh {
+		dropClients(h.id)
+		h.dinits, h.dinitSrc = nil, ""
 	}
 	h.mu.Lock()
 	h.tries, h.srcIdx, h.lastErr, h.lastKind, h.failFrom = 0, 0, "", "", time.Time{}
@@ -290,8 +301,27 @@ func (h *Hub) setCfg(c Content) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	changed := cfgDiffers(c, h.cfg)
+	only := c
+	only.Tracks.Video, only.Tracks.Adaptive = h.cfg.Tracks.Video, h.cfg.Tracks.Adaptive
+	live := changed && !cfgDiffers(only, h.cfg) // only the video quality / adaptive quality changed
+	old := h.cfg.Tracks
 	h.cfg = c
-	return changed
+	if !live {
+		return changed
+	}
+	if c.Tracks.Adaptive != old.Adaptive {
+		streamEvent(h.id, "info", "adaptive quality "+map[bool]string{true: "on", false: "off"}[c.Tracks.Adaptive])
+	}
+	if c.Tracks.Video == old.Video {
+		return false
+	}
+	if ds := h.dash.Load(); ds != nil {
+		ds.setVideo(c.Tracks.Video, h.dashPos.Load())
+		log.Printf("stream %d: video quality %q -> %q without a restart", h.id, old.Video, c.Tracks.Video)
+		streamEvent(h.id, "info", fmt.Sprintf("video quality changed to %s without a restart", firstNonEmpty(c.Tracks.Video, "best")))
+		return false
+	}
+	return true
 }
 
 func (h *Hub) write(p []byte) {
@@ -419,6 +449,9 @@ func (h *Hub) stats(hls int) map[string]any {
 	mem := map[string]int64{"ring": int64(cap(h.buf)), "hls": h.seg.bytes()}
 	if ds := h.dash.Load(); ds != nil {
 		m["dash"] = ds.stats()
+		if a := ds.abrStats(); a != nil {
+			m["adaptive"] = a
+		}
 		if bhMode() != "off" {
 			m["health"] = h.health().stats()
 		}

@@ -16,13 +16,14 @@ import (
 // What the admin lets clients receive: one video quality, the checked audio tracks, the checked subtitles.
 // Empty = best quality, first audio track only, every subtitle offered (off at start in the app). Subs ["-"] = no subtitles.
 type trackSel struct {
-	Video string   `json:"video"`
-	Audio []string `json:"audio"`
-	Subs  []string `json:"subs"`
+	Video    string   `json:"video"`
+	Audio    []string `json:"audio"`
+	Subs     []string `json:"subs"`
+	Adaptive bool     `json:"adaptive"` // DASH with several qualities: lower quality while the source cannot keep up (abr.go)
 }
 
 func (a trackSel) same(b trackSel) bool {
-	return a.Video == b.Video && strings.Join(a.Audio, "\n") == strings.Join(b.Audio, "\n") && strings.Join(a.Subs, "\n") == strings.Join(b.Subs, "\n")
+	return a.Video == b.Video && a.Adaptive == b.Adaptive && strings.Join(a.Audio, "\n") == strings.Join(b.Audio, "\n") && strings.Join(a.Subs, "\n") == strings.Join(b.Subs, "\n")
 }
 
 func codecFam(c string) string {

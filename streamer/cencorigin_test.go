@@ -151,6 +151,7 @@ type cencOrigin struct {
 	v, a  *cencTrack
 	e     *cencTrack // E-AC-3 track, when withEC3
 	noAAC bool       // the AAC track is not listed (E-AC-3 only)
+	hi    bool       // a second video quality "w" (1080p) is listed, served with the same media
 	hooks atomic.Pointer[originHooks]
 	hits  atomic.Int64
 	bytes atomic.Int64
@@ -194,6 +195,7 @@ func (o *cencOrigin) serve(w http.ResponseWriter, r *http.Request) {
 		tr = o.a
 	case rep == "e" && o.e != nil:
 		tr = o.e
+	case rep == "w" && o.hi:
 	case rep != "v":
 		http.NotFound(w, r)
 		return
@@ -249,9 +251,9 @@ func (o *cencOrigin) mpd() string {
 <Period id="p0" start="PT0S">
 <AdaptationSet id="1" contentType="video" mimeType="video/mp4" segmentAlignment="true" startWithSAP="1">%s
 <SegmentTemplate timescale="%d" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/$Time$.m4s">%s</SegmentTemplate>
-<Representation id="v" bandwidth="%d" codecs="avc1.42c01f" width="1280" height="720" frameRate="25"/>
+<Representation id="v" bandwidth="%d" codecs="avc1.42c01f" width="1280" height="720" frameRate="25"/>%s
 </AdaptationSet>
-%s`, o.ast.UTC().Format("2006-01-02T15:04:05Z"), time.Now().UTC().Format("2006-01-02T15:04:05Z"), cp, o.v.ts, tl(o.v), 3000000, o.aacSet(cp, tl(o.a)))
+%s`, o.ast.UTC().Format("2006-01-02T15:04:05Z"), time.Now().UTC().Format("2006-01-02T15:04:05Z"), cp, o.v.ts, tl(o.v), 3000000, o.hiRep(), o.aacSet(cp, tl(o.a)))
 	if o.e != nil {
 		fmt.Fprintf(&b, `<AdaptationSet id="3" contentType="audio" mimeType="audio/mp4" lang="fr" segmentAlignment="true">%s
 <SegmentTemplate timescale="%d" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/$Time$.m4s">%s</SegmentTemplate>
@@ -289,6 +291,13 @@ func TestCencOriginServe(t *testing.T) {
 	srv.Start()
 	t.Logf("origin on http://%s/live/manifest.mpd keys %s:%s", addr, cencKID, cencKey)
 	select {}
+}
+
+func (o *cencOrigin) hiRep() string {
+	if !o.hi {
+		return ""
+	}
+	return "\n" + `<Representation id="w" bandwidth="6000000" codecs="avc1.42c01f" width="1920" height="1080" frameRate="25"/>`
 }
 
 func (o *cencOrigin) aacSet(cp, tl string) string {
