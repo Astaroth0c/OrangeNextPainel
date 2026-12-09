@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ResellerApiKey } from "./ApiKeys";
-import { Coins, Link2, CalendarPlus, KeyRound, Lock, StickyNote } from "lucide-react";
+import { Coins, Link2, CalendarPlus, KeyRound, Layers, Lock, StickyNote } from "lucide-react";
 import { api, fmt, lineStatus } from "../api";
 import { useAuth } from "../App";
 import ResourcePage, { useLookups } from "../Resource";
@@ -58,8 +58,34 @@ function LineGeo({ r }) {
   );
 }
 
+// like XC VM: the line's notes right in the list (first line; the whole note on hover), no box to open
+const noteText = (r) => [r.notes?.trim(), r.admin_notes?.trim() && `Admin: ${r.admin_notes.trim()}`].filter(Boolean).join("\n");
+function LineNotes({ r }) {
+  const n = r.notes?.trim(), a = r.admin_notes?.trim();
+  if (!n && !a) return null;
+  return (
+    <div className="max-w-[260px] mt-0.5 text-[11px] leading-snug" data-testid={`line-notes-${r.id}`}>
+      {n && <div className="text-amber-300/90 truncate" title={n} data-testid={`line-note-text-${r.id}`}>{n.split("\n")[0]}</div>}
+      {a && <div className="text-slate-400 truncate" title={a} data-testid={`line-admin-note-text-${r.id}`}><span className="text-slate-500">Admin: </span>{a.split("\n")[0]}</div>}
+    </div>
+  );
+}
+
+// online now (green, at least one connection) or offline (red), like XC VM
+function OnlineDot({ r }) {
+  const n = r.active_cons ?? 0;
+  return (
+    <span className={`inline-block w-2 h-2 rounded-full shrink-0 ${n > 0 ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.8)]" : "bg-rose-500/90"}`}
+      title={n > 0 ? `Online: ${n} connection${n > 1 ? "s" : ""} now` : "Offline"} data-online={n > 0 ? "1" : "0"} data-testid={`line-online-${r.id}`} />
+  );
+}
+
 export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers?open=${r.owner_id}` : null), geo = true) => [
-  { key: "username", label: "Username", sort: true, render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-blue-300">{r.username}</span><CopyBtn text={r.username} what="Username" testid={`copy-user-${r.id}`} /></span> },
+  { key: "username", label: "Username", sort: true, render: (r) => (
+    <div className="min-w-0">
+      <span className="inline-flex items-center gap-1.5"><OnlineDot r={r} /><span className="font-mono text-blue-300">{r.username}</span><CopyBtn text={r.username} what="Username" testid={`copy-user-${r.id}`} /></span>
+      <LineNotes r={r} />
+    </div>) },
   { key: "password", label: "Password", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-slate-400">{r.password}</span><CopyBtn text={r.password} what="Password" testid={`copy-pass-${r.id}`} /></span> },
   { key: "status", label: "Status", render: (r) => (
     <span className="inline-flex items-center gap-1.5"><Status value={lineStatus(r)} testid={`line-status-${r.id}`} />
@@ -90,6 +116,7 @@ export function Lines() {
       filters={[{ key: "status", label: "Any status", options: LINE_STATUS }, { key: "owner_id", label: "All owners", options: (l) => [{ value: "none", label: "Admin" }, ...(l.resellers || []).map((r) => ({ value: r.id, label: r.name }))] },
         { key: "package_id", label: "All packages", options: (l) => (l.packages || []).map((p) => ({ value: p.id, label: p.name })) }]}
       fields={[
+        { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect", full: true },
         { key: "username", label: "Username", placeholder: "Leave empty to generate" },
         { key: "password", label: "Password", placeholder: "Leave empty to generate" },
         { key: "owner_id", label: "Reseller", type: "select", optionsFrom: (l) => (l.resellers || []).map((r) => ({ value: r.id, label: r.name })), placeholder: "Admin (no reseller)" },
@@ -108,7 +135,6 @@ export function Lines() {
         { key: "force_proxy", label: "Anti-block", type: "toggle", toggleLabel: "Force proxy", hint: "For a customer blocked by his internet provider: this line always goes through an online proxy of its server (straight to the server when none is online)" },
         { key: "is_trial", label: "Trial", type: "toggle", toggleLabel: "Trial line" },
         { key: "is_restreamer", label: "Restreamer", type: "toggle", toggleLabel: "Restreamer line", hint: "Follows the rules of Settings > Restreamers (several IPs, no anti-flood, no auto-disconnect...)" },
-        { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect" },
         { key: "contact", label: "Customer contact", placeholder: "Phone, email or Telegram" },
         { key: "notes", label: "Notes", type: "textarea", hint: "The line's reseller sees and edits these notes" },
         { key: "admin_notes", label: "Admin notes", type: "textarea", hint: "Private: resellers never see them" },
@@ -140,7 +166,7 @@ export function NoteBtn({ line, base, admin, onDone }) {
   const has = !!(line.notes?.trim() || (admin && line.admin_notes?.trim()));
   return (
     <>
-      <IconBtn icon={StickyNote} title={has ? "Note" : "No note yet"} data-testid={`line-note-btn-${line.id}`} data-has-note={has ? "1" : "0"} onClick={() => setOpen(true)}
+      <IconBtn icon={StickyNote} title={has ? noteText(admin ? line : { notes: line.notes }) : "No note yet"} data-testid={`line-note-btn-${line.id}`} data-has-note={has ? "1" : "0"} onClick={() => setOpen(true)}
         className={has ? "!text-amber-300 bg-amber-500/10 hover:bg-amber-500/20" : "opacity-40 hover:opacity-100"} />
       {open && <NoteModal line={line} base={base} admin={admin} onClose={() => setOpen(false)} onDone={onDone} />}
     </>
@@ -352,11 +378,48 @@ const pxUrl = ({ type, host, port, username, password }) => {
   return `${type === "socks5" ? "socks5" : "http"}://${auth}${h}:${port}`;
 };
 
+const groupName = (l, id) => (l.proxy_groups || []).find((g) => g.id === id)?.name || `group ${id}`;
+
+// proxy groups: a channel keeps its proxy; when it fails, the other proxies of its group take over (Settings > Streaming)
+function ProxyGroups({ lookups, reloadKey, onChange }) {
+  return (
+    <ResourcePage testid="proxy-groups-page" compact title="Proxy groups" endpoint="/admin/proxy_groups" lookups={lookups} reloadKey={reloadKey} onLoad={onChange}
+      sub="A channel keeps its own proxy; when that proxy fails, the other proxies of its group take over (Settings > Streaming > Proxy failover). A proxy in no group has no backup."
+      createLabel="Add group" defaults={{ proxy_ids: [] }} bulk={["delete"]}
+      fields={[
+        { key: "name", label: "Name", required: true, placeholder: "RO / ES" },
+        { key: "proxy_ids", label: "Proxies in this group", type: "multiselect", full: true, hint: "A proxy is in one group at most: ticking it here moves it out of its other group.",
+          optionsFrom: (l, v) => (l.proxies || []).map((p) => ({ value: p.id, label: p.group_id && p.group_id !== v.id ? `${p.name} (now in ${groupName(l, p.group_id)})` : p.name })) },
+        { key: "notes", label: "Notes", type: "textarea" },
+      ]}
+      columns={[
+        { key: "name", label: "Name", render: (r) => <span className="inline-flex items-center gap-2 font-medium" data-testid={`proxy-group-name-${r.id}`}><Layers className="w-3.5 h-3.5 text-purple-300" />{r.name}</span> },
+        { key: "proxies", label: "Proxies", render: (r) => <span className="text-[11px] text-slate-300" data-testid={`proxy-group-members-${r.id}`} title={(r.proxy_names || []).join(", ")}>
+          <span className="font-mono text-slate-100">{(r.proxy_ids || []).length}</span>{(r.proxy_names || []).length ? ` · ${r.proxy_names.slice(0, 4).join(", ")}${r.proxy_names.length > 4 ? ", ..." : ""}` : " · empty"}</span> },
+        { key: "enabled_count", label: "Enabled", render: (r) => <span className="font-mono text-slate-400" data-testid={`proxy-group-enabled-${r.id}`}>{r.enabled_count}/{(r.proxy_ids || []).length}</span> },
+      ]}
+    />
+  );
+}
+
+// Proxies > Channel sources: the proxy groups, then the SOCKS5 / HTTP proxies (each one in a group or none)
+export function ChannelSourceProxies({ openNew }) {
+  const [lk, reloadLk] = useLookups();
+  const [pxTick, setPxTick] = useState(0);
+  const [grTick, setGrTick] = useState(0);
+  return (
+    <div className="space-y-6">
+      <ProxyGroups lookups={lk} reloadKey={grTick} onChange={() => { reloadLk(); setPxTick((t) => t + 1); }} />
+      <SourceProxies openNew={openNew} lookups={lk} reloadKey={pxTick} onSaved={() => setGrTick((t) => t + 1)} />
+    </div>
+  );
+}
+
 // SOCKS5 / HTTP proxies used to fetch channel sources (shown in the Proxies page)
-export function SourceProxies({ openNew }) {
+export function SourceProxies({ openNew, lookups, reloadKey, onSaved }) {
   return (
     <ResourcePage testid="proxies-page" compact title="SOCKS5 / HTTP proxies" sub="Used by your servers to fetch channel sources. Pick one on each channel, movie or episode." endpoint="/admin/proxies"
-      canCreate={false} openNew={openNew} createLabel="Add proxy" defaults={{ enabled: true, type: "socks5" }}
+      canCreate={false} openNew={openNew} createLabel="Add proxy" defaults={{ enabled: true, type: "socks5", group_id: null }} lookups={lookups} reloadKey={reloadKey} onSaved={onSaved}
       toForm={(r) => ({ ...r, ...pxParse(r.url) })}
       toBody={({ type, host, port, username, password, ...f }) => ({ ...f, url: pxUrl({ type, host, port, username, password }) })}
       fields={[
@@ -366,11 +429,15 @@ export function SourceProxies({ openNew }) {
         { key: "port", label: "Port", type: "number", required: true, placeholder: "1080" },
         { key: "username", label: "Username", hint: "Leave empty if the proxy has no login" },
         { key: "password", label: "Password", type: "password" },
+        { key: "group_id", label: "Proxy group", type: "select", placeholder: "No group (no backup)", optionsFrom: (l) => (l.proxy_groups || []).map((g) => ({ value: g.id, label: g.name })),
+          hint: "When this proxy fails, its channels go by the other proxies of its group (Settings > Streaming > Proxy failover)." },
         { key: "enabled", label: "Enabled", type: "toggle" },
         { key: "notes", label: "Notes", type: "textarea" },
       ]}
       columns={[
         { key: "name", label: "Name", render: (r) => <span className="inline-flex items-center gap-2 font-medium"><KeyRound className="w-3.5 h-3.5 text-purple-300" />{r.name}</span> },
+        { key: "group", label: "Group", render: (r) => (r.group_name ? <span data-testid={`src-proxy-group-${r.id}`} className="text-[11px] px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-200">{r.group_name}</span>
+          : <span data-testid={`src-proxy-group-${r.id}`} className="text-[11px] text-slate-500">No group</span>) },
         { key: "type", label: "Type", render: (r) => <span data-testid={`src-proxy-type-${r.id}`} className="font-mono text-[11px] px-1.5 py-0.5 rounded border border-white/10 text-slate-300">{pxParse(r.url).type.toUpperCase()}</span> },
         { key: "url", label: "Address", render: (r) => { const p = pxParse(r.url); return <span data-testid={`src-proxy-addr-${r.id}`} className="font-mono text-[11px] text-slate-400">{p.host}:{p.port}{p.username ? " · with login" : ""}</span>; } },
         { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },

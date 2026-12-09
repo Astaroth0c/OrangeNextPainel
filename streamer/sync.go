@@ -467,7 +467,7 @@ func cfgCheck(id int64) bool {
 func cfgDiffers(a, b Content) bool {
 	return strings.Join(a.Sources, "\n") != strings.Join(b.Sources, "\n") || a.Proxy != b.Proxy || a.UserAgent != b.UserAgent ||
 		a.Headers != b.Headers || a.Relay != b.Relay || a.RelayFallback != b.RelayFallback || a.Type != b.Type ||
-		a.DRMKeys != b.DRMKeys || !a.Tracks.same(b.Tracks)
+		a.DRMKeys != b.DRMKeys || !a.Tracks.same(b.Tracks) || a.srcProxies() != b.srcProxies()
 }
 
 // copyChanged: channels whose copy differs between two local copies (a new full copy after a reconnect)

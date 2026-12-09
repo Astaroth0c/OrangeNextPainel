@@ -184,8 +184,8 @@ authorize1(B) ->
         _ when not PassOk -> auth_fail(Ip, User, Pass), deny(401, <<"invalid credentials">>);
         _ when EmptyUa -> deny(403, <<"empty user agent">>);
         _ when FmtOff -> deny(403, <<"output format disabled">>);
-        #{<<"enabled">> := false} -> deny(403, <<"line disabled">>);
-        #{<<"valid">> := false} -> deny(403, <<"line expired">>);
+        #{<<"enabled">> := false} -> clip_lb(Row, <<"banned">>, <<"line disabled">>);
+        #{<<"valid">> := false} -> clip_lb(Row, <<"expired">>, <<"line expired">>);
         _ when not IpOk -> deny(403, <<"ip locked">>);
         #{<<"lock_ua">> := L} when L =/= <<>>, L =/= Ua -> deny(403, <<"user agent locked">>);
         _ when not IspOk -> deny(403, <<"isp locked">>);
@@ -194,6 +194,22 @@ authorize1(B) ->
                  {error, _, _} = E -> E;
                  ok -> authorize2(Row, Type, Cid0, Ip, Ua, Fmt)
              end
+    end.
+
+%% banned / expired at the main of a cluster: the viewer is sent to a load balancer, which refuses him too and plays the
+%% status clip there: the main never sends these videos, like the cards (np_cluster:card_call); no load balancer can
+%% take him: the refusal without the clip. A server without load balancers plays it itself. (The other clips come from
+%% the server that carries the channel: offline, too many connections, expiring soon.)
+clip_lb(L, Kind, Msg) ->
+    On = maps:get(Kind, case np_db:setting(<<"status_videos">>) of V when is_map(V) -> V; _ -> #{} end, true) =/= false,
+    Lbs = [I || #{<<"id">> := I, <<"role">> := <<"lb">>} <- np_cluster:servers()],
+    case get(np_node) =:= 1 andalso On andalso Lbs =/= [] of
+        false -> deny(403, Msg);
+        true ->
+            case np_cluster:pick(Lbs, #{cc => cc()}) of
+                {ok, I, S} when I =/= 1 -> redirect(L, S);
+                _ -> deny(403, <<Msg/binary, " (no load balancer online for its video)">>)
+            end
     end.
 
 authorize2(Row, Type, Cid0, Ip, Ua, Fmt) ->
@@ -211,9 +227,8 @@ content(L, Type, Id, Ip, Ua, Fmt) ->
     Sql = case Type of
               T when T =:= <<"live">>; T =:= <<"timeshift">> ->
                   "SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.stopped, s.server_ids, s.server_tree::text AS server_tree, s.tree_fallback, "
-                  "s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist::text AS playlist, s.tracks::text AS tracks, s.overlay::text AS overlay, coalesce(p.url, '') AS proxy, "
-                  "coalesce((SELECT array_agg(q.url ORDER BY q.id) FROM source_proxies q WHERE q.enabled AND q.id <> p.id AND p.name ~ '[0-9]+\\s*$' "
-                  "AND lower(regexp_replace(q.name, '[\\s_-]*[0-9]+\\s*$', '')) = lower(regexp_replace(p.name, '[\\s_-]*[0-9]+\\s*$', ''))), '{}') AS proxy_alts "
+                  "s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist::text AS playlist, s.tracks::text AS tracks, s.overlay::text AS overlay, coalesce(p.url, '') AS proxy, np_src_paths(s.id, s.source_proxy)::text AS source_paths, "
+                  "coalesce((SELECT array_agg(q.url ORDER BY q.id) FROM source_proxies q WHERE q.enabled AND q.id <> p.id AND q.group_id = p.group_id), '{}') AS proxy_alts "
                   "FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1 "
                   "AND ($2::bigint[] IS NULL OR EXISTS (SELECT 1 FROM bouquets b WHERE b.id = ANY($2::bigint[]) AND s.id = ANY(b.live_ids)))";
               <<"movie">> ->
@@ -382,7 +397,13 @@ node_content1(C, Node) ->
          end,
     C1 = maps:without([<<"server_tree">>, <<"tree_fallback">>, <<"tv_archive">>, <<"tv_archive_days">>, <<"archive_server_id">>, <<"playlist">>], C0),
     C1#{<<"relay">> => Relay, <<"relay_pin">> => RelayPin, <<"relay_fallback">> => maps:get(<<"tree_fallback">>, C, false) =:= true, <<"tracks">> => tracks(maps:get(<<"tracks">>, C, #{})),
-        <<"archive_days">> => Arc, <<"always_on">> => maps:get(<<"always_on">>, C, false) =:= true orelse Arc > 0, <<"overlay">> => overlay(maps:get(<<"overlay">>, C, #{}))}.
+        <<"archive_days">> => Arc, <<"always_on">> => maps:get(<<"always_on">>, C, false) =:= true orelse Arc > 0, <<"overlay">> => overlay(maps:get(<<"overlay">>, C, #{})),
+        <<"source_paths">> => case maps:get(<<"type">>, C, <<"live">>) of <<"created">> -> []; _ -> src_paths(maps:get(<<"source_paths">>, C, [])) end}.
+
+%% each source's own proxy and backups (Edit stream > Sources), null = the channel's; JSON text from the SQL rows
+src_paths(L) when is_list(L) -> L;
+src_paths(B) when is_binary(B) -> try case json:decode(B) of L when is_list(L) -> L; _ -> [] end catch _:_ -> [] end;
+src_paths(_) -> [].
 
 %% transcode in Go (beta) with an optional logo, in the shape the engine expects (off = not "on" and no logo address)
 overlay(O) when is_binary(O) -> overlay(try json:decode(O) catch _:_ -> #{} end);
@@ -709,7 +730,7 @@ connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, _LidB, Cid) ->
     end.
 
 conn_content(C) ->
-    maps:with([<<"id">>, <<"name">>, <<"sources">>, <<"user_agent">>, <<"headers">>, <<"proxy">>, <<"container">>, <<"server_ids">>, <<"enabled">>,
+    maps:with([<<"id">>, <<"name">>, <<"sources">>, <<"user_agent">>, <<"headers">>, <<"proxy">>, <<"proxy_alts">>, <<"source_paths">>, <<"container">>, <<"server_ids">>, <<"enabled">>,
                <<"always_on">>, <<"stopped">>, <<"relay">>, <<"relay_pin">>, <<"relay_fallback">>, <<"archive_days">>, <<"drm_keys">>, <<"type">>, <<"subtitles">>, <<"tracks">>,
                <<"viewer">>, <<"viewer_key">>, <<"titles">>, <<"durations">>, <<"overlay">>], C).
 

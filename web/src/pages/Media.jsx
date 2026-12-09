@@ -141,7 +141,27 @@ function SourceResult({ t, i }) {
 }
 
 /* one source: drag it by its handle (or the arrows) to change the order the engine tries them in */
-function SourceBox({ s, i, n, t, dnd, edit, move, remove }) {
+// each source's proxy, aligned with the non-empty sources (tests, Map scan)
+export const srcModes = (v) => (v.sources || []).map((s, i) => [String(s || "").trim(), (v.source_proxy || [])[i] || ""]).filter(([s]) => s).map(([, x]) => x);
+
+/* per source: the channel's Source proxy (default), direct, a proxy (its group as backups) or a proxy group (the channels
+   shared out among its proxies); used only while that source is the one played */
+function SourceProxy({ i, value, onChange, lookups, chan }) {
+  const px = lookups?.proxies || [];
+  const groups = lookups?.proxy_groups || [];
+  const cur = px.find((p) => p.id === chan);
+  return (
+    <select value={value || ""} onChange={(e) => onChange(e.target.value)} data-testid={`source-proxy-${i}`} title="How this source is fetched, only while it is the one played"
+      className="h-8 w-40 shrink-0 rounded-md bg-side border border-white/15 px-1.5 text-[11px] text-slate-200 focus:outline-none focus:border-blue-500/60">
+      <option value="">{`Channel default (${cur ? cur.name : "direct"})`}</option>
+      <option value="direct">Direct (no proxy)</option>
+      {groups.length > 0 && <optgroup label="Proxy group">{groups.map((g) => <option key={`g${g.id}`} value={`g:${g.id}`}>{`Group: ${g.name}`}</option>)}</optgroup>}
+      {px.length > 0 && <optgroup label="Proxy">{px.map((p) => <option key={`p${p.id}`} value={`p:${p.id}`}>{p.name}</option>)}</optgroup>}
+    </select>
+  );
+}
+
+function SourceBox({ s, i, n, t, dnd, edit, move, remove, mode, setMode, lookups, chan }) {
   const { grab, setGrab, drag, setDrag, over, setOver } = dnd;
   return (
     <div draggable={grab === i} data-testid={`source-box-${i}`}
@@ -157,6 +177,7 @@ function SourceBox({ s, i, n, t, dnd, edit, move, remove }) {
         <span className="flex-1 sm:hidden" />
         <Input className="order-last w-full sm:order-none sm:w-auto sm:flex-1 min-w-0 text-xs" value={s} placeholder={i ? "Backup source: http://backup.example.com/stream.ts" : "https://example.com/live/playlist.m3u8"}
           onChange={(e) => edit(i, e.target.value)} data-testid={`source-input-${i}`} />
+        <SourceProxy i={i} value={mode} onChange={(x) => setMode(i, x)} lookups={lookups} chan={chan} />
         <IconBtn icon={ArrowUp} title="Move up" disabled={i === 0} onClick={() => move(i, i - 1)} className="disabled:opacity-30" data-testid={`source-up-${i}`} />
         <IconBtn icon={ArrowDown} title="Move down" disabled={i === n - 1} onClick={() => move(i, i + 1)} className="disabled:opacity-30" data-testid={`source-down-${i}`} />
         <IconBtn icon={Trash2} title="Remove" tone="danger" onClick={() => remove(i)} data-testid={`source-remove-${i}`} />
@@ -168,8 +189,9 @@ function SourceBox({ s, i, n, t, dnd, edit, move, remove }) {
 
 /* Sources tab, like XC VM: one box per source in the order they are tried. "Test all" tests each one (3 at a time) and
    keeps its result under it; for a saved channel the last test of each source shows again the next time */
-export function SourceList({ v, set }) {
+export function SourceList({ v, set, lookups }) {
   const list = v.sources?.length ? v.sources : [""];
+  const modes = list.map((_, i) => (v.source_proxy || [])[i] || "");
   const [tests, setTests] = useState({});
   const [grab, setGrab] = useState(null);
   const [drag, setDrag] = useState(null);
@@ -179,11 +201,16 @@ export function SourceList({ v, set }) {
     if (!v.id) return;
     api(`/admin/source_tests/${v.id}`).then((rows) => setTests((t) => ({ ...Object.fromEntries(rows.map((r) => [r.source, { at: r.at, res: r.result }])), ...t }))).catch(() => {});
   }, [v.id]);
-  const put = (l) => set("sources", l);
-  const move = (a, b) => { if (b < 0 || b >= list.length || a === b) return; const l = [...list]; l.splice(b, 0, l.splice(a, 1)[0]); put(l); };
+  const put = (l, ms = modes) => { set("sources", l); set("source_proxy", ms.some(Boolean) ? ms : []); };
+  const move = (a, b) => {
+    if (b < 0 || b >= list.length || a === b) return;
+    const l = [...list]; const ms = [...modes];
+    l.splice(b, 0, l.splice(a, 1)[0]); ms.splice(b, 0, ms.splice(a, 1)[0]);
+    put(l, ms);
+  };
   const srcs = [...new Set(list.map((s) => s.trim()).filter(Boolean))];
   const testAll = async () => {
-    const base = { stream_id: v.id || 0, proxy_id: v.proxy_id ?? null, user_agent: v.user_agent || "", headers: v.headers || "", drm_keys: v.drm_keys || "", server_id: (v.server_ids || [])[0] || 1 };
+    const base = { stream_id: v.id || 0, proxy_id: v.proxy_id ?? null, sources: list.map((s) => s.trim()).filter(Boolean), source_proxy: srcModes(v), user_agent: v.user_agent || "", headers: v.headers || "", drm_keys: v.drm_keys || "", server_id: (v.server_ids || [])[0] || 1 };
     setBusy(true);
     setTests((t) => ({ ...t, ...Object.fromEntries(srcs.map((s) => [s, { busy: true }])) }));
     let next = 0;
@@ -203,11 +230,13 @@ export function SourceList({ v, set }) {
   return (
     <div className="space-y-2" data-testid="source-list">
       {list.map((s, i) => (
-        <SourceBox key={i} s={s} i={i} n={list.length} t={tests[s.trim()]} dnd={{ grab, setGrab, drag, setDrag, over, setOver }}
-          edit={(j, x) => put(list.map((y, k) => (k === j ? x : y)))} move={move} remove={(j) => put(list.length > 1 ? list.filter((_, k) => k !== j) : [""])} />
+        <SourceBox key={i} s={s} i={i} n={list.length} t={tests[s.trim()]} dnd={{ grab, setGrab, drag, setDrag, over, setOver }} mode={modes[i]} lookups={lookups} chan={v.proxy_id}
+          setMode={(j, x) => put(list, modes.map((y, k) => (k === j ? x : y)))}
+          edit={(j, x) => put(list.map((y, k) => (k === j ? x : y)))} move={move}
+          remove={(j) => (list.length > 1 ? put(list.filter((_, k) => k !== j), modes.filter((_, k) => k !== j)) : put([""], [""]))} />
       ))}
       <div className="flex flex-wrap items-center gap-2">
-        <Button icon={Plus} onClick={() => put([...list, ""])} data-testid="source-add-btn">Add a source</Button>
+        <Button icon={Plus} onClick={() => put([...list, ""], [...modes, ""])} data-testid="source-add-btn">Add a source</Button>
         <Button icon={Gauge} loading={busy} disabled={!srcs.length} onClick={testAll} data-testid="source-test-all-btn">{srcs.length > 1 ? `Test all ${srcs.length} sources` : "Test the source"}</Button>
         {done > 0 && !busy && <span className="text-[11px] text-slate-400" data-testid="source-test-all-summary">{ok} of {done} tested source{done === 1 ? "" : "s"} work{ok === 1 && done === 1 ? "s" : ""}{!v.id ? " · results kept once the channel is saved and tested again" : ""}</span>}
       </div>

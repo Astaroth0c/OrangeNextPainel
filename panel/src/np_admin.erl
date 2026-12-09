@@ -8,7 +8,7 @@
 
 -define(RES, [<<"categories">>, <<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>, <<"bouquets">>, <<"packages">>,
               <<"lines">>, <<"resellers">>, <<"proxies">>, <<"epg_sources">>, <<"providers">>, <<"watch_folders">>, <<"watch_logs">>,
-              <<"groups">>, <<"access_codes">>, <<"admins">>, <<"recordings">>, <<"proxy_regions">>, <<"proxy_relays">>, <<"api_codes">>]).
+              <<"groups">>, <<"access_codes">>, <<"admins">>, <<"recordings">>, <<"proxy_regions">>, <<"proxy_relays">>, <<"api_codes">>, <<"proxy_groups">>]).
 -define(CATALOG, [<<"categories">>, <<"streams">>, <<"movies">>, <<"series">>, <<"episodes">>, <<"bouquets">>]).
 
 ctrl_all(Path, Body) -> np_cluster:broadcast(Path, Body), np_util:ctrl(Path, Body).
@@ -526,7 +526,7 @@ handle(<<"GET">>, [<<"source_tests">>, Id], Req, _U) ->
 handle(<<"POST">>, [What], Req, U) when What =:= <<"probe">>; What =:= <<"tracks">> ->
     {B, R} = np_util:body(Req),
     Sid = np_util:int(maps:get(<<"stream_id">>, B, 0), 0),
-    S = case Sid of 0 -> #{}; _ -> case np_db:row("SELECT sources, user_agent, headers, drm_keys, proxy_id, server_ids, tracks::text AS tracks FROM streams WHERE id = $1", [Sid]) of undefined -> #{}; Row -> Row end end,
+    S = case Sid of 0 -> #{}; _ -> case np_db:row("SELECT sources, user_agent, headers, drm_keys, proxy_id, server_ids, tracks::text AS tracks, source_proxy FROM streams WHERE id = $1", [Sid]) of undefined -> #{}; Row -> Row end end,
     %% a typed source is tested alone; otherwise the form's (or the saved channel's) sources are tried in order like the engine does
     Clean = fun(L) when is_list(L) -> [Y || Y <- L, is_binary(Y), string:trim(Y) =/= <<>>]; (_) -> [] end,
     Srcs = case {maps:get(<<"source">>, B, <<>>), Clean(maps:get(<<"sources">>, B, []))} of
@@ -540,6 +540,15 @@ handle(<<"POST">>, [What], Req, U) when What =:= <<"probe">>; What =:= <<"tracks
                 P -> case np_db:val("SELECT url FROM source_proxies WHERE id = $1 AND enabled", [P]) of V when is_binary(V) -> V; _ -> <<>> end
             end,
     Keys = case maps:get(<<"drm_keys">>, B, <<>>) of K when is_binary(K), K =/= <<>> -> K; _ -> maps:get(<<"drm_keys">>, S, <<>>) end,
+    %% each tested source with its own proxy setting (Edit stream > Sources), from the form or the saved channel
+    {All, Modes} = case maps:get(<<"sources">>, B, undefined) of
+                       L0 when is_list(L0), L0 =/= [] -> {L0, maps:get(<<"source_proxy">>, B, [])};
+                       _ -> {maps:get(<<"sources">>, S, []), maps:get(<<"source_proxy">>, S, [])}
+                   end,
+    Ms = case Modes of M0 when is_list(M0) -> M0; _ -> [] end,
+    Pairs = lists:zip(All, lists:sublist(Ms ++ lists:duplicate(length(All), <<>>), length(All))),
+    ModeOf = fun(X) -> case [M || {Y, M} <- Pairs, is_binary(Y), string:trim(Y) =:= X, is_binary(M)] of [M | _] -> M; _ -> <<>> end end,
+    Paths = case np_db:val("SELECT np_src_paths($1, $2::text[])::text", [Sid, [ModeOf(X) || X <- Srcs]]) of PJ when is_binary(PJ) -> json:decode(PJ); _ -> [] end,
     Srv = case np_util:int(maps:get(<<"server_id">>, B, 0), 0) of
               0 -> case maps:get(<<"server_ids">>, S, []) of [F | _] -> F; _ -> 1 end;
               N -> N
@@ -549,7 +558,7 @@ handle(<<"POST">>, [What], Req, U) when What =:= <<"probe">>; What =:= <<"tracks
         _ ->
             np_log:act(U, np_util:ip(R), What, <<"streams">>, case Sid of 0 -> null; _ -> Sid end, #{<<"server">> => Srv}),
             Body = #{<<"sources">> => Srcs, <<"proxy">> => Proxy, <<"user_agent">> => Pick(<<"user_agent">>, <<>>), <<"headers">> => Pick(<<"headers">>, <<>>),
-                     <<"drm_keys">> => Keys, <<"tracks">> => np_lines:tracks(Pick(<<"tracks">>, #{})), <<"seconds">> => 12},
+                     <<"drm_keys">> => Keys, <<"tracks">> => np_lines:tracks(Pick(<<"tracks">>, #{})), <<"seconds">> => 12, <<"source_paths">> => Paths},
             case np_cluster:node_call(Srv, "/" ++ binary_to_list(What), Body, 45000) of
                 {200, J} -> save_test(What, Sid, maps:get(<<"source">>, B, <<>>), J), np_util:ok(R, J);
                 {error, _} -> np_util:err(R, 502, <<"The server is not reachable">>);
@@ -590,6 +599,14 @@ handle(<<"GET">>, [<<"tmdb">>, Act], Req, _U) ->
             end,
         np_util:ok(Req, R)
     catch throw:M -> np_util:err(Req, 400, M)
+    end;
+%% Content > Import list: live channels, movies and series of an M3U list, each kind only with its permission
+handle(<<"POST">>, [<<"list_import">>, Step], Req, U) when Step =:= <<"preview">>; Step =:= <<"import">> ->
+    {B, R} = np_util:body(Req),
+    Kinds = [K || {K, P} <- [{<<"live">>, <<"streams">>}, {<<"movie">>, <<"movies">>}, {<<"episode">>, <<"series">>}], np_perm:has(U, P)],
+    try
+        np_util:ok(R, case Step of <<"preview">> -> np_vodadd:list_preview(B, Kinds); _ -> np_vodadd:list_import(B, Kinds, U, np_util:ip(R)) end)
+    catch throw:{vod, M} -> np_util:err(R, 400, M)
     end;
 %% M3U list of movies / series: preview, then import of the chosen items
 handle(<<"POST">>, [<<"vod_m3u">>, Step], Req, U) when Step =:= <<"preview">>; Step =:= <<"import">> ->
@@ -710,7 +727,8 @@ handle(<<"GET">>, [<<"lookups">>], Req, U) ->
         "SELECT json_build_object("
         "'categories', coalesce((SELECT json_agg(json_build_object('id', id, 'kind', kind, 'name', name) ORDER BY kind, sort, name) FROM categories), '[]'),"
         "'bouquets', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY id) FROM bouquets), '[]'),"
-        "'proxies', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY id) FROM source_proxies), '[]'),"
+        "'proxies', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'group_id', group_id) ORDER BY id) FROM source_proxies), '[]'),"
+        "'proxy_groups', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name) ORDER BY lower(name)) FROM proxy_groups), '[]'),"
         "'packages', coalesce((SELECT json_agg(json_build_object('id', id, 'name', name, 'is_trial', is_trial, 'credit_cost', credit_cost, 'enabled', enabled, "
         "'duration_days', duration_days, 'trial_hours', trial_hours, 'max_connections', max_connections, 'bouquet_ids', bouquet_ids, 'default_bouquet_ids', default_bouquet_ids, 'forced_country', forced_country) ORDER BY id) FROM packages), '[]'),"
         "'resellers', coalesce((SELECT json_agg(json_build_object('id', id, 'name', username, 'parent_id', parent_id) ORDER BY username) FROM users WHERE role = 'reseller'), '[]'),"
@@ -950,6 +968,7 @@ handle(_, _, Req, _) -> np_util:err(Req, 404, <<"Not found">>).
 lookup_pages(<<"categories">>) -> [<<"cards">>, <<"mass_edit">>, <<"streams">>, <<"movies">>, <<"series">>, <<"categories">>, <<"providers">>, <<"watch_folders">>, <<"epg">>, <<"recordings">>];
 lookup_pages(<<"bouquets">>) -> [<<"mass_edit">>, <<"bouquets">>, <<"lines">>, <<"packages">>, <<"providers">>, <<"watch_folders">>, <<"recordings">>];
 lookup_pages(<<"proxies">>) -> [<<"mass_edit">>, <<"streams">>, <<"movies">>, <<"series">>, <<"providers">>, <<"proxies">>];
+lookup_pages(<<"proxy_groups">>) -> [<<"proxies">>, <<"streams">>];
 lookup_pages(<<"packages">>) -> [<<"mass_edit">>, <<"packages">>, <<"lines">>, <<"groups">>, <<"resellers">>];
 lookup_pages(<<"resellers">>) -> [<<"cards">>, <<"mass_edit">>, <<"lines">>, <<"resellers">>];
 lookup_pages(<<"groups">>) -> [<<"groups">>, <<"admins">>, <<"access_codes">>, <<"resellers">>];
@@ -1038,6 +1057,7 @@ crud_delete(Res, Id, Req, U) ->
         {ok, N} ->
             _ = Res =:= <<"access_codes">> andalso np_access:invalidate(),
             _ = (Res =:= <<"proxy_regions">> orelse Res =:= <<"proxy_relays">> orelse Res =:= <<"proxies">>) andalso np_cluster:push_proxies(),
+            _ = (Res =:= <<"proxies">> orelse Res =:= <<"proxy_groups">>) andalso proxy_alts_changed(),
             np_log:act(U, np_util:ip(Req), <<"delete">>, Res, I, #{}),
             np_util:ok(Req, #{<<"deleted">> => N});
         E -> np_api:db_error(Req, E)
@@ -1386,7 +1406,8 @@ prep(<<"admins">>, Op, B) ->
             {B#{<<"password_hash">> => np_util:hash_pw(P), <<"role">> => <<"admin">>}, Extra};
         _ -> {B, []}
     end;
-prep(<<"streams">>, Op, B00) ->
+prep(<<"streams">>, Op, B000) ->
+    B00 = src_proxy(B000),
     B01 = case B00 of #{<<"tracks">> := T} -> B00#{<<"tracks">> => np_lines:tracks(T)}; _ -> B00 end,
     B0 = case B01 of
              #{<<"overlay">> := O} -> B01#{<<"overlay">> => case np_logos:resolve(np_lines:overlay(O)) of #{<<"on">> := false} -> #{}; N -> N end};
@@ -1432,7 +1453,21 @@ prep(Res, _, B) when Res =:= <<"movies">>; Res =:= <<"episodes">> ->
          Src when is_binary(Src) -> B2#{<<"server_id">> => null};
          _ -> B2
      end, []};
+prep(<<"proxy_groups">>, _, B) -> put(np_group_proxies, maps:get(<<"proxy_ids">>, B, undefined)), {B, []};
 prep(_, _, B) -> {B, []}.
+
+%% Edit stream > Sources: each source's proxy ('' channel's, direct, p:<id>, g:<id>), as many as the sources, nothing when all
+%% follow the channel
+src_proxy(B = #{<<"source_proxy">> := L}) when is_list(L) ->
+    N = case maps:get(<<"sources">>, B, undefined) of S when is_list(S) -> length(S); _ -> length(L) end,
+    Ok = fun(<<"direct">>) -> true; (<<"p:", I/binary>>) -> I =/= <<>> andalso np_util:int(I, 0) > 0; (<<"g:", I/binary>>) -> I =/= <<>> andalso np_util:int(I, 0) > 0; (_) -> false end,
+    C = [case is_binary(M) andalso Ok(M) of true -> M; false -> <<>> end || M <- lists:sublist(L, N)],
+    B#{<<"source_proxy">> => case lists:all(fun(M) -> M =:= <<>> end, C) of true -> []; false -> C end};
+src_proxy(B = #{<<"source_proxy">> := _}) -> B#{<<"source_proxy">> => []};
+src_proxy(B) -> B.
+
+%% the channels playing get the new backups of their proxy (proxy_alts) without a restart
+proxy_alts_changed() -> ctrl_all("/control", #{<<"action">> => <<"reload_all">>, <<"id">> => 0}).
 
 %% ClearKey keys are write-only: empty on edit keeps them, drm_keys_clear removes them
 drm_prep(update, B = #{<<"drm_keys_clear">> := C}) when C =:= true; C =:= <<"true">>; C =:= 1 -> (maps:remove(<<"drm_keys_clear">>, B))#{<<"drm_keys">> => <<>>};
@@ -1474,7 +1509,17 @@ after_write1(<<"lines">>, _, #{<<"id">> := Id, <<"enabled">> := false}) -> np_li
 after_write1(<<"access_codes">>, _, _) -> np_access:invalidate();
 after_write1(<<"proxy_relays">>, _, _) -> np_cluster:push_proxies(), np_lbwatch:check_now();
 after_write1(<<"proxy_regions">>, _, _) -> np_cluster:push_proxies();
-after_write1(<<"proxies">>, _, _) -> np_cluster:push_proxies(), ctrl_all("/control", #{<<"action">> => <<"reload_all">>, <<"id">> => 0});
+after_write1(<<"proxies">>, _, _) -> np_cluster:push_proxies(), proxy_alts_changed();
+%% the proxies ticked in a group's form join it (leaving their other group); the others leave it
+after_write1(<<"proxy_groups">>, _, #{<<"id">> := G}) ->
+    case erase(np_group_proxies) of
+        L when is_list(L) ->
+            Ids = [I || I <- L, is_integer(I)],
+            np_db:q("UPDATE source_proxies SET group_id = NULL WHERE group_id = $1 AND NOT (id = ANY($2::bigint[]))", [G, Ids]),
+            np_db:q("UPDATE source_proxies SET group_id = $1 WHERE id = ANY($2::bigint[]) AND group_id IS DISTINCT FROM $1", [G, Ids]);
+        _ -> ok
+    end,
+    proxy_alts_changed();
 %% a new reseller gets its own random API key (shown in its form, turned off there when not wanted)
 after_write1(<<"api_codes">>, _, _) -> np_apicodes:invalidate();
 after_write1(<<"resellers">>, create, #{<<"id">> := Id}) ->
@@ -1512,6 +1557,7 @@ bulk(Res, Req, U) ->
         {ok, N} ->
             _ = lists:member(Res, ?CATALOG) andalso np_cache:bump() =:= ok,
             _ = Res =:= <<"streams">> andalso Act =/= <<"delete">> andalso ctrl_ids(<<"reload">>, Ids) =:= ok,
+            _ = (Res =:= <<"proxies">> orelse Res =:= <<"proxy_groups">>) andalso proxy_alts_changed(),
             np_log:act(U, np_util:ip(R), <<"bulk_", Act/binary>>, Res, null, #{<<"ids">> => Ids}),
             np_util:ok(R, #{<<"affected">> => N});
         {error, {biz, M}} -> np_util:err(R, 400, M);

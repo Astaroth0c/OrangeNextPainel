@@ -159,6 +159,7 @@ export function ResellerLines() {
   const lock = can(user, "line_restrictions");
   const branch = useBranchOwners(user);
   const fields = [
+    { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect", hint: "A line disabled by an administrator can only be enabled again by an administrator", full: true },
     ...(can(user, "change_usernames") ? [{ key: "username", label: "Username", placeholder: "Leave empty to generate" }] : []),
     ...(can(user, "change_passwords") ? [{ key: "password", label: "Password", placeholder: "Leave empty to generate" }] : []),
     ...(lock ? [ipField, { key: "lock_ua", label: "Lock to user agent", placeholder: "Optional" }, ...ispFields] : []),
@@ -169,7 +170,6 @@ export function ResellerLines() {
       return pc ? <div className="text-sm text-slate-300" data-testid="line-country-package">{countryName(pc)} ({pc}) · set by its package</div>
         : <CountrySelect value={v.forced_country} onChange={(x) => set("forced_country", x)} testid="field-forced_country" />; } }] : []),
     ...(can(user, "anti_block") ? [{ key: "force_proxy", label: "Anti-block", type: "toggle", toggleLabel: "Force proxy", hint: "For a customer blocked by his internet provider: this line always goes through an online proxy of its server (straight to the server when none is online)" }] : []),
-    { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Line can connect", hint: "A line disabled by an administrator can only be enabled again by an administrator" },
     { key: "contact", label: "Customer contact", placeholder: "Phone, email or Telegram" },
     { key: "notes", label: "Notes", type: "textarea" },
   ];

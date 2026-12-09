@@ -91,7 +91,13 @@ delta(Since, Upto, Node) ->
     Ser = case G(<<"series">>) of [] -> []; S -> ids("SELECT coalesce(array_agg(id), '{}') FROM episodes WHERE series_id = ANY($1::bigint[])", [S]) end,
     Kinds = [{<<"lines">>, G(<<"lines">>)}, {<<"bouquets">>, G(<<"bouquets">>)}, {<<"movies">>, lists:usort(G(<<"movies">>) ++ ByPx("movies"))},
              {<<"episodes">>, lists:usort(G(<<"episodes">>) ++ Ser ++ ByPx("episodes"))}],
-    Streams = case G(<<"servers">>) of [] -> lists:usort(G(<<"streams">>) ++ ByPx("streams")); _ -> all end,
+    %% a proxy changed (address, on/off, group): the channels of every grouped proxy too, their backups (proxy_alts) may differ
+    PxStreams = case Px of
+                    [] -> [];
+                    _ -> ids("SELECT coalesce(array_agg(id), '{}') FROM streams WHERE proxy_id = ANY($1::bigint[]) "
+                             "OR proxy_id IN (SELECT id FROM source_proxies WHERE group_id IS NOT NULL) OR cardinality(source_proxy) > 0", [Px])
+                end,
+    Streams = case G(<<"servers">>) of [] -> lists:usort(G(<<"streams">>) ++ PxStreams); _ -> all end,
     Total = lists:sum([length(I) || {_, I} <- Kinds]) + case Streams of all -> 0; L -> length(L) end,
     case Total > ?MAX_DELTA of
         true -> snapshot(Node, Upto);
@@ -150,7 +156,9 @@ streams(Node, Which) ->
     {Cond, P} = case Which of all -> {"", [Node]}; _ -> {" AND s.id = ANY($2::bigint[])", [Node, Which]} end,
     Rows = np_db:rows(["SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.stopped, s.server_ids, s.server_tree::text AS server_tree, "
                        "s.tree_fallback, s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist::text AS playlist, "
-                       "s.tracks::text AS tracks, s.overlay::text AS overlay, coalesce(p.url, '') AS proxy FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled "
+                       "s.tracks::text AS tracks, s.overlay::text AS overlay, coalesce(p.url, '') AS proxy, np_src_paths(s.id, s.source_proxy)::text AS source_paths, "
+                       "coalesce((SELECT array_agg(q.url ORDER BY q.id) FROM source_proxies q WHERE q.enabled AND q.id <> p.id AND q.group_id = p.group_id), '{}') AS proxy_alts "
+                       "FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled "
                        "WHERE $1::bigint = ANY(s.server_ids)", Cond], P),
     Cs = [np_lines:node_content(R, Node) || R <- Rows],
     Gone = case Which of all -> []; _ -> Which -- [I || #{<<"id">> := I} <- Rows] end,

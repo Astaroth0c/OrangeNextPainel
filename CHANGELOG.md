@@ -3,13 +3,55 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.5.0
+
+### Added
+- **Content > Import list**: an M3U / M3U8 list (its URL, pasted, or a .m3u / .m3u8 file) adds live channels, movies
+  and series. Choose the types to add and tick the items; "Create the categories automatically" makes one category per
+  group of the list (an existing category of the same name and type is reused, whatever its case), or choose one per
+  type. Live channels start on demand (or always on), on the servers ticked (the load balancers by default), with the
+  list's logo and guide id; links already in the panel are skipped. Each admin only adds the types he may manage.
+- **Proxies > Channel sources > Proxy groups**: put proxies in a group (e.g. all the proxies of one country in "RO / ES"). A
+  channel keeps its own proxy; when that proxy fails, the other proxies of its group take over (Settings > Streaming >
+  Proxy failover / Proxy switching). A proxy is in one group at most (its form or the group's form); a proxy in no
+  group has no backup. The old rule (same name, another number) is gone: create your groups after the update.
+- **Edit stream > Sources: a proxy per source.** Next to each source: Channel default (the channel's Source proxy, as
+  before), Direct (no proxy), a proxy (its group taking over when it fails) or a proxy group (the channels are shared
+  out among its proxies, the others taking over). It is used only while that source is the one played: a direct
+  source 1 never touches the proxy, a geo-blocked backup goes by its proxy only once the engine switches to it, and back
+  to direct when source 1 returns. Source tests and the Map scan use it too. Existing channels do not change. The
+  load balancers need 1.5.0 too (with "update the load balancers" on, they follow the main).
+- **Live Streams: an "Adaptive" badge** on the channels with Adaptive quality (beta) on, with the quality playing now.
+
+### Fixed
+- The backup proxies reached only the channels started 24/7 or reloaded: a channel started by a viewer (on demand),
+  and any channel started from a load balancer's local copy, had none until its next reload.
+- **Live stream > Map: scanning an MPEG-TS source no longer leaves an empty page** (GitHub #9). The engine sent no
+  lists for a source with a single program; the page now shows "This source sends a single program: there is nothing
+  to choose", with an engine of any version.
+- **Banned and expired viewers get their video from a load balancer, never from the main**, like the cards: a viewer
+  refused at the main of a cluster is sent to the least loaded load balancer, which refuses him too and plays the
+  video. No load balancer online: the refusal without the video. A server without load balancers plays it itself; the
+  other videos (channel offline, too many connections, subscription expiring soon) already came from the server that
+  carries the channel.
+
+### Changed
+- **Lines: the notes show in the list**, under the username (first line; the whole note on hover, also on the note
+  button), like XC VM: no box to open to read them. Admins see their private note too, resellers never.
+- **Lines: a green / red dot before each username**: online now (at least one connection; the count on hover) or
+  offline. Admin and reseller lists.
+- **Editing a line: the Enabled switch is the first field** (admin and reseller forms).
+- Adaptive quality (beta) says what it is for in the Map tab and in "Map for many channels": a slow server connection
+  or segments arriving too slowly, to keep the stream from cutting; not a quality adapted to each client.
+
 ## 1.4.0
 
 ### Added
 - **Live stream > Map > Adaptive quality (beta)** (per channel, off by default; also in "Map for many channels"): for a
-  server that is slow or lags towards its source. A DASH / ClearKey channel whose source has several qualities steps
-  down when its buffer runs low because the source cannot be downloaded fast enough, and goes back up once the buffer
-  is full again, without a restart and without the viewers noticing more than the new quality. Aligned with the big
+  server with a slow connection, or whose source's segments arrive too slowly. It is not a quality adapted to each
+  client: it keeps the stream from cutting. A DASH / ClearKey channel whose source has several qualities steps down
+  for all its viewers when its buffer runs low because the source cannot be downloaded fast enough, and goes back up
+  once the buffer is full again, without a restart and without the viewers noticing more than the new quality. Aligned with the big
   players: Shaka's bandwidth estimate (two averages, the lower one; up below 85 %, down above 95 % of it, 8 s at least
   between changes), ExoPlayer's buffer rules (down only while the buffer empties under half its size, up only with a
   full buffer a minute after the last change, never back to a quality whose downloads failed in that minute) and their

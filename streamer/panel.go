@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -28,12 +29,14 @@ type Content struct {
 	UserAgent string   `json:"user_agent"`
 	Headers   string   `json:"headers"`
 	Proxy     string   `json:"proxy"`
-	ProxyAlts []string `json:"proxy_alts"` // the other proxies of its group (same name, other number): late segments may go by them
-	Container string   `json:"container"`
-	Enabled   bool     `json:"enabled"`
-	AlwaysOn  bool     `json:"always_on"`
-	Stopped   bool     `json:"stopped"`
-	ServerIDs []int64  `json:"server_ids"`
+	ProxyAlts []string `json:"proxy_alts"` // the other proxies of its group (Proxies > Proxy groups): they take over when its proxy fails
+	// per source (same order as Sources): its own proxy and backups; nil = the channel's (Proxy / ProxyAlts)
+	SourcePaths []*SrcPath `json:"source_paths,omitempty"`
+	Container   string     `json:"container"`
+	Enabled     bool       `json:"enabled"`
+	AlwaysOn    bool       `json:"always_on"`
+	Stopped     bool       `json:"stopped"`
+	ServerIDs   []int64    `json:"server_ids"`
 	// server tree: pull from the parent server (relay) instead of the source; fallback = sources after the relay
 	Relay         string   `json:"relay"`
 	RelayPin      string   `json:"relay_pin"` // the parent's certificate when the relay goes over the encrypted link
@@ -70,15 +73,40 @@ func (c Content) srcList() []string {
 	return []string{c.Relay}
 }
 
-// srcCfg: the relay to the parent server never goes through the source proxy nor uses the source headers
+// SrcPath: how one source is fetched: direct (Proxy "") or by a proxy, with the proxies taking over when it fails
+type SrcPath struct {
+	Proxy string   `json:"proxy"`
+	Alts  []string `json:"alts"`
+}
+
+// srcCfg: the relay to the parent server never goes through the source proxy nor uses the source headers; a source with
+// its own proxy setting (Edit stream > Sources: direct, a proxy or a proxy group) uses it, only while it is the one played
 func (c Content) srcCfg(src string) Content {
 	if src == c.Relay && c.Relay != "" {
 		c.Proxy, c.UserAgent, c.Headers = "", "NexPanel-Relay/"+engineVersion, ""
 		if c.RelayPin != "" {
 			c.Proxy = linkProxy + c.RelayPin
 		}
+		return c
 	}
+	if i := slices.Index(c.Sources, src); i >= 0 && i < len(c.SourcePaths) && c.SourcePaths[i] != nil {
+		c.Proxy, c.ProxyAlts = c.SourcePaths[i].Proxy, c.SourcePaths[i].Alts
+	}
+	c.SourcePaths = nil // resolved: a copy for one source (its Sources may be cut down to it) applies it once
 	return c
+}
+
+// srcProxies: the proxy of each source (what makes a playing channel restart when it changes)
+func (c Content) srcProxies() string {
+	var b strings.Builder
+	for _, p := range c.SourcePaths {
+		if p == nil {
+			b.WriteString("-\n")
+		} else {
+			b.WriteString(p.Proxy + "\n")
+		}
+	}
+	return b.String()
 }
 
 func (c Content) srcName(idx int) string {

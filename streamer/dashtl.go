@@ -1345,7 +1345,7 @@ func (h *Hub) pullDASH(ctx context.Context, src, at string, c *Content, onData f
 	ds.alts = func() []string {
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		return h.cfg.ProxyAlts
+		return h.cfg.srcCfg(src).ProxyAlts // this source's backups (its own proxy setting, else the channel's)
 	}
 	go ds.sweeper(ctx)
 	bridged := h.bridge(ctx) // a reconnect: the viewers keep the picture while the manifest is asked again

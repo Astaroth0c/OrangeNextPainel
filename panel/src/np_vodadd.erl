@@ -1,5 +1,5 @@
 -module(np_vodadd).
--export([m3u_preview/1, m3u_import/3, files/1, season_bulk/3, bouquets/2, set_bouquets/3, parse/1, container/2, containers/3, detect/1,
+-export([m3u_preview/1, m3u_import/3, list_preview/2, list_import/4, files/1, season_bulk/3, bouquets/2, set_bouquets/3, parse/1, container/2, containers/3, detect/1,
          browse/1, exists/1, folder_import/2, folder_preview/1, folder_items/1]).
 
 %% XC VM style ways to add movies and series: an M3U list (URL or pasted), a whole season at once, bouquets from the form
@@ -44,10 +44,13 @@ fetch(U) ->
         _ -> err(<<"The list could not be downloaded">>)
     end.
 
-%% {Items, live channels skipped}
-parse(Text) ->
+%% {Items, live channels skipped}; parse(Text, true): the live channels are items too (Content > Import list)
+parse(Text) -> parse(Text, false).
+parse(Text, Keep) ->
     Lines = [string:trim(L) || L <- binary:split(Text, [<<"\r\n">>, <<"\n">>, <<"\r">>], [global])],
-    parse(Lines, undefined, [], 0).
+    put(np_m3u_live, Keep),
+    {Items, Live} = parse(Lines, undefined, [], 0),
+    {[I#{<<"n">> => N} || {N, I} <- lists:zip(lists:seq(1, length(Items)), Items)], Live}.
 
 parse([], _, Acc, Live) -> {lists:reverse(Acc), Live};
 parse([<<"#EXTINF", _/binary>> = L | T], _, Acc, Live) -> parse(T, L, Acc, Live);
@@ -55,9 +58,13 @@ parse([<<"#", _/binary>> | T], Inf, Acc, Live) -> parse(T, Inf, Acc, Live);
 parse([<<>> | T], Inf, Acc, Live) -> parse(T, Inf, Acc, Live);
 parse([Url | T], Inf, Acc, Live) ->
     case item(Inf, Url) of
-        live -> parse(T, undefined, Acc, Live + 1);
+        {live, I} ->
+            case get(np_m3u_live) of
+                true -> parse(T, undefined, [I | Acc], Live);
+                _ -> parse(T, undefined, Acc, Live + 1)
+            end;
         skip -> parse(T, undefined, Acc, Live);
-        I -> parse(T, undefined, [I#{<<"n">> => length(Acc) + 1} | Acc], Live)
+        I -> parse(T, undefined, [I | Acc], Live)
     end.
 
 item(Inf, Url) ->
@@ -86,7 +93,8 @@ item1(Inf, Url) ->
     Base = #{<<"source">> => Url, <<"container">> => case lists:member(Ext, ?VIDEO) of true -> Ext; false -> <<"mp4">> end,
              <<"poster">> => attr(Inf, "tvg-logo"), <<"group">> => attr(Inf, "group-title"), <<"title">> => Display},
     case {Kind, Ep} of
-        {live, _} -> live;
+        {live, _} -> {live, #{<<"kind">> => <<"live">>, <<"source">> => Url, <<"name">> => clean(Display), <<"logo">> => attr(Inf, "tvg-logo"),
+                              <<"group">> => attr(Inf, "group-title"), <<"epg">> => attr(Inf, "tvg-id")}};
         {episode, {match, [S, Se, E]}} ->
             Base#{<<"kind">> => <<"episode">>, <<"series">> => clean(case clean(S) of <<>> -> Display; S1 -> S1 end),
                   <<"season">> => binary_to_integer(Se), <<"episode">> => binary_to_integer(E), <<"name">> => clean(Name0)};
@@ -122,17 +130,19 @@ year(N) ->
 cat_map(Mode, Kind, Items) ->
     case Mode of
         <<"group">> ->
-            Gs = lists:usort([G || #{<<"group">> := G} <- Items, G =/= <<>>]),
+            %% one category per group, whatever its case ("News" and "news" are the same group)
+            Gs = maps:to_list(lists:foldl(fun(G, M) -> K = string:lowercase(G), maps:put(K, maps:get(K, M, G), M) end, #{},
+                                          [G || #{<<"group">> := G} <- Items, G =/= <<>>])),
             Have = maps:from_list([{string:lowercase(N), I} || #{<<"id">> := I, <<"name">> := N} <- np_db:rows("SELECT id, name FROM categories WHERE kind = $1", [Kind])]),
-            {Map, New} = lists:foldl(fun(G, {M, C}) ->
-                                             case maps:get(string:lowercase(G), Have, undefined) of
+            {Map, New} = lists:foldl(fun({K, G}, {M, C}) ->
+                                             case maps:get(K, Have, undefined) of
                                                  undefined ->
                                                      {ok, 1, _, [{Id}]} = np_db:q("INSERT INTO categories(kind, name) VALUES ($1, $2) RETURNING id", [Kind, G]),
-                                                     {M#{G => Id}, C + 1};
-                                                 Id -> {M#{G => Id}, C}
+                                                     {M#{K => Id}, C + 1};
+                                                 Id -> {M#{K => Id}, C}
                                              end
-                                     end, {#{}, 0}, Gs),
-            {fun(I) -> maps:get(maps:get(<<"group">>, I, <<>>), Map, null) end, New};
+                                     end, {#{}, 0}, lists:sort(Gs)),
+            {fun(I) -> maps:get(string:lowercase(maps:get(<<"group">>, I, <<>>)), Map, null) end, New};
         Id when is_integer(Id), Id > 0 -> {fun(_) -> Id end, 0};
         _ -> {fun(_) -> null end, 0}
     end.
@@ -140,6 +150,11 @@ cat_map(Mode, Kind, Items) ->
 m3u_import(B, U, Ip) ->
     Items = [I || I = #{<<"source">> := S, <<"kind">> := K} <- maps:get(<<"items">>, B, []), is_binary(S), K =:= <<"movie">> orelse K =:= <<"episode">>],
     Items =:= [] andalso err(<<"Choose at least one movie or episode">>),
+    R = vod_import(B, Items),
+    np_log:act(U, Ip, <<"m3u_import">>, <<"movies">>, null, R),
+    R.
+
+vod_import(B, Items) ->
     Bqs = ints(maps:get(<<"bouquet_ids">>, B, [])),
     put(np_vod_servers, ints(maps:get(<<"server_ids">>, B, []))),
     Tmdb = maps:get(<<"tmdb">>, B, true) =:= true andalso np_tmdb:enabled(),
@@ -157,11 +172,72 @@ m3u_import(B, U, Ip) ->
     _ = Tmdb andalso Mids =/= [] andalso np_tools:tmdb(<<"movie">>, "movies", where(Mids), false),
     _ = Tmdb andalso Touched =/= [] andalso np_tools:tmdb(<<"tv">>, "series", where(Touched), false),
     np_cache:bump(),
-    R = #{<<"movies_added">> => length(Mids), <<"movies_skipped">> => length(Movies) - length(Mids), <<"series_created">> => NewS,
-          <<"series_touched">> => length(Touched), <<"episodes_added">> => EpN, <<"episodes_skipped">> => length(Eps) - EpN,
-          <<"categories_created">> => NC1 + NC2, <<"tmdb_queued">> => case Tmdb of true -> length(Mids) + length(Touched); false -> 0 end},
-    np_log:act(U, Ip, <<"m3u_import">>, <<"movies">>, null, R),
+    #{<<"movies_added">> => length(Mids), <<"movies_skipped">> => length(Movies) - length(Mids), <<"series_created">> => NewS,
+      <<"series_touched">> => length(Touched), <<"episodes_added">> => EpN, <<"episodes_skipped">> => length(Eps) - EpN,
+      <<"categories_created">> => NC1 + NC2, <<"tmdb_queued">> => case Tmdb of true -> length(Mids) + length(Touched); false -> 0 end}.
+
+%% ---- Content > Import list: live channels, movies and series of one M3U list ---------------------------------------
+
+%% Kinds: what this admin may add (live: streams, movie: movies, episode: series)
+list_preview(B, Kinds) ->
+    Kinds =:= [] andalso err(<<"You cannot add live channels, movies or series">>),
+    Text = case {maps:get(<<"url">>, B, <<>>), maps:get(<<"text">>, B, <<>>)} of
+               {U, _} when is_binary(U), U =/= <<>> -> fetch(string:trim(U));
+               {_, T} when is_binary(T), T =/= <<>> -> T;
+               _ -> err(<<"Give the list's URL, paste it or choose its file">>)
+           end,
+    {All, _} = parse(Text, true),
+    All =:= [] andalso err(<<"No channel, movie or episode found in this list">>),
+    Items = [I || I = #{<<"kind">> := K} <- All, lists:member(K, Kinds)],
+    Srcs = [maps:get(<<"source">>, I) || I <- Items],
+    Have = sets:from_list([S || #{<<"source">> := S} <- np_db:rows("SELECT source FROM movies WHERE source = ANY($1::text[]) "
+                                                                   "UNION SELECT source FROM episodes WHERE source = ANY($1::text[]) "
+                                                                   "UNION SELECT s FROM streams, unnest(sources) s WHERE s = ANY($1::text[])", [Srcs])]),
+    Out = [I#{<<"exists">> => sets:is_element(maps:get(<<"source">>, I), Have)} || I <- Items],
+    Count = fun(K) -> length([x || #{<<"kind">> := K1} <- Out, K1 =:= K]) end,
+    Groups = fun(K) -> length(lists:usort([string:lowercase(G) || #{<<"kind">> := K1, <<"group">> := G} <- Out, K1 =:= K, G =/= <<>>])) end,
+    #{<<"items">> => Out, <<"live">> => Count(<<"live">>), <<"movies">> => Count(<<"movie">>), <<"episodes">> => Count(<<"episode">>),
+      <<"series">> => length(lists:usort([string:lowercase(maps:get(<<"series">>, E)) || E = #{<<"kind">> := <<"episode">>} <- Out])),
+      <<"groups">> => #{<<"live">> => Groups(<<"live">>), <<"movie">> => Groups(<<"movie">>), <<"series">> => Groups(<<"episode">>)},
+      <<"existing">> => length([x || #{<<"exists">> := true} <- Out]), <<"not_allowed">> => length(All) - length(Items), <<"kinds">> => Kinds}.
+
+%% auto_categories (default on): one category per group of the list, an existing one of the same name and type reused;
+%% off: live_category / movie_category / series_category (an id, or "none")
+list_import(B, Kinds, U, Ip) ->
+    Items = [I || I = #{<<"source">> := S, <<"kind">> := K} <- maps:get(<<"items">>, B, []), is_binary(S), lists:member(K, Kinds)],
+    Items =:= [] andalso err(<<"Choose at least one channel, movie or episode">>),
+    Auto = maps:get(<<"auto_categories">>, B, true) =/= false,
+    Mode = fun(K) -> case Auto of true -> <<"group">>; false -> case maps:get(K, B, <<"none">>) of I when is_integer(I) -> I; _ -> <<"none">> end end end,
+    Live = [I || I = #{<<"kind">> := <<"live">>} <- Items],
+    Vod = Items -- Live,
+    {LCat, NC0} = cat_map(Mode(<<"live_category">>), <<"live">>, Live),
+    Srv = ints(maps:get(<<"server_ids">>, B, [])),
+    On = maps:get(<<"always_on">>, B, false) =:= true,
+    Lids = lists:append([live_batch(Bt, LCat, Srv, On) || Bt <- chunks(Live)]),
+    Bqs = ints(maps:get(<<"bouquet_ids">>, B, [])),
+    _ = Bqs =/= [] andalso Lids =/= [] andalso
+        np_db:q("UPDATE bouquets SET live_ids = live_ids || ARRAY(SELECT x FROM unnest($1::bigint[]) x WHERE NOT x = ANY(live_ids)) WHERE id = ANY($2::bigint[])", [Lids, Bqs]),
+    _ = Lids =/= [] andalso spawn(fun() -> catch np_epgmatch:match_streams(Lids) end),
+    V = case Vod of
+            [] -> #{<<"categories_created">> => 0};
+            _ -> vod_import(B#{<<"movie_category">> => Mode(<<"movie_category">>), <<"series_category">> => Mode(<<"series_category">>)}, Vod)
+        end,
+    np_cache:bump(),
+    R = V#{<<"live_added">> => length(Lids), <<"live_skipped">> => length(Live) - length(Lids),
+           <<"categories_created">> => NC0 + maps:get(<<"categories_created">>, V, 0)},
+    np_log:act(U, Ip, <<"list_import">>, <<"streams">>, null, R),
     R.
+
+%% live channels: on demand unless always_on, on the servers chosen, the list's logo and guide id; a link already used by
+%% a channel is skipped
+live_batch(Items, Cat, Srv, On) ->
+    Rows = [#{<<"name">> => maps:get(<<"name">>, I, <<>>), <<"source">> => maps:get(<<"source">>, I), <<"logo">> => maps:get(<<"logo">>, I, <<>>),
+              <<"epg">> => maps:get(<<"epg">>, I, <<>>), <<"cid">> => Cat(I)} || I <- Items],
+    {ok, _, _, R} = np_db:q("WITH x AS (SELECT DISTINCT ON (source) * FROM jsonb_to_recordset($1::text::jsonb) AS x(name text, source text, logo text, epg text, cid bigint)) "
+                            "INSERT INTO streams(name, sources, logo, epg_channel_id, category_id, always_on, enabled, server_ids) "
+                            "SELECT x.name, ARRAY[x.source], coalesce(x.logo, ''), coalesce(x.epg, ''), x.cid, $3, true, CASE WHEN cardinality($2::bigint[]) = 0 THEN ARRAY(SELECT id FROM servers WHERE role = 'main') ELSE $2::bigint[] END FROM x "
+                            "WHERE x.name <> '' AND NOT EXISTS (SELECT 1 FROM streams s WHERE x.source = ANY(s.sources)) RETURNING id", [np_util:enc(Rows), Srv, On]),
+    [I || {I} <- R].
 
 chunks([]) -> [];
 chunks(L) when length(L) =< ?BATCH -> [L];

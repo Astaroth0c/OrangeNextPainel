@@ -636,7 +636,7 @@ func handleProbe(w http.ResponseWriter, r *http.Request) {
 		if time.Now().After(deadline) {
 			break
 		}
-		out = probeOne(src, req.Content, secs)
+		out = probeOne(src, req.Content.srcCfg(src), secs)
 		out["source"] = i + 1
 		out["sources"] = len(srcs)
 		if out["ok"] == true {

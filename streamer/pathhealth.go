@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// proxy paths of a source: its proxy and the others of its group (same name, other number, from the panel). Like ExoPlayer and
+// proxy paths of a source: its proxy and the others of its proxy group (from the panel; none without a group). Like ExoPlayer and
 // dash.js with several CDNs: a path that keeps failing is set aside pathExclude, its channels go by the others meanwhile (no
 // restart), and the duplicate of a late segment leaves by another path. A source that refuses another exit (401 / 403 by
 // another path) keeps its own proxy only. Settings > dash_proxy_switch (off by default): off, every channel stays on its

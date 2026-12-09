@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { AudioLines, Captions, Film, ScanSearch } from "lucide-react";
 import { api } from "../api";
+import { srcModes } from "./Media";
 import { Button, Field, Input, Modal, Select, Toggle, cx, useToast } from "../ui";
 
 /* Map tab: the admin picks the one video quality, the audio tracks and the subtitles clients receive */
@@ -13,7 +14,7 @@ const pretty = (id) => {
 const isRule = (l) => (l || []).some((x) => x.includes("*"));
 const OFF = "-";
 const subsText = (l) => (!l?.length ? "all subtitles offered" : l[0] === OFF ? "no subtitles" : `subtitles ${l.map(pretty).join(", ")}`);
-const summary = (t) => [(t.video ? `${t.video.split("@")[0]}p` : "Best quality") + (t.adaptive ? ", adaptive" : ""), t.audio?.length ? t.audio.map(pretty).join(", ") : "first audio track", subsText(t.subs)].join(" · ");
+const summary = (t) => [(t.video ? `${t.video.split("@")[0]}p` : "Best quality") + (t.adaptive ? ", adaptive (beta)" : ""), t.audio?.length ? t.audio.map(pretty).join(", ") : "first audio track", subsText(t.subs)].join(" · ");
 
 function Choice({ on, radio, label, sub, onClick, testid }) {
   return (
@@ -45,7 +46,7 @@ function Adaptive({ scan, t, put }) {
     <div className="space-y-1.5" data-testid="tracks-adaptive">
       {can && <Toggle checked={!!t.adaptive} onChange={(x) => put("adaptive", x)} label="Adaptive quality (beta)" testid="tracks-adaptive-toggle" />}
       <p className="text-[11px] text-slate-500" data-testid="tracks-adaptive-note">{can
-        ? "For a server that is slow or lags towards its source. Lowers the quality only when the buffer runs low (from 60 fps, to a 60 fps quality first when the source has one), then goes back up after a stable minute, never to a lower frame rate. Never above the quality chosen here; what is already downloaded plays as it is."
+        ? "Beta. For a server with a slow connection, or when the source's segments reach your server too slowly: the channel steps down to a lower quality so the stream does not cut, and goes back up after a stable minute. It does not adapt the quality to each client: every viewer of the channel gets the same picture. It steps down only when the buffer runs low (from 60 fps, to a 60 fps quality first when the source has one), never above the quality chosen here."
         : "Adaptive quality is on, but this source has a single quality: it has no effect."}</p>
       {!can && <button type="button" className="text-[11px] text-blue-400 hover:underline" onClick={() => put("adaptive", false)} data-testid="tracks-adaptive-off-btn">Turn it off</button>}
     </div>
@@ -99,9 +100,10 @@ export function TracksField({ v, set }) {
   const run = async () => {
     setBusy(true);
     try {
-      const r = await api("/admin/tracks", { method: "POST", body: { stream_id: v.id || 0, sources: clean(v.sources), proxy_id: v.proxy_id ?? null, user_agent: v.user_agent || "",
+      const r = await api("/admin/tracks", { method: "POST", body: { stream_id: v.id || 0, sources: clean(v.sources), source_proxy: srcModes(v), proxy_id: v.proxy_id ?? null, user_agent: v.user_agent || "",
         headers: v.headers || "", drm_keys: v.drm_keys || "", tracks: t, server_id: (v.server_ids || [])[0] || 1 } });
-      if (r.ok) setScan(r); else toast(r.error || "The source could not be read", "err");
+      // an engine before 1.5.0 sends no lists for an MPEG-TS source (null): the page went blank (GitHub #9)
+      if (r.ok) setScan({ ...r, video: r.video || [], audio: r.audio || [], subs: r.subs || [] }); else toast(r.error || "The source could not be read", "err");
     } catch (e) { toast(e.message, "err"); }
     setBusy(false);
   };
@@ -121,7 +123,7 @@ const KEEP = "keep";
 const QUALITIES = [[KEEP, "Don't change"], ["", "Best available"], ...["2160", "1080", "720", "576", "540", "480", "360"].map((h) => [h, `${h}p (or the closest lower)`])];
 const AUDIO_MODES = [[KEEP, "Don't change"], ["first", "First track only (default)"], ["all", "Every track"], ["rule", "By language / format…"]];
 const FORMATS = [["*", "Any format"], ["aac", "AAC"], ["eac3", "E-AC-3 (Dolby)"], ["ac3", "AC-3"], ["mp3", "MP3"]];
-const ADAPTIVE = [[KEEP, "Don't change"], ["on", "On (slow server or source lag; DASH with several qualities)"], ["off", "Off"]];
+const ADAPTIVE = [[KEEP, "Don't change"], ["on", "On (slow server connection or segments arriving too slowly; DASH with several qualities)"], ["off", "Off"]];
 const SUB_MODES = [[KEEP, "Don't change"], ["default", "Default (all offered)"], ["off", "Off"], ["all", "Every subtitle"], ["rule", "By language…"]];
 const langs = (s) => [...new Set((s || "").toLowerCase().split(/[\s,;]+/).filter((x) => /^[a-z]{2,3}$/.test(x)))];
 const opts = (l) => l.map(([value, label]) => ({ value, label }));
@@ -163,7 +165,7 @@ export function BulkMap({ open, ids, cats, onClose, onDone }) {
         <Field label="Apply to"><Select value={scope} onChange={up("scope")} data-testid="bulk-map-scope" options={opts([...(ids.length ? [["sel", `The ${ids.length} selected channel(s)`]] : []), ["cat", "Every channel of a category"]])} /></Field>
         {scope === "cat" && <Field label="Category"><Select value={f.cat} onChange={up("cat")} placeholder="Choose…" data-testid="bulk-map-category" options={cats} /></Field>}
         <Field label="Video quality"><Select value={f.video} onChange={up("video")} data-testid="bulk-map-video" options={opts(QUALITIES)} /></Field>
-        <Field label="Adaptive quality (beta)"><Select value={f.adaptive} onChange={up("adaptive")} data-testid="bulk-map-adaptive" options={opts(ADAPTIVE)} /></Field>
+        <Field label="Adaptive quality (beta)" hint="Keeps the stream from cutting when your server is slow to get the source; not a per-client quality"><Select value={f.adaptive} onChange={up("adaptive")} data-testid="bulk-map-adaptive" options={opts(ADAPTIVE)} /></Field>
         <Field label="Audio"><Select value={f.audio} onChange={up("audio")} data-testid="bulk-map-audio" options={opts(AUDIO_MODES)} /></Field>
         {f.audio === "rule" && <Field label="Audio format"><Select value={f.aFmt} onChange={up("aFmt")} data-testid="bulk-map-audio-format" options={opts(FORMATS)} /></Field>}
         {f.audio === "rule" && <Field label="Audio languages (empty = any)"><Input value={f.aLang} onChange={up("aLang")} placeholder="fra, eng" data-testid="bulk-map-audio-lang" /></Field>}

@@ -76,6 +76,19 @@ export function TmdbSearch({ type, value, set }) {
 }
 
 const catOpts = (kind) => (l) => (l.categories || []).filter((c) => c.kind === kind).map((c) => ({ value: c.id, label: c.name }));
+// Live Streams: channels with Adaptive quality (beta) on, with the quality playing now when the channel runs
+function AdaptiveBadge({ r }) {
+  if (!r.tracks?.adaptive) return null;
+  const a = r._st?.adaptive;
+  const tip = ["Adaptive quality (beta) is on: when this server is slow to get the source, a lower quality of the same channel is used so it does not cut",
+    a?.playing && `Playing now: ${a.playing}`, a && `Quality changes: ${a.switches || 0}`].filter(Boolean).join("\n");
+  return (
+    <span data-testid={`stream-adaptive-${r.id}`} title={tip} className="ml-1.5 inline-flex items-center gap-1 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-400/25">
+      Adaptive{a?.playing ? <span className="normal-case font-mono text-emerald-200/80" data-testid={`stream-adaptive-playing-${r.id}`}>{a.playing}</span> : null}
+    </span>
+  );
+}
+
 const proxyOpts = (l) => (l.proxies || []).map((p) => ({ value: p.id, label: p.name }));
 // XUI list filters: "No category" / "No servers" read as not set
 const catFilter = (kind) => ({ key: "category_id", label: "All categories", options: (l) => [{ value: "none", label: "No category" }, ...catOpts(kind)(l)] });
@@ -377,9 +390,9 @@ const streamFields = (reload) => [
   { key: "sort", tab: "details", label: "Sort order", type: "number" },
   { key: "enabled", tab: "details", label: "Enabled", type: "toggle", toggleLabel: "Channel is available" },
   { key: "notes", tab: "details", label: "Notes", type: "textarea" },
-  { key: "sources", tab: "sources", label: "Sources (tried in order)", type: "custom", full: true, required: true, show: notCreated, render: (v, set) => <SourceList v={v} set={set} />, hint: "Live: HLS (.m3u8), DASH (.mpd) or MPEG-TS URLs. Radio: Icecast / Shoutcast or HTTP audio (MP3, AAC), or an HLS / TS audio stream. If a source fails, the next one is used automatically: drag a source by its handle (or use the arrows) to change the order. Test reads each source for a few seconds on the channel's first server; the result stays under each source." },
+  { key: "sources", tab: "sources", label: "Sources (tried in order)", type: "custom", full: true, required: true, show: notCreated, render: (v, set, l) => <SourceList v={v} set={set} lookups={l} />, hint: "Next to each source: how it is fetched, only while it is the one played (Channel default = the Source proxy of the Advanced tab; Direct; a proxy, its group taking over; a proxy group, the channels shared out among its proxies). Live: HLS (.m3u8), DASH (.mpd) or MPEG-TS URLs. Radio: Icecast / Shoutcast or HTTP audio (MP3, AAC), or an HLS / TS audio stream. If a source fails, the next one is used automatically: drag a source by its handle (or use the arrows) to change the order. Test reads each source for a few seconds on the channel's first server; the result stays under each source." },
   { key: "provider_backup", tab: "sources", label: "Add a backup source from your providers", type: "custom", full: true, show: notCreated, render: (v, set, l) => <ProviderBackup v={v} set={set} lookups={l} />, hint: "Search the channel at your providers (name or ID) and add it to the sources above: when the sources before it fail, the engine goes on with it." },
-  { key: "proxy_id", tab: "advanced", label: "Source proxy", type: "select", optionsFrom: proxyOpts, placeholder: "Direct (no proxy)", show: notCreated },
+  { key: "proxy_id", tab: "advanced", label: "Source proxy", type: "select", optionsFrom: proxyOpts, placeholder: "Direct (no proxy)", show: notCreated, hint: "The default of the sources. Each source can use its own setting instead (Sources tab: direct, a proxy or a proxy group), only while it is the one played." },
   { key: "user_agent", tab: "advanced", label: "User agent", placeholder: "Default from settings", show: notCreated },
   { key: "headers", tab: "advanced", label: "Extra source headers", type: "textarea", show: notCreated, placeholder: "Referer: https://example.com\nOrigin: https://example.com" },
   { key: "auto_restart", tab: "advanced", label: "Auto restart", type: "custom", full: true, render: (v, set) => <AutoRestartField value={v.auto_restart} onChange={(x) => set("auto_restart", x)} />, hint: "Like XUI: the channel restarts on the chosen days at the chosen time, in the panel time zone (Settings). Only a channel running at that time restarts, on every server that runs it; viewers stay connected while the source reconnects." },
@@ -461,7 +474,7 @@ export function Streams({ created = false }) {
       columns={[
         { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
         { key: "name", label: "Name", sort: true, render: (r) => (
-          <div className="flex items-center gap-2">{r.logo ? <img src={r.logo} alt="" className="w-6 h-6 shrink-0 object-contain rounded bg-black/30" /> : <div className="w-6 h-6 shrink-0 rounded bg-slate-800" />}<div className="min-w-0"><span className="font-medium">{r.name}</span>{r.stream_type && r.stream_type !== "live" ? <span data-testid={`stream-type-${r.id}`} className={r.stream_type === "radio" ? "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-amber-500/15 text-amber-300" : "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-blue-500/15 text-blue-300"}>{r.stream_type}</span> : null}{infoLine(r._st?.info) || r._st?.tracks ? <div className="text-[10px] font-mono text-slate-500 truncate max-w-[220px]" data-testid={`stream-info-${r.id}`} title={[infoLine(r._st?.info), r._st?.tracks].filter(Boolean).join("\n")}>{infoLine(r._st?.info) || r._st.tracks}</div> : null}<NowPlaying n={r._st?.now} id={r.id} /></div></div>) },
+          <div className="flex items-center gap-2">{r.logo ? <img src={r.logo} alt="" className="w-6 h-6 shrink-0 object-contain rounded bg-black/30" /> : <div className="w-6 h-6 shrink-0 rounded bg-slate-800" />}<div className="min-w-0"><span className="font-medium">{r.name}</span><AdaptiveBadge r={r} />{r.stream_type && r.stream_type !== "live" ? <span data-testid={`stream-type-${r.id}`} className={r.stream_type === "radio" ? "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-amber-500/15 text-amber-300" : "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-blue-500/15 text-blue-300"}>{r.stream_type}</span> : null}{infoLine(r._st?.info) || r._st?.tracks ? <div className="text-[10px] font-mono text-slate-500 truncate max-w-[220px]" data-testid={`stream-info-${r.id}`} title={[infoLine(r._st?.info), r._st?.tracks].filter(Boolean).join("\n")}>{infoLine(r._st?.info) || r._st.tracks}</div> : null}<NowPlaying n={r._st?.now} id={r.id} /></div></div>) },
         { key: "category_name", label: "Category", sort: true, prio: 75, render: catLink },
         { key: "status", label: "Status", sort: true, render: (r) => <StreamStatus r={r} value={status(r)} onOpen={setRs} /> },
         { key: "servers", label: "Servers", sort: true, prio: 70, render: (r) => <Go to="/servers" testid={`stream-servers-${r.id}`} className="text-[11px] font-mono text-slate-400">{(r.server_ids || []).map((i) => ((lk.servers || []).find((s) => s.id === i)?.name || `#${i}`) + ((r.server_tree || {})[String(i)] ? ` ← ${(lk.servers || []).find((s) => s.id === r.server_tree[String(i)])?.name || "#" + r.server_tree[String(i)]}` : "")).join(", ") || "—"}</Go> },

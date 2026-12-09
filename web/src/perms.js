@@ -1,5 +1,5 @@
 import { LayoutDashboard, Radio, Film, Clapperboard, FolderTree, Layers, CalendarClock, Users, Store, Package, Activity, ScrollText,
-  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, ShieldAlert, CircleArrowUp, Zap, ListChecks, ListVideo, Puzzle, TvMinimalPlay, Webhook, Megaphone } from "lucide-react";
+  Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, ShieldAlert, CircleArrowUp, Zap, ListChecks, ListPlus, ListVideo, Puzzle, TvMinimalPlay, Webhook, Megaphone } from "lucide-react";
 
 export const can = (user, k) => { const p = user?.permissions || []; return p.includes("*") || p.includes(k); };
 export const pageOk = (user, pg) => (pg.any || [pg.key]).some((k) => can(user, k));
@@ -16,6 +16,7 @@ export const ADMIN_PAGES = [
   { key: "created_channels", any: ["streams"], noPerm: true, path: "/created-channels", label: "Created Channels", icon: TvMinimalPlay, group: "Content", sub: [["Add created channel", "/created-channels?new=1"], ["Manage created channels", "/created-channels"]] },
   { key: "movies", path: "/movies", label: "Movies", icon: Film, group: "Content", sub: [["Add movie", "/movies?new=1"], ["Import a folder", "/movies?import=folder"], ["Import an M3U list", "/movies?import=m3u"], ["Manage movies", "/movies"], mass("movies", "Mass edit movies")] },
   { key: "series", path: "/series", label: "Series", icon: Clapperboard, group: "Content", sub: [["Add series", "/series?new=1"], ["Manage series", "/series"], ["Add episode", "/episodes?new=1"], ["Manage episodes", "/episodes"], ["Import a folder", "/series?import=folder"], ["Import an M3U list", "/series?import=m3u"], mass("series", "Mass edit series"), mass("episodes", "Mass edit episodes")] },
+  { key: "import_list", any: ["streams", "movies", "series"], noPerm: true, path: "/import-list", label: "Import list", icon: ListPlus, group: "Content" },
   { key: "episodes", any: ["series"], path: "/episodes", label: "Episodes", icon: ListVideo, group: "Content", hidden: true },
   { key: "categories", path: "/categories", label: "Categories", icon: FolderTree, group: "Content", sub: [["Add category", "/categories?new=1"], ["Manage categories", "/categories"], ["Category order", "/categories?order=1"]] },
   { key: "bouquets", path: "/bouquets", label: "Bouquets", icon: Layers, group: "Content", sub: [["Add bouquet", "/bouquets?new=1"], ["Manage bouquets", "/bouquets"]] },

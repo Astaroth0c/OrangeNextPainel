@@ -1411,3 +1411,54 @@ CREATE TABLE IF NOT EXISTS reseller_cards (
   approved_ver bigint NOT NULL DEFAULT 0,
   updated_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- proxy groups (1.5.0): a channel keeps its proxy; when it fails, the other proxies of its group take over (Settings >
+-- dash_proxy_failover / dash_proxy_switch). A proxy is in one group at most; a proxy in no group has no backup
+CREATE TABLE IF NOT EXISTS proxy_groups (
+  id bigserial PRIMARY KEY,
+  name text NOT NULL,
+  notes text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS proxy_groups_name ON proxy_groups (lower(name));
+ALTER TABLE source_proxies ADD COLUMN IF NOT EXISTS group_id bigint REFERENCES proxy_groups(id) ON DELETE SET NULL;
+-- the load balancers' copy follows a proxy's group too (the backups of its channels)
+DROP TRIGGER IF EXISTS np_sync_u ON source_proxies;
+CREATE TRIGGER np_sync_u AFTER UPDATE OF url, enabled, group_id ON source_proxies FOR EACH ROW
+  WHEN (ROW(OLD.url, OLD.enabled, OLD.group_id) IS DISTINCT FROM ROW(NEW.url, NEW.enabled, NEW.group_id)) EXECUTE FUNCTION np_sync_row();
+
+-- per-source proxy (1.5.0, Edit stream > Sources): one entry per source, same order. '' = the channel's Source proxy,
+-- 'direct' = never by a proxy, 'p:<id>' = that proxy (its group as backups), 'g:<id>' = a proxy group (the channels are
+-- shared out among its proxies, the others as backups). Used only while that source is the one played
+ALTER TABLE streams ADD COLUMN IF NOT EXISTS source_proxy text[] NOT NULL DEFAULT '{}';
+CREATE OR REPLACE FUNCTION np_src_path(sid bigint, m text) RETURNS jsonb LANGUAGE plpgsql STABLE AS $$
+DECLARE u text; gid bigint; pid bigint; urls text[];
+BEGIN
+  IF m IS NULL OR m = '' THEN RETURN 'null'::jsonb; END IF;
+  IF m ~ '^p:[0-9]+$' THEN
+    pid := substr(m, 3)::bigint;
+    SELECT url, group_id INTO u, gid FROM source_proxies WHERE id = pid AND enabled;
+    IF u IS NOT NULL THEN
+      RETURN jsonb_build_object('proxy', u, 'alts', coalesce((SELECT jsonb_agg(url ORDER BY id) FROM source_proxies WHERE enabled AND id <> pid AND group_id = gid), '[]'));
+    END IF;
+  ELSIF m ~ '^g:[0-9]+$' THEN
+    -- rendezvous hashing: each channel gets its own proxy of the group; a proxy added or removed moves few channels
+    SELECT array_agg(url ORDER BY md5(sid::text || ':' || id::text)) INTO urls FROM source_proxies WHERE enabled AND group_id = substr(m, 3)::bigint;
+    IF cardinality(urls) > 0 THEN
+      RETURN jsonb_build_object('proxy', urls[1], 'alts', to_jsonb(coalesce(urls[2:], '{}')));
+    END IF;
+  END IF;
+  RETURN jsonb_build_object('proxy', '', 'alts', '[]'::jsonb);
+END $$;
+CREATE OR REPLACE FUNCTION np_src_paths(sid bigint, modes text[]) RETURNS jsonb LANGUAGE sql STABLE AS $$
+  SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM unnest(modes) m WHERE coalesce(m, '') <> '') THEN '[]'::jsonb
+         ELSE (SELECT jsonb_agg(np_src_path(sid, m) ORDER BY i) FROM unnest(modes) WITH ORDINALITY AS t(m, i)) END
+$$;
+DROP TRIGGER IF EXISTS np_sync_u ON streams;
+CREATE TRIGGER np_sync_u AFTER UPDATE OF name, sources, proxy_id, user_agent, headers, enabled, always_on, stopped, server_ids, server_tree, tree_fallback,
+  tv_archive, tv_archive_days, archive_server_id, drm_keys, stream_type, playlist, tracks, source_proxy ON streams FOR EACH ROW
+  WHEN (ROW(OLD.name, OLD.sources, OLD.proxy_id, OLD.user_agent, OLD.headers, OLD.enabled, OLD.always_on, OLD.stopped, OLD.server_ids, OLD.server_tree,
+            OLD.tree_fallback, OLD.tv_archive, OLD.tv_archive_days, OLD.archive_server_id, OLD.drm_keys, OLD.stream_type, OLD.playlist, OLD.tracks, OLD.source_proxy)
+        IS DISTINCT FROM ROW(NEW.name, NEW.sources, NEW.proxy_id, NEW.user_agent, NEW.headers, NEW.enabled, NEW.always_on, NEW.stopped, NEW.server_ids,
+            NEW.server_tree, NEW.tree_fallback, NEW.tv_archive, NEW.tv_archive_days, NEW.archive_server_id, NEW.drm_keys, NEW.stream_type, NEW.playlist, NEW.tracks, NEW.source_proxy))
+  EXECUTE FUNCTION np_sync_row();

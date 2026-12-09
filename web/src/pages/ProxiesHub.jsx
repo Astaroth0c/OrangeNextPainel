@@ -6,7 +6,7 @@ import { can } from "../perms";
 import { Button, Modal, PageHead, Tabs } from "../ui";
 import Servers from "./Servers";
 import { useUrlAction, useUrlTab } from "../urlAction";
-import { SourceProxies } from "./Business";
+import { ChannelSourceProxies } from "./Business";
 import AntiBlock from "./AntiBlock";
 
 const TYPES = [
@@ -60,7 +60,7 @@ export default function ProxiesHub() {
         <Button variant="primary" icon={Plus} onClick={() => setPick(true)} data-testid="add-proxy-btn">Add proxy</Button>
       </PageHead>
       {tabs.length > 1 && <Tabs testid="proxies-tab" value={tab} onChange={setTab} tabs={tabs} />}
-      {tab === "servers" ? <Servers view="proxies" addTick={vpsTick} /> : tab === "regions" ? <AntiBlock addTick={regTick} onAddVps={() => choose("vps_relay")} /> : <SourceProxies openNew={srcNew} />}
+      {tab === "servers" ? <Servers view="proxies" addTick={vpsTick} /> : tab === "regions" ? <AntiBlock addTick={regTick} onAddVps={() => choose("vps_relay")} /> : <ChannelSourceProxies openNew={srcNew} />}
       <TypePicker open={pick} onClose={() => setPick(false)} onPick={choose} user={user} />
     </div>
   );

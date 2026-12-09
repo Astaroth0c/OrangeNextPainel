@@ -21,6 +21,7 @@ import WatchFolders from "./pages/WatchFolders";
 import Providers from "./pages/Providers";
 import Recordings from "./pages/Recordings";
 import Import from "./pages/Import";
+import ImportList from "./pages/ImportList";
 import Backups from "./pages/Backups";
 import Updates from "./pages/Updates";
 import MassEdit from "./pages/MassEdit";
@@ -89,7 +90,7 @@ export default function App() {
 }
 
 const PAGES = {
-  dashboard: <Dashboard />, connections: <Connections admin />, streams: <Streams />, created_channels: <CreatedChannels />, movies: <Movies />, series: <Series />, episodes: <EpisodesAll />, modules: <Modules />, categories: <Categories />,
+  dashboard: <Dashboard />, connections: <Connections admin />, streams: <Streams />, created_channels: <CreatedChannels />, movies: <Movies />, series: <Series />, episodes: <EpisodesAll />, import_list: <ImportList />, modules: <Modules />, categories: <Categories />,
   bouquets: <Bouquets />, epg: <Epg />, lines: <Lines />, resellers: <Resellers />, packages: <Packages />, proxies: <ProxiesHub />, logs: <Logs />,
   servers: <Servers />, watch_folders: <WatchFolders />, providers: <Providers />, settings: <SettingsPage />, groups: <Groups />, admins: <Admins />,
   access_codes: <AccessCodes />, api: <ApiPage />, recordings: <Recordings />, import: <Import />, backups: <Backups />, updates: <Updates />,

@@ -83,10 +83,9 @@ route([<<"internal">>, <<"heartbeat">>], Req, Node) ->
 route([<<"internal">>, <<"stream">>, Id], Req, Node) ->
     {ok, J} = np_db:json("SELECT to_jsonb(x) FROM (SELECT s.id, s.name, s.sources, s.user_agent, s.headers, s.enabled, s.always_on, s.stopped, s.server_ids, "
                          "s.server_tree, s.tree_fallback, s.tv_archive, s.tv_archive_days, s.archive_server_id, s.drm_keys, s.stream_type AS type, s.playlist, s.tracks, s.overlay, "
-                         "coalesce(p.url, '') AS proxy, "
-                         %% the other proxies of its group (same name, other number): late segments may go by them
-                         "coalesce((SELECT array_agg(q.url ORDER BY q.id) FROM source_proxies q WHERE q.enabled AND q.id <> p.id AND p.name ~ '[0-9]+\\s*$' "
-                         "AND lower(regexp_replace(q.name, '[\\s_-]*[0-9]+\\s*$', '')) = lower(regexp_replace(p.name, '[\\s_-]*[0-9]+\\s*$', ''))), '{}') AS proxy_alts "
+                         "coalesce(p.url, '') AS proxy, np_src_paths(s.id, s.source_proxy) AS source_paths, "
+                         %% the other proxies of its group (Proxies > Proxy groups): they take over when its proxy fails
+                         "coalesce((SELECT array_agg(q.url ORDER BY q.id) FROM source_proxies q WHERE q.enabled AND q.id <> p.id AND q.group_id = p.group_id), '{}') AS proxy_alts "
                          "FROM streams s LEFT JOIN source_proxies p ON p.id = s.proxy_id AND p.enabled WHERE s.id = $1) x",
                          [np_util:int(Id)]),
     case J of

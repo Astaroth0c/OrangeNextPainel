@@ -39,6 +39,7 @@ need([<<"categories">> | _]) -> [<<"categories">>, <<"epg">>];
 need([<<"episodes">> | _]) -> [<<"series">>];
 need([<<"tmdb">> | _]) -> [<<"movies">>, <<"series">>, <<"watch_folders">>];
 need([<<"vod_m3u">> | _]) -> [<<"movies">>, <<"series">>];
+need([<<"list_import">> | _]) -> [<<"streams">>, <<"movies">>, <<"series">>];
 need([<<"vod_container">> | _]) -> [<<"movies">>, <<"series">>];
 need([<<"vod_files">> | _]) -> [<<"movies">>, <<"series">>, <<"watch_folders">>];
 need([<<"vod_browse">> | _]) -> [<<"movies">>, <<"series">>, <<"watch_folders">>, <<"streams">>];
@@ -60,6 +61,7 @@ need([<<"domains">> | _]) -> [<<"servers">>];
 need([<<"update">> | _]) -> [<<"updates">>];
 need([<<"quick_tools">> | _]) -> [<<"quick_tools">>];
 need([R | _]) when R =:= <<"proxy_regions">>; R =:= <<"proxy_relays">>; R =:= <<"anti_block_status">> -> [<<"proxies">>, <<"servers">>];
+need([<<"proxy_groups">> | _]) -> [<<"proxies">>];
 need([<<"mass">> | _]) -> [<<"mass_edit">>];
 %% API page: keys and addresses of the Trial / Line and XAccel APIs
 need([<<"api_keys">> | _]) -> [<<"api">>];

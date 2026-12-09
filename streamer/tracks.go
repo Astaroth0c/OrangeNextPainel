@@ -365,7 +365,7 @@ func handleTracks(w http.ResponseWriter, r *http.Request) {
 	var out scanResult
 	for i, src := range c.Sources {
 		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-		out = scanSource(ctx, src, c)
+		out = scanSource(ctx, src, c.srcCfg(src))
 		cancel()
 		out.Source = i + 1
 		if out.OK {
@@ -421,7 +421,7 @@ func scanSource(ctx context.Context, src string, c Content) scanResult {
 	case strings.HasPrefix(string(body), "#EXTM3U"):
 		return scanHLS(ctx, string(body), final, c)
 	}
-	return scanResult{OK: true, Kind: "ts", Note: "This source sends a single program: there is nothing to choose."}
+	return scanResult{OK: true, Kind: "ts", Video: []scanTrack{}, Audio: []scanTrack{}, Subs: []scanTrack{}, Note: "This source sends a single program: there is nothing to choose."}
 }
 
 func scanDASH(ctx context.Context, u string, c Content) scanResult {
