@@ -105,7 +105,7 @@ func TestPerfRenditionFanout(t *testing.T) {
 					<-gate
 					t0 := time.Now()
 					req := httptest.NewRequest("GET", "/hlsd/x", nil)
-					_, err := ds.rendition(req, pc)
+					_, err := ds.rendition(req.Context(), pc)
 					mu.Lock()
 					lat = append(lat, time.Since(t0))
 					if err != nil {
@@ -180,7 +180,7 @@ func hlsPoller(ctx context.Context, h *Hub) {
 		i := sort.Search(len(l), func(i int) bool { return l[i].end > lim+90 }) - 1
 		if i >= 0 && l[i].start > last {
 			last = l[i].start
-			ds.rendition(httptest.NewRequest("GET", "/x", nil).WithContext(ctx), l[i])
+			ds.rendition(ctx, l[i])
 		}
 		time.Sleep(500 * time.Millisecond)
 	}

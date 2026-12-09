@@ -35,10 +35,11 @@ const (
 )
 
 type cencTrack struct {
-	init  []byte
-	frags [][]byte
-	d     int64 // fragment duration (timescale)
-	ts    int64
+	init   []byte
+	frags  [][]byte
+	d      int64 // fragment duration (timescale)
+	ts     int64
+	dtsOff int64 // decode times this far before the segment times (B-frames: the key frame shown at the segment's time)
 }
 
 var (
@@ -132,9 +133,9 @@ func (c *cencTrack) frag(n int64) []byte {
 				walk(p[off+8 : off+size])
 			case "tfdt":
 				if p[off+8] == 1 {
-					binary.BigEndian.PutUint64(p[off+12:], uint64(n*c.d))
+					binary.BigEndian.PutUint64(p[off+12:], uint64(n*c.d-c.dtsOff))
 				} else {
-					binary.BigEndian.PutUint32(p[off+12:], uint32(n*c.d))
+					binary.BigEndian.PutUint32(p[off+12:], uint32(n*c.d-c.dtsOff))
 				}
 			}
 			off += size

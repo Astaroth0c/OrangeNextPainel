@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"net/http/httptest"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -47,7 +46,7 @@ func TestRenditionOnce(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-gate
-				b, err := ds.rendition(httptest.NewRequest("GET", "/x", nil), pc)
+				b, err := ds.rendition(context.Background(), pc)
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil || len(b) == 0 || first != nil && &first[0] != &b[0] {
@@ -110,13 +109,13 @@ func TestRenditionWaitersAndErrors(t *testing.T) {
 	wg.Add(2)
 	go func() { // first viewer: it leaves at once
 		defer wg.Done()
-		got[0], errs[0] = ds.rendition(httptest.NewRequest("GET", "/x", nil).WithContext(gone), pc)
+		got[0], errs[0] = ds.rendition(gone, pc)
 	}()
 	time.Sleep(100 * time.Millisecond)
 	cancel()
 	go func() {
 		defer wg.Done()
-		got[1], errs[1] = ds.rendition(httptest.NewRequest("GET", "/x", nil), pc)
+		got[1], errs[1] = ds.rendition(context.Background(), pc)
 	}()
 	wg.Wait()
 	if errs[1] != nil || len(got[1]) == 0 || wConversions.Load()-c0 != 1 {
@@ -135,7 +134,7 @@ func TestRenditionWaitersAndErrors(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-gate
-			if _, err := ds.rendition(httptest.NewRequest("GET", "/x", nil), pc); err != nil {
+			if _, err := ds.rendition(context.Background(), pc); err != nil {
 				failed.Add(1)
 			}
 		}()
@@ -145,12 +144,12 @@ func TestRenditionWaitersAndErrors(t *testing.T) {
 	if failed.Load() != 16 || wConversions.Load()-c0 != 1 {
 		t.Fatalf("%d of 16 got the error, %d conversions", failed.Load(), wConversions.Load()-c0)
 	}
-	if _, err := ds.rendition(httptest.NewRequest("GET", "/x", nil), pc); err == nil || wConversions.Load()-c0 != 1 {
+	if _, err := ds.rendition(context.Background(), pc); err == nil || wConversions.Load()-c0 != 1 {
 		t.Fatalf("within %s: %v, %d conversions", rendFailTTL, err, wConversions.Load()-c0)
 	}
 	t.Logf("origin requests for the refused segment: %d", o.hits.Load()-hits0)
 	time.Sleep(rendFailTTL + 100*time.Millisecond)
-	ds.rendition(httptest.NewRequest("GET", "/x", nil), pc)
+	ds.rendition(context.Background(), pc)
 	if wConversions.Load()-c0 != 2 {
 		t.Fatalf("after %s: %d conversions, want a new try", rendFailTTL, wConversions.Load()-c0)
 	}

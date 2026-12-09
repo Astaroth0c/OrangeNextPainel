@@ -38,8 +38,12 @@ app gets a normal channel in **MPEG-TS** or **HLS**.
   quality stays the same and the CPU cost stays low.
 - **TS output**: the chosen quality + audio tracks in one MPEG-TS stream, for every app, MAG and Enigma2;
   timeshift, recordings, load balancers and the server tree work with ClearKey channels like with any other.
-- **HLS output**: a master playlist with **every quality**, every audio track with its language and role
+- **HLS output**: a master playlist with the chosen quality, every audio track with its language and role
   (commentary, audio description) and **subtitles** (WebVTT / TTML in fMP4 converted to WebVTT).
+- **Adaptive quality (beta)**: per channel, for a server with a slow connection to the source: steps down to a
+  lower quality of the source (DASH or HLS) without cutting, and back up when stable. **Every quality for
+  restreamers (beta)**: on the channels the admin opens, a restreamer's NexPanel gets every quality (never above the
+  channel's own) and adapts to its own connection.
 - **Efficient**: one hub per channel shared by all viewers; each segment is downloaded and decrypted once even
   when the TS hub and many HLS viewers ask for it together. On the author's server, 67 ClearKey channels online
   use about 75 % of one CPU core in total.

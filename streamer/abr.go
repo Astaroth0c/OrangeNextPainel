@@ -333,6 +333,23 @@ func (d *dashSession) mixLocked(l []*dashRep, top *dashRep, sg dashSeg) (*dashRe
 	return top, sg
 }
 
+// capLocked (d.mu held): what a restreamer's quality r plays at sg: never above what the channel plays then (its own
+// quality, lowered by adaptive quality), the channel's quality taking its place meanwhile
+func (d *dashSession) capLocked(lad []*dashRep, top, r *dashRep, sg dashSeg) (*dashRep, dashSeg) {
+	t := r.at90(sg.t)
+	c := top
+	if q := d.levelAtLocked(t); q != "" && len(lad) > 0 {
+		c = lad[levelIn(lad, q)]
+	}
+	if c == r || c.bw >= r.bw {
+		return r, sg
+	}
+	if cs, ok := c.segAt(t); ok {
+		return c, cs
+	}
+	return r, sg
+}
+
 // stepTo: quality q from `from` on; a later step already planned gives way
 func (d *dashSession) stepTo(q string, from int64) {
 	d.mu.Lock()
@@ -373,9 +390,10 @@ func (d *dashSession) abandon(lead []piece, from int64) {
 
 // abrCarry: what a reconnect to the same source starts from: the quality last asked for and the bandwidth measured
 type abrCarry struct {
-	q  string
-	bw float64
-	at time.Time
+	q   string
+	bw  float64
+	at  time.Time
+	src string // an HLS source's (hlsabr.go)
 }
 
 func (d *dashSession) carry() abrCarry {
@@ -389,13 +407,13 @@ func (d *dashSession) carry() abrCarry {
 	if n := len(d.steps); n > 0 {
 		q = d.steps[n-1].q
 	}
-	return abrCarry{q, e, time.Now()}
+	return abrCarry{q: q, bw: e, at: time.Now()}
 }
 
 // resume: within 2 minutes the new connection starts where the last one was (not back on the top quality the
 // connection could not carry), its measure going on from the last one
 func (d *dashSession) resume(c abrCarry) {
-	if c.at.IsZero() || time.Since(c.at) > 2*time.Minute {
+	if c.at.IsZero() || c.src != "" || time.Since(c.at) > 2*time.Minute {
 		return
 	}
 	d.bw.seed(c.bw)
@@ -492,7 +510,7 @@ func (p *dashPull) adapt(lead []piece, pc piece, st bhState, win time.Duration) 
 	if len(l) < 2 {
 		if all < 2 && !p.abrOne {
 			p.abrOne = true
-			streamEvent(p.h.id, "info", "adaptive quality: this source has one video quality, nothing to adapt")
+			streamEvent(p.h.id, "info", "adaptive quality: this source has a single video quality, it plays normally")
 		}
 		return // or the other qualities' keys are not known (yet)
 	}
@@ -597,6 +615,13 @@ func stepUp(l []*dashRep, k int, est float64, known bool, failed func(*dashRep) 
 		}
 	}
 	return up
+}
+
+// rsAll: every quality for restreamers (the channel's option)
+func (h *Hub) rsAll() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.cfg.Tracks.RsAll
 }
 
 func (h *Hub) adaptiveOn() bool {

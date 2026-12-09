@@ -3,6 +3,30 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.0 (beta features)
+
+### Added
+- **Every quality for restreamers (beta)** (Live stream › Map and Map for many channels, DASH sources with several
+  qualities, off by default). On a channel the admin opens, restreamer lines get every quality of the source in the
+  channel's HLS link (.m3u8), never above the quality chosen in Map, nor above what the channel plays when adaptive
+  quality has lowered it. Other lines keep one quality.
+- **The restreamer turns it on per channel**: on its own NexPanel, a channel with Adaptive quality on asks for every
+  quality and switches to the one its connection carries. Without it (or with other restream software) the channel
+  gets one quality as before, and a backup source with a single quality plays normally.
+- **Adaptive quality (beta) for HLS sources** with several qualities, such as another NexPanel's channel opened to
+  restreamers: the quality changes without restarting the source. A segment that would arrive far too late is
+  dropped mid-download and taken again at a lower quality.
+
+### Fixed
+- **Adaptive quality going down lost about 2 s of picture** when the new quality decodes further ahead (720p60 to a
+  30 fps quality, or more B-frames): its first segment was taken for one already sent and skipped, the picture froze
+  while the sound went on. It now plays at once. Sound and picture stay in sync through every change (measured on a
+  live channel: 0 ms between them before and after each change).
+- The HLS qualities given to restreamers decode their key frame at the same time before it shows, whatever their
+  frame rate or B-frames: a restreamer changing quality keeps decode times going up.
+- README: the HLS output of a DASH channel carries the chosen quality (with every audio track and subtitle), not
+  every quality.
+
 ## 1.5.1
 
 ### Fixed

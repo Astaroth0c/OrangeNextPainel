@@ -55,6 +55,9 @@ func hardErr(err error) bool {
 
 // transient: worth asking again (timeout, reset, overloaded or rate-limited source), not a refused or missing file
 func transient(err error) bool {
+	if errors.Is(err, errAbandon) {
+		return false
+	}
 	c := httpCode(err)
 	return !hardErr(err) && (c == 0 || c == 408 || c == 425 || c == 429 || c >= 500)
 }

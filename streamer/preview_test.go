@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http/httptest"
 	"sort"
 	"strings"
@@ -10,7 +11,7 @@ import (
 
 func masterOf(ds *dashSession, browser bool) string {
 	rec := httptest.NewRecorder()
-	serveDashMaster(rec, "tok", ds, browser)
+	serveDashMaster(rec, "tok", ds, browser, false)
 	return rec.Body.String()
 }
 
@@ -47,14 +48,14 @@ func TestPreviewMasterBrowserAudio(t *testing.T) {
 	uri := pv[strings.Index(pv, `URI="`)+5:]
 	uri = uri[:strings.Index(uri, `"`)]
 	rid := strings.TrimSuffix(uri[strings.LastIndex(uri, "/")+1:], ".m3u8")
-	sl, ok := ds2.slotFor(rid)
+	sl, ok := ds2.slotFor(rid, false)
 	if !ok {
 		t.Fatalf("preview audio rendition %s not served", rid)
 	}
 	l := ds2.line(sl)
 	lim := h2.dashPos.Load()
 	k := sort.Search(len(l), func(i int) bool { return l[i].end > lim+90 }) - 1
-	data, err := ds2.rendition(httptest.NewRequest("GET", "/x", nil), l[k])
+	data, err := ds2.rendition(context.Background(), l[k])
 	if err != nil || len(data) < 188*10 || data[0] != 0x47 {
 		t.Fatalf("preview audio segment: %d bytes, %v", len(data), err)
 	}

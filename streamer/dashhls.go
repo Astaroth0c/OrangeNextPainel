@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"encoding/hex"
 	"fmt"
 	"math"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -123,13 +125,18 @@ func renditionName(r *dashRep, i int) string {
 
 func slotRID(s slot) string { return hex.EncodeToString([]byte(s.key())) }
 
-// slotFor: the HLS rendition named in the URL, if the admin's choice allows it
-func (d *dashSession) slotFor(rid string) (slot, bool) {
+// slotFor: the HLS rendition named in the URL, if the admin's choice allows it (rs: a restreamer line of a channel
+// giving it every quality)
+func (d *dashSession) slotFor(rid string, rs bool) (slot, bool) {
 	b, err := hex.DecodeString(rid)
 	if err != nil {
 		return slot{}, false
 	}
-	for _, s := range d.hlsSlots() {
+	l := d.hlsSlots()
+	if rs {
+		l = append(l, d.rsSlots()...)
+	}
+	for _, s := range l {
 		if s.key() == string(b) {
 			return s, true
 		}
@@ -164,14 +171,27 @@ func browserAudio(codecs string) bool {
 	return c == "" || strings.HasPrefix(c, "mp4a") || strings.HasPrefix(c, "mp3") || strings.HasPrefix(c, "opus")
 }
 
-// serveDashMaster: the HLS master of a DASH channel; browser (the panel's preview): only the audio tracks a browser
+// hdrQualities: a restreamer's NexPanel with adaptive quality on asks a channel's HLS for every quality ("all")
+const hdrQualities = "X-NexPanel-Qualities"
+
+// everyQuality: a restreamer line asking for every quality, on a channel giving them (beta)
+func everyQuality(r *http.Request, res *AuthResult, h *Hub) bool {
+	return res.Restreamer && h.rsAll() && r.Header.Get(hdrQualities) == "all"
+}
+
+// serveDashMaster: the HLS master of a DASH channel; rs: a restreamer line of a channel giving it every quality (each
+// one a variant, up to the channel's own, so the restreamer's server adapts the quality to its own connection);
+// browser (the panel's preview): only the audio tracks a browser
 // plays (the manifest's first one when the output has none: browserSlot), or none (video only), since one AC-3 /
 // E-AC-3 codec in CODECS makes hls.js refuse every quality
-func serveDashMaster(w http.ResponseWriter, tok string, ds *dashSession, browser bool) {
+func serveDashMaster(w http.ResponseWriter, tok string, ds *dashSession, browser, rs bool) {
 	reps := ds.refPeriod()
 	var vids, auds, subs []*dashRep
 	var vs, as, ss []slot
 	slots := ds.hlsSlots()
+	if all := ds.rsSlots(); rs && len(all) > 1 {
+		slots = append(all, slices.DeleteFunc(slots, func(s slot) bool { return s.kind == "video" })...)
+	}
 	if s, ok := ds.browserSlot(); ok && browser {
 		slots = append(slots, s)
 	}
@@ -242,6 +262,9 @@ func serveDashMaster(w http.ResponseWriter, tok string, ds *dashSession, browser
 		if v.width > 0 {
 			attrs += fmt.Sprintf(",RESOLUTION=%dx%d", v.width, v.height)
 		}
+		if rs && v.fps > 0 {
+			attrs += fmt.Sprintf(",FRAME-RATE=%.3f", v.fps)
+		}
 		if v.codecs != "" {
 			attrs += fmt.Sprintf(`,CODECS="%s"`, strings.Join(append([]string{v.codecs}, acodecs...), ","))
 		}
@@ -293,7 +316,7 @@ func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
 		http.NotFound(w, r)
 		return
 	}
-	sl, ok := ds.slotFor(strings.TrimSuffix(p[2], ".m3u8"))
+	sl, ok := ds.slotFor(strings.TrimSuffix(p[2], ".m3u8"), s.c.rs && h != nil && h.rsAll())
 	if !ok {
 		if toPeer {
 			proxyToPeer(w, r)
@@ -323,7 +346,15 @@ func serveDashHLS(w http.ResponseWriter, r *http.Request, p []string) {
 		http.NotFound(w, r)
 		return
 	}
-	data, err := ds.rendition(r, l[i])
+	data, err := ds.rendition(r.Context(), l[i])
+	if err != nil && sl.kind == "video" && sl.id != "" && r.Context().Err() == nil {
+		// a restreamer's quality the source refuses for this segment: the channel's own picture at that time
+		if ml := ds.line(slot{kind: "video"}); len(ml) > 0 {
+			if j := sort.Search(len(ml), func(j int) bool { return ml[j].start >= t }); j < len(ml) && ml[j].start == t {
+				data, err = ds.rendition(r.Context(), ml[j])
+			}
+		}
+	}
 	if err != nil && toPeer {
 		proxyToPeer(w, r)
 		return
@@ -453,17 +484,35 @@ func (h *Hub) number(key string, l []piece) []hlsMark {
 }
 
 func serveDashMedia(w http.ResponseWriter, h *Hub, s slot, ds *dashSession) {
-	l := ds.line(s)
-	if ds.isLive() {
-		// like the TS output: the delay behind the live edge, only what is downloaded already
-		lim := h.dashPos.Load()
-		l = h.notHeld(l[:sort.Search(len(l), func(i int) bool { return l[i].end > lim+90 })])
+	listed := func(s slot) []piece {
+		l := ds.line(s)
+		if ds.isLive() {
+			// like the TS output: the delay behind the live edge, only what is downloaded already
+			lim := h.dashPos.Load()
+			l = h.notHeld(l[:sort.Search(len(l), func(i int) bool { return l[i].end > lim+90 })])
+		}
+		return l
 	}
-	marks := h.number(s.key(), l)
+	l := listed(s)
+	var marks []hlsMark
+	rsq := s.kind == "video" && s.id != ""
+	if rsq {
+		marks = ds.rsMarks(h, l, listed(slot{kind: "video"}))
+	} else {
+		marks = h.number(s.key(), l)
+	}
 	var list []int
 	for i := range l {
 		if marks[i].ok {
 			list = append(list, i)
+		}
+	}
+	if rsq && ds.isLive() {
+		ds.rsTouch(h, s)
+		// the newest segments only once converted (converted ahead): the restreamer's downloads measure its own
+		// connection, not this server waiting for the source
+		for n := 0; n < 2 && len(list) > 0 && !ds.rendDone(l[list[len(list)-1]]); n++ {
+			list = list[:len(list)-1]
 		}
 	}
 	live := ds.isLive()
@@ -526,9 +575,114 @@ const rendFailTTL = time.Second
 // rendBytes: RAM of this channel's converted HLS segments
 func (d *dashSession) rendBytes() int64 { return d.rendN.Load() }
 
+// rsMarks: the numbers of a restreamer's quality: the channel's own video numbers at the same times, so every quality
+// is numbered alike (HLS players switch quality on the segment number)
+func (d *dashSession) rsMarks(h *Hub, l, main []piece) []hlsMark {
+	mm := h.number(slot{kind: "video"}.key(), main)
+	at := make(map[int64]hlsMark, len(main))
+	for i, pc := range main {
+		at[pc.start] = mm[i]
+	}
+	out := make([]hlsMark, len(l))
+	for i, pc := range l {
+		out[i] = at[pc.start]
+	}
+	return out
+}
+
+// rsTouch: a restreamer plays quality s: its newest segments are converted ahead while it does (30 s)
+func (d *dashSession) rsTouch(h *Hub, s slot) {
+	d.mu.Lock()
+	if d.rsSeen == nil {
+		d.rsSeen = map[string]rsUse{}
+	}
+	d.rsSeen[s.key()] = rsUse{s, time.Now()}
+	run := !d.rsRun
+	d.rsRun = true
+	d.mu.Unlock()
+	if run {
+		go d.rsAhead(h)
+	}
+}
+
+// rsAhead: the last 3 listable segments of each quality restreamers play, converted before they ask
+func (d *dashSession) rsAhead(h *Hub) {
+	t := time.NewTicker(500 * time.Millisecond)
+	defer t.Stop()
+	for {
+		select {
+		case <-d.ctx.Done():
+			d.mu.Lock()
+			d.rsRun = false
+			d.mu.Unlock()
+			return
+		case <-t.C:
+		}
+		var ss []slot
+		d.mu.Lock()
+		for k, u := range d.rsSeen {
+			if time.Since(u.at) > 30*time.Second {
+				delete(d.rsSeen, k)
+			} else {
+				ss = append(ss, u.s)
+			}
+		}
+		if len(ss) == 0 {
+			d.rsRun = false
+			d.mu.Unlock()
+			return
+		}
+		d.mu.Unlock()
+		lim := h.dashPos.Load()
+		for _, s := range ss {
+			l := d.line(s)
+			n := sort.Search(len(l), func(i int) bool { return l[i].end > lim+90 })
+			for i := max(0, n-3); i < n; i++ {
+				if !d.rendStarted(l[i]) {
+					go d.rendition(d.ctx, l[i])
+				}
+			}
+		}
+	}
+}
+
+func rendKey(pc piece) string { return pc.rep.segKey(pc.seg) + "|" + strconv.FormatInt(pc.end, 10) }
+
+// rendStarted: pc is converted or being converted (a failure counts once rendFailTTL is over)
+func (d *dashSession) rendStarted(pc piece) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	e := d.rend[rendKey(pc)]
+	if e == nil {
+		return false
+	}
+	select {
+	case <-e.done:
+		return e.err == nil || time.Since(e.at) <= rendFailTTL
+	default:
+		return true
+	}
+}
+
+// rendDone: pc's conversion is over (made or failed: a failed one is answered with the channel's own picture)
+func (d *dashSession) rendDone(pc piece) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	e := d.rend[rendKey(pc)]
+	if e == nil {
+		return false
+	}
+	select {
+	case <-e.done:
+		return true
+	default:
+		return false
+	}
+}
+
 // rendition converts one DASH segment to a single-track TS (video or audio) or a WebVTT file, once
-func (d *dashSession) rendition(r *http.Request, pc piece) ([]byte, error) {
-	k := pc.rep.segKey(pc.seg) + "|" + strconv.FormatInt(pc.end, 10)
+func (d *dashSession) rendition(ctx context.Context, pc piece) ([]byte, error) {
+	k := rendKey(pc)
 	d.mu.Lock()
 	e := d.rend[k]
 	if e != nil {
@@ -565,8 +719,8 @@ func (d *dashSession) rendition(r *http.Request, pc piece) ([]byte, error) {
 	select {
 	case <-e.done:
 		return e.data, e.err
-	case <-r.Context().Done():
-		return nil, r.Context().Err()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 }
 
@@ -598,6 +752,10 @@ func (d *dashSession) keepPlayed(now time.Time) time.Duration {
 	return usedKeep
 }
 
+// hlsDecodeAhead: how long before it shows the key frame of a converted video segment is decoded (200 ms: more
+// than the decode delay of the B-frames of any usual quality)
+const hlsDecodeAhead = 18000
+
 // convert: one piece as a single-track TS, or WebVTT (on the channel's context, not the viewer's)
 func (d *dashSession) convert(pc piece) ([]byte, error) {
 	tr, ss, err := d.samples(d.ctx, pc.rep, pc.seg)
@@ -615,9 +773,19 @@ func (d *dashSession) convert(pc piece) ([]byte, error) {
 	st := m.streams[0]
 	var b []muxSample
 	toKey := false
+	early := int64(0) // video: every quality decodes its key frame hlsDecodeAhead before it shows (one quality to
+	// another, a restreamer's decode times keep going up whatever their B-frames or frame rate)
+	for i := range ss {
+		if tr.kind == "vide" && ss[i].key {
+			if d := pc.rep.sample90(tr, ss[i].dts+int64(ss[i].cto)) - pc.rep.sample90(tr, ss[i].dts); d >= 0 && d <= hlsDecodeAhead {
+				early = hlsDecodeAhead - d
+			}
+			break
+		}
+	}
 	for i := range ss {
 		s := &ss[i]
-		dts, pts := pc.rep.sample90(tr, s.dts), pc.rep.sample90(tr, s.dts+int64(s.cto))
+		dts, pts := pc.rep.sample90(tr, s.dts)-early, pc.rep.sample90(tr, s.dts+int64(s.cto))
 		if dts >= pc.end {
 			break // past the period end
 		}

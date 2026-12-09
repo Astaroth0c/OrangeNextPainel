@@ -19,11 +19,12 @@ type trackSel struct {
 	Video    string   `json:"video"`
 	Audio    []string `json:"audio"`
 	Subs     []string `json:"subs"`
-	Adaptive bool     `json:"adaptive"` // DASH with several qualities: lower quality while the source cannot keep up (abr.go)
+	Adaptive bool     `json:"adaptive"` // several qualities: lower quality while the source cannot keep up (abr.go, hlsabr.go)
+	RsAll    bool     `json:"rs_all"`   // DASH: restreamer lines get every quality in HLS, up to the channel's own (dashhls.go)
 }
 
 func (a trackSel) same(b trackSel) bool {
-	return a.Video == b.Video && a.Adaptive == b.Adaptive && strings.Join(a.Audio, "\n") == strings.Join(b.Audio, "\n") && strings.Join(a.Subs, "\n") == strings.Join(b.Subs, "\n")
+	return a.Video == b.Video && a.Adaptive == b.Adaptive && a.RsAll == b.RsAll && strings.Join(a.Audio, "\n") == strings.Join(b.Audio, "\n") && strings.Join(a.Subs, "\n") == strings.Join(b.Subs, "\n")
 }
 
 func codecFam(c string) string {
@@ -252,6 +253,7 @@ type hlsVariant struct {
 	uri    string
 	bw     int
 	w, h   int
+	fps    float64
 	codecs string
 }
 
@@ -264,6 +266,7 @@ func hlsVariants(pl, base string) []hlsVariant {
 		}
 		v := hlsVariant{codecs: hlsAttr(l, "CODECS")}
 		v.bw, _ = strconv.Atoi(strings.TrimSpace(hlsAttr(l, "BANDWIDTH")))
+		v.fps, _ = strconv.ParseFloat(strings.TrimSpace(hlsAttr(l, "FRAME-RATE")), 64)
 		if w, h, ok := strings.Cut(hlsAttr(l, "RESOLUTION"), "x"); ok {
 			v.w, _ = strconv.Atoi(strings.TrimSpace(w))
 			v.h, _ = strconv.Atoi(strings.TrimSpace(h))
@@ -402,6 +405,7 @@ func scanSource(ctx context.Context, src string, c Content) scanResult {
 	if err != nil {
 		return fail(err)
 	}
+	req.Header.Set(hdrQualities, "all") // the scan shows every quality a NexPanel channel can give
 	resp, err := client(c.Proxy).Do(req.WithContext(ctx))
 	if err != nil {
 		return fail(shortErr(err))

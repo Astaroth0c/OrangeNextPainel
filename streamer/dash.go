@@ -563,6 +563,14 @@ type dashSession struct {
 	abrOn       atomic.Bool
 	abrSwitches atomic.Int64
 	abrPlay     atomic.Value
+	// every quality for restreamers (dashhls.go): the qualities they played lately (d.mu), converted ahead
+	rsSeen map[string]rsUse
+	rsRun  bool
+}
+
+type rsUse struct {
+	s  slot
+	at time.Time
 }
 
 // dashStats: how hard the source made us work (shown in the channel stats)

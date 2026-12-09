@@ -84,8 +84,9 @@ type Hub struct {
 	fastAt     time.Time             // last reconnect made at once without counting an attempt (loop goroutine only)
 	dinits     map[string]*initEntry // DASH inits kept across reconnects to the same source (pull goroutine only)
 	dinitSrc   string
-	abrLast    abrCarry     // adaptive quality where the last connection was (pull goroutine only)
-	dashPos    atomic.Int64 // DASH: source time (90 kHz) the TS output reached; HLS lists up to there
+	abrLast    abrCarry               // adaptive quality where the last connection was (pull goroutine only)
+	habr       atomic.Pointer[hlsABR] // adaptive quality of the HLS source playing (hlsabr.go)
+	dashPos    atomic.Int64           // DASH: source time (90 kHz) the TS output reached; HLS lists up to there
 	numMu      sync.Mutex
 	hlsNums    map[string]*hlsNum // DASH HLS renditions: sequence / discontinuity numbers
 	dashHeld   []span             // DASH source time held as a frozen picture (refused ad breaks): not listed in HLS
@@ -303,8 +304,8 @@ func (h *Hub) setCfg(c Content) bool {
 	defer h.mu.Unlock()
 	changed := cfgDiffers(c, h.cfg)
 	only := c
-	only.Tracks.Video, only.Tracks.Adaptive = h.cfg.Tracks.Video, h.cfg.Tracks.Adaptive
-	live := changed && !cfgDiffers(only, h.cfg) // only the video quality / adaptive quality changed
+	only.Tracks.Video, only.Tracks.Adaptive, only.Tracks.RsAll = h.cfg.Tracks.Video, h.cfg.Tracks.Adaptive, h.cfg.Tracks.RsAll
+	live := changed && !cfgDiffers(only, h.cfg) // only the video quality / adaptive quality / restreamer qualities changed
 	old := h.cfg.Tracks
 	h.cfg = c
 	if !live {
@@ -312,6 +313,9 @@ func (h *Hub) setCfg(c Content) bool {
 	}
 	if c.Tracks.Adaptive != old.Adaptive {
 		streamEvent(h.id, "info", "adaptive quality "+map[bool]string{true: "on", false: "off"}[c.Tracks.Adaptive])
+	}
+	if c.Tracks.RsAll != old.RsAll {
+		streamEvent(h.id, "info", "every quality for restreamers "+map[bool]string{true: "on", false: "off"}[c.Tracks.RsAll])
 	}
 	if c.Tracks.Video == old.Video {
 		return false
@@ -448,6 +452,11 @@ func (h *Hub) stats(hls int) map[string]any {
 		m["logo"] = lp.info()
 	}
 	mem := map[string]int64{"ring": int64(cap(h.buf)), "hls": h.seg.bytes()}
+	if a := h.habr.Load(); a != nil {
+		if s := a.stats(h.cfg.Tracks.Adaptive); s != nil {
+			m["adaptive"] = s
+		}
+	}
 	if ds := h.dash.Load(); ds != nil {
 		m["dash"] = ds.stats()
 		if a := ds.abrStats(); a != nil {
@@ -1152,13 +1161,18 @@ func shortErr(err error) error {
 func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData func()) error {
 	defer h.hlsTarget.Store(0)
 	cl := chanClient(c.Proxy, c.ID)
-	get := func(u string) ([]byte, string, error) {
+	// getW: u's body; watch (optional) sees the bytes as they come (read, total -1 unknown, elapsed) and can give up
+	getW := func(u string, watch func(int, int64, time.Duration) bool) ([]byte, string, error) {
 		req, err := newUpstreamReq("GET", u, c)
 		if err != nil {
 			return nil, "", err
 		}
+		if c.Tracks.Adaptive {
+			req.Header.Set(hdrQualities, "all") // a NexPanel channel opened to restreamers gives every quality
+		}
 		rctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
+		t0 := time.Now()
 		resp, err := cl.Do(req.WithContext(rctx))
 		if err != nil {
 			return nil, "", shortErr(err)
@@ -1170,16 +1184,54 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 		if err := npStatus(resp); err != nil {
 			return nil, "", err
 		}
-		b, err := readBody(resp, 64<<20)
-		return b, resp.Request.URL.String(), err
+		if watch == nil {
+			b, err := readBody(resp, 64<<20)
+			return b, resp.Request.URL.String(), err
+		}
+		var b []byte
+		if resp.ContentLength > 0 && resp.ContentLength <= 64<<20 {
+			b = make([]byte, 0, resp.ContentLength)
+		}
+		buf := make([]byte, 32<<10)
+		for {
+			n, err := resp.Body.Read(buf)
+			b = append(b, buf[:n]...)
+			if err == io.EOF {
+				return b, resp.Request.URL.String(), nil
+			}
+			if err != nil {
+				return nil, "", shortErr(err)
+			}
+			if len(b) > 64<<20 {
+				return nil, "", errors.New("segment over 64 MB")
+			}
+			if !watch(len(b), resp.ContentLength, time.Since(t0)) {
+				return nil, "", errAbandon
+			}
+		}
 	}
-	// pick: in a master, the variant played and its separate sound
-	pick := func(pl []byte, final string) (string, string, error) {
+	get := func(u string) ([]byte, string, error) { return getW(u, nil) }
+	// pickTop: in a master, the variant of the channel's quality and its separate sound
+	pickTop := func(pl []byte, final string) (string, string, error) {
 		v := pickVariant(string(pl), final, c.Tracks.Video)
 		if v == "" {
 			return "", "", errors.New("empty master playlist")
 		}
 		return v, hlsAudioURI(string(pl), final, v), nil
+	}
+	var abr *hlsABR // adaptive quality (hlsabr.go): a master with several qualities
+	var master, masterAt string
+	// pick: the variant played (the one adaptive quality plays, at its address in this master)
+	pick := func(pl []byte, final string) (string, string, error) {
+		v, _, err := pickTop(pl, final)
+		if err != nil {
+			return "", "", err
+		}
+		master, masterAt = string(pl), final
+		if abr != nil {
+			v = abr.reload(master, final, v)
+		}
+		return v, hlsAudioURI(master, final, v), nil
 	}
 	// open: the media playlist of u, the address it is refreshed at and the separate sound
 	open := func(u string) (pl []byte, final, media, au string, err error) {
@@ -1208,6 +1260,22 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 	if err != nil {
 		return err
 	}
+	if master != "" {
+		if abr = newHLSABR(h, master, masterAt, media); abr != nil {
+			h.habr.Store(abr)
+			defer h.habr.Store(nil)
+			defer func() { h.abrLast = abr.carry(src) }()
+			abr.resume(h.abrLast, src)
+			if u := abr.uri(); u != media { // a reconnect within 2 minutes: the quality it had
+				if npl, nfinal, err := getRetry(ctx, get, u); err == nil {
+					pl, final, media, au = npl, nfinal, u, hlsAudioURI(master, masterAt, u)
+				}
+			}
+		}
+	}
+	if abr == nil && c.Tracks.Adaptive {
+		streamEvent(h.id, "info", "adaptive quality: this source has a single video quality, it plays normally")
+	}
 	var aud *sepAudio
 	if au != "" {
 		// sound in a separate rendition: followed beside the video and merged into it; refused, its address
@@ -1217,7 +1285,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 			if err != nil || !strings.Contains(string(pl), "#EXT-X-STREAM-INF") {
 				return ""
 			}
-			_, au, _ := pick(pl, final)
+			_, au, _ := pickTop(pl, final)
 			return au
 		})
 		defer aud.stop()
@@ -1236,6 +1304,27 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 	first := true
 	refused := 0
 	stall := time.Duration(cfg().StallTimeout) * time.Second
+	// switchTo: adaptive quality's quality j, from the next segment number of its playlist on
+	switchTo := func(j, pending int) bool {
+		u := abr.vars[j].uri
+		npl, nfinal, err := getRetry(ctx, get, u)
+		if err != nil {
+			return false
+		}
+		// the next number: listed, or soon (that playlist a little behind), or past (this pull far behind: it goes on
+		// from that playlist's oldest); far from what it lists, the qualities are numbered differently
+		nseq, nsegs, _ := parseMedia(string(npl), nfinal)
+		if want := lastSeq + 1; want > nseq+int64(len(nsegs))+3 || want < nseq-int64(3*max(len(nsegs), 1)) {
+			abr.misaligned(j)
+			return false
+		}
+		abr.switched(j, pending)
+		pl, final, media = npl, nfinal, u
+		if au := hlsAudioURI(master, masterAt, u); aud != nil && au != "" {
+			aud.setURI(au)
+		}
+		return true
+	}
 	for ctx.Err() == nil {
 		body := string(pl)
 		seq, segs, target := parseMedia(body, final)
@@ -1247,12 +1336,38 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 			seq += int64(len(segs) - 3)
 			segs = segs[len(segs)-3:]
 		}
+		switched := false
 		for i, s := range segs {
 			n := seq + int64(i)
 			if n <= lastSeq {
 				continue
 			}
-			data, _, err := getRetry(ctx, get, s.uri)
+			pending := len(segs) - 1 - i
+			sdur := time.Duration(float64(target) * float64(time.Second))
+			if s.dur > 0 {
+				sdur = time.Duration(s.dur * float64(time.Second))
+			}
+			t0 := time.Now()
+			down := -1 // adaptive quality gave this download up for that quality
+			fetch := get
+			if abr != nil && !first {
+				fetch = func(u string) ([]byte, string, error) {
+					return getW(u, func(n int, total int64, el time.Duration) bool {
+						down = abr.abandon(n, total, el, sdur)
+						return down < 0
+					})
+				}
+			}
+			data, _, err := getRetry(ctx, fetch, s.uri)
+			took, raw := time.Since(t0), len(data)
+			if errors.Is(err, errAbandon) {
+				lastSeq = n - 1 // the same segment in the lower quality
+				if switchTo(down, pending) {
+					switched = true
+					break
+				}
+				err = fmt.Errorf("segment: %w", err) // that quality's playlist failed: skipped like a lost one
+			}
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -1266,6 +1381,12 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 				// nothing played yet and two segments are refused (403, 404...): down at once
 				if first && refused >= 2 || time.Since(lastNew) > stall+time.Duration(target)*time.Second {
 					return fmt.Errorf("segment: %w", err)
+				}
+				if abr != nil && !first {
+					if j := abr.next(0, took, sdur, pending, true); j >= 0 && switchTo(j, pending) {
+						switched = true
+						break
+					}
 				}
 				continue
 			}
@@ -1367,6 +1488,15 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 				first = false
 				onData()
 			}
+			if abr != nil {
+				if j := abr.next(raw, took, sdur, pending, false); j >= 0 && switchTo(j, pending) {
+					switched = true
+					break
+				}
+			}
+		}
+		if switched {
+			continue // the other quality's playlist, at once
 		}
 		if strings.Contains(body, "#EXT-X-ENDLIST") {
 			return errors.New("playlist ended")
@@ -1461,6 +1591,7 @@ func resolve(base, ref string) string {
 type hlsSeg struct {
 	uri, method, keyURI, mapURI string
 	iv                          []byte
+	dur                         float64 // #EXTINF (s)
 }
 
 func hlsAttr(l, k string) string {
@@ -1487,9 +1618,13 @@ func parseMedia(pl, base string) (int64, []hlsSeg, int) {
 	var segs []hlsSeg
 	var method, keyURI, mapURI string
 	var iv []byte
+	var dur float64
 	for _, l := range strings.Split(pl, "\n") {
 		l = strings.TrimSpace(l)
 		switch {
+		case strings.HasPrefix(l, "#EXTINF:"):
+			d, _, _ := strings.Cut(strings.TrimPrefix(l, "#EXTINF:"), ",")
+			dur, _ = strconv.ParseFloat(strings.TrimSpace(d), 64)
 		case strings.HasPrefix(l, "#EXT-X-MEDIA-SEQUENCE:"):
 			seq, _ = strconv.ParseInt(strings.TrimPrefix(l, "#EXT-X-MEDIA-SEQUENCE:"), 10, 64)
 		case strings.HasPrefix(l, "#EXT-X-TARGETDURATION:"):
@@ -1505,7 +1640,8 @@ func parseMedia(pl, base string) (int64, []hlsSeg, int) {
 		case strings.HasPrefix(l, "#EXT-X-MAP:"):
 			mapURI = resolve(base, hlsAttr(l, "URI"))
 		case l != "" && !strings.HasPrefix(l, "#"):
-			segs = append(segs, hlsSeg{resolve(base, l), method, keyURI, mapURI, iv})
+			segs = append(segs, hlsSeg{resolve(base, l), method, keyURI, mapURI, iv, dur})
+			dur = 0
 		}
 	}
 	if target <= 0 {

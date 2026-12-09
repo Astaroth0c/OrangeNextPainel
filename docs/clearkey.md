@@ -22,8 +22,11 @@ Viewers' apps only see a normal unencrypted channel: **MPEG-TS** (`/live/user/pa
                                          ├─ MPEG-TS muxer ─ chosen quality + audio ─────────▶  .ts  (all apps, MAG, Enigma2)
                                          │        └─ timeshift, recordings, load balancers, server tree
                                          │
-                                         └─ HLS converter ─ every quality, audio, subtitles ▶  .m3u8 (master playlist)
+                                         └─ HLS converter ─ chosen quality, audio, subtitles ▶  .m3u8 (master playlist)
 ```
+
+Restreamer lines can get every quality in the `.m3u8` on the channels the admin opens to them (beta, see
+[Adaptive quality](#adaptive-quality-beta)).
 
 Source files: `streamer/dash.go` (MPD, segments), `streamer/cenc.go` (decryption), `streamer/mp4.go` (fMP4
 parser), `streamer/tsmux.go` (MPEG-TS muxer), `streamer/dashhls.go` (HLS output of DASH channels),
@@ -204,3 +207,18 @@ On the author's main server, with **67 ClearKey channels online at the same time
 **75 % of one CPU core and 7.5 GB RAM** in total (1.2.77: shorter segment cache, upstream bodies read once,
 MPEG-TS muxer without per-packet allocations; the build before used about 975 % CPU and 12.7 GB, mostly garbage
 collection). No FFmpeg process anywhere. Your numbers depend on bitrates, renditions and viewers.
+
+## Adaptive quality (beta)
+
+Per channel, off by default (Live stream › Map), for DASH sources and HLS sources with several qualities.
+
+- **Adaptive quality**: for a server with a slow connection to the source. When segments arrive too slowly and the
+  buffer runs low, the channel steps down to a lower quality of the source without restarting it, and goes back up
+  after a stable minute. Every viewer of the channel gets the same picture; it never goes above the quality chosen
+  in Map.
+- **Every quality for restreamers**: on a DASH channel the admin opens, restreamer lines get every quality of the
+  source in the channel's HLS link (`.m3u8`), never above the quality chosen in Map, nor above what the channel
+  plays when its adaptive quality has lowered it. Other lines keep one quality.
+- **On the restreamer's NexPanel**, the restreamer turns on Adaptive quality per channel: its NexPanel then asks
+  for every quality and switches to the one its own connection carries. A channel without it gets one quality, and
+  a backup source with a single quality plays normally.

@@ -79,6 +79,9 @@ func (d *dashSession) setVideo(q string, pos int64) {
 func (d *dashSession) pick(reps []*dashRep, s slot) *dashRep {
 	switch s.kind {
 	case "video":
+		if s.id != "" {
+			return selVideo(reps, s.id) // one of the qualities offered to restreamers
+		}
 		return selVideo(reps, d.video())
 	case "audio":
 		return matchID(hlsAudio(reps), audioIDs, s.id, true)
@@ -160,6 +163,45 @@ func (d *dashSession) tsSlots() []slot {
 	return out
 }
 
+// rsSlots: the video qualities a restreamer line gets with "every quality for restreamers": the channel's ladder up to
+// its own quality (the ones it can decrypt: their init is read first, a master is read once), highest first
+func (d *dashSession) rsSlots() []slot {
+	reps := d.refPeriod()
+	top := selVideo(reps, d.video())
+	if top == nil {
+		return nil
+	}
+	l := ladderOf(reps, top)
+	if !d.keys.empty() {
+		ctx, cancel := context.WithTimeout(d.ctx, 5*time.Second)
+		defer cancel()
+		l = slices.DeleteFunc(l, func(r *dashRep) bool {
+			if r == top {
+				return false
+			}
+			tracks, err := d.initTracks(ctx, r)
+			if err != nil {
+				return true
+			}
+			for _, tr := range tracks {
+				if tr.enc != nil && d.keys.key(tr.enc.kid) == nil {
+					return true
+				}
+			}
+			return false
+		})
+	}
+	v := hlsVideo(reps)
+	ids := qualityIDs(dashQualities(v))
+	var out []slot
+	for i := len(l) - 1; i >= 0; i-- {
+		if j := slices.Index(v, l[i]); j >= 0 {
+			out = append(out, slot{kind: "video", id: ids[j]})
+		}
+	}
+	return out
+}
+
 // hlsSlots: the HLS renditions (TS tracks + the chosen subtitles)
 func (d *dashSession) hlsSlots() []slot {
 	out := d.tsSlots()
@@ -198,7 +240,7 @@ func (d *dashSession) line(s slot) []piece {
 			}
 		}
 		var lad []*dashRep
-		var prev *dashRep
+		var prev, top *dashRep
 		if s.kind == "video" && s.id == "" && !fill {
 			if len(d.steps) > 0 {
 				lad = d.ladderLocked(p.reps, r) // adaptive quality: the quality asked for each time
@@ -207,12 +249,19 @@ func (d *dashSession) line(s slot) []piece {
 				prev = nil
 			}
 		}
+		if s.kind == "video" && s.id != "" && !fill {
+			if top = selVideo(p.reps, d.video()); top != nil {
+				lad = d.ladderLocked(p.reps, top)
+			}
+		}
 		for _, sg := range segs {
 			r, sg := r, sg
 			if t := r.at90(sg.t); prev != nil && t < d.vqFrom {
 				if ps, ok := prev.segAt(t); ok {
 					r, sg = prev, ps // downloaded before the quality changed
 				}
+			} else if top != nil {
+				r, sg = d.capLocked(lad, top, r, sg)
 			} else if lad != nil {
 				r, sg = d.mixLocked(lad, r, sg)
 			}
@@ -2147,10 +2196,15 @@ func (p *dashPull) video(pc piece, tr *mp4Track, ss []mp4Sample) []muxSample {
 			continue
 		}
 		if o.lastV != unset && dts <= o.lastV {
-			if !same {
-				toKey = toKey || s.key // already sent (overlap): skip, and what depends on it
+			if same || pts <= o.lastV || pts < start-900 {
+				if !same {
+					toKey = toKey || s.key // already sent (overlap): skip, and what depends on it
+				}
+				continue
 			}
-			continue
+			// a new picture of a quality decoding further ahead (more B-frames, lower frame rate: adaptive quality
+			// going down): decoded right after the last one, shown at its time, instead of losing its segment
+			dts = o.lastV + 1
 		}
 		if toKey && !s.key {
 			continue

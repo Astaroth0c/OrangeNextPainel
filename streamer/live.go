@@ -243,7 +243,7 @@ func serveHLSPlaylist(w http.ResponseWriter, r *http.Request, h *Hub, res *AuthR
 		waitHLS(r, h, deadline, func() bool { return h.dash.Load() != nil && time.Now().Unix()-h.lastData.Load() <= 10 })
 	}
 	if ds := h.dash.Load(); ds != nil && len(ds.snapshot()) > 0 && !h.failed() {
-		serveDashMaster(w, s.token, ds, res.Preview)
+		serveDashMaster(w, s.token, ds, res.Preview, everyQuality(r, res, h))
 		return
 	}
 	// like XC_VM: the playlist is answered as soon as the first segment exists
