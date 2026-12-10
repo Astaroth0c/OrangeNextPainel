@@ -90,12 +90,11 @@ jobs:
         run: |
           V="${GITHUB_REF_NAME#v}"
           awk -v v="$V" 'index($0, "## " v) == 1 || index($0, "## [" v "]") == 1 {f = 1; next} /^## / && f {exit} f' CHANGELOG.md > dist/notes.md || true
-          [ -s dist/notes.md ] || echo "NexPanel $V" > dist/notes.md
-          printf '\n---\n**Support NexPanel:** NexPanel is free — [make a donation](https://nowpayments.io/donation/Nexpanel) (crypto) · [Telegram group](https://t.me/+Ir1CPMzRmSkwNTVh)\n' >> dist/notes.md
+          [ -s dist/notes.md ] || echo "OrangeNextPainel $V" > dist/notes.md
 
       - uses: softprops/action-gh-release@v2
         with:
-          name: NexPanel ${{ github.ref_name }}
+          name: OrangeNextPainel ${{ github.ref_name }}
           body_path: dist/notes.md
           files: |
             dist/nexpanel-linux-amd64.tar.gz

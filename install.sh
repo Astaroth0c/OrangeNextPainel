@@ -1,23 +1,24 @@
 #!/usr/bin/env bash
-# NexPanel installer and updater: Ubuntu 22.04 / 24.04, x86_64.
+# Instalador e atualizador do OrangeNextPainel: Ubuntu 22.04 / 24.04, x86_64.
 #
-#   curl -fsSL https://raw.githubusercontent.com/Mightyjay396/nexpanel/main/install.sh | sudo bash
-#   curl -fsSL https://raw.githubusercontent.com/Mightyjay396/nexpanel/main/install.sh | sudo bash -s -- --http-port 8080
+#   curl -fsSL https://raw.githubusercontent.com/Astaroth0c/OrangeNextPainel/main/install.sh | sudo bash
+#   curl -fsSL https://raw.githubusercontent.com/Astaroth0c/OrangeNextPainel/main/install.sh | sudo bash -s -- --porta-http 8080
 #
-# Options:
-#   --http-port N      HTTP port for viewers, apps and the panel (default 80)
-#   --https-port N     HTTPS port, used once an SSL certificate is installed (default 443)
-#   --admin-user NAME  first administrator (default admin; a random password is printed at the end)
-#   --version vX.Y.Z   release to install (default: latest)
-#   --file PATH        install from a downloaded nexpanel-linux-amd64.tar.gz instead of GitHub
-#   --update           update an existing installation (automatic when one is found)
-#   --no-backup-reader skip the private MariaDB used to import XC_VM / XUI backup files
-#   -y, --yes          do not ask for confirmation
-# Ports can be changed later in the panel: Servers > Edit server.
-# Updates: Updates page in the panel (one click, load balancers one by one), or run this installer again.
+# Opções:
+#   --porta-http N      porta HTTP para viewers, apps e painel (padrão 80)
+#   --porta-https N     porta HTTPS, usada quando um certificado SSL é instalado (padrão 443)
+#   --admin-user NOME   primeiro administrador (padrão admin; uma senha aleatória é mostrada no final)
+#   --versao vX.Y.Z     release a instalar (padrão: mais recente)
+#   --file CAMINHO      instala a partir de um nexpanel-linux-amd64.tar.gz já baixado
+#   --update            atualiza uma instalação existente (detectado automaticamente)
+#   --no-backup-reader  pula o MariaDB privado usado para importar backups XC_VM / XUI
+#   -y, --yes           não pede confirmação (modo automático)
+# As portas podem ser trocadas depois no painel: Servidores > Editar servidor.
+# Atualizações: página Atualizações do painel (um clique), ou rodando este instalador de novo.
+# Compatibilidade: as opções antigas --http-port / --https-port / --version continuam aceitas.
 set -euo pipefail
 
-REPO="${NEXPANEL_REPO:-Mightyjay396/nexpanel}"
+REPO="${ORANGENEXT_REPO:-${NEXPANEL_REPO:-Astaroth0c/OrangeNextPainel}}"
 HTTP_PORT=80
 HTTPS_PORT=443
 ADMIN_USER="admin"
@@ -28,6 +29,7 @@ BACKUP_READER=1
 YES=0
 ENV_FILE=/etc/nexpanel/nexpanel.env
 ROOT=/opt/nexpanel
+ASKED_PORTS=0
 
 STEP="starting"
 say() { STEP="$*"; printf '\033[1;36m==>\033[0m %s\n' "$*"; }
@@ -35,16 +37,16 @@ warn() { printf '\033[1;33mWarning:\033[0m %s\n' "$*" >&2; }
 die() { DIED=1; printf '\033[1;31mError:\033[0m %s\n' "$*" >&2; exit 1; }
 # never a silent stop: the installer says where it stopped and what to do
 T=""
-trap 'rc=$?; [ -n "${DIED:-}" ] || { DIED=1; UNEXPECTED=1; printf "\033[1;31mError:\033[0m the installer stopped during \"%s\" (line %s, exit %s): %s\n" "$STEP" "$LINENO" "$rc" "$BASH_COMMAND" >&2; }' ERR
+trap 'rc=$?; [ -n "${DIED:-}" ] || { DIED=1; UNEXPECTED=1; printf "\033[1;31mErro:\033[0m o instalador parou durante \"%s\" (linha %s, exit %s): %s\n" "$STEP" "$LINENO" "$rc" "$BASH_COMMAND" >&2; }' ERR
 np_exit() {
   local rc=$?
   [ -n "$T" ] && rm -rf "$T"
   [ "$rc" != 0 ] || return 0
   if [ -z "${DIED:-}" ]; then
     UNEXPECTED=1
-    printf '\033[1;31mError:\033[0m the installer stopped during "%s" (exit %s).\n' "$STEP" "$rc" >&2
+    printf '\033[1;31mErro:\033[0m o instalador parou durante "%s" (exit %s).\n' "$STEP" "$rc" >&2
   fi
-  [ -z "${UNEXPECTED:-}" ] || printf 'Run the installer again: it continues where it stopped and keeps what is done. If it stops at the same place,\nsend the lines above to NexPanel support.\n' >&2
+  [ -z "${UNEXPECTED:-}" ] || printf 'Rode o instalador novamente: ele continua de onde parou e mantém o que já foi feito. Se parar no mesmo lugar,\nenvie as linhas acima ao suporte.\n' >&2
 }
 trap np_exit EXIT
 # seamless engine switch: the running engine (its MainPID wrote the marker) hands its viewers to the new binary
@@ -67,49 +69,79 @@ np_handover() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --http-port) HTTP_PORT="${2:-}"; shift 2 ;;
-    --https-port) HTTPS_PORT="${2:-}"; shift 2 ;;
+    --porta-http|--http-port) HTTP_PORT="${2:-}"; ASKED_PORTS=1; shift 2 ;;
+    --porta-https|--https-port) HTTPS_PORT="${2:-}"; ASKED_PORTS=1; shift 2 ;;
     --admin-user) ADMIN_USER="${2:-}"; shift 2 ;;
-    --version) VERSION="${2:-}"; shift 2 ;;
+    --versao|--version) VERSION="${2:-}"; shift 2 ;;
     --file) FILE="${2:-}"; shift 2 ;;
     --update) MODE=update; shift ;;
     --no-backup-reader) BACKUP_READER=0; shift ;;
     -y|--yes) YES=1; shift ;;
-    -h|--help) sed -n '2,19p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
-    *) die "unknown option: $1 (see --help)" ;;
+    -h|--help) sed -n '2,18p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
+    *) die "opção desconhecida: $1 (veja --help)" ;;
   esac
 done
 
 # ---- checks ----
-[ "$(id -u)" = 0 ] || die "run the installer as root (sudo)"
-[ "$(uname -m)" = x86_64 ] || die "NexPanel needs an x86_64 server (found $(uname -m))"
-command -v systemctl >/dev/null || die "systemd is required"
-# read in a subshell: /etc/os-release defines VERSION, which would replace --version
+[ "$(id -u)" = 0 ] || die "rode o instalador como root (sudo)"
+[ "$(uname -m)" = x86_64 ] || die "o OrangeNextPainel precisa de um servidor x86_64 (encontrado $(uname -m))"
+command -v systemctl >/dev/null || die "systemd é obrigatório"
+# lido em um subshell: /etc/os-release define VERSION, que substituiria --versao
 os() { (. /etc/os-release && eval "echo \"\${$1:-}\""); }
 case "$(os ID):$(os VERSION_ID)" in
   ubuntu:22.04|ubuntu:24.04) ;;
-  *) die "Ubuntu 22.04 or 24.04 is required (found $(os PRETTY_NAME))" ;;
+  *) die "é necessário Ubuntu 22.04 ou 24.04 (encontrado $(os PRETTY_NAME))" ;;
 esac
 if [ "$MODE" = install ] && [ -f "$ENV_FILE" ]; then
-  say "NexPanel is already installed on this server: updating it (your ports, data and passwords are kept)"
+  say "O OrangeNextPainel já está instalado neste servidor: atualizando (portas, dados e senhas são mantidos)"
   MODE=update
 fi
 
 port_ok() { [[ "$1" =~ ^[0-9]+$ ]] && [ "$1" -ge 1 ] && [ "$1" -le 65535 ]; }
 port_busy() { ss -Hltn "sport = :$1" 2>/dev/null | grep -q .; }
+port_reserved() { case "$1" in 5432|6390|25500|25501) return 0 ;; esac; return 1; }
+# instalação inteligente: sugere a próxima porta livre a partir de uma base conhecida
+suggest_port() {
+  local p=$1
+  while port_reserved "$p" || port_busy "$p"; do p=$((p + 1)); [ "$p" -gt 65535 ] && return 80; done
+  echo "$p"
+}
+ask_port() {
+  local label=$1 def=$2 other=$3 v s
+  v="$def"
+  if port_reserved "$def" || port_busy "$def"; then s=$(suggest_port "$other"); else s="$def"; fi
+  printf '%s [%s]: ' "$label" "$s"
+  read -r v
+  [ -n "$v" ] || v="$s"
+  if ! port_ok "$v" || port_reserved "$v" || port_busy "$v"; then
+    s=$(suggest_port 25461)
+    warn "porta $v indisponível neste servidor: usando $s (troque depois em Servidores > Editar servidor)"
+    v="$s"
+  fi
+  echo "$v"
+}
 if [ "$MODE" = install ]; then
-  [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.-]{3,32}$ ]] || die "--admin-user: 3 to 32 letters, digits, . _ -"
+  [[ "$ADMIN_USER" =~ ^[A-Za-z0-9_.-]{3,32}$ ]] || die "--admin-user: de 3 a 32 letras, dígitos, . _ -"
+  # instalação inteligente: com um terminal e sem --yes, pergunta as portas sugerindo alternativas livres
+  if [ "$YES" = 0 ] && [ -t 0 ] && [ "$ASKED_PORTS" = 0 ]; then
+    say "Instalação inteligente: detectando as portas deste servidor"
+    HTTP_PORT=$(ask_port "Porta HTTP para os clientes e o painel" "$HTTP_PORT" 80)
+    while [ "$HTTPS_PORT" = "$HTTP_PORT" ]; do HTTPS_PORT=$((HTTP_PORT + 1)); done
+    HTTPS_PORT=$(ask_port "Porta HTTPS (com certificado SSL)" "$HTTPS_PORT" 443)
+    printf 'Usuário administrador [%s]: ' "$ADMIN_USER"; read -r a
+    case "$a" in "") ;; *) ADMIN_USER="$a" ;; esac
+  fi
   for p in "$HTTP_PORT" "$HTTPS_PORT"; do
-    port_ok "$p" || die "invalid port: $p"
-    case "$p" in 5432|6390|25500|25501) die "port $p is used by NexPanel itself, pick another one" ;; esac
+    port_ok "$p" || die "porta inválida: $p"
+    port_reserved "$p" && die "a porta $p é usada pelo próprio OrangeNextPainel, escolha outra"
     if port_busy "$p"; then
-      die "port $p is already used on this server (XC_VM, nginx, apache...). Free it or choose another port, e.g. --http-port 25461 --https-port 25463"
+      die "a porta $p já está em uso neste servidor (XC_VM, nginx, apache...). Libere-a ou escolha outra, ex.: --porta-http $(suggest_port 25461) --porta-https $(suggest_port 25463)"
     fi
   done
-  [ "$HTTP_PORT" != "$HTTPS_PORT" ] || die "the HTTP and HTTPS ports must be different"
+  [ "$HTTP_PORT" != "$HTTPS_PORT" ] || die "as portas HTTP e HTTPS devem ser diferentes"
   if [ "$YES" = 0 ] && [ -t 0 ]; then
-    printf 'Install NexPanel (HTTP port %s, HTTPS port %s, admin "%s")? [Y/n] ' "$HTTP_PORT" "$HTTPS_PORT" "$ADMIN_USER"
-    read -r a; case "$a" in n|N|no|NO) DIED=1; exit 1 ;; esac
+    printf 'Instalar o OrangeNextPainel (porta HTTP %s, porta HTTPS %s, admin "%s")? [S/n] ' "$HTTP_PORT" "$HTTPS_PORT" "$ADMIN_USER"
+    read -r a; case "$a" in n|N|no|NO|nao|não) DIED=1; exit 1 ;; esac
   fi
 fi
 
@@ -124,15 +156,15 @@ TLS_FIXED=0
 tls_fix() {
   [ "$TLS_FIXED" = 0 ] || return 1
   TLS_FIXED=1
-  warn "this server refuses HTTPS ($1): checking its clock and its trusted certificates"
+  warn "este servidor recusa HTTPS ($1): verificando o relógio e os certificados confiáveis"
   local d web off
   d=$(curl -sI --max-time 10 http://archive.ubuntu.com/ 2>/dev/null | tr -d '\r' | sed -n 's/^[Dd]ate: //p' | head -1 || true)
   if [ -n "$d" ] && web=$(date -d "$d" +%s 2>/dev/null); then
     off=$(( $(date +%s) - web )); off=${off#-}
     if [ "$off" -gt 300 ]; then
-      warn "the server clock is wrong by $off s (it says $(date -u '+%F %T') UTC, the internet $d): setting it"
+      warn "o relógio do servidor está errado em $off s (mostra $(date -u '+%F %T') UTC, a internet $d): ajustando"
       timedatectl set-ntp true >/dev/null 2>&1 || true
-      date -s "$d" >/dev/null 2>&1 || warn "the clock could not be set here: set it (timedatectl / your provider's panel), then run the installer again"
+      date -s "$d" >/dev/null 2>&1 || warn "não foi possível ajustar o relógio aqui: ajuste-o (timedatectl / painel do provedor) e rode o instalador de novo"
     fi
   fi
   # Ubuntu's own mirrors answer over HTTP (their packages are signed): the certificates can always be put back
@@ -155,29 +187,29 @@ fetch() {
   return 1
 }
 offline_hint() {
-  printf 'Without HTTPS to GitHub from this server: on another computer download nexpanel-linux-amd64.tar.gz and install.sh\nfrom https://github.com/%s/releases, copy both here, then run: sudo bash install.sh --file nexpanel-linux-amd64.tar.gz\n' "$REPO" >&2
+  printf 'Sem HTTPS para o GitHub neste servidor: em outro computador baixe nexpanel-linux-amd64.tar.gz e install.sh\nde https://github.com/%s/releases, copie os dois para cá e rode: sudo bash install.sh --file nexpanel-linux-amd64.tar.gz\n' "$REPO" >&2
 }
 
 # ---- release ----
 if [ -n "$FILE" ]; then
-  [ -f "$FILE" ] || die "file not found: $FILE"
+  [ -f "$FILE" ] || die "arquivo não encontrado: $FILE"
   cp "$FILE" "$T/nexpanel.tar.gz"
 else
   command -v curl >/dev/null || { apt-get update -qq && apt-get install -y -qq curl ca-certificates >/dev/null; }
   if [ "$VERSION" = latest ]; then BASE="https://github.com/$REPO/releases/latest/download"; else BASE="https://github.com/$REPO/releases/download/$VERSION"; fi
-  say "Downloading NexPanel ($VERSION)"
-  fetch "$BASE/nexpanel-linux-amd64.tar.gz" "$T/nexpanel.tar.gz" || { offline_hint; die "download failed: $BASE/nexpanel-linux-amd64.tar.gz"; }
+  say "Baixando o OrangeNextPainel ($VERSION)"
+  fetch "$BASE/nexpanel-linux-amd64.tar.gz" "$T/nexpanel.tar.gz" || { offline_hint; die "falha no download: $BASE/nexpanel-linux-amd64.tar.gz"; }
   if fetch "$BASE/SHA256SUMS" "$T/SHA256SUMS" 2>/dev/null; then
-    (cd "$T" && sed 's/nexpanel-linux-amd64.tar.gz/nexpanel.tar.gz/' SHA256SUMS | sha256sum -c --quiet -) || die "checksum mismatch, download again"
+    (cd "$T" && sed 's/nexpanel-linux-amd64.tar.gz/nexpanel.tar.gz/' SHA256SUMS | sha256sum -c --quiet -) || die "checksum não confere, baixe novamente"
   fi
 fi
 tar xzf "$T/nexpanel.tar.gz" -C "$T"
 R="$T/nexpanel"
-[ -x "$R/bin/nexstream" ] && [ -d "$R/panel" ] || die "this archive is not a NexPanel release"
+[ -x "$R/bin/nexstream" ] && [ -d "$R/panel" ] || die "este pacote não é uma release do OrangeNextPainel"
 NEW_VERSION=$(cat "$R/VERSION" 2>/dev/null || echo "?")
 
 # ---- system packages ----
-say "Checking system packages (PostgreSQL 17, certbot)"
+say "Verificando os pacotes do sistema (PostgreSQL 17, certbot)"
 export DEBIAN_FRONTEND=noninteractive
 # only missing packages are installed: nothing already on the server is upgraded or restarted
 PKGS=""
@@ -192,13 +224,13 @@ if [ ! -x /usr/lib/postgresql/17/bin/postgres ]; then
   PGK=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
   PGDG=https://apt.postgresql.org/pub/repos/apt
   if ! fetch https://www.postgresql.org/media/keys/ACCC4CF8.asc "$PGK" 2>/dev/null; then
-    warn "PostgreSQL's site refuses HTTPS here: its repository is used over HTTP (its key is checked below, apt checks every package)"
+    warn "o site do PostgreSQL recusa HTTPS aqui: o repositório é usado por HTTP (a chave é verificada abaixo, o apt confere cada pacote)"
     PGDG=http://apt.postgresql.org/pub/repos/apt
-    curl -fsSL --retry 3 -o "$PGK" "$PGDG/ACCC4CF8.asc" || die "the PostgreSQL repository cannot be reached from this server"
+    curl -fsSL --retry 3 -o "$PGK" "$PGDG/ACCC4CF8.asc" || die "o repositório do PostgreSQL não pode ser alcançado deste servidor"
   fi
   install -d -m 700 "$T/gpg"
   [ "$(gpg --homedir "$T/gpg" --show-keys --with-colons "$PGK" 2>/dev/null | awk -F: '$1 == "fpr" {print $10; exit}')" = B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8 ] ||
-    die "the PostgreSQL repository key is not the expected one (B97B0AFC...ACCC4CF8): download stopped"
+    die "a chave do repositório do PostgreSQL não é a esperada (B97B0AFC...ACCC4CF8): download interrompido"
   echo "deb [signed-by=$PGK] $PGDG $(os VERSION_CODENAME)-pgdg main" > /etc/apt/sources.list.d/pgdg.list
   apt-get update -qq
   apt-get install -y -qq postgresql-17 >/dev/null
@@ -260,7 +292,7 @@ COOKIE_FILE=/etc/nexpanel/cookie
 [ -s $COOKIE_FILE ] || { gen 40 > $COOKIE_FILE; chgrp nexpanel $COOKIE_FILE; chmod 640 $COOKIE_FILE; }
 
 # ---- PostgreSQL ----
-say "Preparing the database"
+say "Preparando o banco de dados"
 systemctl enable --now postgresql >/dev/null
 PGV=$(ls /etc/postgresql | sort -n | tail -1)
 CONF=/etc/postgresql/$PGV/main/conf.d/nexpanel.conf
@@ -295,7 +327,7 @@ FRESH_DB=0
 [ "$(PGPASSWORD=$NP_DB_PASS psql -qtAX -h 127.0.0.1 -U nexpanel -d nexpanel -c "SELECT to_regclass('public.servers') IS NULL")" = t ] && FRESH_DB=1
 if ! OUT=$(PGPASSWORD=$NP_DB_PASS psql -q -h 127.0.0.1 -U nexpanel -d nexpanel -v ON_ERROR_STOP=1 -f "$R/db/schema.sql" 2>&1); then
   echo "$OUT" | grep -vi notice | tail -5
-  die "the database schema could not be applied"
+  die "não foi possível aplicar o esquema do banco de dados"
 fi
 # kept: a backup of an older version restored from the Backups page gets the tables of this one
 install -D -m 644 "$R/db/schema.sql" $ROOT/db/schema.sql
@@ -447,7 +479,7 @@ TimeoutStartSec=45min
 EOF
 echo 'nexpanel ALL=(root) NOPASSWD: /usr/local/sbin/np-cert.sh, /usr/local/sbin/np-modpkg.sh' > /etc/sudoers.d/nexpanel
 chmod 440 /etc/sudoers.d/nexpanel
-visudo -cf /etc/sudoers.d/nexpanel >/dev/null || die "sudoers check failed"
+visudo -cf /etc/sudoers.d/nexpanel >/dev/null || die "a verificação do sudoers falhou"
 # network limits: only raised, never lowered (a server shared with XC_VM keeps its own tuning)
 SYSCTL=""
 for kv in "net.core.somaxconn=65535" "net.core.rmem_max=16777216" "net.core.wmem_max=16777216" \
@@ -462,7 +494,7 @@ done
 printf '%s' "$SYSCTL" > /etc/sysctl.d/90-nexpanel.conf
 
 # ---- NexPanel files ----
-say "Installing NexPanel $NEW_VERSION"
+say "Instalando o OrangeNextPainel $NEW_VERSION"
 rm -rf $ROOT/panel.new && cp -a "$R/panel" $ROOT/panel.new
 VMARGS=$( { ls $ROOT/panel.new/releases/*/vm.args 2>/dev/null || true; } | head -1)
 if [ -n "$VMARGS" ]; then
@@ -478,14 +510,14 @@ CORE_ERL=$( { ls "$ROOT"/panel.new/erts-*/bin/erl 2>/dev/null || true; } | head 
 CORE_EBIN=$( { ls -d "$ROOT"/panel.new/lib/nexpanel-*/ebin 2>/dev/null || true; } | head -1)
 CORE_CRYPTO=$( { ls -d "$ROOT"/panel.new/lib/crypto-*/ebin 2>/dev/null || true; } | head -1)
 [ -n "$CORE_ERL" ] && [ -n "$CORE_EBIN" ] && [ -n "$CORE_CRYPTO" ] && [ -f "$CORE_EBIN/np_core.beam" ] \
-  || die "the panel release is incomplete (NexPanel core missing) — update aborted, nothing was changed"
+  || die "a release do painel está incompleta (núcleo ausente) — atualização abortada, nada foi alterado"
 CORE_RUN=("$CORE_ERL" -noshell -boot no_dot_erlang -mode embedded -pa "$CORE_EBIN" -pa "$CORE_CRYPTO" -eval)
 # a core build of 1.2.153-1.2.155 could take NP_INTERNAL_KEY out of the env: read it back (same key) from the sealed store
 if ! grep -q '^NP_INTERNAL_KEY=' "$ENV_FILE" && [ -s /var/lib/nexpanel/np_core.sealed ]; then
   K=$(env -u NP_INTERNAL_KEY "${CORE_RUN[@]}" 'try {module,np_core}=code:load_file(np_core), ok=np_core:boot(), K=np_core:reveal(), true=is_binary(K), io:put_chars(K), halt(0) catch _:_ -> halt(3) end' 2>/dev/null) || K=""
-  [[ "$K" =~ ^[A-Za-z0-9]{32,128}$ ]] || die "NP_INTERNAL_KEY is missing from $ENV_FILE and could not be read back from the sealed store — update aborted, the running panel keeps serving and nothing was changed"
+  [[ "$K" =~ ^[A-Za-z0-9]{32,128}$ ]] || die "NP_INTERNAL_KEY está ausente em $ENV_FILE e não pôde ser lido do cofre — atualização abortada, o painel em execução continua no ar e nada foi alterado"
   printf '\nNP_INTERNAL_KEY=%s\n' "$K" >> "$ENV_FILE"; unset K
-  say "restored NP_INTERNAL_KEY in $ENV_FILE"
+  say "NP_INTERNAL_KEY restaurado em $ENV_FILE"
 fi
 CORE_KEY=$(sed -n 's/^NP_INTERNAL_KEY=//p' "$ENV_FILE" | tail -1 | tr -d "\"'")
 # loads, signs stream tokens byte-identical to the engines (HMAC-SHA256 with the internal key) and stamps the pages
@@ -497,7 +529,7 @@ if ! env NP_INTERNAL_KEY="$CORE_KEY" NP_CORE_SEALED="$T/core.sealed" "${CORE_RUN
     P=np_core:stamp(<<"<html><head></head><body></body></html>">>,<<"C">>),
     true=binary:match(P,<<"np-powered-by">>)=/=nomatch, true=binary:match(P,<<"window.NP_CODE">>)=/=nomatch, halt(0)
   catch C:R:S -> io:format("~p:~p ~p~n",[C,R,S]), halt(3) end' > "$T/core-selftest.log" 2>&1; then
-  die "the NexPanel core self-test failed on this system: $(head -c 300 "$T/core-selftest.log" | tr '\n' ' ') — update aborted, the running panel keeps serving and nothing was changed"
+  die "o autoteste do núcleo falhou neste sistema: $(head -c 300 "$T/core-selftest.log" | tr '\n' ' ') — atualização abortada, o painel em execução continua no ar e nada foi alterado"
 fi
 unset CORE_KEY
 
@@ -518,7 +550,7 @@ if [ "$STREAM_CHANGED" = 1 ]; then install -o nexpanel -g nexpanel -m 755 "$R/bi
 if [ -s "$R/bin/nexstream.build" ] && { [ "$STREAM_CHANGED" = 1 ] || cmp -s "$R/bin/nexstream" $ROOT/bin/nexstream; }; then install -o nexpanel -g nexpanel -m 644 "$R/bin/nexstream.build" $ROOT/bin/nexstream.build; fi
 # GPU transcoder (beta), used by the engine only after its own test on a server with a GPU
 if [ -f "$R/bin/nexstream-gpu" ]; then install -o nexpanel -g nexpanel -m 755 "$R/bin/nexstream-gpu" $ROOT/bin/nexstream-gpu.new && mv -f $ROOT/bin/nexstream-gpu.new $ROOT/bin/nexstream-gpu; fi
-for g in render video; do getent group $g >/dev/null 2>&1 && { usermod -aG $g nexpanel 2>/dev/null || warn "could not add nexpanel to the $g group (GPU transcoding only)"; }; done
+for g in render video; do getent group $g >/dev/null 2>&1 && { usermod -aG $g nexpanel 2>/dev/null || warn "não foi possível adicionar nexpanel ao grupo $g (apenas transcodificação GPU)"; }; done
 rm -rf $ROOT/web.new && cp -a "$R/web" $ROOT/web.new && chown -R nexpanel:nexpanel $ROOT/web.new
 rm -rf $ROOT/web.old && mv $ROOT/web $ROOT/web.old && mv $ROOT/web.new $ROOT/web && rm -rf $ROOT/web.old
 for f in profile lang; do
@@ -529,13 +561,13 @@ echo "$NEW_VERSION" > $ROOT/VERSION
 
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q 'Status: active'; then
   ufw allow "$NP_EDGE_PORT"/tcp >/dev/null; ufw allow "${NP_TLS_PORT:-443}"/tcp >/dev/null
-  say "Firewall: ports $NP_EDGE_PORT and ${NP_TLS_PORT:-443} opened"
+  say "Firewall: portas $NP_EDGE_PORT e ${NP_TLS_PORT:-443} liberadas"
 fi
 
 # ---- start ----
 systemctl daemon-reload
 OUT=$(systemctl enable nexpanel-valkey nexpanel-panel nexpanel-stream nexpanel-cert.timer nexpanel-update.path nexpanel-action.path 2>&1) \
-  || die "the NexPanel services could not be enabled: $(printf '%s' "$OUT" | tail -3 | tr '\n' ' ')"
+  || die "não foi possível habilitar os serviços do OrangeNextPainel: $(printf '%s' "$OUT" | tail -3 | tr '\n' ' ')"
 if [ "$KV_NEW" = 1 ] || [ "$KV_RESTART" = 1 ] || ! systemctl is-active -q nexpanel-valkey; then systemctl restart nexpanel-valkey; fi
 systemctl start nexpanel-cert.timer nexpanel-update.path nexpanel-action.path
 T0=$(date +%s)
@@ -551,28 +583,28 @@ np_page_ok() {
 if ! curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" || ! np_page_ok \
    || journalctl -u nexpanel-panel --since "@$T0" --no-pager 2>/dev/null | grep -q 'np_core unavailable\|np_core: internal key not loaded'; then
   if [ -d $ROOT/panel.old ]; then
-    warn "the panel did not come up correctly — restoring the previous version so your server stays online"
+    warn "o painel não subiu corretamente — restaurando a versão anterior para o servidor continuar no ar"
     rm -rf $ROOT/panel.broken; mv $ROOT/panel $ROOT/panel.broken 2>/dev/null || true; mv $ROOT/panel.old $ROOT/panel
     echo "$PREV_VERSION" > $ROOT/VERSION
     systemctl restart nexpanel-panel
     for _ in $(seq 1 60); do curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" && break; sleep 1; done
     curl -fs -o /dev/null "http://127.0.0.1:$NP_HTTP_PORT/api/info" \
-      && die "update to $NEW_VERSION failed; the previous version $PREV_VERSION was restored and your panel is back online (journalctl -u nexpanel-panel -n 50)"
+      && die "a atualização para $NEW_VERSION falhou; a versão anterior $PREV_VERSION foi restaurada e o painel está no ar de novo (journalctl -u nexpanel-panel -n 50)"
   fi
-  die "the panel did not start: journalctl -u nexpanel-panel -n 50"
+  die "o painel não iniciou: journalctl -u nexpanel-panel -n 50"
 fi
 if [ "$STREAM_CHANGED" = 1 ] && systemctl is-active -q nexpanel-stream && np_can_handover nexpanel-stream; then
-  say "Streaming engine: seamless switch (viewers stay connected; the previous engine keeps the others up to 1 h)"
+  say "Motor de streaming: troca sem interrupção (os viewers continuam conectados; o motor anterior mantém os demais por até 1 h)"
   if ! np_handover nexpanel-stream; then
     [ -f $ROOT/bin/nexstream.prev ] && cp -p $ROOT/bin/nexstream.prev $ROOT/bin/nexstream.new && mv -f $ROOT/bin/nexstream.new $ROOT/bin/nexstream
     if [ -f $ROOT/bin/nexstream.build.prev ]; then cp -p $ROOT/bin/nexstream.build.prev $ROOT/bin/nexstream.build; else rm -f $ROOT/bin/nexstream.build; fi
-    die "the new streaming engine did not take over: the previous one keeps serving every viewer (nothing was cut). journalctl -u nexpanel-stream -n 80"
+    die "o novo motor de streaming não assumiu: o anterior continua servindo todos os viewers (nada foi cortado). journalctl -u nexpanel-stream -n 80"
   fi
 elif [ "$STREAM_CHANGED" = 1 ] || ! systemctl is-active -q nexpanel-stream; then
-  [ "$STREAM_CHANGED" = 1 ] && say "Streaming engine: restarted (the next updates switch it without cutting viewers)"
+  [ "$STREAM_CHANGED" = 1 ] && say "Motor de streaming: reiniciado (as próximas atualizações o trocam sem cortar os viewers)"
   systemctl restart nexpanel-stream
 else
-  say "Streaming engine: unchanged in this version, left running (channels stay connected to their sources)"
+  say "Motor de streaming: inalterado nesta versão, seguiu rodando (os canais continuam conectados às fontes)"
 fi
 
 # ---- SSH guard (Security center): a root copy of the engine that reads the SSH logins and blocks brute force
@@ -595,14 +627,14 @@ PrivateTmp=yes
 WantedBy=multi-user.target
 EOF
 systemctl daemon-reload
-systemctl enable nexpanel-sshguard >/dev/null 2>&1 || warn "SSH guard not enabled at boot: systemctl enable nexpanel-sshguard"
-if systemctl restart nexpanel-sshguard; then say "SSH guard: running (SSH brute force is blocked on every server, see the Security center)"; else warn "SSH guard did not start: journalctl -u nexpanel-sshguard -n 30"; fi
+systemctl enable nexpanel-sshguard >/dev/null 2>&1 || warn "SSH guard não habilitado no boot: systemctl enable nexpanel-sshguard"
+if systemctl restart nexpanel-sshguard; then say "SSH guard: rodando (força bruta em SSH bloqueada no servidor; veja a Central de Segurança)"; else warn "o SSH guard não iniciou: journalctl -u nexpanel-sshguard -n 30"; fi
 sleep 2
-systemctl is-active -q nexpanel-stream || die "the streaming engine did not start: journalctl -u nexpanel-stream -n 50"
+systemctl is-active -q nexpanel-stream || die "o motor de streaming não iniciou: journalctl -u nexpanel-stream -n 50"
 
 if [ "$BACKUP_READER" = 1 ]; then
-  say "Installing the backup reader (import of XC_VM / XUI backup files)"
-  bash $ROOT/src/deploy/importdb.sh >/dev/null 2>&1 || warn "backup reader not installed: importing a backup file is unavailable (SSH import still works)"
+  say "Instalando o leitor de backups (importação de arquivos XC_VM / XUI)"
+  bash $ROOT/src/deploy/importdb.sh >/dev/null 2>&1 || warn "leitor de backups não instalado: importar arquivo de backup fica indisponível (a importação por SSH funciona)"
 fi
 
 PORT_SUFFIX=":$NP_EDGE_PORT"; [ "$NP_EDGE_PORT" = 80 ] && PORT_SUFFIX=""
@@ -610,13 +642,14 @@ PORT_SUFFIX=":$NP_EDGE_PORT"; [ "$NP_EDGE_PORT" = 80 ] && PORT_SUFFIX=""
 NOBODY_IN=$(PGPASSWORD=$NP_DB_PASS psql -qtAX -h 127.0.0.1 -U nexpanel -d nexpanel -c "SELECT count(*) = 0 FROM users WHERE last_login IS NOT NULL" 2>/dev/null || echo f)
 LAN_IP=$( { hostname -I 2>/dev/null || true; } | awk '{print $1}')
 echo
-say "NexPanel $NEW_VERSION is running"
-echo "   Panel:     http://${NP_PUBLIC_IP:-<server-ip>}$PORT_SUFFIX/"
+say "OrangeNextPainel $NEW_VERSION está no ar"
+echo "   Painel:    http://${NP_PUBLIC_IP:-<ip-do-servidor>}$PORT_SUFFIX/"
 # a VM or a server behind a router: its own address on the local network
-[ -n "$LAN_IP" ] && [ "$LAN_IP" != "${NP_PUBLIC_IP:-}" ] && echo "              http://$LAN_IP$PORT_SUFFIX/   (from the local network)"
+[ -n "$LAN_IP" ] && [ "$LAN_IP" != "${NP_PUBLIC_IP:-}" ] && echo "              http://$LAN_IP$PORT_SUFFIX/   (da rede local)"
 if [ "$MODE" = install ] || [ "$NOBODY_IN" = t ]; then
   echo "   Login:     ${NP_ADMIN_USER:-admin}"
-  echo "   Password:  ${NP_ADMIN_PASS:-see NP_ADMIN_PASS in $ENV_FILE}   (change it in My Account; also in $ENV_FILE)"
+  echo "   Senha:     ${NP_ADMIN_PASS:-veja NP_ADMIN_PASS em $ENV_FILE}   (troque em Minha conta; também em $ENV_FILE)"
 fi
-echo "   Ports:     HTTP $NP_EDGE_PORT, HTTPS ${NP_TLS_PORT:-443} (change them in Servers > Edit server)"
-echo "   Updates:   Updates page in the panel (or run this installer again)"
+echo "   Portas:    HTTP $NP_EDGE_PORT, HTTPS ${NP_TLS_PORT:-443} (troque em Servidores > Editar servidor)"
+echo "   Atualiz.:  página Atualizações do painel (ou rode este instalador de novo)"
+echo "   Loja:      configure sua vitrine pública em Loja no menu do painel"
