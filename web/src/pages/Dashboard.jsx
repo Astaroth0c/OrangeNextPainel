@@ -9,13 +9,13 @@ import { useAuth } from "../App";
 import { can } from "../perms";
 
 // a dashboard tile opens the page behind its number (only when the user may open that page)
-const tile = (to) => cx("p-4 h-full relative overflow-hidden group transition-colors", to ? "hover:border-blue-500/40 hover:bg-white/[0.03]" : "hover:border-white/20");
+const tile = (to) => cx("p-4 h-full relative overflow-hidden group transition-colors", to ? "hover:border-orange-500/40 hover:bg-white/[0.03]" : "hover:border-white/20");
 const Tile = ({ to, testid, children }) => (to
-  ? <Link to={to} data-testid={`${testid}-link`} className="block h-full rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/60">{children}</Link>
+  ? <Link to={to} data-testid={`${testid}-link`} className="block h-full rounded-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60">{children}</Link>
   : children);
 
 export function Kpi({ label, value, sub, icon: Icon, tone = "slate", testid, to }) {
-  const tones = { blue: "text-blue-300", green: "text-emerald-300", red: "text-rose-300", amber: "text-amber-300", slate: "text-slate-100" };
+  const tones = { blue: "text-orange-300", green: "text-emerald-300", red: "text-rose-300", amber: "text-amber-300", slate: "text-slate-100" };
   return (
     <Tile to={to} testid={testid}>
       <Card className={tile(to)}>
@@ -71,12 +71,12 @@ function ServerCard({ s }) {
       {l ? (
         <>
           <div className="grid grid-cols-4 gap-2 text-center">
-            <div><div className="font-mono text-base font-bold text-blue-300" data-testid={`dash-server-viewers-${s.id}`}>{l.clients ?? 0}</div><div className="text-[10px] uppercase tracking-wider text-slate-500">viewers{s.max_clients ? ` /${s.max_clients}` : ""}</div></div>
+            <div><div className="font-mono text-base font-bold text-orange-300" data-testid={`dash-server-viewers-${s.id}`}>{l.clients ?? 0}</div><div className="text-[10px] uppercase tracking-wider text-slate-500">viewers{s.max_clients ? ` /${s.max_clients}` : ""}</div></div>
             <div><div className="font-mono text-base font-bold text-purple-300" data-testid={`dash-server-in-${s.id}`}>{fmt.mbps(l.net_in_mbps)}</div><div className="text-[10px] uppercase tracking-wider text-slate-500">in</div></div>
             <div><div className="font-mono text-base font-bold text-emerald-300" data-testid={`dash-server-out-${s.id}`}>{fmt.mbps(l.net_out_mbps ?? l.out_mbps)}</div><div className="text-[10px] uppercase tracking-wider text-slate-500">out</div></div>
             <div><div className="font-mono text-base font-bold text-slate-100" data-testid={`dash-server-channels-${s.id}`}>{l.streams_online ?? 0}<span className="text-slate-600 text-sm">/{s.assigned}</span></div><div className="text-[10px] uppercase tracking-wider text-slate-500">channels on</div></div>
           </div>
-          {[["CPU", l.cpu ?? 0, `${l.cores || "?"} cores · load ${l.load || "—"}`, "bg-blue-500"], ["RAM", mem, `${fmt.bytes(l.mem_used)} / ${fmt.bytes(l.mem_total)}`, "bg-emerald-500"],
+          {[["CPU", l.cpu ?? 0, `${l.cores || "?"} cores · load ${l.load || "—"}`, "bg-orange-500"], ["RAM", mem, `${fmt.bytes(l.mem_used)} / ${fmt.bytes(l.mem_total)}`, "bg-emerald-500"],
             ["Disk", disk, `${fmt.bytes(l.disk_used)} / ${fmt.bytes(l.disk_total)}`, "bg-purple-500"]].map(([k, v, sub, tone]) => (
             <div key={k} data-testid={`dash-server-${k.toLowerCase()}-${s.id}`}>
               <div className="flex justify-between text-[11px]"><span className="text-slate-400">{k}</span><span className="font-mono text-slate-300">{Number(v).toFixed(0)}% <span className="text-slate-500">· {sub}</span></span></div>
@@ -125,7 +125,7 @@ function ClearKeyDown({ list }) {
           );
         })}
       </div>
-      {list.length > 12 && <div className="text-[11px] text-slate-500 mt-2" data-testid="dash-clearkey-down-more">and {list.length - 12} more in <Link to="/streams" className="text-blue-400 hover:underline">Live Streams</Link></div>}
+      {list.length > 12 && <div className="text-[11px] text-slate-500 mt-2" data-testid="dash-clearkey-down-more">and {list.length - 12} more in <Link to="/streams" className="text-orange-400 hover:underline">Live Streams</Link></div>}
     </Card>
   );
 }
@@ -162,7 +162,7 @@ export default function Dashboard() {
           <Card className={tile(go("servers", "/servers"))}>
             <div className="flex items-center justify-between"><span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">CPU</span><Cpu className="w-4 h-4 text-slate-600" /></div>
             <div data-testid="kpi-cpu" className="font-mono text-2xl font-bold mt-2 tabular-nums">{(s.cpu ?? 0).toFixed(1)}%</div>
-            <Bar pct={s.cpu || 0} tone="bg-blue-500" />
+            <Bar pct={s.cpu || 0} tone="bg-orange-500" />
             <div className="text-[11px] text-slate-500 mt-1 font-mono">load {s.load} · {s.cores} cores</div>
           </Card>
         </Tile>
@@ -187,7 +187,7 @@ export default function Dashboard() {
 
       <div className="space-y-2">
         <div className="flex items-center justify-between"><h2 className="font-mono text-sm font-semibold flex items-center gap-2"><Server className="w-4 h-4 text-slate-500" />Servers</h2>
-          <Link to="/servers" className="text-[11px] text-blue-400 hover:underline" data-testid="dashboard-servers-link">Manage servers</Link></div>
+          <Link to="/servers" className="text-[11px] text-orange-400 hover:underline" data-testid="dashboard-servers-link">Manage servers</Link></div>
         {(d.server_list || []).filter((sv) => sv.live?.archive?.paused).map((sv) => (
           <div key={sv.id} data-testid={`dash-timeshift-alert-${sv.id}`} className="mb-3 flex items-center gap-2 rounded-md border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs text-red-200">
             <AlertTriangle className="w-4 h-4 shrink-0" />{sv.name}: timeshift recording stopped, disk {sv.live.archive.used_pct}% full.
@@ -201,7 +201,7 @@ export default function Dashboard() {
       <div className="grid md:grid-cols-2 gap-3">
         <Card className="p-4" data-testid="dash-providers">
           <div className="flex items-center justify-between mb-2"><h3 className="font-mono text-sm font-semibold flex items-center gap-2"><Building2 className="w-4 h-4 text-slate-500" />Providers</h3>
-            <Link to="/providers" className="text-[11px] text-blue-400 hover:underline" data-testid="dashboard-providers-link">All providers</Link></div>
+            <Link to="/providers" className="text-[11px] text-orange-400 hover:underline" data-testid="dashboard-providers-link">All providers</Link></div>
           {(d.providers || []).length === 0 && <p className="text-[11px] text-slate-500 py-2">No provider account yet.</p>}
           {(d.providers || []).map((p) => {
             const days = p.expires_at ? Math.ceil((new Date(p.expires_at) - Date.now()) / 86400000) : null;
@@ -219,9 +219,9 @@ export default function Dashboard() {
         </Card>
         <Card className="p-4" data-testid="dash-epg">
           <div className="flex items-center justify-between mb-2"><h3 className="font-mono text-sm font-semibold flex items-center gap-2"><CalendarClock className="w-4 h-4 text-slate-500" />TV guide coverage</h3>
-            <Link to="/epg" className="text-[11px] text-blue-400 hover:underline" data-testid="dashboard-epg-link">TV Guide</Link></div>
+            <Link to="/epg" className="text-[11px] text-orange-400 hover:underline" data-testid="dashboard-epg-link">TV Guide</Link></div>
           <div className="font-mono text-2xl font-bold" data-testid="dash-epg-coverage">{Math.round(pct(d.epg?.with_guide || 0, d.epg?.total || 0))}%</div>
-          <Bar pct={pct(d.epg?.with_guide || 0, d.epg?.total || 0)} tone="bg-blue-500" />
+          <Bar pct={pct(d.epg?.with_guide || 0, d.epg?.total || 0)} tone="bg-orange-500" />
           <div className="text-[11px] text-slate-500 mt-1 font-mono">{d.epg?.with_guide || 0} of {d.epg?.total || 0} channels have a guide{d.epg?.review ? <> · <Link to="/epg?tab=review" className="text-amber-300 hover:underline" data-testid="dash-epg-review">{d.epg.review} to review</Link></> : null}</div>
         </Card>
       </div>
@@ -240,18 +240,18 @@ export default function Dashboard() {
           <Area data={d.history || []} k="all_in" color="#a855f7" h={90} />
           <div className="flex items-center justify-between mt-4 mb-2">
             <h3 className="font-mono text-sm font-semibold">Connections</h3>
-            <span className="font-mono text-xs text-blue-300">{s.connections ?? 0}</span>
+            <span className="font-mono text-xs text-orange-300">{s.connections ?? 0}</span>
           </div>
           <Area data={d.history || []} k="conns" color="#3b82f6" h={90} />
         </Card>
         <div className="space-y-3">
           <Card className="p-4">
-            <div className="flex items-center justify-between mb-2"><h3 className="font-mono text-sm font-semibold">Busiest channels</h3><Link to="/streams" className="text-[11px] text-blue-400 hover:underline" data-testid="dashboard-streams-link">All streams</Link></div>
+            <div className="flex items-center justify-between mb-2"><h3 className="font-mono text-sm font-semibold">Busiest channels</h3><Link to="/streams" className="text-[11px] text-orange-400 hover:underline" data-testid="dashboard-streams-link">All streams</Link></div>
             {busiest.length === 0 && <p className="text-[11px] text-slate-500 py-2">No channel is running. Channels start when a viewer connects.</p>}
             {busiest.map(([id, v]) => (
               <div key={id} className="flex items-center justify-between py-1.5 border-b border-white/5 last:border-0">
                 <Go to={`/streams?open=${id}`} testid={`busiest-${id}`} className="text-xs truncate pr-2">{v.name}</Go>
-                <span className="flex items-center gap-2 shrink-0"><span className="font-mono text-[11px] text-slate-400">{fmt.kbps(v.bps)}</span><span className="font-mono text-xs text-blue-300 w-8 text-right">{v.viewers}</span></span>
+                <span className="flex items-center gap-2 shrink-0"><span className="font-mono text-[11px] text-slate-400">{fmt.kbps(v.bps)}</span><span className="font-mono text-xs text-orange-300 w-8 text-right">{v.viewers}</span></span>
               </div>
             ))}
           </Card>
@@ -276,7 +276,7 @@ export default function Dashboard() {
               <div key={t.kind + t.content_id} className="flex items-center gap-3 rounded-md bg-side border border-white/5 px-3 py-2">
                 <span className="font-mono text-xs text-slate-600 w-4">{i + 1}</span>
                 <div className="min-w-0 flex-1"><Go to={t.kind === "live" ? `/streams?open=${t.content_id}` : t.kind === "movie" ? `/movies?open=${t.content_id}` : null} testid={`top-${t.kind}-${t.content_id}`} className="block text-xs truncate">{t.name}</Go><div className="text-[10px] uppercase tracking-wider text-slate-500">{t.kind}</div></div>
-                <span className="font-mono text-xs text-blue-300">{t.views}</span>
+                <span className="font-mono text-xs text-orange-300">{t.views}</span>
               </div>
             ))}
           </div>

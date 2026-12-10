@@ -23,8 +23,8 @@ function TypePicker({ open, onClose, onPick, user }) {
       <div className="space-y-2">
         {TYPES.filter((t) => can(user, t.perm)).map(({ k, label, icon: Icon, text }) => (
           <button key={k} type="button" onClick={() => onPick(k)} data-testid={`proxy-type-${k}`}
-            className="w-full flex items-start gap-3 p-3 rounded-md border border-white/10 bg-white/[0.02] text-left transition-colors hover:border-blue-500/50 hover:bg-blue-500/10">
-            <span className="w-9 h-9 shrink-0 rounded-md bg-blue-600/15 border border-blue-500/30 grid place-items-center"><Icon className="w-4 h-4 text-blue-300" /></span>
+            className="w-full flex items-start gap-3 p-3 rounded-md border border-white/10 bg-white/[0.02] text-left transition-colors hover:border-orange-500/50 hover:bg-orange-500/10">
+            <span className="w-9 h-9 shrink-0 rounded-md bg-orange-600/15 border border-orange-500/30 grid place-items-center"><Icon className="w-4 h-4 text-orange-300" /></span>
             <span className="min-w-0"><span className="block font-mono text-sm font-semibold">{label}</span><span className="block text-[11px] text-slate-400">{text}</span></span>
           </button>
         ))}

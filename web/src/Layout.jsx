@@ -20,19 +20,19 @@ function adminMenu(user) {
     if (!g) out.push((g = [p.group, []]));
     g[1].push([p.path, p.label, p.icon, (p.sub || []).filter((s) => !s[2] || can(user, s[2]))]);
   });
-  out.push(["Account", [["/account", "My Account", UserCircle]]]);
+  out.push(["Conta", [["/account", "Minha Conta", UserCircle]]]);
   return out;
 }
-const resellerMenu = (user) => [["Reseller", [["/", "Dashboard", LayoutDashboard], ["/lines", "My Lines", Users],
-  ...(can(user, "create_subresellers") || user.has_children ? [["/subresellers", "Sub-resellers", Network]] : []),
-  ...(can(user, "view_content") ? [["/content", "Content", Tv]] : []),
-  ...(can(user, "view_connections") ? [["/connections", "Connections", Wifi]] : []), ["/devices", "MAG & Enigma2", Tv2], ["/tickets", "Tickets", LifeBuoy], ["/logs", "Activity", ScrollText]]],
-  ["Account", [["/account", "My account", UserCircle]]]];
+const resellerMenu = (user) => [["Revenda", [["/", "Painel", LayoutDashboard], ["/lines", "Minhas Linhas", Users],
+  ...(can(user, "create_subresellers") || user.has_children ? [["/subresellers", "Sub-revendedores", Network]] : []),
+  ...(can(user, "view_content") ? [["/content", "Conteúdo", Tv]] : []),
+  ...(can(user, "view_connections") ? [["/connections", "Conexões", Wifi]] : []), ["/devices", "MAG & Enigma2", Tv2], ["/tickets", "Chamados", LifeBuoy], ["/logs", "Atividade", ScrollText]]],
+  ["Conta", [["/account", "Minha conta", UserCircle]]]];
 
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const navId = (s) => s.toLowerCase().replace(/[^a-z]+/g, "-");
 const NAV_ROW = "flex items-center gap-2.5 px-3 h-8 rounded-md text-xs font-medium transition-colors";
-const NAV_ON = "bg-blue-600/15 text-blue-300 shadow-[inset_2px_0_0_#3b82f6]";
+const NAV_ON = "bg-orange-600/15 text-orange-300 shadow-[inset_2px_0_0_#f97316]";
 const NAV_OFF = "text-slate-400 hover:text-slate-100 hover:bg-white/5";
 const ACTIONS = ["new", "import", "order"];
 
@@ -65,7 +65,7 @@ function NavMenu({ to, label, Icon, sub, onNav }) {
         <NavLink to={to} onClick={onNav} data-testid={`nav-${navId(label)}`} className={cx(NAV_ROW, "flex-1 min-w-0", here ? NAV_ON : NAV_OFF)}>
           <Icon className="w-4 h-4" />{label}
         </NavLink>
-        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "Hide" : "Show the options"} data-testid={`nav-toggle-${id}`}
+        <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "Ocultar" : "Mostrar as opções"} data-testid={`nav-toggle-${id}`}
           className="h-8 w-7 shrink-0 inline-flex items-center justify-center rounded-md text-slate-500 hover:text-slate-200 hover:bg-white/5">
           <ChevronRight className={cx("w-3.5 h-3.5 transition-transform", open && "rotate-90")} />
         </button>
@@ -74,7 +74,7 @@ function NavMenu({ to, label, Icon, sub, onNav }) {
         <div className="ml-[21px] pl-2.5 my-0.5 border-l border-white/10 space-y-px" data-testid={`nav-sub-${id}`}>
           {sub.map(([l, u], i) => (
             <Link key={u} to={u} onClick={onNav} data-testid={`nav-sub-${id}-${slug(l)}`}
-              className={cx("flex items-center h-7 px-2 rounded text-[11px] transition-colors", i === cur ? "text-blue-300 bg-blue-600/10" : "text-slate-500 hover:text-slate-100 hover:bg-white/5")}>{l}</Link>
+              className={cx("flex items-center h-7 px-2 rounded text-[11px] transition-colors", i === cur ? "text-orange-300 bg-orange-600/10" : "text-slate-500 hover:text-slate-100 hover:bg-white/5")}>{l}</Link>
           ))}
         </div>
       )}
@@ -99,7 +99,7 @@ function useModuleMenu(user) {
 function useMenu(user) {
   const mods = useModuleMenu(user);
   const groups = user.role === "admin" ? adminMenu(user) : resellerMenu(user);
-  if (mods.length) groups.push(["Modules", mods.map((m) => [`/m/${m.id}${m.path === "/" ? "" : m.path}`, m.label, Puzzle])]);
+  if (mods.length) groups.push(["Módulos", mods.map((m) => [`/m/${m.id}${m.path === "/" ? "" : m.path}`, m.label, Puzzle])]);
   // the modules may change it all (window.NexPanel.ui.menu): groups, pages, their order, their sub-menus
   return menuShape(useMenuHook(groups, { user }));
 }
@@ -135,7 +135,7 @@ function Brand({ name }) {
   return (
     <div className="flex items-center gap-2 px-3">
       <img src="/favicon.svg" alt="" className="w-7 h-7" />
-      <span className="font-mono font-bold text-sm text-slate-100 tracking-tight truncate">{name || "NexPanel"}</span>
+      <span className="font-mono font-bold text-sm text-slate-100 tracking-tight truncate">{name || "OrangeNextPainel"}</span>
     </div>
   );
 }
@@ -143,21 +143,21 @@ function Brand({ name }) {
 // header parts, shared with a module's frame (window.NexPanel.ui.layout)
 const Credits = ({ user }) => (
   <span className="px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-mono" data-testid="topbar-credits">
-    {fmt.credits(user.credits)} credits
+    {fmt.credits(user.credits)} créditos
   </span>
 );
 const UserBox = ({ user }) => (
-  <Link to="/account" title="My account" className="text-right leading-tight min-w-0 hidden sm:block rounded px-1.5 py-0.5 hover:bg-white/5 transition-colors" data-testid="topbar-account-link">
+  <Link to="/account" title="Minha conta" className="text-right leading-tight min-w-0 hidden sm:block rounded px-1.5 py-0.5 hover:bg-white/5 transition-colors" data-testid="topbar-account-link">
     <div className="text-xs font-semibold text-slate-200 truncate max-w-[140px]" data-testid="topbar-username">{user.username}</div>
     <div className="text-[10px] uppercase tracking-wider text-slate-500" data-testid="topbar-group">{user.group_name || user.role}</div>
   </Link>
 );
 const LogoutBtn = ({ onClick }) => (
-  <button title="Log out" onClick={onClick} className="p-2 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10" data-testid="logout-btn"><LogOut className="w-4 h-4" /></button>
+  <button title="Sair" onClick={onClick} className="p-2 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-500/10" data-testid="logout-btn"><LogOut className="w-4 h-4" /></button>
 );
 const Footer = ({ info }) => (
   <footer className="px-6 py-3 border-t border-white/5 text-[10px] font-mono text-slate-600 flex justify-between" data-testid="app-footer">
-    <span>{info.service_name || "NexPanel"}</span><span data-testid="footer-version">NexPanel v{info.version || "…"}</span>
+    <span>{info.service_name || "OrangeNextPainel"} <a href="https://github.com/Mightyjay396/nexpanel" target="_blank" rel="noreferrer" className="hover:text-slate-400 underline decoration-dotted underline-offset-2">Powered by NexPanel</a></span><span data-testid="footer-version">OrangeNextPainel v{info.version || "…"}</span>
   </footer>
 );
 
@@ -205,14 +205,14 @@ function PanelLayout() {
     <div className="flex h-full">
       <aside className="hidden lg:flex w-60 shrink-0 flex-col justify-between bg-side border-r border-white/10 py-4 px-3 overflow-y-auto">
         <div className="space-y-6"><Brand name={info.service_name} /><Nav /></div>
-        <div className="px-3 text-[10px] font-mono text-slate-600" data-testid="sidebar-version">NexPanel v{info.version || "…"}</div>
+        <div className="px-3 text-[10px] font-mono text-slate-600" data-testid="sidebar-version">OrangeNextPainel v{info.version || "…"}</div>
       </aside>
       {open && (
         <div className="lg:hidden fixed inset-0 z-50 bg-black/70 backdrop-blur-md" onClick={() => setOpen(false)}>
           <aside className="rise w-72 h-full bg-side border-r border-white/10 py-4 px-3 space-y-6 overflow-y-auto" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between"><Brand name={info.service_name} /><button onClick={() => setOpen(false)} className="p-1 text-slate-400" data-testid="drawer-close-btn"><X className="w-4 h-4" /></button></div>
             <Nav onNav={() => setOpen(false)} />
-            <div className="px-3 text-[10px] font-mono text-slate-600">NexPanel v{info.version || "…"}</div>
+            <div className="px-3 text-[10px] font-mono text-slate-600">OrangeNextPainel v{info.version || "…"}</div>
           </aside>
         </div>
       )}

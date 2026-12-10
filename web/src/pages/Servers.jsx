@@ -61,9 +61,9 @@ function Load({ s, wide }) {
 }
 
 // card frame: a thin bar on the left edge shows the server state
-const ACCENT = { online: "bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.45)]", offline: "bg-rose-500/80", failed: "bg-rose-600", waiting: "bg-amber-500 animate-pulse", installing: "bg-blue-500 animate-pulse" };
-const TILE = { main: "bg-blue-500/10 border-blue-500/25 text-blue-300", lb: "bg-slate-800/80 border-white/10 text-slate-300", proxy: "bg-sky-500/10 border-sky-500/25 text-sky-300" };
-const ROLE = { main: ["Main", "bg-blue-500/10 text-blue-300 border-blue-500/20"], lb: ["Load balancer", "bg-white/[0.04] text-slate-400 border-white/10"], proxy: ["VPS proxy", "bg-sky-500/10 text-sky-300 border-sky-500/20"] };
+const ACCENT = { online: "bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.45)]", offline: "bg-rose-500/80", failed: "bg-rose-600", waiting: "bg-amber-500 animate-pulse", installing: "bg-orange-500 animate-pulse" };
+const TILE = { main: "bg-orange-500/10 border-orange-500/25 text-orange-300", lb: "bg-slate-800/80 border-white/10 text-slate-300", proxy: "bg-sky-500/10 border-sky-500/25 text-sky-300" };
+const ROLE = { main: ["Main", "bg-orange-500/10 text-orange-300 border-orange-500/20"], lb: ["Load balancer", "bg-white/[0.04] text-slate-400 border-white/10"], proxy: ["VPS proxy", "bg-sky-500/10 text-sky-300 border-sky-500/20"] };
 
 function Shell({ st, testid, children }) {
   return (
@@ -97,7 +97,7 @@ function DomainLine({ s, testid }) {
   const name = d[0] || (c?.st === "active" ? c.dom : "");
   if (!name) return null;
   return (
-    <div className="flex items-center gap-1.5 text-[11px] font-mono text-blue-300/90 min-w-0" data-testid={testid} title={d.length ? "" : "Name of its SSL certificate"}>
+    <div className="flex items-center gap-1.5 text-[11px] font-mono text-orange-300/90 min-w-0" data-testid={testid} title={d.length ? "" : "Name of its SSL certificate"}>
       {d.length ? <Globe className="w-3 h-3 shrink-0" /> : <ShieldCheck className="w-3 h-3 shrink-0 text-emerald-300" />}<span className="truncate">{name}</span>{d.length > 1 && <span className="shrink-0 text-slate-500">+{d.length - 1}</span>}
     </div>
   );
@@ -106,7 +106,7 @@ function DomainLine({ s, testid }) {
 const SSL_CHIP = {
   on: ["HTTPS active", "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"],
   ready: ["Certificate ready · SSL off", "border-white/10 bg-white/[0.04] text-slate-400"],
-  busy: ["Working…", "border-blue-500/30 bg-blue-500/10 text-blue-300"],
+  busy: ["Working…", "border-orange-500/30 bg-orange-500/10 text-orange-300"],
   failed: ["Failed", "border-rose-500/30 bg-rose-500/10 text-rose-300"],
   off: ["HTTP only", "border-white/10 bg-white/[0.04] text-slate-400"],
 };
@@ -187,7 +187,7 @@ function certOf(s) {
 function DomainCerts({ s, shown }) {
   const xs = (s.domain_certs || []).filter((c) => hostOf(c.address) !== shown);
   if (!xs.length) return null;
-  const tone = xs.some((c) => c.status.startsWith("failed")) ? "text-rose-300" : xs.some((c) => c.status === "issuing") ? "text-blue-300" : "text-slate-400";
+  const tone = xs.some((c) => c.status.startsWith("failed")) ? "text-rose-300" : xs.some((c) => c.status === "issuing") ? "text-orange-300" : "text-slate-400";
   const list = xs.map((c) => `${hostOf(c.address)}: ${c.status === "active" ? `expires ${fmt.dateTime(c.expires)}` : c.status}`).join("\n");
   return <span className={cx("text-[11px] font-mono shrink-0", tone)} title={list} data-testid="main-cert-domains">+{xs.length} domain certificate{xs.length > 1 ? "s" : ""}</span>;
 }
@@ -205,7 +205,7 @@ function CertRow({ s, onManage }) {
       <ShieldCheck className={cx("w-4 h-4 shrink-0", k === "on" ? "text-emerald-300" : k === "failed" ? "text-rose-300" : "text-slate-500")} />
       <span className="text-xs font-semibold text-slate-200 shrink-0">SSL certificate</span>
       <SslChip k={k} testid={t("-chip")} />
-      {url ? <a href={url} target="_blank" rel="noreferrer" className="font-mono text-[11px] text-blue-300 hover:underline truncate min-w-0" data-testid={t("-link")}>{url}</a>
+      {url ? <a href={url} target="_blank" rel="noreferrer" className="font-mono text-[11px] text-orange-300 hover:underline truncate min-w-0" data-testid={t("-link")}>{url}</a>
         : dom && st === "active" ? <span className="font-mono text-[11px] text-slate-400 truncate min-w-0" data-testid={t("-domain")}>{dom}</span> : null}
       {exp && st === "active" && <span className="font-mono text-[11px] text-slate-400 shrink-0" data-testid={t("-expires")}>expires {fmt.dateTime(exp)}</span>}
       {rn && <span className={cx("text-[11px]", rn[1])} data-testid={t("-renew")}>{rn[0]}</span>}
@@ -221,7 +221,7 @@ function ModeSwitch({ mode, setMode, ids }) {
     <div className="inline-flex p-0.5 rounded-lg bg-black/40 border border-white/10">
       {[["sslip", "Free address (sslip.io)"], ["domain", "My domain"]].map(([m, l]) => (
         <button key={m} type="button" onClick={() => setMode(m)} data-testid={ids[m]}
-          className={cx("px-2.5 h-7 rounded-md text-[11px] font-medium transition-colors", mode === m ? "bg-blue-600/25 text-blue-100" : "text-slate-400 hover:text-slate-200")}>{l}</button>
+          className={cx("px-2.5 h-7 rounded-md text-[11px] font-medium transition-colors", mode === m ? "bg-orange-600/25 text-orange-100" : "text-slate-400 hover:text-slate-200")}>{l}</button>
       ))}
     </div>
   );
@@ -264,7 +264,7 @@ function LbSsl({ s, reload }) {
       </div>
       {st === "active" && live?.domain && (
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono">
-          {s.ssl_enabled && <a className="text-blue-300 hover:underline" href={`https://${live.domain}:${s.https_port}`} target="_blank" rel="noreferrer" data-testid={`lb-ssl-link-${s.id}`}>https://{live.domain}:{s.https_port}</a>}
+          {s.ssl_enabled && <a className="text-orange-300 hover:underline" href={`https://${live.domain}:${s.https_port}`} target="_blank" rel="noreferrer" data-testid={`lb-ssl-link-${s.id}`}>https://{live.domain}:{s.https_port}</a>}
           {live.expires && <span className="text-slate-400" data-testid={`lb-ssl-expires-${s.id}`}>expires {fmt.dateTime(live.expires)}</span>}
           {rn && <span className={cx("font-sans", rn[1])} data-testid={`lb-ssl-renew-${s.id}`}>{rn[0]}</span>}
         </div>
@@ -309,7 +309,7 @@ function SslCard({ main, reload }) {
       <Toggle testid="ssl-use-playlists-toggle" checked={usePl} onChange={setUsePl} label="Use this address in playlists and apps (first in Domains & IPs)" />
       {st === "active" && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono">
-          {main.domain && main.ssl_enabled && <a className="text-blue-300 hover:underline" href={`https://${main.domain}:${main.https_port}`} target="_blank" rel="noreferrer" data-testid="ssl-https-link">https://{main.domain}:{main.https_port}</a>}
+          {main.domain && main.ssl_enabled && <a className="text-orange-300 hover:underline" href={`https://${main.domain}:${main.https_port}`} target="_blank" rel="noreferrer" data-testid="ssl-https-link">https://{main.domain}:{main.https_port}</a>}
           {main.ssl_expires && <span className="text-slate-400" data-testid="ssl-expires">expires {fmt.dateTime(main.ssl_expires)}</span>}
           {rn && <span className={cx("font-sans", rn[1])} data-testid="ssl-renew">{rn[0]}</span>}
         </div>
@@ -329,7 +329,7 @@ function ParentPicker({ rows, value, onChange, testid }) {
     <div className="flex flex-wrap gap-1.5" data-testid={testid}>
       {opts.map((r) => (
         <button type="button" key={r.id} onClick={() => flip(r.id)} data-testid={`${testid}-${r.id}`}
-          className={cx("px-3 h-8 rounded-md border text-xs font-medium transition-colors", value.includes(r.id) ? "border-blue-500/60 bg-blue-600/20 text-blue-100" : "border-white/10 text-slate-400 hover:text-slate-200")}>
+          className={cx("px-3 h-8 rounded-md border text-xs font-medium transition-colors", value.includes(r.id) ? "border-orange-500/60 bg-orange-600/20 text-orange-100" : "border-white/10 text-slate-400 hover:text-slate-200")}>
           {r.name}<span className="ml-1.5 text-[10px] uppercase text-slate-500">{r.role === "main" ? "main" : "LB"}</span>
         </button>
       ))}
@@ -442,8 +442,8 @@ function AddServer({ open, onClose, onCreated, server, kind = "lb", rows = [], r
   return (
     <Modal open={open} onClose={onClose} wide={!!join} title={server ? `Reinstall ${server.name}` : relay ? "Add VPS relay (anti-block)" : proxy ? "Add proxy" : "Add load balancer"} testid="add-server-modal" footer={footer}>
       {join ? <JoinCommand join={join} /> : <div className="space-y-3">
-        {relay && !server && <p className="text-[11px] text-slate-300 rounded-md bg-blue-500/10 border border-blue-500/20 p-2.5" data-testid="add-relay-vps-help">This VPS serves the stream to the viewers of your anti-block regions: they connect to it and stay on it, and it fetches what they watch (live, movies, series, catch-up) from the right server. Nothing to choose; add it to a region afterwards.</p>}
-        {proxy && !relay && !server && <p className="text-[11px] text-slate-300 rounded-md bg-blue-500/10 border border-blue-500/20 p-2.5" data-testid="add-proxy-help">A proxy is a small server placed in front of your main server or load balancers. When "Enable proxy" is on for a server, its viewers are sent to one of its proxies, which forwards the stream: the server's own address is never given to them.</p>}
+        {relay && !server && <p className="text-[11px] text-slate-300 rounded-md bg-orange-500/10 border border-orange-500/20 p-2.5" data-testid="add-relay-vps-help">This VPS serves the stream to the viewers of your anti-block regions: they connect to it and stay on it, and it fetches what they watch (live, movies, series, catch-up) from the right server. Nothing to choose; add it to a region afterwards.</p>}
+        {proxy && !relay && !server && <p className="text-[11px] text-slate-300 rounded-md bg-orange-500/10 border border-orange-500/20 p-2.5" data-testid="add-proxy-help">A proxy is a small server placed in front of your main server or load balancers. When "Enable proxy" is on for a server, its viewers are sent to one of its proxies, which forwards the stream: the server's own address is never given to them.</p>}
         <Tabs tabs={METHODS} value={method} onChange={setMethod} testid="install-method" />
         {cmd
           ? <p className="text-[11px] text-slate-400" data-testid="install-method-command-help">No password: the panel gives you one command to paste on the new server. Use it when root password login is off (most cloud VMs) or you only have a sudo user. The main server then installs the Go streaming engine over SSH with its own key.</p>
@@ -644,8 +644,8 @@ function ServerTools({ server, onClose, onReinstall, onLog }) {
           const Icon = t[3];
           return (
             <button key={t[0]} onClick={() => setAsk(t)} data-testid={`server-tool-${t[0]}`}
-              className="text-left p-3 rounded-md border border-white/10 hover:border-blue-400/40 hover:bg-blue-500/5 transition-colors">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-200"><Icon className="w-3.5 h-3.5 text-blue-300" />{t[1]}</div>
+              className="text-left p-3 rounded-md border border-white/10 hover:border-orange-400/40 hover:bg-orange-500/5 transition-colors">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-200"><Icon className="w-3.5 h-3.5 text-orange-300" />{t[1]}</div>
               <div className="mt-1 text-[11px] text-slate-500 leading-snug">{t[2][role] || t[2].lb}</div>
             </button>
           );

@@ -46,7 +46,7 @@ function Kinds({ pv, kinds, setKinds }) {
       <div className="flex flex-wrap gap-2">
         {KINDS.filter(([k]) => pv.kinds.includes(k)).map(([k, l]) => { const on = kinds.includes(k); return (
           <button type="button" key={k} disabled={!n[k]} onClick={() => setKinds(on ? kinds.filter((x) => x !== k) : [...kinds, k])} data-testid={`import-list-kind-${k}`} data-on={on ? "1" : "0"}
-            className={cx("px-3 py-1.5 rounded-md border text-xs transition-colors disabled:opacity-40", on ? "bg-blue-600/25 border-blue-500/60 text-blue-100" : "border-white/10 text-slate-400 hover:border-white/25")}>
+            className={cx("px-3 py-1.5 rounded-md border text-xs transition-colors disabled:opacity-40", on ? "bg-orange-600/25 border-orange-500/60 text-orange-100" : "border-white/10 text-slate-400 hover:border-white/25")}>
             {l} <span className="font-mono text-slate-400">({label(k)})</span>
           </button>); })}
       </div>
@@ -82,7 +82,7 @@ function Options({ kinds, o, set, lookups }) {
       <div className="space-y-1"><div className="text-[11px] text-slate-400">Also add them to these bouquets</div>
         <div className="flex flex-wrap gap-1.5">{(lookups.bouquets || []).map((b) => { const on = o.bouquet_ids.includes(b.id); return (
           <button type="button" key={b.id} onClick={() => set({ bouquet_ids: on ? o.bouquet_ids.filter((x) => x !== b.id) : [...o.bouquet_ids, b.id] })} data-testid={`import-list-bouquet-${b.id}`}
-            className={cx("px-2 py-0.5 rounded text-[11px] border", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400")}>{b.name}</button>); })}</div></div>
+            className={cx("px-2 py-0.5 rounded text-[11px] border", on ? "bg-orange-600/25 border-orange-500/50 text-orange-200" : "border-white/10 text-slate-400")}>{b.name}</button>); })}</div></div>
       {vod && <Toggle checked={o.tmdb} onChange={(v) => set({ tmdb: v })} label="Add the TMDB info to movies and series (poster, plot, cast...)" testid="import-list-tmdb-toggle" />}
     </div>
   );
@@ -197,7 +197,7 @@ export default function ImportList() {
           <Button variant="primary" icon={ListPlus} loading={busy} disabled={!chosen.length} onClick={run} data-testid="import-list-run-btn">Import {chosen.length} item(s)</Button>
         </div>
         {prog && <div className="space-y-1" data-testid="import-list-progress">
-          <div className="h-1.5 rounded bg-white/10 overflow-hidden"><div className="h-full bg-blue-500 transition-[width] duration-300" style={{ width: `${Math.round((100 * prog[0]) / Math.max(1, prog[1]))}%` }} /></div>
+          <div className="h-1.5 rounded bg-white/10 overflow-hidden"><div className="h-full bg-orange-500 transition-[width] duration-300" style={{ width: `${Math.round((100 * prog[0]) / Math.max(1, prog[1]))}%` }} /></div>
           <p className="text-[11px] text-slate-400 font-mono" data-testid="import-list-progress-text">{prog[0]} / {prog[1]} imported…</p>
         </div>}
       </Card>}

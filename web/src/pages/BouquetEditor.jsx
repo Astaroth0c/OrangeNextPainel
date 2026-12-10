@@ -65,7 +65,7 @@ export function BouquetContent({ value, set }) {
 function PaneBtn({ on, onClick, testid, icon: Icon, children }) {
   return (
     <button type="button" onClick={onClick} data-testid={testid}
-      className={cx("h-9 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors", on ? "bg-blue-600 text-white" : "text-slate-400")}>
+      className={cx("h-9 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors", on ? "bg-orange-600 text-white" : "text-slate-400")}>
       <Icon className="w-3.5 h-3.5" />{children}
     </button>
   );
@@ -78,8 +78,8 @@ function KindTabs({ kind, setKind, value, items }) {
         const n = (value[BQ_IDS[k]] || []).length;
         return (
           <button type="button" key={k} onClick={() => setKind(k)} data-testid={`bouquet-tab-${k}`}
-            className={cx("rounded-lg border px-3 py-2 text-left transition-colors", kind === k ? "border-blue-500/60 bg-blue-600/15" : "border-white/10 bg-side hover:border-white/20")}>
-            <div className={cx("flex items-center gap-1.5 text-xs font-semibold", kind === k ? "text-blue-200" : "text-slate-300")}><Icon className="w-3.5 h-3.5" />{label}</div>
+            className={cx("rounded-lg border px-3 py-2 text-left transition-colors", kind === k ? "border-orange-500/60 bg-orange-600/15" : "border-white/10 bg-side hover:border-white/20")}>
+            <div className={cx("flex items-center gap-1.5 text-xs font-semibold", kind === k ? "text-orange-200" : "text-slate-300")}><Icon className="w-3.5 h-3.5" />{label}</div>
             <div className="mt-0.5 font-mono text-[11px] text-slate-500" data-testid={`bouquet-count-${k}`}>
               <span className={n ? "text-slate-200" : ""}>{n}</span> / {items[k] ? items[k].length : "…"}
             </div>
@@ -176,7 +176,7 @@ function Items({ kind, items, inSet, ops, showCat, empty }) {
           </button>
         );
       })}
-      {items.length > n && <button type="button" onClick={() => setN(n + STEP * 4)} className="w-full h-10 text-xs text-blue-300 hover:bg-white/5" data-testid="bouquet-browse-more-btn">Show more ({items.length - n} left)</button>}
+      {items.length > n && <button type="button" onClick={() => setN(n + STEP * 4)} className="w-full h-10 text-xs text-orange-300 hover:bg-white/5" data-testid="bouquet-browse-more-btn">Show more ({items.length - n} left)</button>}
     </>
   );
 }
@@ -230,7 +230,7 @@ function InBouquet({ kind, list, ids, by, cats, ops }) {
               </div>
             );
           })}
-          {shown.length > n && <button type="button" onClick={() => setN(n + STEP * 4)} className="w-full h-10 text-xs text-blue-300 hover:bg-white/5" data-testid="bouquet-order-more-btn">Show more ({shown.length - n} left)</button>}
+          {shown.length > n && <button type="button" onClick={() => setN(n + STEP * 4)} className="w-full h-10 text-xs text-orange-300 hover:bg-white/5" data-testid="bouquet-order-more-btn">Show more ({shown.length - n} left)</button>}
         </div>
       )}
       {all.length > 1 && <p className="px-3 py-2 border-t border-white/10 text-[11px] text-slate-500">Drag or use the arrows to reorder. Apps follow it when Settings › Channel order is "Bouquet order".</p>}
@@ -266,8 +266,8 @@ export function AddToBouquet({ kind, ids, done, bouquets }) {
         <div className="grid sm:grid-cols-2 gap-1.5">
           {bouquets.map((b) => (
             <button type="button" key={b.id} onClick={() => flip(b.id)} data-testid={`bulk-bouquet-${b.id}`}
-              className={cx("flex items-center gap-2.5 px-3 h-11 rounded-md border text-left text-[13px] transition-colors", pick.includes(b.id) ? "border-blue-500/60 bg-blue-600/15 text-blue-100" : "border-white/10 text-slate-300 hover:border-white/20")}>
-              <span className={cx("w-4 h-4 rounded inline-flex items-center justify-center border shrink-0", pick.includes(b.id) ? "bg-blue-600 border-blue-600 text-white" : "border-slate-600")}>{pick.includes(b.id) && <Check className="w-3 h-3" />}</span>
+              className={cx("flex items-center gap-2.5 px-3 h-11 rounded-md border text-left text-[13px] transition-colors", pick.includes(b.id) ? "border-orange-500/60 bg-orange-600/15 text-orange-100" : "border-white/10 text-slate-300 hover:border-white/20")}>
+              <span className={cx("w-4 h-4 rounded inline-flex items-center justify-center border shrink-0", pick.includes(b.id) ? "bg-orange-600 border-orange-600 text-white" : "border-slate-600")}>{pick.includes(b.id) && <Check className="w-3 h-3" />}</span>
               <span className="truncate">{b.name}</span>
             </button>
           ))}

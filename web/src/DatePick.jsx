@@ -46,7 +46,7 @@ export function DatePick({ value, onChange, testid, quick, clearLabel, placehold
     <>
       <button type="button" ref={btn} onClick={open} data-testid={testid}
         className="h-9 w-full px-3 rounded-md border border-white/10 bg-side text-left text-xs font-mono flex items-center gap-2 hover:border-white/25 transition-colors">
-        <CalendarDays className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+        <CalendarDays className="w-3.5 h-3.5 text-orange-300 shrink-0" />
         <span className={cx("truncate", cur ? "text-slate-100" : "text-slate-500")} data-testid={`${testid}-value`}>{cur ? show(cur) : placeholder}</span>
       </button>
       {pos && createPortal(
@@ -66,20 +66,20 @@ export function DatePick({ value, onChange, testid, quick, clearLabel, placehold
               {DAYS.map((d) => <div key={d} className="text-[10px] uppercase text-slate-500 py-1">{d}</div>)}
               {cells.map((d) => (
                 <button type="button" key={d.toISOString()} onClick={() => pick(d)} data-testid={`${testid}-day-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`}
-                  className={cx("h-9 sm:h-8 rounded text-xs font-mono transition-colors", sameDay(d, cur) ? "bg-blue-600 text-white" : d.getMonth() === m ? "text-slate-200 hover:bg-white/10" : "text-slate-600 hover:bg-white/5",
-                    sameDay(d, today) && !sameDay(d, cur) && "ring-1 ring-blue-400/60")}>{d.getDate()}</button>
+                  className={cx("h-9 sm:h-8 rounded text-xs font-mono transition-colors", sameDay(d, cur) ? "bg-orange-600 text-white" : d.getMonth() === m ? "text-slate-200 hover:bg-white/10" : "text-slate-600 hover:bg-white/5",
+                    sameDay(d, today) && !sameDay(d, cur) && "ring-1 ring-orange-400/60")}>{d.getDate()}</button>
               ))}
             </div>
             {quick && (
               <div className="grid grid-cols-4 gap-1">
-                {QUICK.map(([n, l]) => <button type="button" key={n} onClick={() => add(n)} data-testid={`${testid}-add-${n}`} className="h-8 rounded border border-white/10 text-[11px] text-slate-300 hover:border-blue-400/60 hover:text-blue-200 transition-colors">{l}</button>)}
+                {QUICK.map(([n, l]) => <button type="button" key={n} onClick={() => add(n)} data-testid={`${testid}-add-${n}`} className="h-8 rounded border border-white/10 text-[11px] text-slate-300 hover:border-orange-400/60 hover:text-orange-200 transition-colors">{l}</button>)}
               </div>
             )}
             <div className="flex items-center gap-2">
               <input type="time" value={cur ? `${pad(cur.getHours())}:${pad(cur.getMinutes())}` : ""} disabled={!cur} onChange={(e) => e.target.value && setTime(e.target.value)} data-testid={`${testid}-time`}
                 className="h-8 w-24 rounded bg-surface border border-white/10 text-xs font-mono px-2 disabled:opacity-40" />
               {clearLabel && cur && <button type="button" onClick={() => onChange(null)} data-testid={`${testid}-clear`} className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200"><X className="w-3 h-3" />{clearLabel}</button>}
-              <button type="button" onClick={() => setPos(null)} data-testid={`${testid}-done`} className="ml-auto h-8 px-3 rounded bg-blue-600 hover:bg-blue-500 text-xs font-semibold text-white transition-colors">Done</button>
+              <button type="button" onClick={() => setPos(null)} data-testid={`${testid}-done`} className="ml-auto h-8 px-3 rounded bg-orange-600 hover:bg-orange-500 text-xs font-semibold text-white transition-colors">Done</button>
             </div>
           </div>
         </div>, document.body)}

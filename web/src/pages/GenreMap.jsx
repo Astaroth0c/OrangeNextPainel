@@ -60,7 +60,7 @@ function GenreRow({ r, cats, bouquets, save }) {
             onChange={(e) => save(r, { category_id: e.target.value ? Number(e.target.value) : null })} data-testid={`genre-cat-${r.genre_id}`} />
         </div>
         <button type="button" onClick={() => setOpen(!open)} data-testid={`genre-bq-toggle-${r.genre_id}`}
-          className={cx("shrink-0 text-[10px] font-mono px-1.5 py-1 rounded border transition-colors", bq.length ? "border-blue-500/40 text-blue-300" : "border-white/10 text-slate-500 hover:text-slate-300")}>
+          className={cx("shrink-0 text-[10px] font-mono px-1.5 py-1 rounded border transition-colors", bq.length ? "border-orange-500/40 text-orange-300" : "border-white/10 text-slate-500 hover:text-slate-300")}>
           {bq.length ? `${bq.length} bq` : "+ bq"}
         </button>
       </div>
@@ -71,7 +71,7 @@ function GenreRow({ r, cats, bouquets, save }) {
             const on = bq.includes(b.id);
             return (
               <button type="button" key={b.id} onClick={() => save(r, { bouquet_ids: on ? bq.filter((x) => x !== b.id) : [...bq, b.id] })} data-testid={`genre-bq-${r.genre_id}-${b.id}`}
-                className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{b.name}</button>
+                className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-orange-600/25 border-orange-500/50 text-orange-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{b.name}</button>
             );
           })}
         </div>

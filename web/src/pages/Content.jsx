@@ -24,7 +24,7 @@ const srcProvider = (r) => (r.source_providers || [])[Math.max(0, (r._st?.source
 
 const serverOpts = (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.role === "main" ? `${s.name} (main)` : s.name }));
 const catLink = (r) => (r.category_id ? <span className="whitespace-nowrap"><Go to={`/categories?q=${encodeURIComponent(r.category_name || "")}`} testid={`cat-link-${r.id}`} className="text-slate-400">{r.category_name}</Go>
-  {(r.category_ids || []).length > 0 && <span className="ml-1 text-[10px] font-mono text-blue-300" title={`Also listed in ${r.category_ids.length} more categor${r.category_ids.length > 1 ? "ies" : "y"}`} data-testid={`cat-more-${r.id}`}>+{r.category_ids.length}</span>}</span> : <span className="text-slate-500">—</span>);
+  {(r.category_ids || []).length > 0 && <span className="ml-1 text-[10px] font-mono text-orange-300" title={`Also listed in ${r.category_ids.length} more categor${r.category_ids.length > 1 ? "ies" : "y"}`} data-testid={`cat-more-${r.id}`}>+{r.category_ids.length}</span>}</span> : <span className="text-slate-500">—</span>);
 
 // every TMDB field of a movie / series (XC VM / XUI movie_properties)
 const TMDB_KEYS = ["name", "plot", "poster", "year", "rating", "genre", "duration_min", "episode_run_time", "tmdb_id", "original_name", "backdrop", "trailer",
@@ -346,14 +346,14 @@ function GuideModal({ stream, onClose }) {
               const live = new Date(p.start).getTime() <= now;
               const pct = live ? Math.min(100, ((now - new Date(p.start)) / (new Date(p.end) - new Date(p.start))) * 100) : 0;
               return (
-                <div key={i} className={`grid grid-cols-[150px_1fr] gap-3 px-3 py-2 ${live ? "bg-blue-500/10" : ""}`} data-testid={`stream-guide-item-${i}`}>
+                <div key={i} className={`grid grid-cols-[150px_1fr] gap-3 px-3 py-2 ${live ? "bg-orange-500/10" : ""}`} data-testid={`stream-guide-item-${i}`}>
                   <div className="font-mono text-[11px] text-slate-400 leading-tight">
                     <div>{dayOf(p.start)}</div>
                     <div className="text-slate-200 whitespace-nowrap" data-testid={`stream-guide-time-${i}`}>{hms(p.start)} – {hms(p.end)}</div>
                   </div>
                   <div className="min-w-0">
-                    <div className="text-xs font-medium text-slate-100" data-testid={`stream-guide-title-${i}`}>{p.title || "—"}{live && <span className="ml-2 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-blue-500/20 text-blue-300" data-testid="stream-guide-now">Now</span>}</div>
-                    {live && <div className="mt-1 h-1 rounded bg-white/10 overflow-hidden"><div className="h-full bg-blue-400" style={{ width: `${pct}%` }} /></div>}
+                    <div className="text-xs font-medium text-slate-100" data-testid={`stream-guide-title-${i}`}>{p.title || "—"}{live && <span className="ml-2 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-orange-500/20 text-orange-300" data-testid="stream-guide-now">Now</span>}</div>
+                    {live && <div className="mt-1 h-1 rounded bg-white/10 overflow-hidden"><div className="h-full bg-orange-400" style={{ width: `${pct}%` }} /></div>}
                     {p.description && <p className="mt-0.5 text-[11px] text-slate-400 line-clamp-2" title={p.description}>{p.description}</p>}
                   </div>
                 </div>
@@ -474,12 +474,12 @@ export function Streams({ created = false }) {
       columns={[
         { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
         { key: "name", label: "Name", sort: true, render: (r) => (
-          <div className="flex items-center gap-2">{r.logo ? <img src={imgSrc(r.logo)} alt="" className="w-6 h-6 shrink-0 object-contain rounded bg-black/30" /> : <div className="w-6 h-6 shrink-0 rounded bg-slate-800" />}<div className="min-w-0"><span className="font-medium">{r.name}</span><AdaptiveBadge r={r} />{r.stream_type && r.stream_type !== "live" ? <span data-testid={`stream-type-${r.id}`} className={r.stream_type === "radio" ? "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-amber-500/15 text-amber-300" : "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-blue-500/15 text-blue-300"}>{r.stream_type}</span> : null}{infoLine(r._st?.info) || r._st?.tracks ? <div className="text-[10px] font-mono text-slate-500 truncate max-w-[220px]" data-testid={`stream-info-${r.id}`} title={[infoLine(r._st?.info), r._st?.tracks].filter(Boolean).join("\n")}>{infoLine(r._st?.info) || r._st.tracks}</div> : null}<NowPlaying n={r._st?.now} id={r.id} /></div></div>) },
+          <div className="flex items-center gap-2">{r.logo ? <img src={imgSrc(r.logo)} alt="" className="w-6 h-6 shrink-0 object-contain rounded bg-black/30" /> : <div className="w-6 h-6 shrink-0 rounded bg-slate-800" />}<div className="min-w-0"><span className="font-medium">{r.name}</span><AdaptiveBadge r={r} />{r.stream_type && r.stream_type !== "live" ? <span data-testid={`stream-type-${r.id}`} className={r.stream_type === "radio" ? "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-amber-500/15 text-amber-300" : "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-orange-500/15 text-orange-300"}>{r.stream_type}</span> : null}{infoLine(r._st?.info) || r._st?.tracks ? <div className="text-[10px] font-mono text-slate-500 truncate max-w-[220px]" data-testid={`stream-info-${r.id}`} title={[infoLine(r._st?.info), r._st?.tracks].filter(Boolean).join("\n")}>{infoLine(r._st?.info) || r._st.tracks}</div> : null}<NowPlaying n={r._st?.now} id={r.id} /></div></div>) },
         { key: "category_name", label: "Category", sort: true, prio: 75, render: catLink },
         { key: "status", label: "Status", sort: true, render: (r) => <StreamStatus r={r} value={status(r)} onOpen={setRs} /> },
         { key: "servers", label: "Servers", sort: true, prio: 70, render: (r) => <Go to="/servers" testid={`stream-servers-${r.id}`} className="text-[11px] font-mono text-slate-400">{(r.server_ids || []).map((i) => ((lk.servers || []).find((s) => s.id === i)?.name || `#${i}`) + ((r.server_tree || {})[String(i)] ? ` ← ${(lk.servers || []).find((s) => s.id === r.server_tree[String(i)])?.name || "#" + r.server_tree[String(i)]}` : "")).join(", ") || "—"}</Go> },
         { key: "mode", label: "Mode", sort: true, prio: 80, render: (r) => <span data-testid={`stream-mode-${r.id}`} className={r.always_on ? "text-[11px] font-mono text-emerald-300" : "text-[11px] font-mono text-amber-300"}>{r.always_on ? "24/7" : "On demand"}{r.tv_archive ? <span className="ml-1.5 text-purple-300" data-testid={`stream-timeshift-${r.id}`}>· TS {r.tv_archive_days}d</span> : null}{restartOn(r.auto_restart) ? <span className="ml-1.5 text-sky-300" title={`Scheduled restart: ${restartText(r.auto_restart)}`} data-testid={`stream-autorestart-${r.id}`}>· <RotateCw size={10} className="inline -mt-0.5" /> {r.auto_restart.at}</span> : null}</span> },
-        { key: "viewers", label: "Viewers", sort: true, prio: 60, render: (r) => <span className="font-mono text-blue-300" data-testid={`stream-viewers-${r.id}`}>{r._st?.viewers ?? 0}</span> },
+        { key: "viewers", label: "Viewers", sort: true, prio: 60, render: (r) => <span className="font-mono text-orange-300" data-testid={`stream-viewers-${r.id}`}>{r._st?.viewers ?? 0}</span> },
         { key: "bps", label: "Bitrate", sort: true, prio: 85, render: (r) => <span className="font-mono text-slate-400" data-testid={`stream-bitrate-${r.id}`}>{r._st ? fmt.kbps(r._st.bps) : "—"}</span> },
         { key: "speed", label: "Speed", sort: true, prio: 62, render: (r) => <StreamSpeed r={r} servers={lk.servers} /> },
         { key: "restarts", label: "Restarts", sort: true, prio: 65, render: (r) => <RestartCount r={r} onOpen={setRs} /> },
@@ -669,7 +669,7 @@ const episodeFields = (series) => {
 };
 const episodeBody = ({ series_name, server_names, proxy_name, server_name, tmdb_ep: _t, ...f }) => ({ ...f, subtitles: cleanSubs(f.subtitles) });
 const EP_DEFAULTS = { season: 1, episode: 1, enabled: true, container: "auto", server_ids: [] };
-const epCol = { key: "se", label: "Ep", render: (r) => <span className="font-mono text-blue-300">S{String(r.season).padStart(2, "0")}E{String(r.episode).padStart(2, "0")}</span> };
+const epCol = { key: "se", label: "Ep", render: (r) => <span className="font-mono text-orange-300">S{String(r.season).padStart(2, "0")}E{String(r.episode).padStart(2, "0")}</span> };
 const epTitleCol = { key: "title", label: "Title", render: (r) => (
   <div className="flex items-center gap-2">{r.image ? <img src={r.image} alt="" className="w-12 h-7 object-cover rounded" /> : <div className="w-12 h-7 rounded bg-slate-800" />}<span>{r.title}</span></div>) };
 const epTail = [
@@ -766,7 +766,7 @@ export function Series() {
           { key: "name", label: "Title", sort: true, render: (r) => (
             <div className="flex items-center gap-2">{r.poster ? <img src={imgSrc(r.poster)} alt="" className="w-6 h-9 object-cover rounded" /> : <div className="w-6 h-9 rounded bg-slate-800" />}<span className="font-medium">{r.name}</span></div>) },
           { key: "category_name", label: "Category", render: catLink },
-          { key: "episode_count", label: "Episodes", render: (r) => <button type="button" onClick={(e) => { e.stopPropagation(); setEp(r); }} data-testid={`series-episode-count-${r.id}`} className="font-mono text-blue-300 hover:underline">{r.episode_count}</button> },
+          { key: "episode_count", label: "Episodes", render: (r) => <button type="button" onClick={(e) => { e.stopPropagation(); setEp(r); }} data-testid={`series-episode-count-${r.id}`} className="font-mono text-orange-300 hover:underline">{r.episode_count}</button> },
           { key: "year", label: "Year", sort: true },
           { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
         ]}
@@ -820,7 +820,7 @@ function CategoryList({ kind, label }) {
       columns={[
         { key: "name", label: "Name", sort: true, render: (r) => <span className="font-medium">{r.name}{r.is_adult && <span data-testid={`category-adult-${r.id}`} title="Adult content: parental control" className="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300">18+</span>}</span> },
         { key: "kind", label: "Type", render: (r) => <span className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">{r.kind}</span> },
-        { key: "items", label: "Items", render: (r) => <Go to={`/${r.kind === "live" ? "streams" : r.kind === "movie" ? "movies" : "series"}?category_id=${r.id}`} testid={`category-items-${r.id}`} className="font-mono text-blue-300">{r.items}</Go> },
+        { key: "items", label: "Items", render: (r) => <Go to={`/${r.kind === "live" ? "streams" : r.kind === "movie" ? "movies" : "series"}?category_id=${r.id}`} testid={`category-items-${r.id}`} className="font-mono text-orange-300">{r.items}</Go> },
         { key: "epg", label: "Guide", render: (r) => r.kind !== "live" ? null : r.epg_source_name ? <Go to={r.epg_review > 0 ? "/epg?tab=review" : "/epg?tab=auto"} testid={`category-epg-${r.id}`} className="text-[11px] text-slate-400">{r.epg_source_name}{r.epg_review > 0 && <span className="ml-1.5 text-amber-300">{r.epg_review} to review</span>}</Go> : <span className="text-[11px] text-slate-600">—</span> },
         { key: "sort", label: "Sort", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.sort}</span> },
       ]}

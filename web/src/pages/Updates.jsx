@@ -50,7 +50,7 @@ export default function Updates() {
 }
 
 function Note({ tone = "amber", testid, children }) {
-  const c = tone === "amber" ? "bg-amber-500/10 border-amber-500/30 text-amber-100" : "bg-blue-500/10 border-blue-500/30 text-blue-100";
+  const c = tone === "amber" ? "bg-amber-500/10 border-amber-500/30 text-amber-100" : "bg-orange-500/10 border-orange-500/30 text-orange-100";
   return <div className={cx("rounded-lg border px-4 py-3 text-xs leading-relaxed", c)} data-testid={testid}>{children}</div>;
 }
 
@@ -82,9 +82,9 @@ function Versions({ d }) {
 
 function Stat({ label, value, testid, accent }) {
   return (
-    <Card className={cx("p-4", accent && "border-blue-500/40")}>
+    <Card className={cx("p-4", accent && "border-orange-500/40")}>
       <div className="text-[11px] uppercase tracking-wider text-slate-500">{label}</div>
-      <div className={cx("mt-1 font-mono text-2xl font-bold", accent ? "text-blue-300" : "text-slate-100")} data-testid={testid}>{value}</div>
+      <div className={cx("mt-1 font-mono text-2xl font-bold", accent ? "text-orange-300" : "text-slate-100")} data-testid={testid}>{value}</div>
     </Card>
   );
 }
@@ -108,12 +108,12 @@ function Available({ d, running, busy, onUpdate, onLater }) {
     const r = d.latest;
     const blocked = running || !r.has_files || !d.updater;
     return (
-      <Card className="p-5 space-y-4 border-blue-500/30" data-testid="updates-available-card">
+      <Card className="p-5 space-y-4 border-orange-500/30" data-testid="updates-available-card">
         <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2 text-blue-200"><CircleArrowUp className="w-5 h-5" /><span className="font-mono text-[15px] font-semibold" data-testid="updates-available-title">NexPanel {r.version} is available</span></div>
+            <div className="flex items-center gap-2 text-orange-200"><CircleArrowUp className="w-5 h-5" /><span className="font-mono text-[15px] font-semibold" data-testid="updates-available-title">NexPanel {r.version} is available</span></div>
             <div className="mt-1 text-[11px] text-slate-500">{r.name !== r.tag ? `${r.name} · ` : ""}Published {fmt.date(r.published_at)}
-              {r.url && <a href={r.url} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 text-blue-300 hover:underline" data-testid="updates-release-link">Release page <ExternalLink className="w-3 h-3" /></a>}
+              {r.url && <a href={r.url} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 text-orange-300 hover:underline" data-testid="updates-release-link">Release page <ExternalLink className="w-3 h-3" /></a>}
             </div>
           </div>
           <div className="flex gap-2">
@@ -188,7 +188,7 @@ function Job({ job, mainLog }) {
 
 const ENGINE_NOTE = [
   [/Streaming engine: unchanged/, "kept", "border-emerald-500/30 bg-emerald-500/10 text-emerald-200", "Streaming engine left running on the main server: channels stayed connected to their sources, uptime keeps counting"],
-  [/Streaming engine: seamless switch/, "switched", "border-blue-500/30 bg-blue-500/10 text-blue-200", "New streaming engine on the main server: switched without cutting viewers, channels keep their uptime"],
+  [/Streaming engine: seamless switch/, "switched", "border-orange-500/30 bg-orange-500/10 text-orange-200", "New streaming engine on the main server: switched without cutting viewers, channels keep their uptime"],
   [/Streaming engine: restarted/, "restarted", "border-amber-500/30 bg-amber-500/10 text-amber-200", "Streaming engine restarted on the main server: channels reconnected to their sources"],
 ];
 
@@ -199,7 +199,7 @@ function EngineNote({ log }) {
   return <div className={cx("rounded-md border px-3 py-2 text-xs", m[2])} data-testid="updates-engine-note" data-state={m[1]}>{m[3]}</div>;
 }
 
-const STEP = { done: "border-emerald-500/30 text-emerald-300", active: "border-blue-500/40 text-blue-200", failed: "border-rose-500/40 text-rose-300", wait: "border-white/10 text-slate-500" };
+const STEP = { done: "border-emerald-500/30 text-emerald-300", active: "border-orange-500/40 text-orange-200", failed: "border-rose-500/40 text-rose-300", wait: "border-white/10 text-slate-500" };
 
 function Step({ n, title, state, testid }) {
   return (

@@ -27,7 +27,7 @@ export function AutoRestartField({ value, onChange, testid = "field-auto_restart
           const on = v.days.includes(d);
           return (
             <button type="button" key={d} data-testid={`${testid}-day-${s.toLowerCase()}`} onClick={() => setDays(on ? v.days.filter((x) => x !== d) : [...v.days, d])}
-              className={cx("px-2.5 h-7 rounded-md text-[11px] font-mono border transition-colors", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{s}</button>
+              className={cx("px-2.5 h-7 rounded-md text-[11px] font-mono border transition-colors", on ? "bg-orange-600/25 border-orange-500/50 text-orange-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{s}</button>
           );
         })}
         <button type="button" data-testid={`${testid}-every-day`} onClick={() => setDays(v.days.length === 7 ? [] : ALL)}

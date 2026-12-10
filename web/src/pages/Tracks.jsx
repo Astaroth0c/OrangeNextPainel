@@ -19,8 +19,8 @@ const summary = (t) => [(t.video ? `${t.video.split("@")[0]}p` : "Best quality")
 function Choice({ on, radio, label, sub, onClick, testid }) {
   return (
     <button type="button" onClick={onClick} data-testid={testid}
-      className={cx("flex items-center gap-2.5 w-full text-left rounded-md border px-3 py-2 transition-colors", on ? "border-blue-500/50 bg-blue-600/15" : "border-white/10 hover:border-white/25")}>
-      <span className={cx("w-3.5 h-3.5 shrink-0 border flex items-center justify-center", radio ? "rounded-full" : "rounded-sm", on ? "border-blue-400 bg-blue-500" : "border-slate-500")}>
+      className={cx("flex items-center gap-2.5 w-full text-left rounded-md border px-3 py-2 transition-colors", on ? "border-orange-500/50 bg-orange-600/15" : "border-white/10 hover:border-white/25")}>
+      <span className={cx("w-3.5 h-3.5 shrink-0 border flex items-center justify-center", radio ? "rounded-full" : "rounded-sm", on ? "border-orange-400 bg-orange-500" : "border-slate-500")}>
         {on && <span className={cx("w-1.5 h-1.5 bg-white", radio ? "rounded-full" : "rounded-[1px]")} />}
       </span>
       <span className="min-w-0"><span className="block text-xs text-slate-100 truncate">{label}</span>{sub && <span className="block text-[10px] font-mono text-slate-500 truncate">{sub}</span>}</span>
@@ -50,7 +50,7 @@ function RsAll({ scan, t, put }) {
         : scan.kind === "dash"
           ? "Every quality for restreamers is on, but this source has a single quality: restreamers get that one."
           : "Every quality for restreamers is on, but it works for DASH sources only: restreamers of this source get one quality."}</p>
-      {!can && <button type="button" className="text-[11px] text-blue-400 hover:underline" onClick={() => put("rs_all", false)} data-testid="tracks-rsall-off-btn">Turn it off</button>}
+      {!can && <button type="button" className="text-[11px] text-orange-400 hover:underline" onClick={() => put("rs_all", false)} data-testid="tracks-rsall-off-btn">Turn it off</button>}
     </div>
   );
 }
@@ -65,7 +65,7 @@ function Adaptive({ scan, t, put }) {
       <p className="text-[11px] text-slate-500" data-testid="tracks-adaptive-note">{can
         ? "Beta. For a server with a slow connection, or when the source's segments reach your server too slowly: the channel steps down to a lower quality so the stream does not cut, and goes back up after 30 s of stable bandwidth. It does not adapt the quality to each client: every viewer of the channel gets the same picture. It steps down only when less than half of the DASH buffer (Settings, or the live delay profile's) is ready and the connection cannot keep up: a short cut of the link the buffer covers changes nothing (from 60 fps, to a 60 fps quality first when the source has one), never above the quality chosen here. On a NexPanel channel opened to restreamers (HLS link), it also asks for every quality. A backup source with a single quality plays normally."
         : "Adaptive quality is on, but this source has a single quality: it has no effect."}</p>
-      {!can && <button type="button" className="text-[11px] text-blue-400 hover:underline" onClick={() => put("adaptive", false)} data-testid="tracks-adaptive-off-btn">Turn it off</button>}
+      {!can && <button type="button" className="text-[11px] text-orange-400 hover:underline" onClick={() => put("adaptive", false)} data-testid="tracks-adaptive-off-btn">Turn it off</button>}
     </div>
   );
 }

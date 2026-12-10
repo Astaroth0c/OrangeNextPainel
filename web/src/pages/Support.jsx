@@ -37,8 +37,8 @@ export function Tickets({ admin }) {
   useEffect(() => { const id = Number(sp.get("id")); if (id) { setOpen(id); setSp({}, { replace: true }); } }, [sp, setSp]);
   const cols = [
     { key: "id", label: "#", render: (r) => <span className="font-mono text-slate-400">{r.id}</span> },
-    { key: "subject", label: "Subject", render: (r) => <span className={cx(r.unread && "font-semibold text-white")} data-testid={`ticket-subject-${r.id}`}>{r.unread && <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 mr-2 align-middle" />}{r.subject}</span> },
-    ...(admin ? [{ key: "reseller", label: "Reseller", render: (r) => <span className="font-mono text-blue-300">{r.reseller}</span> }] : []),
+    { key: "subject", label: "Subject", render: (r) => <span className={cx(r.unread && "font-semibold text-white")} data-testid={`ticket-subject-${r.id}`}>{r.unread && <span className="inline-block w-1.5 h-1.5 rounded-full bg-orange-400 mr-2 align-middle" />}{r.subject}</span> },
+    ...(admin ? [{ key: "reseller", label: "Reseller", render: (r) => <span className="font-mono text-orange-300">{r.reseller}</span> }] : []),
     { key: "last_message", label: "Last message", className: "max-w-[360px] truncate", render: (r) => <span className="text-slate-400">{r.last_message}</span> },
     { key: "status", label: "Status", render: (r) => <Status value={r.status === "closed" ? "disabled" : r.status === "answered" ? "active" : "trial"} label={r.status} testid={`ticket-status-${r.id}`} /> },
     { key: "updated_at", label: "Updated", render: when },
@@ -102,7 +102,7 @@ function TicketView({ id, base, admin, onClose }) {
       ) : <Button onClick={onClose} data-testid="ticket-view-done">Close</Button>}>
       <div className="space-y-3 max-h-[55vh] overflow-y-auto pr-1" data-testid="ticket-messages">
         {(d?.messages || []).map((m) => (
-          <div key={m.id} data-testid={`ticket-message-${m.id}`} className={cx("rounded-lg p-3 border text-sm", m.from_admin ? "border-blue-500/30 bg-blue-500/5 ml-8" : "border-white/10 bg-white/[0.02] mr-8")}>
+          <div key={m.id} data-testid={`ticket-message-${m.id}`} className={cx("rounded-lg p-3 border text-sm", m.from_admin ? "border-orange-500/30 bg-orange-500/5 ml-8" : "border-white/10 bg-white/[0.02] mr-8")}>
             <div className="flex justify-between text-[11px] text-slate-400 mb-1 font-mono"><span>{m.from_admin ? (admin ? m.author_name : "Support") : m.author_name}</span><span>{fmt.dateTime(m.created_at)}</span></div>
             <div className="whitespace-pre-wrap text-slate-200">{m.body}</div>
           </div>
@@ -168,7 +168,7 @@ export function ResaleAlerts() {
   };
   const cols = [
     { key: "created_at", label: "Time", render: when },
-    { key: "username", label: "Line", render: (r) => <span className="font-mono text-blue-300" data-testid={`alert-line-${r.id}`}>{r.username}</span> },
+    { key: "username", label: "Line", render: (r) => <span className="font-mono text-orange-300" data-testid={`alert-line-${r.id}`}>{r.username}</span> },
     { key: "owner_name", label: "Reseller", render: (r) => <span className="font-mono">{r.owner_name || "—"}</span> },
     { key: "reason", label: "Why", render: (r) => <span className="text-amber-200" data-testid={`alert-reason-${r.id}`}>{r.reason}</span> },
     { key: "ips", label: "IPs / countries", className: "max-w-[320px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-400" title={(r.ips || []).join(", ")}>{(r.ips || []).length} IPs · {(r.countries || []).join(", ") || "—"}</span> },
@@ -224,7 +224,7 @@ export function Devices({ admin }) {
   };
   const cols = [
     { key: "mac", label: "MAC address", render: (r) => <span className="font-mono text-slate-100" data-testid={`device-mac-${r.id}`}>{r.mac}</span> },
-    { key: "username", label: "Line", render: (r) => <span className="font-mono text-blue-300">{r.username}</span> },
+    { key: "username", label: "Line", render: (r) => <span className="font-mono text-orange-300">{r.username}</span> },
     ...(admin ? [{ key: "owner_name", label: "Reseller", render: (r) => <span className="font-mono">{r.owner_name || "—"}</span> }] : []),
     ...(kind === "mag" ? [{ key: "stb_type", label: "Model", render: (r) => <span className="text-slate-400">{r.stb_type || "—"}</span> }] : []),
     { key: "expires_at", label: "Expires", render: (r) => <span className="font-mono text-slate-400" data-testid={`device-expires-${r.id}`}>{r.expires_at ? fmt.expiry(r.expires_at) : "Never"}</span> },
@@ -281,8 +281,8 @@ function DeviceForm({ base, admin, value, onClose, onDone }) {
                 options={(Array.isArray(pk) ? pk : []).map((p) => ({ value: p.id, label: p.credit_cost != null && !admin ? `${p.name} · ${p.credit_cost} credits` : p.name }))} /></Field>
             : <Field label="Line ID"><Input type="number" value={v.line_id || ""} onChange={(e) => set("line_id", e.target.value)} data-testid="device-form-line-id" /></Field>}
         </>}
-        {(v.kind === "mag") && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-blue-500" checked={!!v.lock_device} onChange={(e) => set("lock_device", e.target.checked)} data-testid="device-form-lock" />Lock to this box (serial number and device ID)</label>}
-        {!isNew && v.bound && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-blue-500" checked={!!v.reset} onChange={(e) => set("reset", e.target.checked)} data-testid="device-form-reset" />Forget the box identity (to replace a broken box)</label>}
+        {(v.kind === "mag") && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-orange-500" checked={!!v.lock_device} onChange={(e) => set("lock_device", e.target.checked)} data-testid="device-form-lock" />Lock to this box (serial number and device ID)</label>}
+        {!isNew && v.bound && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-orange-500" checked={!!v.reset} onChange={(e) => set("reset", e.target.checked)} data-testid="device-form-reset" />Forget the box identity (to replace a broken box)</label>}
       </div>
     </Modal>
   );

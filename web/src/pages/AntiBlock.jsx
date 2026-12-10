@@ -13,7 +13,7 @@ function Picker({ items, value, onChange, testid, empty }) {
     <div className="flex flex-wrap gap-1.5" data-testid={testid}>
       {items.map((it) => (
         <button type="button" key={it.id} onClick={() => flip(it.id)} data-testid={`${testid}-${it.id}`}
-          className={cx("px-3 h-8 rounded-md border text-xs font-medium transition-colors", value.includes(it.id) ? "border-blue-500/60 bg-blue-600/20 text-blue-100" : "border-white/10 text-slate-400 hover:text-slate-200")}>
+          className={cx("px-3 h-8 rounded-md border text-xs font-medium transition-colors", value.includes(it.id) ? "border-orange-500/60 bg-orange-600/20 text-orange-100" : "border-white/10 text-slate-400 hover:text-slate-200")}>
           {it.name}<span className="ml-1.5 text-[10px] text-slate-500">{it.sub}</span>
         </button>
       ))}
@@ -76,8 +76,8 @@ function RelayTypeModal({ open, onClose, onPick }) {
       <div className="space-y-2">
         {types.map(([k, label, Icon, text]) => (
           <button key={k} type="button" onClick={() => onPick(k)} data-testid={`relay-type-${k}`}
-            className="w-full flex items-start gap-3 p-3 rounded-md border border-white/10 bg-white/[0.02] text-left transition-colors hover:border-blue-500/50 hover:bg-blue-500/10">
-            <span className="w-9 h-9 shrink-0 rounded-md bg-blue-600/15 border border-blue-500/30 grid place-items-center"><Icon className="w-4 h-4 text-blue-300" /></span>
+            className="w-full flex items-start gap-3 p-3 rounded-md border border-white/10 bg-white/[0.02] text-left transition-colors hover:border-orange-500/50 hover:bg-orange-500/10">
+            <span className="w-9 h-9 shrink-0 rounded-md bg-orange-600/15 border border-orange-500/30 grid place-items-center"><Icon className="w-4 h-4 text-orange-300" /></span>
             <span className="min-w-0"><span className="block font-mono text-sm font-semibold">{label}</span><span className="block text-[11px] text-slate-400">{text}</span></span>
           </button>
         ))}
@@ -162,7 +162,7 @@ function RegionCard({ r, nameOfProxy, relayOf, onToggle, onEdit, onDelete }) {
     <Card className="p-4 space-y-3" data-testid={`region-card-${r.id}`}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="font-mono text-sm font-semibold flex items-center gap-1.5" data-testid={`region-name-${r.id}`}><Globe2 className="w-3.5 h-3.5 text-blue-300" />{r.name}</div>
+          <div className="font-mono text-sm font-semibold flex items-center gap-1.5" data-testid={`region-name-${r.id}`}><Globe2 className="w-3.5 h-3.5 text-orange-300" />{r.name}</div>
           <div className="flex flex-wrap gap-1 pt-1.5" data-testid={`region-countries-${r.id}`}>
             {(r.countries || []).length ? r.countries.map((c) => <span key={c} className={cx(chip, "border-white/10 text-slate-200")}>{c}</span>) : <span className="text-[11px] text-amber-300">no country yet</span>}
           </div>

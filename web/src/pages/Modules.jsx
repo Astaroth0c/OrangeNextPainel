@@ -40,7 +40,7 @@ function InstallModal({ open, onClose, onReview }) {
       <div className="flex gap-2 mb-4">
         {[["zip", "Send a .zip", Upload], ["github", "From GitHub", GitBranch]].map(([k, l, I]) => (
           <button key={k} type="button" onClick={() => setTab(k)} data-testid={`module-install-tab-${k}`}
-            className={cx("h-8 px-3 rounded-md text-xs border inline-flex items-center gap-1.5", tab === k ? "border-blue-500/50 text-blue-200 bg-blue-600/15" : "border-white/10 text-slate-400")}><I className="w-3.5 h-3.5" />{l}</button>
+            className={cx("h-8 px-3 rounded-md text-xs border inline-flex items-center gap-1.5", tab === k ? "border-orange-500/50 text-orange-200 bg-orange-600/15" : "border-white/10 text-slate-400")}><I className="w-3.5 h-3.5" />{l}</button>
         ))}
       </div>
       {tab === "zip" ? (
@@ -89,7 +89,7 @@ function ExampleCard({ rows, onReview }) {
       {installed ? <span className="text-[11px] text-emerald-300" data-testid="module-example-installed">Installed (v{ex.installed})</span>
         : <Button variant="primary" icon={ShieldCheck} loading={busy} onClick={check} data-testid="module-example-install">Install the example</Button>}
       <Button icon={Download} onClick={() => downloadExample().catch((e) => toast(e.message, "err"))} data-testid="module-example-download">Download .zip</Button>
-      <a href={DOCS} target="_blank" rel="noreferrer" className="text-[11px] text-blue-300 hover:underline" data-testid="module-example-docs">Module guide</a>
+      <a href={DOCS} target="_blank" rel="noreferrer" className="text-[11px] text-orange-300 hover:underline" data-testid="module-example-docs">Module guide</a>
       </div>
     </Card>
   );
@@ -137,7 +137,7 @@ function LogsModal({ m, onClose }) {
 function ModuleRow({ m, act, full }) {
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-white/5" data-testid={`module-row-${m.id}`}>
-      <Puzzle className="w-5 h-5 text-blue-300 shrink-0" />
+      <Puzzle className="w-5 h-5 text-orange-300 shrink-0" />
       <div className="min-w-0 flex-1 basis-[calc(100%-2.5rem)] sm:basis-0">
         <div className="text-sm text-slate-100 font-medium flex flex-wrap items-center gap-x-2 gap-y-1">{m.name} <span className="font-mono text-[11px] text-slate-500" data-testid={`module-version-${m.id}`}>v{m.version}</span>
           <Creator name={m.author} url={m.author_url} testid={`module-author-${m.id}`} />
@@ -226,7 +226,7 @@ export default function Modules() {
         : <p className="mt-3 text-[11px] text-slate-500" data-testid="modules-full-admin-only">Only a full administrator can install, update, turn on or remove modules.</p>}
       <p className="mt-3 text-[11px] text-slate-500" data-testid="modules-safe-mode-hint">
         A module changed the panel's menu or pages and you want the panel as before: turn the module off (the panel's own menu is back at once).
-        If you cannot reach this page, open <a href={`${window.NP_CODE ? `/${window.NP_CODE}` : ""}/modules?np_safe=1`} className="text-blue-300 hover:underline font-mono" data-testid="modules-safe-mode-link">/modules?np_safe=1</a>: the panel opens without the modules' scripts.
+        If you cannot reach this page, open <a href={`${window.NP_CODE ? `/${window.NP_CODE}` : ""}/modules?np_safe=1`} className="text-orange-300 hover:underline font-mono" data-testid="modules-safe-mode-link">/modules?np_safe=1</a>: the panel opens without the modules' scripts.
       </p>
       <EnableModal m={en} onClose={() => setEn(null)} onDone={refresh} />
       <InstallModal open={inst} onClose={() => setInst(false)} onReview={setRv} />

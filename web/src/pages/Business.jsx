@@ -83,7 +83,7 @@ function OnlineDot({ r }) {
 export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers?open=${r.owner_id}` : null), geo = true) => [
   { key: "username", label: "Username", sort: true, render: (r) => (
     <div className="min-w-0">
-      <span className="inline-flex items-center gap-1.5"><OnlineDot r={r} /><span className="font-mono text-blue-300">{r.username}</span><CopyBtn text={r.username} what="Username" testid={`copy-user-${r.id}`} /></span>
+      <span className="inline-flex items-center gap-1.5"><OnlineDot r={r} /><span className="font-mono text-orange-300">{r.username}</span><CopyBtn text={r.username} what="Username" testid={`copy-user-${r.id}`} /></span>
       <LineNotes r={r} />
     </div>) },
   { key: "password", label: "Password", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-slate-400">{r.password}</span><CopyBtn text={r.password} what="Password" testid={`copy-pass-${r.id}`} /></span> },
@@ -312,7 +312,7 @@ export function Resellers() {
           { key: "notes", label: "Notes", type: "textarea" },
         ]}
         columns={[
-          { key: "username", label: "Username", sort: true, render: (r) => <span className="font-mono text-blue-300">{r.username}</span> },
+          { key: "username", label: "Username", sort: true, render: (r) => <span className="font-mono text-orange-300">{r.username}</span> },
           { key: "credits", label: "Credits", sort: true, render: (r) => <span className="font-mono text-emerald-300" data-testid={`reseller-credits-${r.id}`}>{fmt.credits(r.credits)}</span> },
           { key: "lines", label: "Lines", render: (r) => <Go to={`/lines?owner_id=${r.id}`} testid={`reseller-lines-${r.id}`} className="font-mono">{r.active_lines}<span className="text-slate-600">/{r.line_count}</span></Go> },
           { key: "group_name", label: "Group", render: (r) => <span data-testid={`reseller-group-${r.id}`}>{r.group_name || "—"}</span> },

@@ -9,7 +9,7 @@ const isFile = (src) => /^(\/|file:\/\/)/.test((src || "").trim());
 const size = (b) => (b > 1073741824 ? `${(b / 1073741824).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1048576))} MB`);
 const Chip = ({ on, onClick, children, testid }) => (
   <button type="button" onClick={onClick} data-testid={testid}
-    className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{children}</button>
+    className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-orange-600/25 border-orange-500/50 text-orange-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{children}</button>
 );
 
 /* ---- server file browser (XC VM file browser) ---------------------------------------------------------------- */
@@ -63,10 +63,10 @@ export function FileBrowser({ open, onClose, mode = "video", servers, server: s0
         <div className="max-h-[50vh] overflow-y-auto rounded-md border border-white/10 divide-y divide-white/5 text-xs" data-testid="file-browser-list">
           {ls?.parent ? <button type="button" onClick={() => go(server, ls.parent)} className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/5" data-testid="file-browser-up"><ArrowUp className="w-3.5 h-3.5 text-slate-400" />..</button> : null}
           {dirs.map((d) => (
-            <div key={d.path} className={cx("flex items-center", many && isPicked(d.path) && "bg-blue-600/15")}>
+            <div key={d.path} className={cx("flex items-center", many && isPicked(d.path) && "bg-orange-600/15")}>
               {many && <button type="button" onClick={() => toggle(d.path)} title={isPicked(d.path) ? "Unselect" : "Select this folder"} aria-pressed={isPicked(d.path)}
-                className="pl-3 pr-1 py-2 text-slate-400 hover:text-blue-300 transition-colors" data-testid={`file-browser-check-${d.name}`}>
-                {isPicked(d.path) ? <CheckSquare className="w-4 h-4 text-blue-400" /> : <Square className="w-4 h-4" />}</button>}
+                className="pl-3 pr-1 py-2 text-slate-400 hover:text-orange-300 transition-colors" data-testid={`file-browser-check-${d.name}`}>
+                {isPicked(d.path) ? <CheckSquare className="w-4 h-4 text-orange-400" /> : <Square className="w-4 h-4" />}</button>}
               <button type="button" onClick={() => go(server, d.path)} className="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 text-left hover:bg-white/5" data-testid={`file-browser-dir-${d.name}`}>
                 <Folder className="w-3.5 h-3.5 text-amber-300" /><span className="truncate">{d.name}</span></button>
             </div>))}
@@ -177,7 +177,7 @@ export function SourceField({ v, set, lookups, kind = "movie", series, onFolderD
         <div className="max-h-[55vh] overflow-y-auto rounded-md border border-white/10 divide-y divide-white/5">
           {(eps?.episodes || []).map((e) => (
             <button type="button" key={e.source} onClick={() => useEpisode(e)} data-testid={`provider-episode-${e.season}-${e.episode}`} className="w-full flex items-center gap-3 p-2 text-left text-xs hover:bg-white/5">
-              <span className="font-mono text-blue-300 w-16">S{String(e.season).padStart(2, "0")}E{String(e.episode).padStart(2, "0")}</span><span className="truncate">{e.title}</span></button>))}
+              <span className="font-mono text-orange-300 w-16">S{String(e.season).padStart(2, "0")}E{String(e.episode).padStart(2, "0")}</span><span className="truncate">{e.title}</span></button>))}
           {eps && !eps.episodes?.length && <div className="p-3 text-[11px] text-slate-500">This series has no episode at the provider</div>}
         </div>
       </Modal>
@@ -218,14 +218,14 @@ export function CategoriesPick({ kind, v, set, lookups, reload }) {
         {open && (sugg.length > 0 || (f && !exact)) && (
           <div className="absolute z-40 mt-1 w-full max-h-56 overflow-y-auto rounded-lg border border-white/10 bg-slate-900 shadow-xl" data-testid="field-categories-menu">
             {sugg.map((c) => <button type="button" key={c.id} onMouseDown={(e) => e.preventDefault()} onClick={() => { put([...cur, c.id]); setQ(""); }} data-testid={`field-categories-opt-${c.id}`} className="w-full px-3 py-1.5 text-left text-xs hover:bg-white/5">{c.name}</button>)}
-            {f && !exact && <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={create} data-testid="field-categories-create" className="w-full px-3 py-1.5 text-left text-xs text-blue-300 hover:bg-white/5">Create “{q.trim()}”</button>}
+            {f && !exact && <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={create} data-testid="field-categories-create" className="w-full px-3 py-1.5 text-left text-xs text-orange-300 hover:bg-white/5">Create “{q.trim()}”</button>}
           </div>)}
       </div>
       <div className="flex flex-wrap gap-1.5">
         {cur.map((id, i) => (
-          <span key={id} className={cx("inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border", i === 0 ? "bg-blue-600/25 border-blue-500/50 text-blue-100" : "border-white/15 text-slate-300")} data-testid={`field-categories-chip-${id}`}>
-            {name(id)}{i === 0 && cur.length > 1 && <span className="text-[9px] uppercase text-blue-300">main</span>}
-            {i > 0 && <button type="button" className="text-[9px] uppercase text-slate-400 hover:text-blue-200" onClick={() => put([id, ...cur.filter((x) => x !== id)])} data-testid={`field-categories-main-${id}`}>make main</button>}
+          <span key={id} className={cx("inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border", i === 0 ? "bg-orange-600/25 border-orange-500/50 text-orange-100" : "border-white/15 text-slate-300")} data-testid={`field-categories-chip-${id}`}>
+            {name(id)}{i === 0 && cur.length > 1 && <span className="text-[9px] uppercase text-orange-300">main</span>}
+            {i > 0 && <button type="button" className="text-[9px] uppercase text-slate-400 hover:text-orange-200" onClick={() => put([id, ...cur.filter((x) => x !== id)])} data-testid={`field-categories-main-${id}`}>make main</button>}
             <button type="button" onClick={() => put(cur.filter((x) => x !== id))} data-testid={`field-categories-remove-${id}`}><X className="w-3 h-3" /></button>
           </span>))}
         {!cur.length && <span className="text-[11px] text-slate-500">No category</span>}
@@ -255,8 +255,8 @@ export function VodServerTree({ servers, value, onChange, testid = "server-tree"
   const kids = all.filter((s) => s.role !== "main");
   const cur = value || [];
   const row = (s, child) => (
-    <label key={s.id} className={cx("flex items-center gap-2 px-2 py-1.5 rounded text-xs cursor-pointer hover:bg-white/5", cur.includes(s.id) && "text-blue-100")} data-testid={`${testid}-${s.id}`}>
-      <input type="checkbox" className="accent-blue-500" checked={cur.includes(s.id)} onChange={() => onChange(cur.includes(s.id) ? cur.filter((x) => x !== s.id) : [...cur, s.id])} data-testid={`${testid}-check-${s.id}`} />
+    <label key={s.id} className={cx("flex items-center gap-2 px-2 py-1.5 rounded text-xs cursor-pointer hover:bg-white/5", cur.includes(s.id) && "text-orange-100")} data-testid={`${testid}-${s.id}`}>
+      <input type="checkbox" className="accent-orange-500" checked={cur.includes(s.id)} onChange={() => onChange(cur.includes(s.id) ? cur.filter((x) => x !== s.id) : [...cur, s.id])} data-testid={`${testid}-check-${s.id}`} />
       {child && <span className="text-slate-600 -ml-1">└</span>}
       <Server className={cx("w-3.5 h-3.5", s.enabled === false ? "text-slate-600" : "text-slate-400")} />
       <span>{s.name}</span>{s.role === "main" && <span className="text-[10px] text-slate-500">main server</span>}
@@ -412,9 +412,9 @@ export function EpisodeTmdb({ v, set, series }) {
       <Button icon={Search} loading={busy} onClick={load} data-testid="episode-tmdb-btn">TMDB episodes of season {v.season || 1}</Button>
       {list && <div className="max-h-64 overflow-y-auto rounded-md border border-white/10 divide-y divide-white/5" data-testid="episode-tmdb-results">
         {list.map((e) => (
-          <button type="button" key={e.episode} onClick={() => pick(e)} data-testid={`episode-tmdb-pick-${e.episode}`} className={cx("w-full flex items-center gap-3 p-2 text-left hover:bg-white/5", Number(v.episode) === e.episode && "bg-blue-600/10")}>
+          <button type="button" key={e.episode} onClick={() => pick(e)} data-testid={`episode-tmdb-pick-${e.episode}`} className={cx("w-full flex items-center gap-3 p-2 text-left hover:bg-white/5", Number(v.episode) === e.episode && "bg-orange-600/10")}>
             {e.image ? <img src={e.image} alt="" className="w-16 h-9 object-cover rounded" /> : <div className="w-16 h-9 rounded bg-slate-800" />}
-            <div className="min-w-0"><div className="text-xs truncate"><span className="font-mono text-blue-300 mr-1.5">E{String(e.episode).padStart(2, "0")}</span>{e.title}</div>
+            <div className="min-w-0"><div className="text-xs truncate"><span className="font-mono text-orange-300 mr-1.5">E{String(e.episode).padStart(2, "0")}</span>{e.title}</div>
               <div className="text-[10px] text-slate-500 line-clamp-1">{e.release_date}{e.plot ? ` · ${e.plot}` : ""}</div></div>
           </button>))}
       </div>}

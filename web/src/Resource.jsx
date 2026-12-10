@@ -43,7 +43,7 @@ export function FormFields({ fields, value, set, lookups }) {
                   return (
                     <button type="button" key={o.value} data-testid={`${tid}-opt-${o.value}`}
                       onClick={() => set(f.key, on ? (v || []).filter((x) => x !== o.value) : [...(v || []), o.value])}
-                      className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>
+                      className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-orange-600/25 border-orange-500/50 text-orange-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>
                       {o.label}
                     </button>
                   );
@@ -145,7 +145,7 @@ function ColumnPicker({ columns, off, onChange, testid }) {
   return (
     <>
       <button type="button" ref={btn} onClick={openMenu} data-testid={`${testid}-columns-btn`}
-        className={cx("inline-flex items-center gap-1 transition-colors hover:text-slate-200", off.length > 0 && "text-blue-300")}>
+        className={cx("inline-flex items-center gap-1 transition-colors hover:text-slate-200", off.length > 0 && "text-orange-300")}>
         <Columns3 className="w-3.5 h-3.5" />Columns{off.length > 0 && ` ${shown}/${columns.length}`}
       </button>
       {pos && createPortal(
@@ -155,13 +155,13 @@ function ColumnPicker({ columns, off, onChange, testid }) {
             const on = !off.includes(c.key);
             return (
               <label key={c.key} className="flex items-center gap-2 px-1.5 py-1 rounded text-xs text-slate-300 hover:bg-white/5 cursor-pointer">
-                <input type="checkbox" checked={on} disabled={on && shown === 1} onChange={() => flip(c.key)} className="accent-blue-500" data-testid={`${testid}-col-${c.key}`} />{colName(c)}
+                <input type="checkbox" checked={on} disabled={on && shown === 1} onChange={() => flip(c.key)} className="accent-orange-500" data-testid={`${testid}-col-${c.key}`} />{colName(c)}
               </label>
             );
           })}
           {off.length > 0 && (
             <button type="button" onClick={() => onChange([])} data-testid={`${testid}-columns-reset`}
-              className="w-full text-left px-1.5 pt-1.5 mt-1 border-t border-white/5 text-[11px] text-blue-300 hover:text-blue-200">Show every column</button>
+              className="w-full text-left px-1.5 pt-1.5 mt-1 border-t border-white/5 text-[11px] text-orange-300 hover:text-orange-200">Show every column</button>
           )}
         </div>, document.body)}
     </>
@@ -201,13 +201,13 @@ export function DataTable({ rows, columns: allCols, sel, setSel, sort, onSort, r
             {expand && <th className="w-6 border-b border-white/10 bg-side/80" />}
             {setSel && (
               <th className="px-3 py-2.5 w-8 border-b border-white/10 bg-side/80">
-                <input type="checkbox" data-testid="table-select-all" checked={all} onChange={() => setSel(all ? [] : rows.map((r) => r.id))} className="accent-blue-500" />
+                <input type="checkbox" data-testid="table-select-all" checked={all} onChange={() => setSel(all ? [] : rows.map((r) => r.id))} className="accent-orange-500" />
               </th>
             )}
             {columns.map((c) => (
               <th key={c.key} onClick={() => c.sort && onSort?.(c.sortKey || c.key)} data-testid={c.sort ? `sort-${c.key}` : undefined}
                 className={cx("py-2.5 text-[11px] font-semibold uppercase text-slate-400 border-b border-white/10 bg-side/80 select-none", TH[level], c.sort && "cursor-pointer hover:text-slate-200", c.className)}>
-                <span className="inline-flex items-center gap-1">{c.label}{c.sort && (level < 2 || sort?.key === (c.sortKey || c.key)) && <ArrowUpDown className={cx("w-3 h-3", sort?.key === (c.sortKey || c.key) ? "text-blue-400" : "opacity-40")} />}</span>
+                <span className="inline-flex items-center gap-1">{c.label}{c.sort && (level < 2 || sort?.key === (c.sortKey || c.key)) && <ArrowUpDown className={cx("w-3 h-3", sort?.key === (c.sortKey || c.key) ? "text-orange-400" : "opacity-40")} />}</span>
               </th>
             ))}
             {rowActions && <th className={cx("lg:sticky lg:right-0 lg:z-[1] py-2.5 border-b border-white/10 bg-side text-right lg:shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.6)] text-[11px] font-semibold uppercase tracking-wider text-slate-400", PAD[level])}>Actions</th>}
@@ -217,15 +217,15 @@ export function DataTable({ rows, columns: allCols, sel, setSel, sort, onSort, r
           {rows.map((r) => (
             <Fragment key={r.id ?? r.conn_id}>
             <tr data-testid={`row-${r.id ?? r.conn_id}`} onClick={() => (onRowClick ? onRowClick(r) : expand && toggle(r.id))}
-              className={cx("group transition-colors hover:bg-slate-800/60", sel?.includes(r.id) && "bg-blue-500/5", (onRowClick || expand) && "cursor-pointer", open.includes(r.id) && "bg-slate-800/40")}>
+              className={cx("group transition-colors hover:bg-slate-800/60", sel?.includes(r.id) && "bg-orange-500/5", (onRowClick || expand) && "cursor-pointer", open.includes(r.id) && "bg-slate-800/40")}>
               {expand && (
                 <td className="pl-3 py-2 border-b border-white/5 w-6" data-testid={`row-expand-toggle-${r.id}`}>
-                  <ChevronRight className={cx("w-3.5 h-3.5 text-slate-500 transition-transform duration-200", open.includes(r.id) && "rotate-90 text-blue-400")} />
+                  <ChevronRight className={cx("w-3.5 h-3.5 text-slate-500 transition-transform duration-200", open.includes(r.id) && "rotate-90 text-orange-400")} />
                 </td>
               )}
               {setSel && (
                 <td className="px-3 py-2 border-b border-white/5" onClick={(e) => e.stopPropagation()}>
-                  <input type="checkbox" data-testid={`row-select-${r.id}`} checked={sel.includes(r.id)} onChange={() => setSel(sel.includes(r.id) ? sel.filter((x) => x !== r.id) : [...sel, r.id])} className="accent-blue-500" />
+                  <input type="checkbox" data-testid={`row-select-${r.id}`} checked={sel.includes(r.id)} onChange={() => setSel(sel.includes(r.id) ? sel.filter((x) => x !== r.id) : [...sel, r.id])} className="accent-orange-500" />
                 </td>
               )}
               {columns.map((c) => (

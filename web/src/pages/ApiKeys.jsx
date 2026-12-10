@@ -64,7 +64,7 @@ function Addrs({ rows, testid }) {
       {rows.map(([label, path, k]) => (
         <div key={k} className="flex flex-wrap items-center gap-2 text-xs">
           <span className="w-40 shrink-0 text-slate-400">{label}</span>
-          <span className="font-mono text-blue-300 break-all" data-testid={`${testid}-${k}`}>{base}{path}</span>
+          <span className="font-mono text-orange-300 break-all" data-testid={`${testid}-${k}`}>{base}{path}</span>
           <CopyBtn text={`${base}${path}`} what="Address" testid={`${testid}-${k}-copy`} />
         </div>
       ))}
@@ -95,7 +95,7 @@ function ApiKeys({ d, setD, reload }) {
         {d.admins.map((a) => (
           <div key={a.id} className="rounded-md border border-slate-800 p-3 space-y-2" data-testid={`api-admin-${a.id}`}>
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="font-mono text-sm text-blue-300">{a.username}{!a.enabled && <span className="text-slate-500"> (account disabled)</span>}</span>
+              <span className="font-mono text-sm text-orange-300">{a.username}{!a.enabled && <span className="text-slate-500"> (account disabled)</span>}</span>
               <On checked={a.api_enabled} onChange={(x) => adm(a.id, "api_enabled", x)} testid={`api-admin-${a.id}-toggle`} />
             </div>
             <SecretKey value={a.api_key} onChange={(x) => adm(a.id, "api_key", x)} testid={`api-admin-${a.id}-key`} />
@@ -235,7 +235,7 @@ function ResellerKeys({ rows, d, reload }) {
       {rows.map((r) => (
         <div key={r.id} className="rounded-md border border-slate-800 p-3">
           <ResellerKey id={r.id} init={r}>
-            <Go to={`/resellers?open=${r.id}`} testid={`api-reseller-${r.id}`} className="font-mono text-sm text-blue-300">{r.username}</Go>
+            <Go to={`/resellers?open=${r.id}`} testid={`api-reseller-${r.id}`} className="font-mono text-sm text-orange-300">{r.username}</Go>
             {!r.enabled && <span className="text-xs text-slate-500">(account disabled)</span>}
           </ResellerKey>
         </div>
@@ -263,7 +263,7 @@ function ApiCodes() {
         { key: "notes", label: "Notes", type: "textarea" },
       ]}
       columns={[
-        { key: "code", label: "Address", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-blue-300" data-testid={`api-code-url-${r.id}`}>{url(r.code)}</span><CopyBtn text={url(r.code)} what="Address" testid={`copy-api-code-${r.id}`} /></span> },
+        { key: "code", label: "Address", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-orange-300" data-testid={`api-code-url-${r.id}`}>{url(r.code)}</span><CopyBtn text={url(r.code)} what="Address" testid={`copy-api-code-${r.id}`} /></span> },
         { key: "kind", label: "Keys", render: (r) => <span data-testid={`api-code-kind-${r.id}`}>{r.kind === "admin" ? "Administrators" : "Resellers"}</span> },
         { key: "whitelist", label: "IPs", render: (r) => <span className="font-mono text-slate-400">{r.kind === "reseller" ? "Per reseller key" : r.whitelist ? r.whitelist.split(/[\s,;]+/).filter(Boolean).length : "API callers"}</span> },
         { key: "notes", label: "Notes", render: (r) => <span className="text-slate-400">{r.notes}</span> },

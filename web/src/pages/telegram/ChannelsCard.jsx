@@ -52,11 +52,11 @@ function Picker({ chans, setChans }) {
         {chans.length > 0 && <Button variant="danger" icon={Trash2} onClick={() => setChans([])} data-testid="tg-picker-clear-btn">Remove all</Button>}
       </div>
       {res.length > 0 && (
-        <div className="rounded-md border border-blue-500/20 bg-blue-500/5 max-h-52 overflow-y-auto divide-y divide-white/5" data-testid="tg-picker-results">
+        <div className="rounded-md border border-orange-500/20 bg-orange-500/5 max-h-52 overflow-y-auto divide-y divide-white/5" data-testid="tg-picker-results">
           {res.map((r) => (
             <button key={r.id} disabled={has(r.id)} onClick={() => add([r])} data-testid={`tg-picker-result-${r.id}`}
               className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-white/5 disabled:opacity-40">
-              <Plus className="w-3.5 h-3.5 text-blue-300" /><span className="flex-1 truncate text-slate-200">{r.name}</span>
+              <Plus className="w-3.5 h-3.5 text-orange-300" /><span className="flex-1 truncate text-slate-200">{r.name}</span>
               {r.always_on && <span className="text-[10px] text-emerald-300">24/7</span>}<span className="font-mono text-[10px] text-slate-500">#{r.id}</span>
             </button>
           ))}

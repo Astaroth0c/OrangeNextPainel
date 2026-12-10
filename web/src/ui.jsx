@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { X, Loader2, Check, Copy, AlertTriangle, ChevronUp, ChevronDown, Plus } from "lucide-react";
+import { X, Loader2, Check, Copy, AlertTriangle, ChevronUp, ChevronDown, Plus, HelpCircle } from "lucide-react";
 import { Link } from "react-router-dom";
 import { createPortal } from "react-dom";
 
@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 export function Go({ to, children, testid, className }) {
   if (!to) return <span className={className}>{children}</span>;
   return <Link to={to} data-testid={testid} onClick={(e) => e.stopPropagation()}
-    className={cx("hover:underline underline-offset-2 decoration-dotted hover:text-blue-200 transition-colors", className)}>{children}</Link>;
+    className={cx("hover:underline underline-offset-2 decoration-dotted hover:text-orange-200 transition-colors", className)}>{children}</Link>;
 }
 
 export function Tabs({ tabs, value, onChange, testid }) {
@@ -15,7 +15,7 @@ export function Tabs({ tabs, value, onChange, testid }) {
     <div className="flex flex-wrap gap-1" data-testid={testid}>
       {tabs.map(([k, l, Icon]) => (
         <button key={k} data-testid={`${testid}-${k}`} onClick={() => onChange(k)}
-          className={cx("inline-flex items-center gap-1.5 px-3 h-8 rounded-md text-xs font-medium transition-colors", value === k ? "bg-blue-600/20 text-blue-200" : "text-slate-400 hover:text-slate-200 hover:bg-white/5")}>
+          className={cx("inline-flex items-center gap-1.5 px-3 h-8 rounded-md text-xs font-medium transition-colors", value === k ? "bg-orange-600/20 text-orange-200" : "text-slate-400 hover:text-slate-200 hover:bg-white/5")}>
           {Icon && <Icon className="w-3.5 h-3.5" />}{l}
         </button>
       ))}
@@ -25,8 +25,21 @@ export function Tabs({ tabs, value, onChange, testid }) {
 
 export const cx = (...a) => a.filter(Boolean).join(" ");
 
+/* tooltip explicativo: ícone "?" com balão ao passar o mouse (ou foco), explica o que uma função faz */
+export function Tip({ text, className }) {
+  if (!text) return null;
+  return (
+    <span className={cx("group relative inline-flex items-center align-middle", className)} tabIndex={0} role="note" aria-label={text}>
+      <HelpCircle className="w-3.5 h-3.5 text-slate-500 group-hover:text-orange-300 group-focus:text-orange-300 transition-colors cursor-help" />
+      <span className="pointer-events-none absolute left-1/2 bottom-full z-[70] mb-1.5 -translate-x-1/2 w-max max-w-[260px] rounded-md bg-slate-900 border border-white/15 px-2.5 py-1.5 text-[11px] font-normal normal-case tracking-normal text-slate-200 leading-snug shadow-xl opacity-0 group-hover:opacity-100 group-focus:opacity-100 transition-opacity">
+        {text}
+      </span>
+    </span>
+  );
+}
+
 const BTN = {
-  primary: "bg-blue-600 hover:bg-blue-500 active:bg-blue-700 text-white shadow-sm shadow-blue-500/20",
+  primary: "bg-orange-600 hover:bg-orange-500 active:bg-orange-700 text-white shadow-sm shadow-orange-500/20",
   secondary: "bg-slate-800 hover:bg-slate-700 text-slate-200 border border-white/10",
   danger: "bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30",
   success: "bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30",
@@ -55,7 +68,7 @@ export function IconBtn({ icon: Icon, title, className, tone, ...p }) {
   );
 }
 
-const INPUT = "w-full h-9 px-3 rounded-md bg-side border border-white/15 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-colors";
+const INPUT = "w-full h-9 px-3 rounded-md bg-side border border-white/15 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500 transition-colors";
 
 export const Input = ({ className, ...p }) => <input {...p} className={cx(INPUT, "font-mono", className)} />;
 export const Textarea = ({ className, ...p }) => <textarea {...p} className={cx(INPUT, "h-auto py-2 font-mono min-h-[72px] disabled:opacity-50 disabled:cursor-not-allowed", className)} />;
@@ -71,18 +84,19 @@ export function Select({ className, options = [], placeholder, ...p }) {
 export function Toggle({ checked, onChange, label, testid }) {
   return (
     <button type="button" data-testid={testid} onClick={() => onChange(!checked)} className="inline-flex items-center gap-2 text-xs text-slate-300 text-left leading-tight">
-      <span className={cx("relative shrink-0 w-8 h-[18px] rounded-full transition-colors", checked ? "bg-blue-600" : "bg-slate-700")}>
+      <span className={cx("relative shrink-0 w-8 h-[18px] rounded-full transition-colors", checked ? "bg-orange-600" : "bg-slate-700")}>
         <span className={cx("absolute left-0 top-[2px] w-[14px] h-[14px] rounded-full bg-white transition-transform", checked ? "translate-x-[16px]" : "translate-x-[2px]")} />
       </span>
-      <span className="min-w-0">{label ?? (checked ? "On" : "Off")}</span>
+      <span className="min-w-0">{label ?? (checked ? "Ativado" : "Desativado")}</span>
     </button>
   );
 }
 
 // as="div" for fields holding several controls (a <label> would forward clicks on its text to the first one)
-export const Field = ({ label, hint, children, className, as: T = "label" }) => (
+// tip: tooltip explicativo do campo (o que é e como preencher), exibido ao lado do rótulo
+export const Field = ({ label, hint, tip, children, className, as: T = "label" }) => (
   <T className={cx("block", className)}>
-    <span className="block text-[11px] font-medium uppercase tracking-wider text-slate-400 mb-1">{label}</span>
+    <span className="flex items-center gap-1 text-[11px] font-medium uppercase tracking-wider text-slate-400 mb-1">{label}<Tip text={tip} /></span>
     {children}
     {hint && <span className="block text-[11px] text-slate-500 mt-1">{hint}</span>}
   </T>
@@ -97,14 +111,14 @@ const STATUS = {
   down: ["bg-rose-500/10 text-rose-400 border-rose-500/30", "bg-rose-400"],
   offline: ["bg-rose-500/10 text-rose-400 border-rose-500/30", "bg-rose-400"],
   failed: ["bg-rose-500/10 text-rose-400 border-rose-500/30", "bg-rose-400"],
-  scheduled: ["bg-blue-500/10 text-blue-300 border-blue-500/30", "bg-blue-400"],
+  scheduled: ["bg-orange-500/10 text-orange-300 border-orange-500/30", "bg-orange-400"],
   recording: ["bg-rose-500/10 text-rose-300 border-rose-500/30", "bg-rose-400 animate-pulse"],
   done: ["bg-emerald-500/10 text-emerald-400 border-emerald-500/30", "bg-emerald-400"],
-  installing: ["bg-blue-500/10 text-blue-300 border-blue-500/30", "bg-blue-400 animate-pulse"],
+  installing: ["bg-orange-500/10 text-orange-300 border-orange-500/30", "bg-orange-400 animate-pulse"],
   waiting: ["bg-amber-500/10 text-amber-300 border-amber-500/30", "bg-amber-400 animate-pulse"],
   pending: ["bg-slate-500/10 text-slate-400 border-slate-500/30", "bg-slate-500"],
-  connecting: ["bg-blue-500/10 text-blue-300 border-blue-500/30", "bg-blue-400 animate-pulse"],
-  restarting: ["bg-blue-500/10 text-blue-300 border-blue-500/30", "bg-blue-400 animate-pulse"],
+  connecting: ["bg-orange-500/10 text-orange-300 border-orange-500/30", "bg-orange-400 animate-pulse"],
+  restarting: ["bg-orange-500/10 text-orange-300 border-orange-500/30", "bg-orange-400 animate-pulse"],
   trial: ["bg-amber-500/10 text-amber-300 border-amber-500/30", "bg-amber-400"],
   expired: ["bg-slate-500/10 text-slate-400 border-slate-500/30", "bg-slate-500"],
   idle: ["bg-slate-500/10 text-slate-400 border-slate-500/30", "bg-slate-500"],
@@ -146,7 +160,7 @@ export function Modal({ open, onClose, title, children, footer, wide, testid, to
       <div data-testid={testid} className={cx("rise w-full bg-surface border-white/15 shadow-2xl flex flex-col", full ? "h-[100dvh] rounded-none border-0 sm:h-auto sm:max-h-[94vh] sm:rounded-xl sm:border" : "max-h-[92vh] rounded-xl border", wide ? (full ? "max-w-6xl" : "max-w-4xl") : "max-w-xl")}>
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-white/10">
           <h3 className="font-mono text-sm font-semibold text-slate-100">{title}</h3>
-          <IconBtn icon={X} title="Close" onClick={onClose} data-testid="modal-close-btn" />
+          <IconBtn icon={X} title="Fechar" onClick={onClose} data-testid="modal-close-btn" />
         </div>
         {top && <div className="px-4 py-2 border-b border-white/10">{top}</div>}
         <div className={cx("overflow-y-auto space-y-4 flex-1", full ? "p-3 sm:p-5" : "p-5", top && "min-h-[50vh]")}>{children}</div>
@@ -183,8 +197,8 @@ export function ToastProvider({ children }) {
 
 export function useCopy() {
   const toast = useToast();
-  return (text, what = "Copied") => {
-    const done = () => toast(what + " to clipboard");
+  return (text, what = "Copiado") => {
+    const done = () => toast(what + " copiado para a área de transferência");
     // http:// panels (no secure context) have no navigator.clipboard: a hidden textarea + execCommand("copy")
     const legacy = () => {
       const t = document.createElement("textarea");
@@ -194,7 +208,7 @@ export function useCopy() {
       let ok = false;
       try { ok = document.execCommand("copy"); } catch { ok = false; }
       t.remove();
-      if (ok) done(); else toast("Copy blocked by the browser: select the link and copy it", "err");
+      if (ok) done(); else toast("Cópia bloqueada pelo navegador: selecione o link e copie manualmente", "err");
     };
     if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, legacy);
     else legacy();
@@ -209,8 +223,8 @@ export function CopyBtn({ text, what, testid }) {
 export function Confirm({ open, title, message, onCancel, onConfirm, danger = true, busy }) {
   return (
     <Modal open={open} onClose={onCancel} title={title} testid="confirm-dialog"
-      footer={<><Button onClick={onCancel} data-testid="confirm-cancel-btn">Cancel</Button>
-        <Button variant={danger ? "danger" : "primary"} loading={busy} onClick={onConfirm} data-testid="confirm-ok-btn">Confirm</Button></>}>
+      footer={<><Button onClick={onCancel} data-testid="confirm-cancel-btn">Cancelar</Button>
+        <Button variant={danger ? "danger" : "primary"} loading={busy} onClick={onConfirm} data-testid="confirm-ok-btn">Confirmar</Button></>}>
       <p className="text-sm text-slate-300">{message}</p>
     </Modal>
   );
@@ -260,16 +274,16 @@ export function BouquetOrder({ options = [], value = [], onChange, testid = "bou
     <div className="rounded-md bg-side border border-white/15 p-2 space-y-2" data-testid={testid}>
       {options.length > 1 && (
         <div className="flex items-center gap-2 text-[11px]">
-          <span className="flex-1 text-slate-500" data-testid={`${testid}-count`}>{sel.length} of {options.length} chosen</span>
+          <span className="flex-1 text-slate-500" data-testid={`${testid}-count`}>{sel.length} de {options.length} selecionados</span>
           <button type="button" disabled={rest.length === 0} onClick={() => onChange([...sel, ...rest.map((o) => o.id)])} data-testid={`${testid}-all`}
-            className="px-2 py-0.5 rounded border border-white/10 text-slate-300 hover:text-white hover:border-white/25 transition-colors disabled:opacity-30">Select all</button>
+            className="px-2 py-0.5 rounded border border-white/10 text-slate-300 hover:text-white hover:border-white/25 transition-colors disabled:opacity-30">Selecionar todos</button>
           <button type="button" disabled={sel.length === 0} onClick={() => onChange([])} data-testid={`${testid}-none`}
-            className="px-2 py-0.5 rounded border border-white/10 text-slate-300 hover:text-white hover:border-white/25 transition-colors disabled:opacity-30">Deselect all</button>
+            className="px-2 py-0.5 rounded border border-white/10 text-slate-300 hover:text-white hover:border-white/25 transition-colors disabled:opacity-30">Desmarcar todos</button>
         </div>
       )}
-      {sel.length === 0 && <p className="text-[11px] text-slate-500">No bouquet chosen</p>}
+      {sel.length === 0 && <p className="text-[11px] text-slate-500">Nenhum bouquet selecionado</p>}
       {sel.map((id, i) => (
-        <div key={id} className="flex items-center gap-1 rounded bg-blue-600/10 border border-blue-500/30 px-2 h-7 text-[11px] text-blue-100" data-testid={`${testid}-sel-${id}`}>
+        <div key={id} className="flex items-center gap-1 rounded bg-orange-600/10 border border-orange-500/30 px-2 h-7 text-[11px] text-orange-100" data-testid={`${testid}-sel-${id}`}>
           <span className="font-mono text-slate-500 w-5">{i + 1}</span><span className="flex-1 truncate">{name(id)}</span>
           <button type="button" disabled={i === 0} onClick={() => move(i, -1)} className="p-0.5 disabled:opacity-30" data-testid={`${testid}-up-${id}`}><ChevronUp className="w-3.5 h-3.5" /></button>
           <button type="button" disabled={i === sel.length - 1} onClick={() => move(i, 1)} className="p-0.5 disabled:opacity-30" data-testid={`${testid}-down-${id}`}><ChevronDown className="w-3.5 h-3.5" /></button>

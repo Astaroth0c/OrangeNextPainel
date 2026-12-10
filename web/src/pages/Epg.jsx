@@ -73,7 +73,7 @@ function Review({ onChange }) {
   );
 }
 
-const PICK_CLS = "flex items-center gap-2 rounded-md border border-white/10 px-2.5 py-2 text-left text-[11px] hover:border-blue-500/50 hover:bg-blue-600/10 transition-colors";
+const PICK_CLS = "flex items-center gap-2 rounded-md border border-white/10 px-2.5 py-2 text-left text-[11px] hover:border-orange-500/50 hover:bg-orange-600/10 transition-colors";
 
 function Pick({ o, onPick, testid, guide }) {
   return (
@@ -180,7 +180,7 @@ function ChannelBrowser() {
         {rows.map((c) => (
           <div key={`${c.source_id}-${c.channel_id}`} className="flex items-center gap-2 rounded-md bg-side border border-white/5 px-2.5 py-1.5" data-testid={`epg-channel-${c.source_id}-${c.channel_id}`}>
             {c.icon ? <img src={c.icon} alt="" className="w-6 h-6 object-contain" /> : <div className="w-6 h-6 rounded bg-slate-800" />}
-            <div className="min-w-0"><div className="font-mono text-[11px] text-blue-300 truncate">{c.channel_id}</div><div className="text-[11px] text-slate-400 truncate">{c.display_name} <span className="text-slate-600">· {c.source_name}</span></div></div>
+            <div className="min-w-0"><div className="font-mono text-[11px] text-orange-300 truncate">{c.channel_id}</div><div className="text-[11px] text-slate-400 truncate">{c.display_name} <span className="text-slate-600">· {c.source_name}</span></div></div>
           </div>
         ))}
       </div>
@@ -242,7 +242,7 @@ function UpdateAll({ onTick }) {
   };
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {active && <span className="text-[11px] font-mono text-blue-300" data-testid="epg-update-progress">{q.loading ? `loading ${q.loading} · ` : ""}{q.waiting} waiting</span>}
+      {active && <span className="text-[11px] font-mono text-orange-300" data-testid="epg-update-progress">{q.loading ? `loading ${q.loading} · ` : ""}{q.waiting} waiting</span>}
       <Button variant="primary" icon={RefreshCw} loading={busy} onClick={run} data-testid="epg-update-all-btn">Update all guides</Button>
     </div>
   );
@@ -270,8 +270,8 @@ function Sources() {
         columns={[
           { key: "name", label: "Name", render: (r) => <span className="font-medium">{r.name}</span> },
           { key: "url", label: "Source", className: "max-w-[220px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-400" title={r.url}>{host(r.url)}</span> },
-          { key: "channel_count", label: "Channels", render: (r) => <span className="font-mono text-blue-300" data-testid={`epg-src-channels-${r.id}`}>{r.channel_count}</span> },
-          { key: "programme_count", label: "Programmes", render: (r) => <span className="font-mono text-blue-300">{r.programme_count}</span> },
+          { key: "channel_count", label: "Channels", render: (r) => <span className="font-mono text-orange-300" data-testid={`epg-src-channels-${r.id}`}>{r.channel_count}</span> },
+          { key: "programme_count", label: "Programmes", render: (r) => <span className="font-mono text-orange-300">{r.programme_count}</span> },
           { key: "days_keep", label: "Days kept", render: (r) => <span className="font-mono text-slate-400">{r.days_keep || "∞"}</span> },
           { key: "enabled", label: "Daily", render: (r) => <Status value={r.enabled ? "active" : "disabled"} label={r.enabled ? "on" : "off"} testid={`epg-src-daily-${r.id}`} /> },
           { key: "last_import", label: "Last updated", render: (r) => <span className="font-mono text-slate-400">{fmt.dateTime(r.last_import)}</span> },

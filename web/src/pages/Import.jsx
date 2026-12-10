@@ -36,7 +36,7 @@ function SourceForm({ f, set }) {
       </div>
       <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
         <span data-testid="import-auto-note">The panel database is found and opened automatically: no database password needed.</span>
-        <button type="button" onClick={() => setAdv(!adv)} className="flex items-center gap-1 text-blue-300 hover:text-blue-200 transition-colors" data-testid="import-advanced-toggle">
+        <button type="button" onClick={() => setAdv(!adv)} className="flex items-center gap-1 text-orange-300 hover:text-orange-200 transition-colors" data-testid="import-advanced-toggle">
           <ChevronDown className={cx("w-3.5 h-3.5 transition-transform", adv && "rotate-180")} />Advanced
         </button>
       </div>
@@ -64,8 +64,8 @@ function Analysis({ info, kinds, setKinds }) {
       <div className="text-[11px] text-slate-500" data-testid="import-version">Database found: <span className="font-mono text-slate-300" data-testid="import-db-found">{info.db}</span>{info.access ? <> · access <span className="font-mono text-slate-300">{info.access}</span></> : null} · <span className="font-mono text-slate-300">{info.version}</span>{info.clearkey ? ` · ${info.clearkey} ClearKey channel(s): keys move into each channel's ClearKey field` : ""}</div>
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
         {KINDS.filter(([k]) => (info.kinds || []).includes(k)).map(([k, label, keys]) => (
-          <label key={k} className={cx("flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 cursor-pointer transition-colors", kinds.includes(k) ? "border-blue-500/40 bg-blue-600/10" : "border-white/10 hover:border-white/20")}>
-            <span className="flex items-center gap-2"><input type="checkbox" className="accent-blue-500" checked={kinds.includes(k)} onChange={() => flip(k)} data-testid={`import-kind-${k}`} /><span className="text-xs">{label}</span></span>
+          <label key={k} className={cx("flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 cursor-pointer transition-colors", kinds.includes(k) ? "border-orange-500/40 bg-orange-600/10" : "border-white/10 hover:border-white/20")}>
+            <span className="flex items-center gap-2"><input type="checkbox" className="accent-orange-500" checked={kinds.includes(k)} onChange={() => flip(k)} data-testid={`import-kind-${k}`} /><span className="text-xs">{label}</span></span>
             <span className="font-mono text-xs text-slate-300" data-testid={`import-count-${k}`}>{total(info, keys).toLocaleString()}</span>
           </label>
         ))}
@@ -84,9 +84,9 @@ const localList = (local) => LOCAL.filter(([k]) => local?.[k] > 0)
 function ModeCard({ on, onClick, danger, title, text, testid }) {
   return (
     <button type="button" onClick={onClick} data-testid={testid}
-      className={cx("text-left rounded-md border p-3 transition-colors", on ? (danger ? "border-rose-500/60 bg-rose-500/10" : "border-blue-500/50 bg-blue-600/10") : "border-white/10 hover:border-white/20")}>
+      className={cx("text-left rounded-md border p-3 transition-colors", on ? (danger ? "border-rose-500/60 bg-rose-500/10" : "border-orange-500/50 bg-orange-600/10") : "border-white/10 hover:border-white/20")}>
       <div className="flex items-center gap-2 text-xs font-semibold text-slate-100">
-        <span className={cx("w-3 h-3 rounded-full border", on ? (danger ? "border-rose-400 bg-rose-400" : "border-blue-400 bg-blue-400") : "border-slate-500")} />
+        <span className={cx("w-3 h-3 rounded-full border", on ? (danger ? "border-rose-400 bg-rose-400" : "border-orange-400 bg-orange-400") : "border-slate-500")} />
         {danger && <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />}{title}
       </div>
       <div className="mt-1 text-[11px] text-slate-400">{text}</div>
@@ -138,7 +138,7 @@ function JobView({ id, onDone }) {
         <Status value={j.status === "done" ? "done" : j.status === "failed" ? "failed" : "recording"} label={j.status === "running" ? "Running" : undefined} testid="import-job-status" />
         <span className="text-xs text-slate-400">Import #{j.id} · {j.source}</span>
         {j.mode === "replace" && <span className="px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-300" data-testid="import-job-mode">Replace</span>}
-        {j.status === "running" && j.stage && <span className="text-xs text-blue-300" data-testid="import-job-stage">{STAGE[j.stage] || `Importing ${j.stage}…`}</span>}
+        {j.status === "running" && j.stage && <span className="text-xs text-orange-300" data-testid="import-job-stage">{STAGE[j.stage] || `Importing ${j.stage}…`}</span>}
       </div>
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
         {[...KINDS, ["mag", "MAG devices"], ["enigma2", "Enigma2 devices"]].filter(([k]) => j.kinds.includes(k) || ((k === "mag" || k === "enigma2") && j.counts?.[k])).map(([k, label]) => {
@@ -161,7 +161,7 @@ function SourceTabs({ tab, setTab }) {
     <div className="inline-flex rounded-md border border-white/10 p-0.5" data-testid="import-tabs">
       {[["server", "From a server", Server], ["backup", "From a backup file", FileUp]].map(([k, label, Icon]) => (
         <button key={k} type="button" onClick={() => setTab(k)} data-testid={`import-tab-${k}`}
-          className={cx("flex items-center gap-1.5 px-3 py-1.5 rounded text-xs transition-colors", tab === k ? "bg-blue-600/20 text-blue-200" : "text-slate-400 hover:text-slate-200")}>
+          className={cx("flex items-center gap-1.5 px-3 py-1.5 rounded text-xs transition-colors", tab === k ? "bg-orange-600/20 text-orange-200" : "text-slate-400 hover:text-slate-200")}>
           <Icon className="w-3.5 h-3.5" />{label}
         </button>
       ))}
@@ -187,12 +187,12 @@ function BackupPanel({ bk, reload }) {
   if (pct !== null) return (
     <div className="space-y-1.5" data-testid="import-backup-progress">
       <div className="text-xs text-slate-300">Sending {file?.name}… {pct}%</div>
-      <div className="h-1.5 rounded bg-white/10 overflow-hidden"><div className="h-full bg-blue-500 transition-[width] duration-300" style={{ width: `${pct}%` }} /></div>
+      <div className="h-1.5 rounded bg-white/10 overflow-hidden"><div className="h-full bg-orange-500 transition-[width] duration-300" style={{ width: `${pct}%` }} /></div>
     </div>
   );
   if (st === "restoring" || st === "ready") return (
     <div className="flex flex-wrap items-center gap-3 text-xs" data-testid="import-backup-state">
-      {st === "restoring" ? <Loader2 className="w-4 h-4 text-blue-400 animate-spin" /> : <FileCheck2 className="w-4 h-4 text-emerald-400" />}
+      {st === "restoring" ? <Loader2 className="w-4 h-4 text-orange-400 animate-spin" /> : <FileCheck2 className="w-4 h-4 text-emerald-400" />}
       <span className="font-mono text-slate-200" data-testid="import-backup-name">{bk.name}</span>
       <span className="text-slate-400">{st === "restoring" ? `Opening the backup… ${fmt.dur(bk.elapsed)} (a few minutes for a big panel)` : "Backup open and ready to import"}</span>
       <Button icon={X} onClick={close} data-testid="import-backup-close-btn">{st === "restoring" ? "Cancel" : "Close the backup"}</Button>
@@ -268,7 +268,7 @@ export default function Import() {
         ) : <BackupPanel bk={bk} reload={loadBk} />}
         {shown && <Analysis info={shown} kinds={kinds} setKinds={setKinds} />}
         {shown && (
-          <div className="rounded-md border border-blue-500/20 bg-blue-500/5 p-3 text-[11px] text-slate-300 space-y-1" data-testid="import-rules">
+          <div className="rounded-md border border-orange-500/20 bg-orange-500/5 p-3 text-[11px] text-slate-300 space-y-1" data-testid="import-rules">
             <div>Nothing starts: channels are imported on demand with timeshift off (the old number of days is kept), EPG sources and providers are imported disabled.</div>
             <div>Resellers keep their password and credits. Running the import again updates what was imported before, without duplicates.</div>
           </div>
@@ -281,7 +281,7 @@ export default function Import() {
       {job && <JobView id={job} onDone={loadJobs} />}
       {jobs.length > 0 && (
         <Card className="p-4" data-testid="import-history">
-          <div className="flex items-center gap-2 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400"><DatabaseZap className="w-3.5 h-3.5 text-blue-400" />Previous imports</div>
+          <div className="flex items-center gap-2 mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400"><DatabaseZap className="w-3.5 h-3.5 text-orange-400" />Previous imports</div>
           <div className="divide-y divide-white/5">
             {jobs.map((x) => (
               <button key={x.id} type="button" onClick={() => setJob(x.id)} data-testid={`import-history-${x.id}`} className="w-full flex flex-wrap items-center gap-3 py-1.5 text-left text-xs hover:bg-white/5 transition-colors">

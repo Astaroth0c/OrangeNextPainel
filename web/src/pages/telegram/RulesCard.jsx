@@ -46,7 +46,7 @@ export function RulesCard({ cfg, setCfg, servers }) {
 function ServerList({ servers, cfg, sel, setSel }) {
   const item = (key, name, sub, extra) => (
     <button key={key} onClick={() => setSel(key)} data-testid={`tg-rules-server-${key}`}
-      className={cx("w-full text-left px-4 py-2.5 border-l-2 transition-colors", sel === key ? "border-blue-500 bg-blue-600/10" : "border-transparent hover:bg-white/5")}>
+      className={cx("w-full text-left px-4 py-2.5 border-l-2 transition-colors", sel === key ? "border-orange-500 bg-orange-600/10" : "border-transparent hover:bg-white/5")}>
       <div className="text-xs font-medium text-slate-200 truncate">{name}</div>
       <div className="text-[10px] text-slate-500 flex items-center gap-1.5">{sub}{extra}</div>
     </button>
@@ -55,7 +55,7 @@ function ServerList({ servers, cfg, sel, setSel }) {
     <div className="border-b md:border-b-0 md:border-r border-white/5 py-1" data-testid="tg-rules-servers">
       {item("defaults", "Default rules", "every server without its own")}
       {servers.map((s) => item(String(s.id), s.name, ROLE[s.role] || s.role,
-        <>{cfg.servers[String(s.id)] && <span className="text-blue-300">· own rules</span>}<span className={cx("w-1.5 h-1.5 rounded-full", s.live ? "bg-emerald-400" : "bg-rose-400")} /></>))}
+        <>{cfg.servers[String(s.id)] && <span className="text-orange-300">· own rules</span>}<span className={cx("w-1.5 h-1.5 rounded-full", s.live ? "bg-emerald-400" : "bg-rose-400")} /></>))}
     </div>
   );
 }

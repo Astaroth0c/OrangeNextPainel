@@ -59,10 +59,10 @@ function ImportModal({ provider, onClose }) {
         <div className="grid md:grid-cols-[220px_1fr] gap-3">
           <div className="rounded-md border border-white/10 max-h-[150px] md:max-h-[360px] overflow-y-auto" data-testid="import-categories">
             {busy === "cats" && <div className="p-3 text-[11px] text-slate-500">Loading categories…</div>}
-            <button type="button" onClick={() => loadItems("")} data-testid="import-cat-all" className={cx("w-full text-left px-3 py-1.5 text-xs hover:bg-white/5", cat === "" && items.length ? "bg-blue-600/15 text-blue-200" : "text-slate-300")}>All categories</button>
+            <button type="button" onClick={() => loadItems("")} data-testid="import-cat-all" className={cx("w-full text-left px-3 py-1.5 text-xs hover:bg-white/5", cat === "" && items.length ? "bg-orange-600/15 text-orange-200" : "text-slate-300")}>All categories</button>
             {cats.map((c) => (
               <button type="button" key={c.id} onClick={() => loadItems(c.id)} data-testid={`import-cat-${c.id}`}
-                className={cx("w-full text-left px-3 py-1.5 text-xs hover:bg-white/5 truncate", cat === c.id ? "bg-blue-600/15 text-blue-200" : "text-slate-300")}>{c.name}</button>
+                className={cx("w-full text-left px-3 py-1.5 text-xs hover:bg-white/5 truncate", cat === c.id ? "bg-orange-600/15 text-orange-200" : "text-slate-300")}>{c.name}</button>
             ))}
           </div>
           <div className="space-y-2 min-w-0">
@@ -76,7 +76,7 @@ function ImportModal({ provider, onClose }) {
               {!busy && !items.length && <div className="p-3 text-[11px] text-slate-500">Pick a category in the list.</div>}
               {shown.slice(0, 1500).map((i) => (
                 <label key={i.id} className={cx("flex items-center gap-2 px-3 py-1.5 text-xs", i.imported ? "opacity-50" : "cursor-pointer hover:bg-white/5")} data-testid={`import-item-${i.id}`}>
-                  <input type="checkbox" disabled={i.imported} checked={sel.has(i.id)} onChange={() => toggle(i.id)} className="accent-blue-500" />
+                  <input type="checkbox" disabled={i.imported} checked={sel.has(i.id)} onChange={() => toggle(i.id)} className="accent-orange-500" />
                   {i.icon ? <img src={i.icon} alt="" className="w-5 h-5 object-contain" onError={(e) => (e.target.style.display = "none")} /> : <span className="w-5" />}
                   <span className="truncate flex-1">{i.name}</span>
                   {i.imported && <span className="text-[10px] text-emerald-300">imported</span>}
@@ -128,7 +128,7 @@ export default function Providers() {
           { key: "cons", label: "Connections", render: (r) => <span className="font-mono" data-testid={`provider-cons-${r.id}`}>{r.active_cons ?? "—"}<span className="text-slate-600">/{r.max_connections ?? "—"}</span></span> },
           { key: "expires_at", label: "Expires", render: (r) => <span className="font-mono text-slate-400">{r.expires_at ? fmt.date(r.expires_at) : "—"}</span> },
           { key: "imported", label: "Imported", render: (r) => <span className="font-mono text-[11px]">
-            <Go to={`/streams?provider_id=${r.id}`} testid={`provider-live-${r.id}`} className="text-blue-300">{r.live_count} live</Go> · <Go to={`/movies?provider_id=${r.id}`} testid={`provider-movies-${r.id}`} className="text-blue-300">{r.movie_count} movies</Go> · <span className="text-slate-400">{r.series_count} series</span></span> },
+            <Go to={`/streams?provider_id=${r.id}`} testid={`provider-live-${r.id}`} className="text-orange-300">{r.live_count} live</Go> · <Go to={`/movies?provider_id=${r.id}`} testid={`provider-movies-${r.id}`} className="text-orange-300">{r.movie_count} movies</Go> · <span className="text-slate-400">{r.series_count} series</span></span> },
         ]}
         rowActions={(r, ctx) => <>
           <IconBtn icon={RefreshCw} title="Check account" data-testid={`provider-check-${r.id}`} onClick={() => check(r, ctx)} />

@@ -50,7 +50,7 @@ export function LookupSelect({ endpoint, query, value, onChange, placeholder, la
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, open, endpoint]);
   if (value) return (
-    <div className={cx("flex items-center gap-1 h-9 rounded-md border border-blue-500/40 bg-blue-600/10 pl-2.5 pr-1 text-xs", className)} data-testid={testid}>
+    <div className={cx("flex items-center gap-1 h-9 rounded-md border border-orange-500/40 bg-orange-600/10 pl-2.5 pr-1 text-xs", className)} data-testid={testid}>
       <span className="truncate flex-1">{label || `#${value}`}</span>
       <IconBtn icon={X} title="Clear" onClick={() => onChange("")} data-testid={`${testid}-clear`} className="h-6 w-6" />
     </div>

@@ -6,7 +6,7 @@ import { Button, CopyBtn, IconBtn, Input, Modal, cx, useToast } from "../ui";
 // the indicative check of a domain: it is saved whatever the answer
 const OK = "text-emerald-300 border-emerald-500/30 bg-emerald-500/10";
 const WARN = "text-amber-300 border-amber-500/30 bg-amber-500/10";
-const BUSY = "text-blue-300 border-blue-500/30 bg-blue-500/10";
+const BUSY = "text-orange-300 border-orange-500/30 bg-orange-500/10";
 const BAD = "text-rose-300 border-rose-500/30 bg-rose-500/10";
 const CHECK = {
   direct: [OK, "Reaches this server"],
@@ -79,7 +79,7 @@ function DomainItem({ d, i, n, row, main, busy, certBusy, onMove, onCheck, onRem
       <div className="flex items-center gap-2">
         <span className="w-5 shrink-0 text-[10px] font-mono text-slate-500">{i + 1}</span>
         <div className="min-w-0 flex-1">
-          <div className="font-mono text-xs text-slate-100 truncate" data-testid={`srv-domain-address-${i}`}>{d.address}{i === 0 && <span className="ml-2 text-[10px] font-sans text-blue-300" data-testid="srv-domain-first-label">{main ? "Playlists & apps" : "Viewers are sent here"}</span>}</div>
+          <div className="font-mono text-xs text-slate-100 truncate" data-testid={`srv-domain-address-${i}`}>{d.address}{i === 0 && <span className="ml-2 text-[10px] font-sans text-orange-300" data-testid="srv-domain-first-label">{main ? "Playlists & apps" : "Viewers are sent here"}</span>}</div>
           <div className="font-mono text-[10px] text-slate-500 truncate" title={row?.check_detail}>{row ? row.base : "Checked after Save"}</div>
         </div>
         {row && <CheckBadge status={row.check_status} detail={row.check_detail} testid={`srv-domain-check-${i}`} />}
@@ -91,7 +91,7 @@ function DomainItem({ d, i, n, row, main, busy, certBusy, onMove, onCheck, onRem
       {main && (
         <div className="pl-7 flex flex-wrap items-center gap-x-4 gap-y-1.5">
           <label className={cx("inline-flex items-center gap-1.5 text-[11px]", i === 0 ? "text-slate-500" : "text-slate-300 cursor-pointer")} title={i === 0 ? "The first domain is always offered" : ""}>
-            <input type="checkbox" className="accent-blue-500 w-3.5 h-3.5" checked={i === 0 || d.playlist} disabled={i === 0} onChange={(e) => onPlaylist(i, e.target.checked)} data-testid={`srv-domain-playlist-${i}`} />
+            <input type="checkbox" className="accent-orange-500 w-3.5 h-3.5" checked={i === 0 || d.playlist} disabled={i === 0} onChange={(e) => onPlaylist(i, e.target.checked)} data-testid={`srv-domain-playlist-${i}`} />
             Offered for playlists
           </label>
           {row ? <DomainSsl row={row} i={i} onCert={onCert} busy={certBusy} /> : <span className="text-[10px] text-slate-500">Save to get a certificate</span>}
@@ -197,8 +197,8 @@ export function PlaylistModal({ title, opts, urlFor, onClose }) {
       <div className="grid sm:grid-cols-2 gap-2" data-testid="playlist-domains">
         {(opts || []).map((x, i) => (
           <button key={x.key} type="button" onClick={() => setSel(i)} data-testid={`playlist-domain-${i}`} data-selected={i === sel}
-            className={cx("flex items-center gap-2 rounded-md border px-3 py-2 text-left transition-colors", i === sel ? "border-blue-500/60 bg-blue-500/10" : "border-white/10 bg-side hover:border-white/25")}>
-            <span className={cx("w-3 h-3 rounded-full border shrink-0", i === sel ? "border-blue-400 bg-blue-500" : "border-slate-500")} />
+            className={cx("flex items-center gap-2 rounded-md border px-3 py-2 text-left transition-colors", i === sel ? "border-orange-500/60 bg-orange-500/10" : "border-white/10 bg-side hover:border-white/25")}>
+            <span className={cx("w-3 h-3 rounded-full border shrink-0", i === sel ? "border-orange-400 bg-orange-500" : "border-slate-500")} />
             <span className="font-mono text-xs text-slate-100 truncate flex-1" title={x.label}>{x.label}</span>
             {x.def && <Star className="w-3 h-3 text-amber-300 shrink-0" aria-label="Default" />}
             {x.https && <Lock className="w-3 h-3 text-emerald-300 shrink-0" aria-label="HTTPS" data-testid={`playlist-domain-https-${i}`} />}
@@ -210,7 +210,7 @@ export function PlaylistModal({ title, opts, urlFor, onClose }) {
           <div className="inline-flex p-0.5 rounded-lg bg-black/40 border border-white/10">
             {["http", "https"].map((k) => (
               <button key={k} type="button" disabled={!o[k]} onClick={() => setProto(k)} data-testid={`playlist-proto-${k}`} data-active={p === k}
-                className={cx("px-3 h-7 rounded-md text-[11px] font-medium uppercase transition-colors disabled:opacity-40 disabled:cursor-not-allowed", p === k ? "bg-blue-600/25 text-blue-100" : "text-slate-400 hover:text-slate-200")}>{k}</button>
+                className={cx("px-3 h-7 rounded-md text-[11px] font-medium uppercase transition-colors disabled:opacity-40 disabled:cursor-not-allowed", p === k ? "bg-orange-600/25 text-orange-100" : "text-slate-400 hover:text-slate-200")}>{k}</button>
             ))}
           </div>
           {!o.https && <p className="text-[10px] text-slate-500" data-testid="playlist-no-https">HTTPS: get a certificate for this domain in Edit server &gt; Domains &amp; IPs (SSL must be on).</p>}

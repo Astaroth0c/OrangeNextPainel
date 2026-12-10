@@ -7,7 +7,7 @@ import { BQ_CATS, BQ_IDS, BouquetContent } from "./BouquetEditor";
 const EMPTY = { live_ids: [], movie_ids: [], series_ids: [], live_cats: [], movie_cats: [], series_cats: [] };
 
 const count = (r, k, n) => (
-  <span className="inline-flex items-center gap-1 font-mono text-blue-300" data-testid={`bouquet-${k}-count-${r.id}`}>
+  <span className="inline-flex items-center gap-1 font-mono text-orange-300" data-testid={`bouquet-${k}-count-${r.id}`}>
     {r[n]}{(r[BQ_CATS[k]] || []).length > 0 && <RefreshCw className="w-3 h-3 text-emerald-400" title="New content of followed categories is added automatically" />}
   </span>
 );

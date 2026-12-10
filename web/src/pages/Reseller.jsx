@@ -108,7 +108,7 @@ export function ResellerHome() {
         <TrialButton onCreated={(l) => { setCreated(l); load(); }} />
       </PageHead>
       {me?.motd && <div className="rounded-lg p-3 border border-amber-500/30 bg-amber-500/5 text-xs text-amber-100 whitespace-pre-line" data-testid="reseller-motd">{me.motd}</div>}
-      {g.notice && <div className="rounded-lg p-3 border border-blue-500/30 bg-blue-500/5 text-xs text-blue-100 whitespace-pre-line" data-testid="reseller-group-notice">{g.notice}</div>}
+      {g.notice && <div className="rounded-lg p-3 border border-orange-500/30 bg-orange-500/5 text-xs text-orange-100 whitespace-pre-line" data-testid="reseller-group-notice">{g.notice}</div>}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Kpi testid="reseller-kpi-credits" to="/logs" label="Credits" value={fmt.credits(user.credits)} icon={Coins} tone="green" />
         <Kpi testid="reseller-kpi-active" to="/lines?status=active" label="Active lines" value={s.active ?? "—"} sub={`${s.lines ?? 0} total`} icon={Users} tone="blue" />
@@ -117,12 +117,12 @@ export function ResellerHome() {
       </div>
       <div className="grid lg:grid-cols-[1fr_1.3fr] gap-3">
         <Card className="p-5 space-y-4">
-          <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><Plus className="w-4 h-4 text-blue-300" />New line</h2>
+          <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><Plus className="w-4 h-4 text-orange-300" />New line</h2>
           <NewLineForm onCreated={(l) => { setCreated(l); load(); }} />
         </Card>
         <Card className="p-5">
           <div className="flex items-center justify-between mb-3"><h2 className="font-mono text-sm font-semibold flex items-center gap-2"><Gift className="w-4 h-4 text-amber-300" />Packages</h2>
-            <Link to="/lines" className="text-[11px] text-blue-400 hover:underline" data-testid="reseller-lines-link">Manage my lines</Link></div>
+            <Link to="/lines" className="text-[11px] text-orange-400 hover:underline" data-testid="reseller-lines-link">Manage my lines</Link></div>
           <PackageList />
         </Card>
       </div>
@@ -247,7 +247,7 @@ export function SubResellers() {
           { key: "notes", label: "Notes", type: "textarea" },
         ]}
         columns={[
-          { key: "username", label: "Username", render: (r) => <span className="font-mono text-blue-300">{r.username}</span> },
+          { key: "username", label: "Username", render: (r) => <span className="font-mono text-orange-300">{r.username}</span> },
           { key: "group_name", label: "Group", render: (r) => <span data-testid={`sub-group-${r.id}`}>{r.group_name}</span> },
           { key: "parent_name", label: "Under", render: (r) => <span className="text-slate-400">{r.parent_id === user.id ? "You" : r.parent_name}</span> },
           { key: "credits", label: "Credits", render: (r) => <span className="font-mono text-emerald-300" data-testid={`sub-credits-${r.id}`}>{fmt.credits(r.credits)}</span> },
@@ -313,7 +313,7 @@ export function ResellerLogs() {
       <Card>
         <div className="flex gap-2 p-3 border-b border-white/10">
           {[["credits", "Credits"], ["activity", "Actions"], ...(hist ? [["connections", "Connections"]] : [])].map(([k, l]) => (
-            <button key={k} data-testid={`reseller-logs-tab-${k}`} onClick={() => setTab(k)} className={cx("px-3 h-8 rounded-md text-xs font-medium", tab === k ? "bg-blue-600/20 text-blue-200" : "text-slate-400 hover:text-slate-200")}>{l}</button>
+            <button key={k} data-testid={`reseller-logs-tab-${k}`} onClick={() => setTab(k)} className={cx("px-3 h-8 rounded-md text-xs font-medium", tab === k ? "bg-orange-600/20 text-orange-200" : "text-slate-400 hover:text-slate-200")}>{l}</button>
           ))}
         </div>
         <LogTable key={tab} base="/reseller/logs" kind={tab} columns={tab === "credits" ? creditCols(branch.length > 1, false) : tab === "connections" ? connCols(false) : activityCols} filters={FILTERS[tab]} testid="reseller-logs" />

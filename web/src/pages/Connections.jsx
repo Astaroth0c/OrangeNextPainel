@@ -13,7 +13,7 @@ const countryName = (c) => { try { return regionNames.of(c) || c; } catch { retu
 function GeoBadge({ r }) {
   if (!r.cc) return null;
   return <span title={`${countryName(r.cc)}${r.isp ? ` · ${r.isp}` : ""}`} data-testid={`conn-geo-${r.conn_id}`}
-    className="text-[10px] font-mono font-semibold px-1.5 h-[18px] inline-flex items-center rounded border border-blue-500/30 bg-blue-500/10 text-blue-200">{r.cc}</span>;
+    className="text-[10px] font-mono font-semibold px-1.5 h-[18px] inline-flex items-center rounded border border-orange-500/30 bg-orange-500/10 text-orange-200">{r.cc}</span>;
 }
 
 const contentLink = (r) => (r.type === "live" ? `/streams?open=${r.content_id}` : r.type === "movie" ? `/movies?open=${r.content_id}` : `/series?q=${encodeURIComponent((r.content_name || "").replace(/ S\d+E\d+$/, ""))}`);
@@ -49,7 +49,7 @@ export default function Connections({ admin }) {
     setKill(null);
   };
   const cols = [
-    { key: "username", label: "Line", render: (r) => <Go to={`/lines?open=${r.line_id}&q=${encodeURIComponent(r.username || "")}`} testid={`conn-line-${r.conn_id}`} className="font-mono text-blue-300">{r.username}</Go> },
+    { key: "username", label: "Line", render: (r) => <Go to={`/lines?open=${r.line_id}&q=${encodeURIComponent(r.username || "")}`} testid={`conn-line-${r.conn_id}`} className="font-mono text-orange-300">{r.username}</Go> },
     { key: "content_name", label: "Watching", render: (r) => <span><span className="text-[10px] uppercase tracking-wider text-slate-500 mr-1.5">{r.type}</span>
       {admin ? <Go to={contentLink(r)} testid={`conn-content-${r.conn_id}`}>{r.content_name}</Go> : r.content_name}</span> },
     ...(admin ? [{ key: "node", label: "Server", render: (r) => <Go to="/servers" testid={`conn-server-${r.conn_id}`} className="font-mono text-[11px] text-slate-400">{(lk.servers || []).find((s) => String(s.id) === String(r.node || 1))?.name || "Main server"}</Go> }] : []),

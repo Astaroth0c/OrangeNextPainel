@@ -50,7 +50,7 @@ function LogoFields({ o, put, set, logo }) {
   const [src, setSrc] = useState(o.url && !(o.logo_id > 0) ? "url" : "lib");
   const tab = (k, label) => (
     <button type="button" onClick={() => setSrc(k)} data-testid={`logo-source-${k}`}
-      className={cx("h-7 px-3 rounded-md text-[11px] font-semibold transition-colors", src === k ? "bg-blue-500/20 text-blue-200" : "text-slate-400 hover:text-white hover:bg-white/5")}>{label}</button>
+      className={cx("h-7 px-3 rounded-md text-[11px] font-semibold transition-colors", src === k ? "bg-orange-500/20 text-orange-200" : "text-slate-400 hover:text-white hover:bg-white/5")}>{label}</button>
   );
   return (
     <div className="space-y-2.5 pl-3 border-l border-slate-700/60" data-testid="transcode-logo-fields">

@@ -50,7 +50,7 @@ function ApiKeyCard() {
     <Card className="p-5 space-y-4" data-testid="reseller-api-card">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><KeyRound className="w-4 h-4 text-blue-300" />My API key</h2>
+          <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><KeyRound className="w-4 h-4 text-orange-300" />My API key</h2>
           <p className="text-xs text-slate-400 mt-1">For your website, shop or bot: the Trial API and the Line API (XC VM compatible) create and renew your lines with <span className="font-mono">api_key=</span>your key.</p>
         </div>
         <span className={cx("inline-flex items-center gap-1.5 px-2 py-1 rounded border text-[11px] font-medium", st === "on" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" : "border-rose-500/30 bg-rose-500/10 text-rose-300")}
@@ -68,7 +68,7 @@ function ApiKeyCard() {
         <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">API address</div>
         {[["Trial API", "/trial_api"], ["Line API", "/line_api"]].map(([l, p]) => (
           <div key={p} className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="w-20 text-slate-500">{l}</span><span className="font-mono text-blue-300 break-all">{base}{p}</span><CopyBtn text={`${base}${p}`} what={l} testid={`reseller-api-copy${p.replace("/", "-")}`} />
+            <span className="w-20 text-slate-500">{l}</span><span className="font-mono text-orange-300 break-all">{base}{p}</span><CopyBtn text={`${base}${p}`} what={l} testid={`reseller-api-copy${p.replace("/", "-")}`} />
           </div>
         ))}
       </div>

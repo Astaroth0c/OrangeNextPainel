@@ -26,7 +26,7 @@ export default function Login() {
     <div className="min-h-full grid lg:grid-cols-[1.1fr_1fr]">
       <div className="hidden lg:flex relative overflow-hidden border-r border-white/10 bg-side flex-col justify-between p-12">
         <div className="absolute inset-0 opacity-[0.07]" style={{ backgroundImage: "linear-gradient(#94a3b8 1px, transparent 1px), linear-gradient(90deg, #94a3b8 1px, transparent 1px)", backgroundSize: "36px 36px" }} />
-        <div className="absolute -left-24 top-1/3 w-[520px] h-[520px] rounded-full bg-blue-600/10 blur-3xl" />
+        <div className="absolute -left-24 top-1/3 w-[520px] h-[520px] rounded-full bg-orange-600/10 blur-3xl" />
         <div className="relative flex items-center gap-2.5"><img src="/favicon.svg" alt="" className="w-8 h-8" /><span className="font-mono font-bold text-slate-100">{info.service_name || "NexPanel"}</span></div>
         <div className="relative space-y-5 max-w-md">
           <h1 className="font-mono text-4xl xl:text-5xl font-bold tracking-tight text-slate-50 leading-[1.05]">Streaming<br />control center.</h1>
@@ -34,7 +34,7 @@ export default function Login() {
           <div className="grid grid-cols-3 gap-3 pt-4">
             {[["On-demand", "live hubs"], ["Xtream", "compatible"], ["Real-time", "limits"]].map(([a, b]) => (
               <div key={a} className="rounded-lg border border-white/10 bg-surface/60 p-3">
-                <div className="font-mono text-xs font-semibold text-blue-300">{a}</div>
+                <div className="font-mono text-xs font-semibold text-orange-300">{a}</div>
                 <div className="text-[11px] text-slate-500">{b}</div>
               </div>
             ))}

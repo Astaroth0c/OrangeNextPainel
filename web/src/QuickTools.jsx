@@ -139,7 +139,7 @@ export function MassEditLink() {
   return (
     <NavLink to="/mass-edit" data-testid="topbar-mass-edit-link"
       className={({ isActive }) => cx("inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium border transition-colors",
-        isActive ? "bg-blue-600/15 border-blue-500/40 text-blue-200" : "border-white/10 text-slate-300 hover:text-blue-200 hover:border-blue-400/30")}>
+        isActive ? "bg-orange-600/15 border-orange-500/40 text-orange-200" : "border-white/10 text-slate-300 hover:text-orange-200 hover:border-orange-400/30")}>
       <ListChecks className="w-3.5 h-3.5" />Mass Edit
     </NavLink>
   );
@@ -150,7 +150,7 @@ export function CardsLink() {
   return (
     <NavLink to="/cards" data-testid="topbar-cards-link" title="Announcement Cards"
       className={({ isActive }) => cx("inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium border transition-colors",
-        isActive ? "bg-blue-600/15 border-blue-500/40 text-blue-200" : "border-white/10 text-slate-300 hover:text-blue-200 hover:border-blue-400/30")}>
+        isActive ? "bg-orange-600/15 border-orange-500/40 text-orange-200" : "border-white/10 text-slate-300 hover:text-orange-200 hover:border-orange-400/30")}>
       <Megaphone className="w-3.5 h-3.5" /><span className="hidden sm:inline">Cards</span>
       <span className="hidden sm:inline text-[9px] font-mono font-semibold uppercase tracking-wider text-amber-300" data-testid="topbar-cards-beta">Beta</span>
     </NavLink>

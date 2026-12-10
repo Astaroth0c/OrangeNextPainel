@@ -20,7 +20,7 @@ const withLive = (kind, f) => (kind === "streams" && !f.stream_type ? { ...f, st
 function StepHead({ n, title, sub, done }) {
   return (
     <div className="flex items-start gap-3">
-      <span className={cx("w-6 h-6 shrink-0 rounded-full grid place-items-center text-[11px] font-bold font-mono transition-colors", done ? "bg-emerald-500/20 text-emerald-300" : "bg-blue-600/25 text-blue-200")}>
+      <span className={cx("w-6 h-6 shrink-0 rounded-full grid place-items-center text-[11px] font-bold font-mono transition-colors", done ? "bg-emerald-500/20 text-emerald-300" : "bg-orange-600/25 text-orange-200")}>
         {done ? <Check className="w-3.5 h-3.5" /> : n}
       </span>
       <div className="min-w-0"><h2 className="font-mono text-sm font-semibold text-slate-100">{title}</h2>{sub && <p className="text-[11px] text-slate-500 mt-0.5">{sub}</p>}</div>
@@ -33,7 +33,7 @@ function Segmented({ value, options, onChange, testid }) {
     <div className="inline-flex flex-wrap rounded-md border border-white/10 bg-side p-0.5" data-testid={testid}>
       {options.map(([v, l]) => (
         <button type="button" key={String(v)} onClick={() => onChange(v)} data-testid={`${testid}-${v}`}
-          className={cx("px-2.5 h-7 rounded text-[11px] font-medium transition-colors", value === v ? "bg-blue-600/30 text-blue-100" : "text-slate-400 hover:text-slate-200")}>{l}</button>
+          className={cx("px-2.5 h-7 rounded text-[11px] font-medium transition-colors", value === v ? "bg-orange-600/30 text-orange-100" : "text-slate-400 hover:text-slate-200")}>{l}</button>
       ))}
     </div>
   );
@@ -45,7 +45,7 @@ function Chips({ options, value, onChange, testid }) {
     <div className="flex flex-wrap gap-1.5" data-testid={testid}>
       {options.map((o) => { const on = value.includes(o.value); return (
         <button type="button" key={o.value} data-testid={`${testid}-opt-${o.value}`} onClick={() => onChange(on ? value.filter((x) => x !== o.value) : [...value, o.value])}
-          className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{o.label}</button>); })}
+          className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-orange-600/25 border-orange-500/50 text-orange-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{o.label}</button>); })}
     </div>
   );
 }
@@ -122,7 +122,7 @@ function AddChange({ kind, changes, add }) {
   const list = K.fields.filter((f) => !taken.includes(f.key) && (!q || `${f.label} ${f.group} ${f.hint || ""}`.toLowerCase().includes(q.toLowerCase())));
   if (!open) return <Button icon={Plus} onClick={() => setOpen(true)} className="w-full h-9 border-dashed" data-testid="mass-add-change-btn">Add a change</Button>;
   return (
-    <div className="rounded-md border border-blue-500/30 bg-side p-2 space-y-2 rise" data-testid="mass-add-change-panel" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
+    <div className="rounded-md border border-orange-500/30 bg-side p-2 space-y-2 rise" data-testid="mass-add-change-panel" onKeyDown={(e) => e.key === "Escape" && setOpen(false)}>
       <div className="flex items-center gap-2">
         <div className="relative flex-1"><Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
           <Input autoFocus className="pl-8" placeholder="What do you want to change?" value={q} onChange={(e) => setQ(e.target.value)} data-testid="mass-add-change-search" /></div>
@@ -198,7 +198,7 @@ function StepItems({ kind, it, lookups }) {
           ))}
         </div>
       </div>
-      <div className="px-4 py-2 flex flex-wrap items-center gap-3 text-[11px] border-b border-white/5 bg-blue-500/[0.03]" data-testid="mass-selection-bar">
+      <div className="px-4 py-2 flex flex-wrap items-center gap-3 text-[11px] border-b border-white/5 bg-orange-500/[0.03]" data-testid="mass-selection-bar">
         <span className="font-mono text-slate-200" data-testid="mass-selected-count">{it.all ? `All ${it.data.total} matching items` : `${it.sel.length} ticked`}</span>
         {it.all && <span className="text-slate-500">including the ones on other pages</span>}
         {!it.all && it.sel.length > 0 && <span className="text-slate-500">kept when you change page</span>}
@@ -252,7 +252,7 @@ function Sample({ kind, pv, lookups }) {
       <div className="px-3 py-1.5 text-[10px] uppercase tracking-wider text-slate-500 bg-side/80 border-b border-white/10">Before → after{pv.count > pv.sample.length ? ` · first ${pv.sample.length} of ${pv.count}` : ""}</div>
       {pv.sample.map((s) => { const ks = diff(s); return (
         <div key={s.id} className="px-3 py-2 border-b border-white/5 last:border-0 text-[11px]" data-testid={`mass-sample-${s.id}`}>
-          <div className="font-mono text-blue-300 truncate">{s.label || `#${s.id}`}</div>
+          <div className="font-mono text-orange-300 truncate">{s.label || `#${s.id}`}</div>
           {ks.length === 0 && <div className="text-slate-500">{kind === "lines" ? "Already like this" : "No column change (bouquets are updated separately)"}</div>}
           {ks.map((k) => (
             <div key={k} className="grid grid-cols-[110px_1fr] gap-2"><span className="text-slate-500 truncate">{keyLabel(kind, k)}</span>

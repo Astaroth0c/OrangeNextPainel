@@ -36,7 +36,7 @@ export function WatchLogs({ folderId }) {
       columns={[
         { key: "status", label: "Result", render: (r) => <Status value={(RESULTS[r.status] || ["idle"])[0]} label={(RESULTS[r.status] || [, r.status])[1]} testid={`wl-status-${r.id}`} /> },
         { key: "title", label: "Title", className: "max-w-[240px] truncate", render: (r) => (r.item_id
-          ? <Go to={itemLink(r)} testid={`wl-item-${r.id}`} className="text-blue-300">{r.title || `#${r.item_id}`}</Go>
+          ? <Go to={itemLink(r)} testid={`wl-item-${r.id}`} className="text-orange-300">{r.title || `#${r.item_id}`}</Go>
           : <span className="text-slate-300">{r.title || "—"}</span>) },
         { key: "path", label: "File", className: "max-w-[320px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-400" title={r.path} data-testid={`wl-path-${r.id}`}>{r.path.split("/").pop()}</span> },
         { key: "container", label: "Format", render: (r) => <span className="font-mono uppercase text-[11px] text-slate-400" data-testid={`wl-format-${r.id}`}>{r.container || "—"}</span> },

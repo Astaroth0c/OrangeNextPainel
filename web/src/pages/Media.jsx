@@ -152,7 +152,7 @@ function SourceProxy({ i, value, onChange, lookups, chan }) {
   const cur = px.find((p) => p.id === chan);
   return (
     <select value={value || ""} onChange={(e) => onChange(e.target.value)} data-testid={`source-proxy-${i}`} title="How this source is fetched, only while it is the one played"
-      className="h-8 w-40 shrink-0 rounded-md bg-side border border-white/15 px-1.5 text-[11px] text-slate-200 focus:outline-none focus:border-blue-500/60">
+      className="h-8 w-40 shrink-0 rounded-md bg-side border border-white/15 px-1.5 text-[11px] text-slate-200 focus:outline-none focus:border-orange-500/60">
       <option value="">{`Channel default (${cur ? cur.name : "direct"})`}</option>
       <option value="direct">Direct (no proxy)</option>
       {groups.length > 0 && <optgroup label="Proxy group">{groups.map((g) => <option key={`g${g.id}`} value={`g:${g.id}`}>{`Group: ${g.name}`}</option>)}</optgroup>}
@@ -169,7 +169,7 @@ function SourceBox({ s, i, n, t, dnd, edit, move, remove, mode, setMode, lookups
       onDragOver={(e) => { if (drag === null) return; e.preventDefault(); if (over !== i) setOver(i); }}
       onDrop={(e) => { e.preventDefault(); if (drag !== null) move(drag, i); setDrag(null); setOver(null); setGrab(null); }}
       onDragEnd={() => { setDrag(null); setOver(null); setGrab(null); }}
-      className={`rounded-md border bg-white/[0.02] transition-colors ${over === i && drag !== null && drag !== i ? "border-blue-400/70 bg-blue-500/5" : "border-white/10"} ${drag === i ? "opacity-40" : ""}`}>
+      className={`rounded-md border bg-white/[0.02] transition-colors ${over === i && drag !== null && drag !== i ? "border-orange-400/70 bg-orange-500/5" : "border-white/10"} ${drag === i ? "opacity-40" : ""}`}>
       <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 px-2 py-2">
         <span onMouseDown={() => setGrab(i)} onMouseUp={() => setGrab(null)} title="Drag to move" data-testid={`source-drag-${i}`}
           className="shrink-0 p-1 rounded text-slate-500 hover:text-slate-200 hover:bg-white/10 cursor-grab active:cursor-grabbing"><GripVertical className="w-4 h-4" /></span>
@@ -309,7 +309,7 @@ export function PlaylistField({ value = [], onChange }) {
   const move = (i, d) => { const a = [...value]; [a[i], a[i + d]] = [a[i + d], a[i]]; onChange(a); };
   return (
     <div className="space-y-2" data-testid="playlist-field">
-      <div className="flex flex-wrap items-center gap-3 rounded-md border border-blue-500/30 bg-blue-500/5 p-3" data-testid="playlist-folders-cta">
+      <div className="flex flex-wrap items-center gap-3 rounded-md border border-orange-500/30 bg-orange-500/5 p-3" data-testid="playlist-folders-cta">
         <Button variant="primary" icon={FolderTree} disabled={!servers.length} onClick={() => setBrowse("folders")} data-testid="playlist-choose-folders-btn">Choose folders on the servers</Button>
         <span className="text-[11px] text-slate-400">Pick a server, then tick its folders: every video plays in name order, sub folders included.</span>
       </div>
@@ -379,7 +379,7 @@ const hideUrls = (m) => (m || "").replace(/[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s"']+/
 
 const Box = ({ icon: Icon, title, children, testid }) => (
   <div className="rounded-md border border-white/10 bg-side/60 p-3 min-w-0" data-testid={testid}>
-    <div className="flex items-center gap-1.5 mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400"><Icon className="w-3.5 h-3.5 text-blue-400" />{title}</div>
+    <div className="flex items-center gap-1.5 mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400"><Icon className="w-3.5 h-3.5 text-orange-400" />{title}</div>
     {children}
   </div>
 );
@@ -446,7 +446,7 @@ export function StreamDetails({ r, lookups = {}, onProbe }) {
         <Box icon={Radio} title="Stream" testid={`stream-details-stream-${r.id}`}>
           <div className="mb-1.5"><Status value={!r.enabled ? "disabled" : st ? st.status : "idle"} testid={`stream-details-status-${r.id}`} /></div>
           <KV k="Uptime" v={on && st.uptime ? fmt.dur(st.uptime) : "—"} testid={`stream-details-uptime-${r.id}`} />
-          <KV k="Viewers" v={st ? String(st.viewers ?? 0) : "0"} testid={`stream-details-viewers-${r.id}`} tone="text-blue-300" />
+          <KV k="Viewers" v={st ? String(st.viewers ?? 0) : "0"} testid={`stream-details-viewers-${r.id}`} tone="text-orange-300" />
           <KV k="Bitrate" v={on ? fmt.kbps(st.bps) : "—"} testid={`stream-details-bitrate-${r.id}`} />
           <KV k="Input" v={KIND[st?.kind] || (r.stream_type === "created" ? KIND.playlist : "—")} testid={`stream-details-kind-${r.id}`} />
           {r.stream_type !== "created" && <KV k="Source in use" v={st ? `${st.source} of ${st.sources}` : `${(r.sources || []).length} configured`} testid={`stream-details-source-${r.id}`} />}
@@ -477,7 +477,7 @@ export function StreamDetails({ r, lookups = {}, onProbe }) {
             return (
               <div key={id} className="flex items-center justify-between gap-2 py-0.5 text-[11px]" data-testid={`stream-details-node-${r.id}-${id}`}>
                 <span className="truncate">{srv(id)}{tree[String(id)] ? <span className="text-slate-500"> ← {srv(tree[String(id)])}</span> : null}</span>
-                <span className="flex items-center gap-2 shrink-0">{typeof n?.backup_s === "number" && n.status === "online" ? <span className="text-[10px] text-amber-300" title={`Plays source ${n.source} (a backup) for ${fmt.dur(n.backup_s)}`} data-testid={`stream-details-node-backup-${r.id}-${id}`}>backup {n.source} · {fmt.dur(n.backup_s)}</span> : null}{n?.mem ? <span className="font-mono text-slate-400" data-testid={`stream-details-node-usage-${r.id}-${id}`}>{fmt.bytes(n.mem.total)} · {pct(n.cpu?.total)}</span> : null}{n ? <><span className="font-mono text-blue-300">{n.viewers || 0}</span><Status value={n.status || "idle"} /></> : <Status value="idle" />}</span>
+                <span className="flex items-center gap-2 shrink-0">{typeof n?.backup_s === "number" && n.status === "online" ? <span className="text-[10px] text-amber-300" title={`Plays source ${n.source} (a backup) for ${fmt.dur(n.backup_s)}`} data-testid={`stream-details-node-backup-${r.id}-${id}`}>backup {n.source} · {fmt.dur(n.backup_s)}</span> : null}{n?.mem ? <span className="font-mono text-slate-400" data-testid={`stream-details-node-usage-${r.id}-${id}`}>{fmt.bytes(n.mem.total)} · {pct(n.cpu?.total)}</span> : null}{n ? <><span className="font-mono text-orange-300">{n.viewers || 0}</span><Status value={n.status || "idle"} /></> : <Status value="idle" />}</span>
               </div>
             );
           })}

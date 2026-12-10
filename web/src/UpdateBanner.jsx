@@ -32,9 +32,9 @@ export function UpdateBanner() {
   };
   const Icon = running ? Loader2 : behind ? Server : CircleArrowUp;
   return (
-    <div className={cx("shrink-0 border-b border-blue-500/30 bg-blue-500/10 px-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-blue-100", small ? "py-1" : "py-2")}
+    <div className={cx("shrink-0 border-b border-orange-500/30 bg-orange-500/10 px-4 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-orange-100", small ? "py-1" : "py-2")}
       data-testid="update-banner" data-state={running ? "running" : behind ? "servers" : small ? "snoozed" : "available"}>
-      <Icon className={cx("w-4 h-4 text-blue-300 shrink-0", running && "animate-spin")} />
+      <Icon className={cx("w-4 h-4 text-orange-300 shrink-0", running && "animate-spin")} />
       <span className="flex-1 min-w-[180px]" data-testid="update-banner-text">
         {running ? <>Update to NexPanel <b>{d.job.version}</b> in progress: servers are updated one at a time.</>
           : behind ? <><b>{d.servers_behind}</b> server(s) still run an older version than the panel ({d.current}).</>

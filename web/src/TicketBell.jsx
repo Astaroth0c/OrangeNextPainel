@@ -73,7 +73,7 @@ function Inbox({ d, go, close }) {
             <p className="mt-1 pl-3.5 text-xs text-slate-400 line-clamp-2"><span className="text-slate-300">{t.author || t.reseller}:</span> {t.last_message}</p>
           </button>
         ))}
-        <button type="button" onClick={() => go(null)} className="w-full h-10 text-xs font-semibold text-blue-300 hover:bg-white/5" data-testid="topbar-tickets-all-btn">Open all tickets</button>
+        <button type="button" onClick={() => go(null)} className="w-full h-10 text-xs font-semibold text-orange-300 hover:bg-white/5" data-testid="topbar-tickets-all-btn">Open all tickets</button>
       </div>
     </>
   );
@@ -84,19 +84,19 @@ function Pop({ t, admin, open, close }) {
   done.current = close;
   useEffect(() => { const k = setTimeout(() => done.current(), POP_MS); return () => clearTimeout(k); }, []);
   return (
-    <div className="rise rounded-xl bg-surface/95 backdrop-blur-md border border-blue-500/40 shadow-2xl shadow-black/50 overflow-hidden" data-testid={`ticket-popup-${t.id}`}>
+    <div className="rise rounded-xl bg-surface/95 backdrop-blur-md border border-orange-500/40 shadow-2xl shadow-black/50 overflow-hidden" data-testid={`ticket-popup-${t.id}`}>
       <div className="flex">
         <button type="button" onClick={open} className="flex-1 min-w-0 text-left p-3.5 flex gap-3 hover:bg-white/5 transition-colors" data-testid={`ticket-popup-open-${t.id}`}>
-          <span className="w-9 h-9 shrink-0 rounded-full bg-blue-600/20 text-blue-300 flex items-center justify-center"><MessageSquareText className="w-4 h-4" /></span>
+          <span className="w-9 h-9 shrink-0 rounded-full bg-orange-600/20 text-orange-300 flex items-center justify-center"><MessageSquareText className="w-4 h-4" /></span>
           <span className="min-w-0">
-            <span className="block text-[11px] uppercase tracking-wider text-blue-300 font-semibold">New message{admin && t.reseller ? ` · ${t.reseller}` : ""}</span>
+            <span className="block text-[11px] uppercase tracking-wider text-orange-300 font-semibold">New message{admin && t.reseller ? ` · ${t.reseller}` : ""}</span>
             <span className="block truncate text-[13px] font-semibold text-slate-100">{t.subject}</span>
             <span className="block text-xs text-slate-400 line-clamp-2">{t.last_message}</span>
           </span>
         </button>
         <button type="button" onClick={close} title="Dismiss" className="px-2.5 text-slate-500 hover:text-white" data-testid={`ticket-popup-close-${t.id}`}><X className="w-4 h-4" /></button>
       </div>
-      <div className="h-0.5 bg-blue-500/60 origin-left" style={{ animation: `shrink ${POP_MS}ms linear forwards` }} />
+      <div className="h-0.5 bg-orange-500/60 origin-left" style={{ animation: `shrink ${POP_MS}ms linear forwards` }} />
     </div>
   );
 }

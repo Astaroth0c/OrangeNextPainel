@@ -59,7 +59,7 @@ function ContactRow({ c, i, qr, set, remove, setQr }) {
       <div className="w-36 shrink-0"><Input value={c.label} maxLength={24} onChange={(e) => set({ label: e.target.value })} placeholder={c.kind === "other" ? "Name (e.g. Discord)" : `Name: ${name.toUpperCase()}`} title="The name shown on the card" data-testid={`renewal-contact-label-${i}`} /></div>
       <div className="flex-1 min-w-[10rem]"><Input value={c.value} maxLength={120} onChange={(e) => set({ value: e.target.value })} placeholder={hint} aria-label={name} data-testid={`renewal-contact-value-${i}`} /></div>
       <button type="button" onClick={setQr} title="Use for the QR code" data-testid={`renewal-contact-qr-${i}`}
-        className={cx("inline-flex items-center gap-1 h-8 px-2 rounded-md border text-[11px] transition-colors", qr ? "border-blue-500/60 bg-blue-600/20 text-blue-100" : "border-white/10 text-slate-400 hover:text-slate-200")}>
+        className={cx("inline-flex items-center gap-1 h-8 px-2 rounded-md border text-[11px] transition-colors", qr ? "border-orange-500/60 bg-orange-600/20 text-orange-100" : "border-white/10 text-slate-400 hover:text-slate-200")}>
         <QrCode className="w-3.5 h-3.5" />QR
       </button>
       <IconBtn icon={Trash2} title="Remove" tone="danger" onClick={remove} data-testid={`renewal-contact-remove-${i}`} />
@@ -364,7 +364,7 @@ export function AdminRenewalCards({ onOptions }) {
     <div className="space-y-5">
       <Card data-testid="renewal-admin">
         <div className="px-4 py-3">
-          <div className="flex items-center gap-2"><CalendarClock className="w-4 h-4 text-blue-300" /><h2 className="font-mono text-sm font-semibold">Reseller renewal cards</h2><Beta testid="renewal-admin-beta" /></div>
+          <div className="flex items-center gap-2"><CalendarClock className="w-4 h-4 text-orange-300" /><h2 className="font-mono text-sm font-semibold">Reseller renewal cards</h2><Beta testid="renewal-admin-beta" /></div>
           <p className="text-[11px] text-slate-500 mt-0.5">Each reseller's own card for his clients whose subscription ends soon (Settings &gt; Status videos &gt; Subscription expiring soon), instead of the server's message. Turn one off and his clients get the server's message.</p>
         </div>
         {opts && <FeatureSwitch opts={opts} onChange={(o) => { put(o); load(); }} />}
@@ -372,8 +372,8 @@ export function AdminRenewalCards({ onOptions }) {
         {rows && rows.length === 0 && <p className="px-4 py-3 border-t border-white/5 text-xs text-slate-500" data-testid="renewal-admin-empty">No reseller has made a card yet.</p>}
         {(rows || []).map((r) => <AdminRow key={r.id} r={r} reload={load} />)}
       </Card>
-      <p className="text-xs text-slate-400 flex items-center gap-1.5" data-testid="renewal-mine-link"><ShieldCheck className="w-3.5 h-3.5 text-blue-300" />Your own card, for the clients without a reseller:
-        <Link to="/account?tab=renewal" className="text-blue-300 hover:text-blue-200 underline underline-offset-2" data-testid="renewal-mine-open">My Account &gt; Renewal Card</Link></p>
+      <p className="text-xs text-slate-400 flex items-center gap-1.5" data-testid="renewal-mine-link"><ShieldCheck className="w-3.5 h-3.5 text-orange-300" />Your own card, for the clients without a reseller:
+        <Link to="/account?tab=renewal" className="text-orange-300 hover:text-orange-200 underline underline-offset-2" data-testid="renewal-mine-open">My Account &gt; Renewal Card</Link></p>
     </div>
   );
 }

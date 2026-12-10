@@ -59,7 +59,7 @@ function RiskRow({ x, i }) {
       <div className="flex items-start gap-2">
         <L.icon className={cx("w-3.5 h-3.5 mt-0.5 shrink-0", L.text)} />
         <span className="flex-1 text-slate-100">{x.title}</span>
-        {x.new && <span className="text-[10px] px-1.5 rounded bg-blue-500/20 text-blue-200" data-testid={`module-risk-new-${i}`}>new</span>}
+        {x.new && <span className="text-[10px] px-1.5 rounded bg-orange-500/20 text-orange-200" data-testid={`module-risk-new-${i}`}>new</span>}
         <span className="font-mono text-[10px] text-slate-500 whitespace-nowrap">{x.file}{x.line ? `:${x.line}` : ""}{x.count > 1 ? ` · ${x.count}×` : ""}</span>
       </div>
       {x.excerpt && <pre className="mt-1 ml-5 text-[10.5px] font-mono text-slate-400 whitespace-pre-wrap break-all">{x.excerpt}</pre>}
@@ -110,7 +110,7 @@ export function Report({ rv }) {
       <div className="text-[12px] text-slate-400 space-y-0.5">
         <div className="text-sm text-slate-100 font-medium">{m.name} <span className="font-mono text-[11px] text-slate-500">{rv.installed ? `v${rv.installed} → ` : ""}v{m.version}</span></div>
         <div data-testid="module-review-creator">{m.author ? <Creator name={m.author} url={m.author_url} /> : <span className="text-[11px] text-slate-500">Creator not given in the module</span>}</div>
-        <div>{m.source === "github" ? <a href={ghUrl(m.repo)} target="_blank" rel="noreferrer" className="text-blue-300">github.com/{m.repo}</a> : "Sent as a .zip"} · {r.files} files{m.description ? ` · ${m.description}` : ""}</div>
+        <div>{m.source === "github" ? <a href={ghUrl(m.repo)} target="_blank" rel="noreferrer" className="text-orange-300">github.com/{m.repo}</a> : "Sent as a .zip"} · {r.files} files{m.description ? ` · ${m.description}` : ""}</div>
       </div>
       <Verdict r={r} />
       {rv.diff && <Changes d={rv.diff} />}

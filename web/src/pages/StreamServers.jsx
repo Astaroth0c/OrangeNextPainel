@@ -40,7 +40,7 @@ export function ServerTree({ value, set, lookups }) {
   const branch = (id, depth) => (
     <Fragment key={id}>
       <div className="flex items-center gap-1.5 text-[11px] font-mono" style={{ paddingLeft: depth * 18 }} data-testid={`tree-node-${id}`}>
-        <ArrowRight className="w-3 h-3 text-slate-600" /><Server className="w-3 h-3 text-blue-300" /><span className="text-slate-200">{name(id)}</span>
+        <ArrowRight className="w-3 h-3 text-slate-600" /><Server className="w-3 h-3 text-orange-300" /><span className="text-slate-200">{name(id)}</span>
         {Number(value.archive_server_id) === id && value.tv_archive && <span className="text-[10px] text-amber-300">· records timeshift</span>}
       </div>
       {children(id).map((c) => branch(c, depth + 1))}
@@ -54,7 +54,7 @@ export function ServerTree({ value, set, lookups }) {
           const on = sel.includes(s.id);
           return (
             <button type="button" key={s.id} onClick={() => toggle(s.id)} data-testid={`server-pick-${s.id}`}
-              className={`px-2 py-1 rounded text-[11px] border transition-colors ${on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400 hover:text-slate-200"}`}>
+              className={`px-2 py-1 rounded text-[11px] border transition-colors ${on ? "bg-orange-600/25 border-orange-500/50 text-orange-200" : "border-white/10 text-slate-400 hover:text-slate-200"}`}>
               {s.name}{s.role === "main" ? " (main)" : ""}
             </button>
           );

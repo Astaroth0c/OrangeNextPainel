@@ -36,7 +36,7 @@ export function CardPreview({ value }) {
 }
 
 const Chip = ({ label, onRemove, testid }) => (
-  <span className="inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded bg-blue-600/15 border border-blue-500/30 text-[11px] text-blue-100" data-testid={testid}>
+  <span className="inline-flex items-center gap-1 h-6 pl-2 pr-1 rounded bg-orange-600/15 border border-orange-500/30 text-[11px] text-orange-100" data-testid={testid}>
     {label}<button type="button" onClick={onRemove} className="p-0.5 hover:text-white" data-testid={`${testid}-remove`}><X className="w-3 h-3" /></button>
   </span>
 );
@@ -105,7 +105,7 @@ export function Reach({ r, testid }) {
     <div className="space-y-1.5 text-xs" data-testid={testid}>
       <div className="flex flex-wrap gap-x-5 gap-y-1 font-mono">
         <span className="text-slate-300">Viewers: <b data-testid={`${testid}-viewers`}>{r.viewers}</b></span>
-        <span className="text-blue-200">Card on live: <b data-testid={`${testid}-live`}>{r.live}</b></span>
+        <span className="text-orange-200">Card on live: <b data-testid={`${testid}-live`}>{r.live}</b></span>
         <span className="text-amber-200">MAG message: <b data-testid={`${testid}-mag`}>{r.mag}</b></span>
         {r.engine && <span className="text-emerald-300">Shown: <b data-testid={`${testid}-shown`}>{eng.shown || 0}</b> · back to live: <b data-testid={`${testid}-ended`}>{eng.ended || 0}</b></span>}
       </div>
@@ -311,7 +311,7 @@ export default function Cards() {
       <Confirm open={ask} title="Send this card now?" onCancel={() => setAsk(false)} onConfirm={send}
         message={`The viewers chosen see the card for ${Number(card.secs) || 15} seconds on live channels; MAG boxes on a film or a series get the message.`} />
       <Card data-testid="card-history">
-        <div className="flex items-center gap-2 px-4 py-3"><Megaphone className="w-4 h-4 text-blue-300" /><h2 className="font-mono text-sm font-semibold">Sent cards</h2><span className="text-[11px] text-slate-500" data-testid="card-history-hint">the last 5; the pictures leave the servers once shown</span></div>
+        <div className="flex items-center gap-2 px-4 py-3"><Megaphone className="w-4 h-4 text-orange-300" /><h2 className="font-mono text-sm font-semibold">Sent cards</h2><span className="text-[11px] text-slate-500" data-testid="card-history-hint">the last 5; the pictures leave the servers once shown</span></div>
         {hist.length === 0 ? <p className={cx("px-4 pb-4 text-xs text-slate-500")} data-testid="card-history-empty">No card sent yet.</p> : hist.map((c) => <HistoryRow key={c.id} c={c} />)}
       </Card>
     </div>

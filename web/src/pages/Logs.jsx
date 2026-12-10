@@ -21,7 +21,7 @@ const details = (d) => {
 
 export const activityCols = [
   { key: "created_at", label: "Time", render: (r) => <span className="font-mono text-slate-400">{fmt.dateTime(r.created_at)}</span> },
-  { key: "actor_name", label: "By", render: (r) => <span className="font-mono text-blue-300">{r.actor_name || "system"}</span> },
+  { key: "actor_name", label: "By", render: (r) => <span className="font-mono text-orange-300">{r.actor_name || "system"}</span> },
   { key: "action", label: "Action", render: (r) => <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-200">{r.action}</span> },
   { key: "target", label: "Target", render: (r) => <Go to={targetLink(r)} testid={`log-target-${r.id}`} className="text-slate-400">{r.target_type}{r.target_id ? ` #${r.target_id}` : ""}</Go> },
   { key: "details", label: "Details", className: "max-w-[420px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-500" title={JSON.stringify(r.details)}>{details(r.details)}</span> },
@@ -30,7 +30,7 @@ export const activityCols = [
 
 export const creditCols = (showReseller, linked = true) => [
   { key: "created_at", label: "Time", render: (r) => <span className="font-mono text-slate-400">{fmt.dateTime(r.created_at)}</span> },
-  ...(showReseller ? [{ key: "reseller", label: "Reseller", render: (r) => <Go to={linked ? `/resellers?open=${r.reseller_id}` : null} testid={`ledger-reseller-${r.id}`} className="font-mono text-blue-300">{r.reseller}</Go> }] : []),
+  ...(showReseller ? [{ key: "reseller", label: "Reseller", render: (r) => <Go to={linked ? `/resellers?open=${r.reseller_id}` : null} testid={`ledger-reseller-${r.id}`} className="font-mono text-orange-300">{r.reseller}</Go> }] : []),
   { key: "delta", label: "Change", render: (r) => <span className={cx("font-mono font-semibold", Number(r.delta) >= 0 ? "text-emerald-300" : "text-rose-300")}>{Number(r.delta) >= 0 ? "+" : ""}{fmt.credits(r.delta)}</span> },
   { key: "balance_after", label: "Balance", render: (r) => <span className="font-mono">{fmt.credits(r.balance_after)}</span> },
   { key: "reason", label: "Reason", render: (r) => <span className="text-slate-300">{r.reason}</span> },
@@ -38,7 +38,7 @@ export const creditCols = (showReseller, linked = true) => [
 
 export const connCols = (linked) => [
     { key: "ended_at", label: "Ended", render: (r) => <span className="font-mono text-slate-400">{fmt.dateTime(r.ended_at)}</span> },
-    { key: "username", label: "Line", render: (r) => <Go to={linked && r.username ? `/lines?open=${r.line_id}` : null} testid={`connlog-line-${r.id}`} className="font-mono text-blue-300">{r.username || `#${r.line_id}`}</Go> },
+    { key: "username", label: "Line", render: (r) => <Go to={linked && r.username ? `/lines?open=${r.line_id}` : null} testid={`connlog-line-${r.id}`} className="font-mono text-orange-300">{r.username || `#${r.line_id}`}</Go> },
     { key: "content_name", label: "Watched", render: (r) => <span><span className="text-[10px] uppercase tracking-wider text-slate-500 mr-1.5">{r.kind}</span>
       <Go to={!linked ? null : r.kind === "live" ? `/streams?open=${r.content_id}` : r.kind === "movie" ? `/movies?open=${r.content_id}` : null} testid={`connlog-content-${r.id}`}>{r.content_name}</Go></span> },
     { key: "duration_s", label: "Duration", render: (r) => <span className="font-mono">{fmt.dur(r.duration_s)}</span> },
@@ -117,7 +117,7 @@ export default function Logs() {
         <div className="flex flex-wrap items-center gap-2 p-3 border-b border-white/10">
           {Object.entries(TABS).map(([k, [l]]) => (
             <button key={k} data-testid={`logs-tab-${k}`} onClick={() => setTab(k)}
-              className={cx("px-3 h-8 rounded-md text-xs font-medium transition-colors", tab === k ? "bg-blue-600/20 text-blue-200" : "text-slate-400 hover:text-slate-200 hover:bg-white/5")}>{l}</button>
+              className={cx("px-3 h-8 rounded-md text-xs font-medium transition-colors", tab === k ? "bg-orange-600/20 text-orange-200" : "text-slate-400 hover:text-slate-200 hover:bg-white/5")}>{l}</button>
           ))}
         </div>
         <LogTable key={tab} base="/admin/logs" kind={tab} columns={TABS[tab][1]} filters={FILTERS[tab]} lookups={lk} testid="logs" />

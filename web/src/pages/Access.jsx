@@ -13,8 +13,8 @@ const groupOpts = (admin) => (l) => (l.groups || []).filter((g) => !!g.is_admin 
 
 function Check({ on, set, label, hint, testid }) {
   return (
-    <label className={cx("flex items-start gap-2 rounded-md border px-2.5 py-2 cursor-pointer transition-colors", on ? "border-blue-500/40 bg-blue-600/10" : "border-white/10 hover:border-white/20")}>
-      <input type="checkbox" className="accent-blue-500 mt-0.5" checked={on} onChange={() => set(!on)} data-testid={testid} />
+    <label className={cx("flex items-start gap-2 rounded-md border px-2.5 py-2 cursor-pointer transition-colors", on ? "border-orange-500/40 bg-orange-600/10" : "border-white/10 hover:border-white/20")}>
+      <input type="checkbox" className="accent-orange-500 mt-0.5" checked={on} onChange={() => set(!on)} data-testid={testid} />
       <span><span className="block text-xs text-slate-200">{label}</span>{hint && <span className="block text-[10px] text-slate-500">{hint}</span>}</span>
     </label>
   );
@@ -59,7 +59,7 @@ export function Groups() {
             {[[true, "Admin group"], [false, "Reseller group"]].map(([x, l]) => (
               <button type="button" key={l} disabled={!!v.id && v.members > 0} data-testid={`group-type-${x ? "admin" : "reseller"}`}
                 onClick={() => { set("is_admin", x); set("permissions", []); }}
-                className={cx("px-3 h-8 rounded-md text-xs border disabled:opacity-60", !!v.is_admin === x ? "bg-blue-600/20 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400")}>{l}</button>
+                className={cx("px-3 h-8 rounded-md text-xs border disabled:opacity-60", !!v.is_admin === x ? "bg-orange-600/20 border-orange-500/50 text-orange-200" : "border-white/10 text-slate-400")}>{l}</button>
             ))}
           </div>) },
         { key: "permissions", label: "Permissions", type: "custom", render: (v, set) => <PermGrid v={v} set={set} /> },
@@ -102,7 +102,7 @@ export function Admins() {
         { key: "notes", label: "Notes", type: "textarea" },
       ]}
       columns={[
-        { key: "username", label: "Username", render: (r) => <span className="font-mono text-blue-300">{r.username}{r.id === user.id && <span className="ml-1.5 text-[10px] text-slate-500">(you)</span>}</span> },
+        { key: "username", label: "Username", render: (r) => <span className="font-mono text-orange-300">{r.username}{r.id === user.id && <span className="ml-1.5 text-[10px] text-slate-500">(you)</span>}</span> },
         { key: "group_name", label: "Group", render: (r) => <span data-testid={`admin-group-${r.id}`}>{r.group_name}</span> },
         { key: "enabled", label: "State", render: (r) => <Status value={r.enabled ? "enabled" : "disabled"} /> },
         { key: "last_login", label: "Last login", render: (r) => <span className="font-mono text-slate-500">{r.last_login ? new Date(r.last_login).toLocaleString() : "—"}</span> },
@@ -140,7 +140,7 @@ export function AccessCodes() {
           { key: "notes", label: "Notes", type: "textarea" },
         ]}
         columns={[
-          { key: "code", label: "Address", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-blue-300" data-testid={`access-url-${r.id}`}>{url(r.code)}</span><CopyBtn text={url(r.code)} what="Address" testid={`copy-access-${r.id}`} /></span> },
+          { key: "code", label: "Address", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-orange-300" data-testid={`access-url-${r.id}`}>{url(r.code)}</span><CopyBtn text={url(r.code)} what="Address" testid={`copy-access-${r.id}`} /></span> },
           { key: "kind", label: "For", render: (r) => <span className="capitalize">{r.kind === "admin" ? "Administrators" : "Resellers"}</span> },
           { key: "groups", label: "Groups", render: (r) => <span className="text-slate-400">{(r.group_ids || []).length ? (r.group_ids || []).map((g) => (lk.groups || []).find((x) => x.id === g)?.name || g).join(", ") : "All"}</span> },
           { key: "whitelist", label: "IPs", render: (r) => <span className="font-mono text-slate-400">{r.whitelist ? r.whitelist.split(/[\s,;]+/).filter(Boolean).length : "Any"}</span> },

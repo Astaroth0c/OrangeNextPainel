@@ -23,7 +23,7 @@ function MarketItem({ e, full, onInstall, onUpdate }) {
           ? full && <Button variant="primary" icon={ShieldCheck} loading={busy} onClick={() => run(() => onInstall(e))} data-testid={`market-install-${e.id}`}>Install</Button>
           : <span className="text-[11px] text-emerald-300 inline-flex items-center gap-1" data-testid={`market-installed-${e.id}`}><CheckCircle2 className="w-3.5 h-3.5" />Installed v{e.installed}</span>}
         {e.update_available && full && <Button icon={ArrowUpCircle} loading={busy} onClick={() => run(() => onUpdate(e))} data-testid={`market-update-${e.id}`}>Update to v{e.version}</Button>}
-        <a href={ghUrl(e.repo)} target="_blank" rel="noreferrer" className="text-[11px] text-blue-300 hover:underline inline-flex items-center gap-1" data-testid={`market-repo-${e.id}`}>{e.repo}<ExternalLink className="w-3 h-3" /></a>
+        <a href={ghUrl(e.repo)} target="_blank" rel="noreferrer" className="text-[11px] text-orange-300 hover:underline inline-flex items-center gap-1" data-testid={`market-repo-${e.id}`}>{e.repo}<ExternalLink className="w-3 h-3" /></a>
       </div>
     </div>
   );
@@ -37,7 +37,7 @@ export function ModuleMarket({ rows, full, onReview }) {
   const update = (e) => api(`/admin/modules/${e.module_id}/update`, { method: "POST" }).then(onReview).catch((x) => toast(x.message, "err"));
   return (
     <Card className="mt-4 p-4" data-testid="module-market">
-      <div className="flex items-center gap-2 mb-1"><Store className="w-5 h-5 text-blue-300" /><span className="text-sm font-medium text-slate-100">Module market</span></div>
+      <div className="flex items-center gap-2 mb-1"><Store className="w-5 h-5 text-orange-300" /><span className="text-sm font-medium text-slate-100">Module market</span></div>
       <p className="text-[11px] text-slate-500 mb-3">Modules made by the community. Each one is checked before install, like any module; the panel shows when its creator publishes a new version.</p>
       {!list ? <p className="text-xs text-slate-500">Loading…</p> : list.length === 0 ? <p className="text-xs text-slate-500" data-testid="market-empty">The market cannot be read right now.</p>
         : <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">{list.map((e) => <MarketItem key={e.id} e={e} full={full} onInstall={install} onUpdate={update} />)}</div>}

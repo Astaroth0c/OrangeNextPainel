@@ -299,7 +299,7 @@ export default function Security() {
       <Checkup />
       <div className="grid lg:grid-cols-3 gap-4"><Activity s={s} /><TopIps s={s} ban={ban} unban={unban} /></div>
       <Card data-testid="security-log">
-        <div className="px-4 pt-4"><H2 icon={ShieldAlert} tone="text-blue-300">Security log</H2></div>
+        <div className="px-4 pt-4"><H2 icon={ShieldAlert} tone="text-orange-300">Security log</H2></div>
         <LogTable key={tick} base="/admin/security" kind="events" columns={COLS} filters={FILTERS} lookups={lk} testid="security" />
       </Card>
       <div className="grid lg:grid-cols-5 gap-4 items-start">

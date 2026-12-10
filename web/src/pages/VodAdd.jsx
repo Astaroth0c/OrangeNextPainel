@@ -17,7 +17,7 @@ function NewInline({ label, create, testid }) {
     if (!name?.trim()) return setName(null);
     try { await create(name.trim()); setName(null); } catch (e) { toast(e.message, "err"); }
   };
-  if (name === null) return <button type="button" className="text-[11px] text-blue-300 hover:text-blue-200 inline-flex items-center gap-1" onClick={() => setName("")} data-testid={`${testid}-new-btn`}><Plus className="w-3 h-3" />{label}</button>;
+  if (name === null) return <button type="button" className="text-[11px] text-orange-300 hover:text-orange-200 inline-flex items-center gap-1" onClick={() => setName("")} data-testid={`${testid}-new-btn`}><Plus className="w-3 h-3" />{label}</button>;
   return (
     <div className="flex items-center gap-1.5">
       <Input autoFocus className="h-7 w-48 text-xs" value={name} placeholder={label} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); ok(); } if (e.key === "Escape") setName(null); }} data-testid={`${testid}-new-input`} />
@@ -49,7 +49,7 @@ export function BouquetsPick({ res, id, value, set, lookups, reload }) {
       <div className="flex flex-wrap gap-1.5">
         {list.map((b) => { const on = cur.includes(b.id); return (
           <button type="button" key={b.id} onClick={() => set(on ? cur.filter((x) => x !== b.id) : [...cur, b.id])} data-testid={`field-bouquet_ids-opt-${b.id}`}
-            className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{b.name}</button>); })}
+            className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-orange-600/25 border-orange-500/50 text-orange-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{b.name}</button>); })}
         {!list.length && <span className="text-[11px] text-slate-500">No bouquet yet</span>}
       </div>
       <NewInline label="New bouquet" testid="field-bouquet_ids" create={async (name) => { const b = await api("/admin/bouquets", { method: "POST", body: { name } }); setAdded((a) => [...a, b]); set([...cur, b.id]); reload?.(); }} />
@@ -171,7 +171,7 @@ export function M3uImport({ lookups, onDone, trigger }) {
           <div className="space-y-1"><div className="text-[11px] text-slate-400">Also add them to these bouquets</div>
             <div className="flex flex-wrap gap-1.5">{(lookups.bouquets || []).map((b) => { const on = o.bouquet_ids.includes(b.id); return (
               <button type="button" key={b.id} onClick={() => setO({ ...o, bouquet_ids: on ? o.bouquet_ids.filter((x) => x !== b.id) : [...o.bouquet_ids, b.id] })} data-testid={`m3u-bouquet-${b.id}`}
-                className={cx("px-2 py-0.5 rounded text-[11px] border", on ? "bg-blue-600/25 border-blue-500/50 text-blue-200" : "border-white/10 text-slate-400")}>{b.name}</button>); })}</div></div>
+                className={cx("px-2 py-0.5 rounded text-[11px] border", on ? "bg-orange-600/25 border-orange-500/50 text-orange-200" : "border-white/10 text-slate-400")}>{b.name}</button>); })}</div></div>
           <div className="space-y-1"><div className="text-[11px] text-slate-400">Delivered by (none ticked: the main server)</div>
             <ServerChips servers={lookups.servers} value={o.server_ids} onChange={(x) => setO({ ...o, server_ids: x })} testid="m3u-servers" /></div>
           <Toggle checked={o.tmdb} onChange={(v) => setO({ ...o, tmdb: v })} label="Add the TMDB info (poster, plot, cast, seasons...)" testid="m3u-tmdb-toggle" />

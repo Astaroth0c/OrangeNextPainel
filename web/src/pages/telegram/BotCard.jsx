@@ -52,7 +52,7 @@ function Steps() {
     <ol className="grid sm:grid-cols-3 gap-2" data-testid="tg-steps">
       {s.map((t, i) => (
         <li key={i} className="flex gap-2 rounded-md border border-white/5 bg-white/[0.02] p-2.5 text-[11px] text-slate-400 leading-relaxed">
-          <span className="shrink-0 w-5 h-5 rounded-full bg-blue-600/20 text-blue-300 font-mono text-[10px] flex items-center justify-center">{i + 1}</span>{t}
+          <span className="shrink-0 w-5 h-5 rounded-full bg-orange-600/20 text-orange-300 font-mono text-[10px] flex items-center justify-center">{i + 1}</span>{t}
         </li>
       ))}
     </ol>
@@ -81,8 +81,8 @@ function ChatList({ chats, setChats, results }) {
 function Found({ found, chats, add }) {
   if (!found.length) return <p className="text-[11px] text-slate-500" data-testid="tg-found-empty">No chat found: send a message to your bot (or add it to your group), then click Find my chats again.</p>;
   return (
-    <div className="rounded-md border border-blue-500/20 bg-blue-500/5 p-3 space-y-2" data-testid="tg-found-list">
-      <p className="text-[11px] text-blue-200">Chats that wrote to the bot recently:</p>
+    <div className="rounded-md border border-orange-500/20 bg-orange-500/5 p-3 space-y-2" data-testid="tg-found-list">
+      <p className="text-[11px] text-orange-200">Chats that wrote to the bot recently:</p>
       {found.map((c) => (
         <div key={c.id} className="flex items-center gap-2 text-xs">
           <span className="flex-1 truncate text-slate-200">{c.name || c.id}<span className="ml-2 text-[11px] text-slate-500">{c.type} · {c.id}</span></span>
