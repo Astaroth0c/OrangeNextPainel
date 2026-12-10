@@ -14,11 +14,11 @@ public_get(Slug, Req) ->
     case enabled_store(Slug) of
         undefined -> np_util:err(Req, 404, <<"Store not found">>);
         S ->
-            Plans = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.credit_cost, x.name), '[]') FROM (SELECT id, name, duration_days, max_connections, "
-                               "credit_cost::float8 AS credit_cost FROM packages WHERE enabled AND NOT is_trial AND id = ANY($1::bigint[])) x",
-                               [plans(maps:get(<<"plan_ids">>, S))]),
+            {ok, PlansJ} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.credit_cost, x.name), '[]') FROM (SELECT id, name, duration_days, max_connections, "
+                                      "credit_cost::float8 AS credit_cost FROM packages WHERE enabled AND NOT is_trial AND id = ANY($1::bigint[])) x",
+                                      [plans(maps:get(<<"plan_ids">>, S))]),
             np_util:ok(Req, #{<<"slug">> => Slug, <<"name">> => store_name(S), <<"logo">> => maps:get(<<"logo">>, S, <<>>),
-                              <<"message">> => maps:get(<<"message">>, S, <<>>), <<"plans">> => Plans,
+                              <<"message">> => maps:get(<<"message">>, S, <<>>), <<"plans">> => json:decode(PlansJ),
                               <<"public_url">> => np_util:public_base(Req)})
     end.
 
@@ -41,7 +41,7 @@ order(Slug, B, R, Ip) ->
                 false -> np_util:err(R, 400, <<"Choose a valid plan">>);
                 true ->
                     Owner = owner_user(Oid),
-                    G = np_reseller:grp(Owner)#{<<"package_ids">> => PlanIds},
+                    G = (np_reseller:grp(Owner))#{<<"package_ids">> => PlanIds},
                     Name = limit(maps:get(<<"customer_name">>, B, <<>>), 80),
                     Contact = limit(maps:get(<<"customer_contact">>, B, <<>>), 120),
                     Notes = <<"Loja: ", Name/binary, (sep(Contact))/binary>>,
@@ -82,14 +82,14 @@ admin(<<"POST">>, [<<"settings">>], Req, U) ->
         E -> np_api:db_error(R, E)
     end;
 admin(<<"GET">>, [<<"orders">>], Req, U) ->
-    J = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.id DESC), '[]') FROM (SELECT o.id, o.customer_name, o.customer_contact, o.cost::float8 AS cost, o.ip, o.created_at, "
-                   "o.store_slug, p.name AS plan_name, l.username AS line_username, l.id AS line_id FROM store_orders o "
-                   "LEFT JOIN packages p ON p.id = o.plan_id LEFT JOIN lines l ON l.id = o.line_id "
-                   "WHERE o.owner_id = $1 LIMIT 200) x", [owner(U)]),
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.id DESC), '[]') FROM (SELECT o.id, o.customer_name, o.customer_contact, o.cost::float8 AS cost, o.ip, o.created_at, "
+                         "o.store_slug, p.name AS plan_name, l.username AS line_username, l.id AS line_id FROM store_orders o "
+                         "LEFT JOIN packages p ON p.id = o.plan_id LEFT JOIN lines l ON l.id = o.line_id "
+                         "WHERE o.owner_id = $1 LIMIT 200) x", [owner(U)]),
     np_util:ok(Req, J);
 admin(<<"GET">>, [<<"plans">>], Req, _U) ->
-    J = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.credit_cost, x.name), '[]') FROM (SELECT id, name, duration_days, trial_hours, max_connections, "
-                   "credit_cost::float8 AS credit_cost FROM packages WHERE enabled AND NOT is_trial) x", []),
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.credit_cost, x.name), '[]') FROM (SELECT id, name, duration_days, trial_hours, max_connections, "
+                         "credit_cost::float8 AS credit_cost FROM packages WHERE enabled AND NOT is_trial) x", []),
     np_util:ok(Req, J);
 admin(_, _, Req, _U) -> np_util:err(Req, 404, <<"Not found">>).
 
