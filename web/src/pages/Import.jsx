@@ -57,8 +57,8 @@ function Analysis({ info, kinds, setKinds }) {
     info.local_live > 0 && `${info.local_live} channel source(s) point to the old server itself (127.0.0.1): they will not play from NexPanel until you change them.`,
     info.local_vod > 0 && `${info.local_vod} movie / episode files are stored on the old servers: they are imported with their path but cannot play until the files are reachable from a NexPanel server.`,
     info.admins > 0 && `${info.admins} administrator account(s) are not imported: NexPanel keeps its own administrators.`,
-    (info.mag > 0 || info.enigma2 > 0) && `${info.mag || 0} MAG and ${info.enigma2 || 0} Enigma2 line(s) are imported as normal lines.`,
   ].filter(Boolean);
+  const boxes = (info.mag > 0 || info.enigma2 > 0) && `With the lines: ${info.mag || 0} MAG and ${info.enigma2 || 0} Enigma2 device(s), in MAG / Enigma2 devices (on their line).`;
   return (
     <div className="space-y-3" data-testid="import-analysis">
       <div className="text-[11px] text-slate-500" data-testid="import-version">Database found: <span className="font-mono text-slate-300" data-testid="import-db-found">{info.db}</span>{info.access ? <> · access <span className="font-mono text-slate-300">{info.access}</span></> : null} · <span className="font-mono text-slate-300">{info.version}</span>{info.clearkey ? ` · ${info.clearkey} ClearKey channel(s): keys move into each channel's ClearKey field` : ""}</div>
@@ -70,6 +70,7 @@ function Analysis({ info, kinds, setKinds }) {
           </label>
         ))}
       </div>
+      {boxes && <div className="text-[11px] text-slate-400" data-testid="import-devices-note">{boxes}</div>}
       {warn.map((w, i) => <div key={i} className="flex gap-2 text-[11px] text-amber-300/90" data-testid={`import-warning-${i}`}><AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />{w}</div>)}
     </div>
   );
@@ -140,7 +141,7 @@ function JobView({ id, onDone }) {
         {j.status === "running" && j.stage && <span className="text-xs text-blue-300" data-testid="import-job-stage">{STAGE[j.stage] || `Importing ${j.stage}…`}</span>}
       </div>
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
-        {KINDS.filter(([k]) => j.kinds.includes(k)).map(([k, label]) => {
+        {[...KINDS, ["mag", "MAG devices"], ["enigma2", "Enigma2 devices"]].filter(([k]) => j.kinds.includes(k) || ((k === "mag" || k === "enigma2") && j.counts?.[k])).map(([k, label]) => {
           const c = j.counts?.[k];
           return (
             <div key={k} className="rounded-md border border-white/10 px-2.5 py-2" data-testid={`import-job-count-${k}`}>

@@ -413,6 +413,9 @@ ALTER TABLE episodes ADD COLUMN IF NOT EXISTS server_id bigint REFERENCES server
 ALTER TABLE episodes ADD COLUMN IF NOT EXISTS watch_folder_id bigint REFERENCES watch_folders(id) ON DELETE SET NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS movies_local_file_key ON movies(server_id, source) WHERE server_id IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS episodes_local_file_key ON episodes(server_id, source) WHERE server_id IS NOT NULL;
+-- a link already added (the list imports): found without reading the whole table (hash: a link of any length)
+CREATE INDEX IF NOT EXISTS movies_source_hash ON movies USING hash (source);
+CREATE INDEX IF NOT EXISTS episodes_source_hash ON episodes USING hash (source);
 
 ALTER TABLE categories ADD COLUMN IF NOT EXISTS epg_source_id bigint REFERENCES epg_sources(id) ON DELETE SET NULL;
 ALTER TABLE streams ADD COLUMN IF NOT EXISTS epg_auto text NOT NULL DEFAULT '';

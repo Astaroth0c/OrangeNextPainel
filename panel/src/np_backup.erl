@@ -10,7 +10,8 @@
 -define(IDLE, 3 * 3600).
 %% only the tables the import reads are restored (logs and stats of the old panel are skipped)
 -define(TABLES, "streams,streams_categories,streams_options,streams_arguments,streams_servers,streams_series,streams_episodes,"
-                "bouquets,users,users_groups,users_packages,lines,source_proxies,epg,providers,servers,proxy_relays,proxy_regions,settings,watch_folders,watch_categories").
+                "bouquets,users,users_groups,users_packages,lines,mag_devices,enigma2_devices,source_proxies,epg,providers,servers,proxy_relays,proxy_regions,settings,"
+                "watch_folders,watch_categories").
 
 start_link() -> gen_server:start_link({local, ?MODULE}, ?MODULE, [], []).
 

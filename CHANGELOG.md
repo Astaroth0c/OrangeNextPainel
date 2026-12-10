@@ -3,6 +3,35 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.1
+
+### Changed
+- **Adaptive quality (beta) measures like hls.js, dash.js and ExoPlayer**: the wait for a server's first byte is no
+  longer counted as bandwidth. It is measured apart (per segment: the whole wait when segments come one at a time,
+  overlapping when several download at once) and taken off the segment's time when choosing a quality (dash.js
+  ThroughputRule, hls.js fetch time). A source behind a proxy that answers late no longer looks like a slow link, and
+  a low quality's small segments no longer keep the channel down there when the link carries more. The quality-change
+  message shows the wait ("0.7 s waiting for each segment") when there is one.
+- **Back up after 30 s** of stable bandwidth instead of a minute (a quality whose downloads failed stays excluded for
+  a minute, like ExoPlayer). Going up no longer waits for downloads to be fast when the buffer is full: the server's
+  wait is already in the estimate.
+- **The admin's buffer decides when the quality may go down**: under half of the DASH buffer set in Settings (or the
+  live delay profile's, Auto's for each channel), instead of a fixed 25 s. With 120 s, a link that no longer carries
+  the quality makes it go down at 60 s ready (time left to fill the buffer again); a short cut the buffer covers
+  changes nothing. A single pause of the link no longer takes the quality down while the buffer holds; repeated
+  pauses still count. "Almost empty" (one more step down at once) stays 8 s, the time to the next decision (a quarter
+  of a buffer under 32 s), like hls.js and dash.js whose emergency rules are a time, not a share of the buffer.
+
+### Fixed
+- **Import list: lists over 80 MB** stopped while reading, without an error (the page sent the list inside a JSON of
+  at most 32 MB, the reading took over two minutes and the connection was cut). The file / pasted list is now sent as
+  it is (up to 512 MB, a clear error above), read about 5x faster (a 97.8 MB list of 345,000 items: 11 s), its lines
+  in Latin-1 read too. The items stay on the panel for an hour: the page gets them without their links and imports the
+  ticked ones by parts of 5,000 with a progress bar (345,000 items: about 16 s). Ticking a list of this size no
+  longer freezes the page. Links already added are found by an index (`movies_source_hash`, `episodes_source_hash`).
+- **XC VM backup import: MAG and Enigma2 devices** now go to MAG & Enigma2 (on their line, with their lock and device
+  ids) instead of staying plain lines.
+
 ## 1.6.0 (beta features)
 
 ### Added

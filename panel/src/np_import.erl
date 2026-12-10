@@ -236,8 +236,15 @@ step(<<"watch">>, #{conn := C, cmd := Cmd, prefix := P, job := Id}) ->
                       integer_to_binary(length(Rows) - length(Clean)), " skipped (server not in NexPanel); genres mapped: ", integer_to_binary(G)]);
         {error, E} -> throw({source, iolist_to_binary(["watch folders: ", E])})
     end;
+%% lines, then their boxes: MAG (mag_devices) and Enigma2 (enigma2_devices) go to MAG / Enigma2 devices, on their line
+step(<<"lines">>, Ctx = #{tables := Ts}) ->
+    rows(<<"lines">>, Ctx),
+    _ = [rows(K, Ctx) || {K, T} <- [{<<"mag">>, <<"mag_devices">>}, {<<"enigma2">>, <<"enigma2_devices">>}], lists:member(T, Ts)],
+    ok;
+step(K, Ctx) -> rows(K, Ctx).
+
 %% one kind: stream the source rows, transform, upsert by batch
-step(K, Ctx = #{conn := C, cmd := Cmd, prefix := P, job := Id}) ->
+rows(K, Ctx = #{conn := C, cmd := Cmd, prefix := P, job := Id}) ->
     {Sql, Tr, Pg, Table} = spec(K, Ctx),
     F = fun(Rows, {R0, N0, S0, All}) ->
             Clean = [X || Row <- Rows, X <- [safe_tr(Tr, Row, P)], X =/= skip],
@@ -259,9 +266,16 @@ why_skip(_, 0) -> <<>>;
 why_skip(<<"episodes">>, _) -> <<" (same season and episode twice in the series, or series missing)">>;
 why_skip(<<"groups">>, _) -> <<" (administrator groups are not imported)">>;
 why_skip(K, _) when K =:= <<"lines">>; K =:= <<"resellers">> -> <<" (username already used in NexPanel)">>;
+why_skip(K, _) when K =:= <<"mag">>; K =:= <<"enigma2">> -> <<" (line not imported, MAC address not valid, or already used in NexPanel)">>;
 why_skip(_, _) -> <<" (incomplete in the source)">>.
 
 safe_tr(Tr, Row, P) -> try Tr(Row, P) catch _:_ -> skip end.
+
+box_mac(V) ->
+    case np_devices:mac(V) of
+        bad -> try np_devices:mac(base64:decode(V)) catch _:_ -> bad end;
+        M -> M
+    end.
 
 %% small kinds keep their rows for a second pass (parents, sub-groups)
 keep(K, Clean, All) when K =:= <<"groups">>; K =:= <<"resellers">> -> All ++ Clean;
@@ -603,7 +617,38 @@ spec(<<"lines">>, #{conn := C, cmd := Cmd}) ->
      "  lock_ip, lock_ua, notes, admin_notes, is_restreamer, isp_lock, last_ip, created_at, forced_country, import_ref) "
      "SELECT y.username, y.password, y.oid, y.pid, CASE WHEN y.exp > 0 THEN to_timestamp(y.exp) END, y.mc, y.bids, y.fmts, y.trial, y.enabled, coalesce(y.locked, false), "
      "  y.ip, y.ua, y.notes, coalesce(y.anotes, ''), coalesce(y.rs, false), coalesce(y.isp, false), y.lastip, CASE WHEN y.created > 0 THEN to_timestamp(y.created) ELSE now() END, coalesce(y.fc, ''), y.ref FROM y "
-     "WHERE NOT EXISTS (SELECT 1 FROM lines l WHERE l.import_ref = y.ref OR l.username = y.username) ON CONFLICT DO NOTHING", "lines"}.
+     "WHERE NOT EXISTS (SELECT 1 FROM lines l WHERE l.import_ref = y.ref OR l.username = y.username) ON CONFLICT DO NOTHING", "lines"};
+
+%% the boxes of the lines: MAG MAC addresses are base64 in XC VM / XUI, Enigma2 ones plain; the serial and device ids
+%% only when the box is locked (an unlocked box may be replaced, as there)
+spec(K, #{conn := C, cmd := Cmd}) when K =:= <<"mag">>; K =:= <<"enigma2">> ->
+    T = case K of <<"mag">> -> "mag_devices"; _ -> "enigma2_devices" end,
+    Cols = src_cols(C, Cmd, T),
+    O = fun(Key, Col) -> [", '", Key, "', ", opt(Cols, Col)] end,
+    Extra = case K of
+                <<"mag">> -> [O("sn", "sn"), O("did", "device_id"), O("did2", "device_id2"), O("hw", "hw_version"), O("ip", "ip"),
+                              O("stb", "stb_type"), O("img", "image_version"), O("ver", "ver")];
+                _ -> [O("ip", "public_ip")]
+            end,
+    {["SELECT JSON_OBJECT('uid', user_id, 'mac', mac", O("lock", "lock_device"), O("mm", "modem_mac"), Extra, ") FROM ", T, " ORDER BY user_id"],
+     fun(R, P) ->
+         Mac = box_mac(s(R, <<"mac">>)),
+         Mac =:= bad andalso throw(skip),
+         Lock = int(g(R, <<"lock">>), 0) =:= 1,
+         L = fun(F) -> case Lock of true -> s(R, F); false -> <<>> end end,
+         #{<<"ref">> => ref(P, <<K/binary, ":", Mac/binary>>), <<"kind">> => K, <<"lref">> => ref(P, g(R, <<"uid">>)), <<"mac">> => Mac, <<"lock">> => Lock,
+           <<"sn">> => L(<<"sn">>), <<"did">> => L(<<"did">>), <<"did2">> => L(<<"did2">>), <<"hw">> => L(<<"hw">>), <<"mm">> => s(R, <<"mm">>),
+           <<"ip">> => s(R, <<"ip">>),
+           <<"info">> => maps:filter(fun(_, V) -> V =/= <<>> end, #{<<"stb_type">> => s(R, <<"stb">>), <<"image_version">> => s(R, <<"img">>), <<"version">> => s(R, <<"ver">>)})}
+     end,
+     "WITH x AS (SELECT * FROM jsonb_to_recordset($1::text::jsonb) AS x(ref text, kind text, lref text, mac text, lock boolean, sn text, did text, did2 text, "
+     "  hw text, mm text, ip text, info jsonb)), "
+     "y AS (SELECT x.*, l.id AS lid FROM x JOIN lines l ON l.import_ref = x.lref), "
+     "u AS (UPDATE devices d SET lock_device = y.lock FROM y WHERE d.import_ref = y.ref RETURNING d.id) "
+     "INSERT INTO devices(kind, line_id, mac, lock_device, sn, device_id, device_id2, hw_version, modem_mac, ip, info, import_ref) "
+     "SELECT y.kind, y.lid, y.mac, y.lock, coalesce(y.sn, ''), coalesce(y.did, ''), coalesce(y.did2, ''), coalesce(y.hw, ''), coalesce(y.mm, ''), "
+     "  coalesce(y.ip, ''), coalesce(y.info, '{}'), y.ref FROM y "
+     "WHERE NOT EXISTS (SELECT 1 FROM devices d WHERE d.import_ref = y.ref OR (d.kind = y.kind AND d.mac = y.mac) OR d.line_id = y.lid) ON CONFLICT DO NOTHING", "devices"}.
 
 %% generic "update what was imported before, insert the rest" for flat tables
 up(Table, Cols, Set, InsCols, InsVals) ->

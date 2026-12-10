@@ -1161,8 +1161,10 @@ func shortErr(err error) error {
 func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData func()) error {
 	defer h.hlsTarget.Store(0)
 	cl := chanClient(c.Proxy, c.ID)
-	// getW: u's body; watch (optional) sees the bytes as they come (read, total -1 unknown, elapsed) and can give up
-	getW := func(u string, watch func(int, int64, time.Duration) bool) ([]byte, string, error) {
+	// getW: u's body; watch (optional) sees the bytes as they come (read, total -1 unknown, elapsed, since the first
+	// byte) and can give up; wait: when the first byte came after the request
+	var wait time.Duration
+	getW := func(u string, watch func(int, int64, time.Duration, time.Duration) bool) ([]byte, string, error) {
 		req, err := newUpstreamReq("GET", u, c)
 		if err != nil {
 			return nil, "", err
@@ -1193,8 +1195,13 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 			b = make([]byte, 0, resp.ContentLength)
 		}
 		buf := make([]byte, 32<<10)
+		var t1 time.Time
 		for {
 			n, err := resp.Body.Read(buf)
+			if n > 0 && t1.IsZero() {
+				t1 = time.Now()
+				wait = t1.Sub(t0)
+			}
 			b = append(b, buf[:n]...)
 			if err == io.EOF {
 				return b, resp.Request.URL.String(), nil
@@ -1205,7 +1212,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 			if len(b) > 64<<20 {
 				return nil, "", errors.New("segment over 64 MB")
 			}
-			if !watch(len(b), resp.ContentLength, time.Since(t0)) {
+			if !t1.IsZero() && !watch(len(b), resp.ContentLength, time.Since(t0), time.Since(t1)) {
 				return nil, "", errAbandon
 			}
 		}
@@ -1348,12 +1355,13 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 				sdur = time.Duration(s.dur * float64(time.Second))
 			}
 			t0 := time.Now()
+			wait = 0
 			down := -1 // adaptive quality gave this download up for that quality
 			fetch := get
 			if abr != nil && !first {
 				fetch = func(u string) ([]byte, string, error) {
-					return getW(u, func(n int, total int64, el time.Duration) bool {
-						down = abr.abandon(n, total, el, sdur)
+					return getW(u, func(n int, total int64, el, flow time.Duration) bool {
+						down = abr.abandon(n, total, el, flow, sdur)
 						return down < 0
 					})
 				}
@@ -1383,7 +1391,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 					return fmt.Errorf("segment: %w", err)
 				}
 				if abr != nil && !first {
-					if j := abr.next(0, took, sdur, pending, true); j >= 0 && switchTo(j, pending) {
+					if j := abr.next(0, wait, took, sdur, pending, true); j >= 0 && switchTo(j, pending) {
 						switched = true
 						break
 					}
@@ -1489,7 +1497,7 @@ func (h *Hub) pullHLS(ctx context.Context, src, at string, c *Content, onData fu
 				onData()
 			}
 			if abr != nil {
-				if j := abr.next(raw, took, sdur, pending, false); j >= 0 && switchTo(j, pending) {
+				if j := abr.next(raw, wait, took, sdur, pending, false); j >= 0 && switchTo(j, pending) {
 					switched = true
 					break
 				}

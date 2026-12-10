@@ -1,5 +1,5 @@
 -module(np_util).
--export([env/1, reply/3, reply/4, ok/2, err/3, body/1, raw_body/1, ip/1, ua/1, now/0, rand_str/1, int/1, int/2, bin/1,
+-export([env/1, reply/3, reply/4, ok/2, err/3, body/1, raw_body/1, raw_body/2, ip/1, ua/1, now/0, rand_str/1, int/1, int/2, bin/1,
          qs/1, qv/2, qv/3, enc/1, hash_pw/1, check_pw/2, legacy_pw/1, sha512_crypt/3, ctrl/2, internal_key/0, public_base/1, public_base/2, host_base/3, xml/1, sb/1, si/2, ss/1, ip_in/2, geo_hdr/2, same_ip/2, safe_url/1, same/2]).
 
 sb(K) -> np_db:setting(K) =:= true.
@@ -59,12 +59,13 @@ read_all(Req, Acc) ->
         {more, D, R} -> read_all(R, <<Acc/binary, D/binary>>)
     end.
 
-%% an upload chunk as sent (no JSON), up to 32 MB
-raw_body(Req) -> raw_body(Req, [], 0).
-raw_body(Req, Acc, N) ->
+%% an upload chunk as sent (no JSON), up to 32 MB (or Max bytes)
+raw_body(Req) -> raw_body(Req, 32000000).
+raw_body(Req, Max) -> raw_body(Req, [], 0, Max).
+raw_body(Req, Acc, N, Max) ->
     case cowboy_req:read_body(Req, #{length => 8000000, period => 120000}) of
         {ok, D, R} -> {iolist_to_binary(lists:reverse([D | Acc])), R};
-        {more, D, R} when N + byte_size(D) < 32000000 -> raw_body(R, [D | Acc], N + byte_size(D));
+        {more, D, R} when N + byte_size(D) < Max -> raw_body(R, [D | Acc], N + byte_size(D), Max);
         {more, _, R} -> {too_big, R}
     end.
 

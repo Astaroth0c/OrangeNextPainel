@@ -1,5 +1,5 @@
 -module(np_vodadd).
--export([m3u_preview/1, m3u_import/3, list_preview/2, list_import/4, files/1, season_bulk/3, bouquets/2, set_bouquets/3, parse/1, container/2, containers/3, detect/1,
+-export([m3u_preview/1, m3u_import/3, list_preview/3, unstage/2, list_import/4, files/1, season_bulk/3, bouquets/2, set_bouquets/3, parse/1, container/2, containers/3, detect/1,
          browse/1, exists/1, folder_import/2, folder_preview/1, folder_items/1]).
 
 %% XC VM style ways to add movies and series: an M3U list (URL or pasted), a whole season at once, bouquets from the form
@@ -47,24 +47,39 @@ fetch(U) ->
 %% {Items, live channels skipped}; parse(Text, true): the live channels are items too (Content > Import list)
 parse(Text) -> parse(Text, false).
 parse(Text, Keep) ->
-    Lines = [string:trim(L) || L <- binary:split(Text, [<<"\r\n">>, <<"\n">>, <<"\r">>], [global])],
     put(np_m3u_live, Keep),
-    {Items, Live} = parse(Lines, undefined, [], 0),
-    {[I#{<<"n">> => N} || {N, I} <- lists:zip(lists:seq(1, length(Items)), Items)], Live}.
+    parse(Text, undefined, [], 0, 0).
 
-parse([], _, Acc, Live) -> {lists:reverse(Acc), Live};
-parse([<<"#EXTINF", _/binary>> = L | T], _, Acc, Live) -> parse(T, L, Acc, Live);
-parse([<<"#", _/binary>> | T], Inf, Acc, Live) -> parse(T, Inf, Acc, Live);
-parse([<<>> | T], Inf, Acc, Live) -> parse(T, Inf, Acc, Live);
-parse([Url | T], Inf, Acc, Live) ->
-    case item(Inf, Url) of
-        {live, I} ->
-            case get(np_m3u_live) of
-                true -> parse(T, undefined, [I | Acc], Live);
-                _ -> parse(T, undefined, Acc, Live + 1)
-            end;
-        skip -> parse(T, undefined, Acc, Live);
-        I -> parse(T, undefined, [I | Acc], Live)
+%% line by line (a list of a million lines is never held twice); the items are numbered (n) from 1
+parse(Text, Inf, Acc, Live, N) ->
+    case line(Text) of
+        eof -> {lists:reverse(Acc), Live};
+        {<<"#EXTINF", _/binary>> = L, T} -> parse(T, L, Acc, Live, N);
+        {<<"#", _/binary>>, T} -> parse(T, Inf, Acc, Live, N);
+        {<<>>, T} -> parse(T, Inf, Acc, Live, N);
+        {Url, T} ->
+            case item(Inf, Url) of
+                {live, I} ->
+                    case get(np_m3u_live) of
+                        true -> parse(T, undefined, [I#{<<"n">> => N + 1} | Acc], Live, N + 1);
+                        _ -> parse(T, undefined, Acc, Live + 1, N)
+                    end;
+                skip -> parse(T, undefined, Acc, Live, N);
+                I -> parse(T, undefined, [I#{<<"n">> => N + 1} | Acc], Live, N + 1)
+            end
+    end.
+
+line(<<>>) -> eof;
+line(B) ->
+    case binary:match(B, eol()) of
+        {P, L} -> {utf8(trim(binary:part(B, 0, P))), binary:part(B, P + L, byte_size(B) - P - L)};
+        nomatch -> {utf8(trim(B)), <<>>}
+    end.
+
+eol() ->
+    case persistent_term:get({?MODULE, eol}, undefined) of
+        undefined -> P = binary:compile_pattern([<<"\r\n">>, <<"\n">>, <<"\r">>]), persistent_term:put({?MODULE, eol}, P), P;
+        P -> P
     end.
 
 item(Inf, Url) ->
@@ -80,7 +95,7 @@ item1(Inf, Url) ->
     Ext = case filename:extension(Path) of <<".", X/binary>> -> string:lowercase(X); _ -> <<>> end,
     Display = case Inf of undefined -> filename:rootname(filename:basename(Path)); _ -> display(Inf) end,
     Name0 = case attr(Inf, "tvg-name") of <<>> -> Display; N -> N end,
-    Ep = re:run(Name0, "^(.*?)[\\s._\\-|]*[Ss](\\d{1,2})[\\s._\\-]*[Ee](\\d{1,3})", [{capture, all_but_first, binary}, unicode]),
+    Ep = re:run(Name0, rx(ep), [{capture, all_but_first, binary}]),
     IsMovie = binary:match(Path, <<"/movie/">>) =/= nomatch,
     IsLive = binary:match(Path, <<"/live/">>) =/= nomatch,
     Kind = if
@@ -105,23 +120,59 @@ item1(Inf, Url) ->
 
 display(Inf) ->
     %% text after the last comma that is outside quotes
-    case re:run(Inf, "^#EXTINF[^,]*?(?:\"[^\"]*\"[^,\"]*?)*,(.*)$", [{capture, all_but_first, binary}, unicode]) of
-        {match, [D]} -> string:trim(D);
+    case re:run(Inf, rx(display), [{capture, all_but_first, binary}]) of
+        {match, [D]} -> trim(D);
         _ -> <<>>
     end.
 
 attr(undefined, _) -> <<>>;
 attr(Inf, K) ->
-    case re:run(Inf, K ++ "=\"([^\"]*)\"", [{capture, all_but_first, binary}, caseless, unicode]) of
-        {match, [V]} -> string:trim(V);
+    case re:run(Inf, rx(K), [{capture, all_but_first, binary}]) of
+        {match, [V]} -> trim(V);
         _ -> <<>>
     end.
 
-clean(B) -> string:trim(re:replace(B, "[\\s._\\-|]+$", "", [{return, binary}, unicode])).
+clean(B) -> trim(re:replace(B, rx(clean), "", [{return, binary}])).
+
+%% a list of another encoding (Latin-1, Windows-1252): its lines with a byte that is not UTF-8 are read as Latin-1
+utf8(L) ->
+    case unicode:characters_to_binary(L) of
+        B when is_binary(B) -> L;
+        _ -> unicode:characters_to_binary(L, latin1)
+    end.
+
+%% a byte trim of the spaces (string:trim costs most of the time of a list of a million lines)
+-define(WS(C), (C =:= $\s orelse C =:= $\t orelse C =:= $\v orelse C =:= $\f orelse C =:= $\r orelse C =:= $\n)).
+trim(<<C, R/binary>>) when ?WS(C) -> trim(R);
+trim(B) -> trim_r(B, byte_size(B)).
+trim_r(_, 0) -> <<>>;
+trim_r(B, N) ->
+    case binary:at(B, N - 1) of
+        C when ?WS(C) -> trim_r(B, N - 1);
+        _ when N =:= byte_size(B) -> B;
+        _ -> binary:part(B, 0, N)
+    end.
+
+%% the list's patterns, compiled once (a list of hundreds of thousands of lines runs them millions of times)
+rx(K) ->
+    case persistent_term:get({?MODULE, rx, K}, undefined) of
+        undefined ->
+            {P, O} = case K of
+                         ep -> {"^(.*?)[\\s._\\-|]*[Ss](\\d{1,2})[\\s._\\-]*[Ee](\\d{1,3})", []};
+                         display -> {"^#EXTINF[^,]*?(?:\"[^\"]*\"[^,\"]*?)*,(.*)$", []};
+                         clean -> {"[\\s._\\-|]+$", []};
+                         year -> {"^(.+?)[\\s._\\-]*[\\(\\[]?((?:19|20)\\d\\d)[\\)\\]]?$", []};
+                         _ -> {K ++ "=\"([^\"]*)\"", [caseless]}
+                     end,
+            {ok, MP} = re:compile(P, [unicode | O]),
+            persistent_term:put({?MODULE, rx, K}, MP),
+            MP;
+        MP -> MP
+    end.
 
 %% "Title (2019)" / "Title 2019" -> {Title, 2019}
 year(N) ->
-    case re:run(N, "^(.+?)[\\s._\\-]*[\\(\\[]?((?:19|20)\\d\\d)[\\)\\]]?$", [{capture, all_but_first, binary}, unicode]) of
+    case re:run(N, rx(year), [{capture, all_but_first, binary}]) of
         {match, [T, Y]} -> {clean(T), binary_to_integer(Y)};
         _ -> {N, null}
     end.
@@ -178,8 +229,10 @@ vod_import(B, Items) ->
 
 %% ---- Content > Import list: live channels, movies and series of one M3U list ---------------------------------------
 
-%% Kinds: what this admin may add (live: streams, movie: movies, episode: series)
-list_preview(B, Kinds) ->
+%% Kinds: what this admin may add (live: streams, movie: movies, episode: series). The items stay on the panel (one list
+%% per admin, an hour): the page gets them without their links and logos (slim, a JSON already made), then imports the
+%% ticked ones by parts (token + their numbers): a list of hundreds of MB never travels back
+list_preview(B, Kinds, Who) ->
     Kinds =:= [] andalso err(<<"You cannot add live channels, movies or series">>),
     Text = case {maps:get(<<"url">>, B, <<>>), maps:get(<<"text">>, B, <<>>)} of
                {U, _} when is_binary(U), U =/= <<>> -> fetch(string:trim(U));
@@ -193,23 +246,64 @@ list_preview(B, Kinds) ->
     Have = sets:from_list([S || #{<<"source">> := S} <- np_db:rows("SELECT source FROM movies WHERE source = ANY($1::text[]) "
                                                                    "UNION SELECT source FROM episodes WHERE source = ANY($1::text[]) "
                                                                    "UNION SELECT s FROM streams, unnest(sources) s WHERE s = ANY($1::text[])", [Srcs])]),
-    Out = [I#{<<"exists">> => sets:is_element(maps:get(<<"source">>, I), Have)} || I <- Items],
+    Token = stage(Who, Items),
+    Keep = case maps:get(<<"slim">>, B, false) of
+               true -> fun(I) -> maps:with([<<"n">>, <<"kind">>, <<"name">>, <<"year">>, <<"series">>, <<"season">>, <<"episode">>, <<"group">>], I) end;
+               _ -> fun(I) -> I end
+           end,
+    Out = [(Keep(I))#{<<"exists">> => sets:is_element(maps:get(<<"source">>, I), Have)} || I <- Items],
     Count = fun(K) -> length([x || #{<<"kind">> := K1} <- Out, K1 =:= K]) end,
     Groups = fun(K) -> length(lists:usort([string:lowercase(G) || #{<<"kind">> := K1, <<"group">> := G} <- Out, K1 =:= K, G =/= <<>>])) end,
-    #{<<"items">> => Out, <<"live">> => Count(<<"live">>), <<"movies">> => Count(<<"movie">>), <<"episodes">> => Count(<<"episode">>),
-      <<"series">> => length(lists:usort([string:lowercase(maps:get(<<"series">>, E)) || E = #{<<"kind">> := <<"episode">>} <- Out])),
-      <<"groups">> => #{<<"live">> => Groups(<<"live">>), <<"movie">> => Groups(<<"movie">>), <<"series">> => Groups(<<"episode">>)},
-      <<"existing">> => length([x || #{<<"exists">> := true} <- Out]), <<"not_allowed">> => length(All) - length(Items), <<"kinds">> => Kinds}.
+    Sum = np_util:enc(#{<<"token">> => Token, <<"live">> => Count(<<"live">>), <<"movies">> => Count(<<"movie">>), <<"episodes">> => Count(<<"episode">>),
+                        <<"series">> => length(lists:usort([string:lowercase(maps:get(<<"series">>, E)) || E = #{<<"kind">> := <<"episode">>} <- Out])),
+                        <<"groups">> => #{<<"live">> => Groups(<<"live">>), <<"movie">> => Groups(<<"movie">>), <<"series">> => Groups(<<"episode">>)},
+                        <<"existing">> => length([x || #{<<"exists">> := true} <- Out]), <<"not_allowed">> => length(All) - length(Items), <<"kinds">> => Kinds}),
+    %% the items' JSON made by parts (never one term of the whole list)
+    Js = lists:join($,, [iolist_to_binary(lists:join($,, [json:encode(I) || I <- C])) || C <- chunks(Out)]),
+    iolist_to_binary([<<"{\"items\":[">>, Js, <<"],">>, binary:part(Sum, 1, byte_size(Sum) - 1)]).
+
+stage(Who, Items) ->
+    unstage(Who),
+    Token = np_util:rand_str(16),
+    lists:foreach(fun(I) -> ets:insert(np_cache, {{list_stage, Who, maps:get(<<"n">>, I)}, I}) end, Items),
+    ets:insert(np_cache, {{list_stage, Who}, {Token, erlang:monotonic_time(second) + 3600}}),
+    {ok, _} = timer:apply_after(3600000, ?MODULE, unstage, [Who, Token]),
+    Token.
+
+%% an hour later: the list is let go (if it is still this one)
+unstage(Who, Token) ->
+    case ets:lookup(np_cache, {list_stage, Who}) of
+        [{_, {Token, _}}] -> unstage(Who);
+        _ -> ok
+    end.
+
+unstage(Who) ->
+    ets:match_delete(np_cache, {{list_stage, Who, '_'}, '_'}),
+    ets:delete(np_cache, {list_stage, Who}).
+
+staged(Who, Token, Ns) ->
+    case ets:lookup(np_cache, {list_stage, Who}) of
+        [{_, {Token, Exp}}] when is_binary(Token) ->
+            Exp > erlang:monotonic_time(second) orelse err(<<"This list was read over an hour ago: read it again">>);
+        _ -> err(<<"This list is no longer on the panel (another one was read since, or the panel restarted): read it again">>)
+    end,
+    [I || N <- Ns, is_integer(N), [{_, I}] <- [ets:lookup(np_cache, {list_stage, Who, N})]].
 
 %% auto_categories (default on): one category per group of the list, an existing one of the same name and type reused;
-%% off: live_category / movie_category / series_category (an id, or "none")
-list_import(B, Kinds, U, Ip) ->
+%% off: live_category / movie_category / series_category (an id, or "none"). Items: token + ns (the numbers of a list
+%% read here; done: the last part), or the items themselves
+list_import(B0, Kinds, U, Ip) ->
+    Who = maps:get(<<"id">>, U, 0),
+    B = case maps:get(<<"token">>, B0, null) of
+            T when is_binary(T) -> B0#{<<"items">> => staged(Who, T, maps:get(<<"ns">>, B0, []))};
+            _ -> B0
+        end,
+    _ = maps:get(<<"done">>, B0, false) =:= true andalso unstage(Who),
     Items = [I || I = #{<<"source">> := S, <<"kind">> := K} <- maps:get(<<"items">>, B, []), is_binary(S), lists:member(K, Kinds)],
     Items =:= [] andalso err(<<"Choose at least one channel, movie or episode">>),
     Auto = maps:get(<<"auto_categories">>, B, true) =/= false,
     Mode = fun(K) -> case Auto of true -> <<"group">>; false -> case maps:get(K, B, <<"none">>) of I when is_integer(I) -> I; _ -> <<"none">> end end end,
-    Live = [I || I = #{<<"kind">> := <<"live">>} <- Items],
-    Vod = Items -- Live,
+    {Live, Vod} = lists:partition(fun(#{<<"kind">> := K}) -> K =:= <<"live">> end, Items),
     {LCat, NC0} = cat_map(Mode(<<"live_category">>), <<"live">>, Live),
     Srv = ints(maps:get(<<"server_ids">>, B, [])),
     On = maps:get(<<"always_on">>, B, false) =:= true,
@@ -230,18 +324,24 @@ list_import(B, Kinds, U, Ip) ->
 
 %% live channels: on demand unless always_on, on the servers chosen, the list's logo and guide id; a link already used by
 %% a channel is skipped
+%% (the links already used: one read of the channels per batch, not one per channel)
 live_batch(Items, Cat, Srv, On) ->
+    Have = sets:from_list([S || #{<<"s">> := S} <- np_db:rows("SELECT DISTINCT s FROM streams, unnest(sources) s WHERE s = ANY($1::text[])",
+                                                              [[maps:get(<<"source">>, I) || I <- Items]])]),
     Rows = [#{<<"name">> => maps:get(<<"name">>, I, <<>>), <<"source">> => maps:get(<<"source">>, I), <<"logo">> => maps:get(<<"logo">>, I, <<>>),
-              <<"epg">> => maps:get(<<"epg">>, I, <<>>), <<"cid">> => Cat(I)} || I <- Items],
+              <<"epg">> => maps:get(<<"epg">>, I, <<>>), <<"cid">> => Cat(I)} || I <- Items, not sets:is_element(maps:get(<<"source">>, I), Have)],
     {ok, _, _, R} = np_db:q("WITH x AS (SELECT DISTINCT ON (source) * FROM jsonb_to_recordset($1::text::jsonb) AS x(name text, source text, logo text, epg text, cid bigint)) "
                             "INSERT INTO streams(name, sources, logo, epg_channel_id, category_id, always_on, enabled, server_ids) "
                             "SELECT x.name, ARRAY[x.source], coalesce(x.logo, ''), coalesce(x.epg, ''), x.cid, $3, true, CASE WHEN cardinality($2::bigint[]) = 0 THEN ARRAY(SELECT id FROM servers WHERE role = 'main') ELSE $2::bigint[] END FROM x "
-                            "WHERE x.name <> '' AND NOT EXISTS (SELECT 1 FROM streams s WHERE x.source = ANY(s.sources)) RETURNING id", [np_util:enc(Rows), Srv, On]),
+                            "WHERE x.name <> '' RETURNING id", [np_util:enc(Rows), Srv, On]),
     [I || {I} <- R].
 
 chunks([]) -> [];
-chunks(L) when length(L) =< ?BATCH -> [L];
-chunks(L) -> {A, B} = lists:split(?BATCH, L), [A | chunks(B)].
+chunks(L) -> {A, B} = take(?BATCH, L, []), [A | chunks(B)].
+
+take(0, L, Acc) -> {lists:reverse(Acc), L};
+take(_, [], Acc) -> {lists:reverse(Acc), []};
+take(N, [H | T], Acc) -> take(N - 1, T, [H | Acc]).
 
 where(Ids) -> ["id = ANY('{", lists:join(",", [integer_to_list(I) || I <- Ids]), "}'::bigint[])"].
 

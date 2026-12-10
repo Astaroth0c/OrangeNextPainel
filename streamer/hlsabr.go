@@ -94,18 +94,18 @@ func (a *hlsABR) reload(master, base, top string) string {
 	return a.vars[a.k].uri
 }
 
-func (a *hlsABR) failedLately(r *dashRep) bool { return time.Since(a.fail[r.key]) < abrUpAfter }
+func (a *hlsABR) failedLately(r *dashRep) bool { return time.Since(a.fail[r.key]) < abrFailFor }
 
-// next runs after each segment (n bytes in took, lasting dur; failed: refused or lost) with pending segments listed
-// after it: the quality to go to, -1 to stay
-func (a *hlsABR) next(n int, took, dur time.Duration, pending int, failed bool) int {
+// next runs after each segment (n bytes in took, its first byte after wait, lasting dur; failed: refused or lost)
+// with pending segments listed after it: the quality to go to, -1 to stay
+func (a *hlsABR) next(n int, wait, took, dur time.Duration, pending int, failed bool) int {
 	on := a.h.adaptiveOn() // before a.mu: the hub's stats take h.mu then a.mu
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if failed {
 		a.fail[a.vars[a.k].uri] = time.Now()
 	} else {
-		a.bw.sample(n, took)
+		a.bw.sampleWait(n, wait, took-wait) // one at a time: the wait for the first byte apart (hls.js)
 	}
 	if pending <= 1 {
 		a.caught = true
@@ -134,6 +134,8 @@ func (a *hlsABR) next(n int, took, dur time.Duration, pending int, failed bool) 
 		return -1 // right after going down, only downloads still far behind go down again at once
 	}
 	est, known := a.bw.estimate()
+	measured := est
+	est = a.bw.usable(est, dur) // what is left once each segment waited for its server
 	k, want := a.k, a.k
 	lag := a.caught && pending >= 2 || a.slow >= 2
 	switch {
@@ -141,22 +143,23 @@ func (a *hlsABR) next(n int, took, dur time.Duration, pending int, failed bool) 
 		want = stepDown(a.l, k, est, known) // behind the live edge and the connection (or this quality) is the cause
 	case k < top && a.caught && pending <= 1 && a.slow == 0 && since >= abrUpAfter:
 		up, _ := a.bw.upEstimate(abrUpAfter)
-		if j := stepUp(a.l, k, up, known, a.failedLately); j > k {
-			want, est = j, up
+		if j := stepUp(a.l, k, a.bw.usable(up, dur), known, a.failedLately); j > k {
+			want, measured = j, up
 		}
 	}
 	if want == k {
 		return -1
 	}
 	if a.used = 0; known {
-		a.used = est
+		a.used = measured
 	}
 	return want
 }
 
-// abandon: the segment downloading (n of total bytes, total -1 unknown, after el) would take far longer than it lasts
-// (dur): the quality to download it again in at once, -1 to let it finish (dash.js AbandonRequestsRule)
-func (a *hlsABR) abandon(n int, total int64, el, dur time.Duration) int {
+// abandon: the segment downloading (n of total bytes, total -1 unknown, after el, bytes coming for flow) would take
+// far longer than it lasts (dur): the quality to download it again in at once, -1 to let it finish (dash.js
+// AbandonRequestsRule)
+func (a *hlsABR) abandon(n int, total int64, el, flow, dur time.Duration) int {
 	if el < time.Second || dur <= 0 || n < 16000 {
 		return -1
 	}
@@ -170,12 +173,12 @@ func (a *hlsABR) abandon(n int, total int64, el, dur time.Duration) int {
 	if total <= 0 {
 		size = float64(a.l[a.k].bw) * dur.Seconds() / 8 // what its BANDWIDTH says
 	}
-	rate := float64(n) * 8 / el.Seconds()
+	rate := float64(n) * 8 / max(flow, 250*time.Millisecond).Seconds()
 	if el.Seconds()+max(size-float64(n), 0)*8/rate < 1.5*dur.Seconds() {
 		return -1
 	}
-	a.bw.sample(n, el)
-	if j := stepDown(a.l, a.k, rate, true); j < a.k {
+	a.bw.sample(n, flow)
+	if j := stepDown(a.l, a.k, a.bw.usable(rate, dur), true); j < a.k {
 		a.used = rate
 		return j
 	}
@@ -220,6 +223,7 @@ func (a *hlsABR) stats(on bool) map[string]any {
 	if e, ok := a.bw.estimate(); ok {
 		m["estimate_kbps"] = int64(e / 1000)
 	}
+	m["wait_ms"] = a.bw.waitPerSeg().Milliseconds()
 	return m
 }
 
@@ -231,7 +235,7 @@ func (a *hlsABR) carry(src string) abrCarry {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return abrCarry{q: strconv.Itoa(a.l[a.k].bw), bw: e, at: time.Now(), src: src}
+	return abrCarry{q: strconv.Itoa(a.l[a.k].bw), bw: e, wait: a.bw.waitPerSeg(), at: time.Now(), src: src}
 }
 
 func (a *hlsABR) resume(c abrCarry, src string) {
@@ -241,7 +245,7 @@ func (a *hlsABR) resume(c abrCarry, src string) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.bw.seed(c.bw)
+	a.bw.seed(c.bw, c.wait)
 	for j := len(a.l) - 1; j >= 0; j-- {
 		if a.l[j].bw <= bw || j == 0 {
 			a.k = j

@@ -15,10 +15,17 @@ import (
 
 // Adaptive quality (channel option, DASH with several video qualities), aligned on the players:
 //   - bandwidth estimate: Shaka's (two EWMAs weighted by time, half-lives 2 s / 5 s, the lower one wins, trusted after
-//     128 KB; samples under 16 KB ignored), fed by what the channel's video downloads bring in TOGETHER per second of
-//     network busy time, measured as the bytes come: a player downloads one segment at a time, the engine several
+//     128 KB; samples under 16 KB ignored), fed by what the channel's video downloads bring in TOGETHER per second
+//     while bytes come, measured as they come: a player downloads one segment at a time, the engine several
 //     (read-ahead), and each of them only gets its share of the connection (4 at once on 3 Mb/s: 0.75 Mb/s each, not
-//     the connection's speed). Going up needs the estimate held over the last minute (a short burst does not take it up)
+//     the connection's speed). Like hls.js, dash.js and ExoPlayer, the wait for a server's first byte is not part of
+//     the bandwidth: it is measured apart (the time nothing came while a download waited, per segment: one at a time
+//     it is the whole wait, several at once it overlaps) and taken off the segment's time (dash.js ThroughputRule,
+//     hls.js fetch time = wait + size / bandwidth): a slow proxy answering late no longer looks like a slow link,
+//     nor keeps the small segments of a low quality from showing the link can carry more. A pause of the link (nothing
+//     coming for 2 s and more while a download runs: a route or a source hanging) is not its speed either (ExoPlayer's
+//     estimate is weighted by bytes, a stalled transfer barely moves it): counted apart, it only matters once the
+//     buffer is almost empty. Going up needs the estimate held over the last 30 s (a short burst does not take it up)
 //   - down only when the connection cannot carry the quality playing (or its downloads fail): a buffer that stays short
 //     while the bandwidth is plenty (the source publishes late, a short live window) is not helped by a lower quality
 //   - choice: Shaka SimpleAbrManager (a quality stays while its bitrate is at most 0.95 x the estimate, goes up at
@@ -27,9 +34,15 @@ import (
 //     2 s for one more step down when the buffer is almost empty; never up to a lower frame rate (hls.js), and down
 //     from 60 fps to a quality keeping 60 fps first when the source has one that fits (stepDown)
 //   - a reconnect to the same source within 2 minutes starts at the quality and the bandwidth the last one had
-//   - buffer rules (ExoPlayer AdaptiveTrackSelection, dash.js InsufficientBufferRule): down only while the buffer
-//     empties under half its target, up only with a full healthy buffer, a minute after the last change, never to a
-//     quality whose downloads failed in that minute (ExoPlayer excludes a failing track for 60 s)
+//   - buffer rules (ExoPlayer AdaptiveTrackSelection, dash.js BOLA / InsufficientBufferRule): no step down while half
+//     the buffer the admin set is ready (Settings > DASH buffer, or the delay profile's, Auto's for this channel:
+//     ExoPlayer's maxDurationForQualityDecreaseMs and BOLA's thresholds follow the buffer target), down only while the
+//     buffer empties under that; under 8 s, the time to the next decision (a quarter of a buffer under 32 s: hls.js and
+//     dash.js go down at once when the next segment would come after the buffer runs dry, a time, not a share of the
+//     buffer: a big buffer does not make a few seconds less risky), or when the link paused again and again, what really
+//     came, pauses included, decides (one pause is a hang the new tunnel deals with); up only with
+//     a full healthy buffer, 30 s after the last change, never to a quality whose downloads failed in the last
+//     minute (ExoPlayer excludes a failing track for 60 s)
 //   - like every player, what is already downloaded (or downloading) plays as it is: the new quality starts with the
 //     first segment not asked yet, on the same session, clock and audio; only the adaptation set of the channel's own
 //     quality is used (no codec change), never above that quality
@@ -39,7 +52,10 @@ const (
 	abrUp     = 0.85
 )
 
-var abrInterval, abrUpAfter = 8 * time.Second, time.Minute
+var abrInterval, abrUpAfter, abrFailFor = 8 * time.Second, 30 * time.Second, time.Minute
+
+// abrLow: almost empty (one more change at once); abrGap: a pause of the link
+var abrLow, abrGap = 8 * time.Second, 2 * time.Second
 
 type ewma struct{ alpha, est, total float64 }
 
@@ -58,12 +74,21 @@ type bwEst struct {
 	fast, slow ewma
 	bytes      int64
 	clock      func() time.Time // tests
-	active     int              // video downloads in progress
-	since      time.Time        // start of the current busy time (active > 0)
-	busy       time.Duration    // busy time not measured yet
-	pend       int64            // bytes not measured yet
-	hist       []bwPoint        // the estimate, its lowest of each second (10 minutes kept)
-	last       []bwSample       // the measures of the last 3 s
+	active     int              // video downloads in progress (waiting for their first byte or receiving)
+	flowing    int              // those receiving
+	at         time.Time        // when the time below was counted up to
+	busy       time.Duration    // time bytes came (flowing > 0) not measured yet
+	stall      time.Duration    // time a flowing download got nothing for abrGap and more, not measured yet
+	quiet      time.Duration    // of busy, the time since the last byte (a pause once it reaches abrGap)
+	paused     bool             // in a pause now
+	pauses     []time.Time      // when the pauses of the last 30 s began
+	lastByte   time.Time
+	idle       time.Duration // time nothing came while a download waited, since the last segment ended
+	wait       ewma          // that time per segment (seconds), half-life 4 segments
+	waits      int           // segments measured
+	pend       int64         // bytes not measured yet
+	hist       []bwPoint     // the estimate with the pauses, its lowest of each second (10 minutes kept)
+	last       []bwSample    // the measures of the last 3 s
 }
 
 type bwPoint struct {
@@ -72,9 +97,9 @@ type bwPoint struct {
 }
 
 type bwSample struct {
-	at   time.Time
-	n    int64
-	took time.Duration
+	at          time.Time
+	n           int64
+	took, stall time.Duration
 }
 
 func (b *bwEst) now() time.Time {
@@ -84,14 +109,43 @@ func (b *bwEst) now() time.Time {
 	return time.Now()
 }
 
-// begin / end: one video download of the channel (from its request to its last byte)
+// tickLocked: counts the time since the last event as bytes coming, or as waiting with nothing coming
+func (b *bwEst) tickLocked() {
+	now := b.now()
+	if !b.at.IsZero() {
+		switch d := now.Sub(b.at); {
+		case b.flowing > 0 && now.Sub(b.lastByte) >= abrGap: // nothing came for abrGap: all of it a pause, not speed
+			b.stall += d + b.quiet
+			b.busy -= b.quiet
+			b.quiet = 0
+			b.pauseLocked(now)
+		case b.flowing > 0:
+			b.busy += d
+			b.quiet += d
+		case b.active > 0: // waiting longer than abrGap: the route or the source hung, a pause, not its answer
+			b.stall += max(0, b.idle+d-abrGap) - max(0, b.idle-abrGap)
+			if b.idle += d; b.idle > abrGap {
+				b.pauseLocked(now)
+			}
+		}
+	}
+	b.at = now
+}
+
+// begin / first / end: one video request of the channel: sent, its first byte came, ended (flowed: bytes came)
 func (b *bwEst) begin() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.active == 0 {
-		b.since = b.now()
-	}
+	b.tickLocked()
 	b.active++
+}
+
+func (b *bwEst) first() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.tickLocked()
+	b.flowing++
+	b.lastByte, b.quiet, b.paused = b.at, 0, false
 }
 
 // add: n bytes of a video download came (counted as they come: a download cut or beaten by a duplicate used the
@@ -100,42 +154,85 @@ func (b *bwEst) begin() {
 func (b *bwEst) add(n int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.tickLocked()
+	b.lastByte, b.quiet, b.paused = b.at, 0, false
 	b.pend += int64(n)
-	if b.active > 0 && b.pend >= 64000 {
+	if b.flowing > 0 && b.pend >= 64000 {
 		b.measureLocked(250 * time.Millisecond)
 	}
 }
 
-func (b *bwEst) end() {
+func (b *bwEst) end(flowed bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.measureLocked(20 * time.Millisecond)
 	b.active--
-	if b.active == 0 {
-		b.busy += b.now().Sub(b.since)
-	}
-}
-
-// measureLocked: what came over the busy time since the last measure, once there is enough of both
-func (b *bwEst) measureLocked(least time.Duration) {
-	now := b.now()
-	busy := b.busy
-	if b.active > 0 {
-		busy += now.Sub(b.since)
-	}
-	if b.pend < 16000 || busy < least {
+	if !flowed {
 		return
 	}
-	b.addLocked(b.pend, busy)
-	b.pend, b.busy, b.since = 0, 0, now
+	b.flowing--
+	if b.waits == 0 {
+		b.wait = newEwma(4)
+	}
+	b.wait.add(1, min(b.idle, abrGap).Seconds())
+	b.waits++
+	b.idle = 0
 }
 
-// seed: the estimate starts at v (bit/s), as measured for 2 s
-func (b *bwEst) seed(v float64) {
+// measureLocked: what came over the time bytes came since the last measure, once there is enough of both
+func (b *bwEst) measureLocked(least time.Duration) {
+	b.tickLocked()
+	if b.pend < 16000 || b.busy < least {
+		return
+	}
+	b.addStallLocked(b.pend, b.busy, b.stall)
+	b.pend, b.busy, b.stall, b.quiet = 0, 0, 0, 0
+}
+
+// waitPerSeg: the time a segment waits with nothing coming (its server's answer, the ones running at once
+// overlapping), known after 3 segments
+func (b *bwEst) waitPerSeg() time.Duration {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.waits < 3 {
+		return 0
+	}
+	return time.Duration(b.wait.get() * float64(time.Second))
+}
+
+// usable: what a quality may use of bandwidth est with segments of seg: the wait for each one taken off its time
+// (dash.js: bitrate x (segment - latency) / segment; hls.js: fetch = wait + size / bandwidth)
+func (b *bwEst) usable(est float64, seg time.Duration) float64 {
+	if seg <= 0 {
+		return est
+	}
+	return est * max(0, 1-b.waitPerSeg().Seconds()/seg.Seconds())
+}
+
+// sampleWait: one download alone (the next one asked after it): n bytes in took after a first byte after wait
+func (b *bwEst) sampleWait(n int, wait, took time.Duration) {
+	b.sample(n, took)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.waits == 0 {
+		b.wait = newEwma(4)
+	}
+	b.wait.add(1, wait.Seconds())
+	b.waits++
+}
+
+// seed: the estimate starts at v (bit/s), as measured for 2 s, and at wait per segment
+func (b *bwEst) seed(v float64, wait time.Duration) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.addLocked(int64(v/4), 2*time.Second)
 	b.bytes = max(b.bytes, 128000)
+	if wait > 0 {
+		b.wait = newEwma(4)
+		for b.waits = 0; b.waits < 3; b.waits++ {
+			b.wait.add(1, wait.Seconds())
+		}
+	}
 }
 
 // sample: n bytes in took (one download alone)
@@ -148,22 +245,25 @@ func (b *bwEst) sample(n int, took time.Duration) {
 	b.addLocked(int64(n), took)
 }
 
-func (b *bwEst) addLocked(n int64, took time.Duration) {
+func (b *bwEst) addLocked(n int64, took time.Duration) { b.addStallLocked(n, took, 0) }
+
+func (b *bwEst) addStallLocked(n int64, took, stall time.Duration) {
 	if b.fast.alpha == 0 {
 		b.fast, b.slow = newEwma(2), newEwma(5)
 	}
 	// weighted by its time, half a second at least: on a fast connection each download takes little, the estimate
-	// must still follow within a few of them
-	w, v := max(took.Seconds(), 0.5), float64(n)*8/took.Seconds()
+	// must still follow within a few of them; 50 ms at least for the speed (hls.js minDelayMs): bytes a proxy held
+	// and sent in one go do not make a link of hundreds of Mb/s
+	w, v := max(took.Seconds(), 0.5), float64(n)*8/max(took, 50*time.Millisecond).Seconds()
 	b.fast.add(w, v)
 	b.slow.add(w, v)
 	b.bytes += n
 	now := b.now()
-	b.last = append(b.last, bwSample{now, n, took})
+	b.last = append(b.last, bwSample{now, n, took, stall})
 	for len(b.last) > 0 && now.Sub(b.last[0].at) > 3*time.Second {
 		b.last = b.last[1:]
 	}
-	e := b.estimateLocked()
+	e := b.rateLocked(true) // going up relies on what came, the link's pauses included
 	if k := len(b.hist); k > 0 && now.Sub(b.hist[k-1].at) < time.Second {
 		b.hist[k-1].v = min(b.hist[k-1].v, e)
 		return
@@ -184,9 +284,48 @@ func (b *bwEst) estimate() (float64, bool) {
 	return b.estimateLocked(), true
 }
 
+func (b *bwEst) pauseLocked(now time.Time) {
+	if b.paused {
+		return
+	}
+	b.paused = true
+	b.pauses = append(b.pauses, now)
+	for len(b.pauses) > 0 && now.Sub(b.pauses[0]) > 30*time.Second {
+		b.pauses = b.pauses[1:]
+	}
+}
+
+// pausedOften: the link paused twice and more over the last `over`: once is a route or a source hanging (a new
+// tunnel, a duplicate download deal with it), again and again it is what the link really gives
+func (b *bwEst) pausedOften(over time.Duration) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.tickLocked()
+	n, from := 0, b.now().Add(-over)
+	for _, t := range b.pauses {
+		if !t.Before(from) {
+			n++
+		}
+	}
+	return n >= 2
+}
+
+// goodput: the estimate, or what the last 3 s brought counting the link's pauses when lower (the buffer almost empty:
+// what really comes decides, dash.js InsufficientBufferRule)
+func (b *bwEst) goodput() (float64, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.bytes < 128000 {
+		return 0, false
+	}
+	return b.rateLocked(true), true
+}
+
 // estimateLocked: the lower EWMA, or what the last 3 s brought when lower (half a second and 64 KB measured at
 // least): a connection slowing down at once shows in seconds, not after the averages forget the fast time before
-func (b *bwEst) estimateLocked() float64 {
+func (b *bwEst) estimateLocked() float64 { return b.rateLocked(false) }
+
+func (b *bwEst) rateLocked(pauses bool) float64 {
 	e := min(b.fast.get(), b.slow.get())
 	var n int64
 	var took time.Duration
@@ -194,6 +333,9 @@ func (b *bwEst) estimateLocked() float64 {
 	for _, s := range b.last {
 		if !s.at.Before(from) {
 			n, took = n+s.n, took+s.took
+			if pauses {
+				took += s.stall
+			}
 		}
 	}
 	if n >= 64000 && took >= 500*time.Millisecond {
@@ -202,7 +344,8 @@ func (b *bwEst) estimateLocked() float64 {
 	return e
 }
 
-// upEstimate: what going up relies on, the lowest the estimate was over the last `over` (held, not a burst)
+// upEstimate: what going up relies on, the lowest the estimate (pauses included) was over the last `over` (held,
+// not a burst)
 func (b *bwEst) upEstimate(over time.Duration) (float64, bool) {
 	e, ok := b.estimate()
 	if !ok {
@@ -278,7 +421,7 @@ func (d *dashSession) usableLocked(r *dashRep) bool {
 func (d *dashSession) failedLately(r *dashRep) bool {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return time.Since(d.vfail[r.key]) < abrUpAfter
+	return time.Since(d.vfail[r.key]) < abrFailFor
 }
 
 func (d *dashSession) hasSteps() bool {
@@ -390,10 +533,11 @@ func (d *dashSession) abandon(lead []piece, from int64) {
 
 // abrCarry: what a reconnect to the same source starts from: the quality last asked for and the bandwidth measured
 type abrCarry struct {
-	q   string
-	bw  float64
-	at  time.Time
-	src string // an HLS source's (hlsabr.go)
+	q    string
+	bw   float64
+	wait time.Duration // per segment
+	at   time.Time
+	src  string // an HLS source's (hlsabr.go)
 }
 
 func (d *dashSession) carry() abrCarry {
@@ -407,7 +551,7 @@ func (d *dashSession) carry() abrCarry {
 	if n := len(d.steps); n > 0 {
 		q = d.steps[n-1].q
 	}
-	return abrCarry{q: q, bw: e, at: time.Now()}
+	return abrCarry{q: q, bw: e, wait: d.bw.waitPerSeg(), at: time.Now()}
 }
 
 // resume: within 2 minutes the new connection starts where the last one was (not back on the top quality the
@@ -416,7 +560,7 @@ func (d *dashSession) resume(c abrCarry) {
 	if c.at.IsZero() || c.src != "" || time.Since(c.at) > 2*time.Minute {
 		return
 	}
-	d.bw.seed(c.bw)
+	d.bw.seed(c.bw, c.wait)
 	if c.q != "" {
 		d.stepTo(c.q, 0)
 	}
@@ -525,21 +669,29 @@ func (p *dashPull) adapt(lead []piece, pc piece, st bhState, win time.Duration) 
 	hl := p.h.health()
 	ready := time.Duration(hl.readyMs.Load()) * time.Millisecond
 	full := min(win, time.Duration(hl.listedMs.Load())*time.Millisecond)
-	if full <= 0 || since < abrInterval && ready >= full/4 {
+	hold := full / 2 // the quality keeps while half the admin's buffer (or what the source lists, if less) is ready
+	low := min(abrLow, hold/2)
+	if full <= 0 || since < abrInterval && ready >= low {
 		return // right after going down, only a buffer almost empty goes down again at once
 	}
 	sd := time.Duration(pc.end-pc.start) * time.Second / 90000
 	est, known := ds.bw.estimate()
+	if ready < low || ready < hold && ds.bw.pausedOften(15*time.Second) {
+		est, known = ds.bw.goodput()
+	}
+	measured := est
+	est = ds.bw.usable(est, sd) // what is left once each segment waited for its server
 	want := k
 	switch {
-	case k > 0 && ready < full/2 && (st == bhWarning || st == bhCritical || hl.tauX100.Load() < 90) &&
+	case k > 0 && ready < hold && (st == bhWarning || st == bhCritical || hl.tauX100.Load() < 90) &&
 		(!known || float64(l[k].bw) > abrDown*est || ds.failedLately(l[k])):
 		want = stepDown(l, k, est, known) // the buffer empties and the connection (or this quality) is the cause
-	case k < len(l)-1 && st == bhHealthy && ready >= full-2*sd && now.Sub(p.abrAt) >= abrUpAfter:
+	// up with a full buffer (GOOD too: slow downloads only, a late server's wait is in the estimate already)
+	case k < len(l)-1 && st <= bhGood && ready >= full-2*sd && now.Sub(p.abrAt) >= abrUpAfter:
 		upEst, _ := ds.bw.upEstimate(abrUpAfter)
-		if j := stepUp(l, k, upEst, known, ds.failedLately); j > k {
+		if j := stepUp(l, k, ds.bw.usable(upEst, sd), known, ds.failedLately); j > k {
 			want = j
-			est = upEst
+			measured = upEst
 		}
 	}
 	if want == k {
@@ -559,7 +711,10 @@ func (p *dashPull) adapt(lead []piece, pc piece, st bhState, win time.Duration) 
 	ds.abrSwitches.Add(1)
 	m := fmt.Sprintf("adaptive quality: %s -> %s (buffer %.0f s of %.0f s", qLabel(l[k]), qLabel(l[want]), ready.Seconds(), full.Seconds())
 	if known {
-		m += fmt.Sprintf(", %.1f Mb/s measured", est/1e6)
+		m += fmt.Sprintf(", %.1f Mb/s measured", measured/1e6)
+	}
+	if w := ds.bw.waitPerSeg(); w >= 100*time.Millisecond {
+		m += fmt.Sprintf(", %.1f s waiting for each segment", w.Seconds())
 	}
 	m += ")"
 	log.Printf("stream %d: %s", p.h.id, m)
@@ -638,5 +793,6 @@ func (d *dashSession) abrStats() map[string]any {
 	if e, ok := d.bw.estimate(); ok {
 		m["estimate_kbps"] = int64(e / 1000)
 	}
+	m["wait_ms"] = d.bw.waitPerSeg().Milliseconds()
 	return m
 }

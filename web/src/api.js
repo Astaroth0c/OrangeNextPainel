@@ -28,7 +28,8 @@ async function send(url, opts) {
   }
 }
 
-export async function api(path, { method = "GET", body, query } = {}) {
+// raw: a file / text sent as it is (a list of hundreds of MB, no JSON around it)
+export async function api(path, { method = "GET", body, query, raw } = {}) {
   let url = "/api" + path;
   if (query) {
     const q = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== "" && v !== undefined && v !== null));
@@ -36,8 +37,8 @@ export async function api(path, { method = "GET", body, query } = {}) {
   }
   const res = await send(url, {
     method,
-    headers: { "Content-Type": "application/json", ...(auth.token ? { Authorization: "Bearer " + auth.token } : {}) },
-    body: body !== undefined ? JSON.stringify(body) : undefined,
+    headers: { "Content-Type": raw !== undefined ? "text/plain" : "application/json", ...(auth.token ? { Authorization: "Bearer " + auth.token } : {}) },
+    body: raw !== undefined ? raw : body !== undefined ? JSON.stringify(body) : undefined,
   });
   let data = null;
   try { data = await res.json(); } catch { /* empty */ }

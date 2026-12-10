@@ -601,11 +601,19 @@ handle(<<"GET">>, [<<"tmdb">>, Act], Req, _U) ->
     catch throw:M -> np_util:err(Req, 400, M)
     end;
 %% Content > Import list: live channels, movies and series of an M3U list, each kind only with its permission
+%% a list of hundreds of MB: sent as it is (?raw=1, no JSON), the connection waits for it as long as it takes; the items
+%% stay on the panel (token) and are imported by parts of the ones ticked
 handle(<<"POST">>, [<<"list_import">>, Step], Req, U) when Step =:= <<"preview">>; Step =:= <<"import">> ->
-    {B, R} = np_util:body(Req),
+    cowboy_req:cast({set_options, #{idle_timeout => 1800000}}, Req),
+    {B, R} = case Step =:= <<"preview">> andalso np_util:qv(Req, <<"raw">>, <<>>) =:= <<"1">> of
+                 true -> case np_util:raw_body(Req, 512000000) of {too_big, R0} -> {too_big, R0}; {T, R0} -> {#{<<"text">> => T, <<"slim">> => true}, R0} end;
+                 false -> np_util:body(Req)
+             end,
     Kinds = [K || {K, P} <- [{<<"live">>, <<"streams">>}, {<<"movie">>, <<"movies">>}, {<<"episode">>, <<"series">>}], np_perm:has(U, P)],
+    Who = maps:get(<<"id">>, U, 0),
     try
-        np_util:ok(R, case Step of <<"preview">> -> np_vodadd:list_preview(B, Kinds); _ -> np_vodadd:list_import(B, Kinds, U, np_util:ip(R)) end)
+        B =:= too_big andalso throw({vod, <<"This list is over 512 MB">>}),
+        np_util:ok(R, case Step of <<"preview">> -> np_vodadd:list_preview(B, Kinds, Who); _ -> np_vodadd:list_import(B, Kinds, U, np_util:ip(R)) end)
     catch throw:{vod, M} -> np_util:err(R, 400, M)
     end;
 %% M3U list of movies / series: preview, then import of the chosen items

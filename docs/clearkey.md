@@ -214,8 +214,11 @@ Per channel, off by default (Live stream › Map), for DASH sources and HLS sour
 
 - **Adaptive quality**: for a server with a slow connection to the source. When segments arrive too slowly and the
   buffer runs low, the channel steps down to a lower quality of the source without restarting it, and goes back up
-  after a stable minute. Every viewer of the channel gets the same picture; it never goes above the quality chosen
-  in Map.
+  after 30 stable seconds. Like hls.js, dash.js and ExoPlayer, the wait for the server's first byte is measured
+  apart from the bandwidth: a proxy answering late does not keep a channel on a low quality its link can exceed. It
+  steps down only once less than half of the DASH buffer (Settings, or the live delay profile's) is ready and the
+  connection cannot keep up: a short cut of the link that the buffer covers changes nothing. Every viewer of the
+  channel gets the same picture; it never goes above the quality chosen in Map.
 - **Every quality for restreamers**: on a DASH channel the admin opens, restreamer lines get every quality of the
   source in the channel's HLS link (`.m3u8`), never above the quality chosen in Map, nor above what the channel
   plays when its adaptive quality has lowered it. Other lines keep one quality.

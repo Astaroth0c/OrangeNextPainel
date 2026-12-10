@@ -909,14 +909,7 @@ func (d *dashSession) download(ctx context.Context, u, rng string, by time.Time,
 		if p := e.src.Load(); p != nil {
 			u = *p
 		}
-		video := e.rep.Load() != nil
-		if video {
-			d.bw.begin() // the bandwidth: what the video downloads bring in together while at least one runs
-		}
 		b, err := d.hedgedVia(ctx, primary, u, rng, max(time.Until(by), 3*time.Second), slow, e)
-		if video {
-			d.bw.end()
-		}
 		<-segSlots
 		if held {
 			held = false
@@ -1081,6 +1074,7 @@ type fetchProgress struct {
 	got, total, last atomic.Int64  // bytes received, Content-Length (-1: not given), when the last byte came
 	bw               *bwEst        // a video download: its bytes feed the channel's bandwidth as they come
 	seen             *atomic.Int64 // the segment's bytes received so far, all its requests together
+	first            func()        // its first byte came (set by fetch when bw is)
 }
 
 // late: nothing came yet, nothing for `slow` (1 s at least), or at its pace it still needs more than `slow` and ends after
@@ -1149,6 +1143,17 @@ func (d *dashSession) fetch(ctx context.Context, cl *http.Client, u, rng string,
 	if err != nil {
 		return nil, err
 	}
+	if pr != nil && pr.bw != nil {
+		// the bandwidth: what the video requests bring in together while bytes come; the wait for the first byte apart
+		pr.bw.begin()
+		var flowed atomic.Bool
+		pr.first = func() {
+			if flowed.CompareAndSwap(false, true) {
+				pr.bw.first()
+			}
+		}
+		defer func() { pr.bw.end(flowed.Load()) }()
+	}
 	if rng != "" {
 		req.Header.Set("Range", "bytes="+rng)
 	}
@@ -1199,6 +1204,7 @@ func readQuiet(resp *http.Response, limit int64, quiet *time.Timer, pr *fetchPro
 					pr.seen.Add(int64(k))
 				}
 				if pr.bw != nil {
+					pr.first()
 					pr.bw.add(k)
 				}
 			}

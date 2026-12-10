@@ -265,30 +265,30 @@ func TestHLSABRRules(t *testing.T) {
 	sec := time.Second
 	// at the live edge, fast: stays
 	for i := 0; i < 3; i++ {
-		if j := a.next(1000000, 400*time.Millisecond, 2*sec, 0, false); j >= 0 {
+		if j := a.next(1000000, 0, 400*time.Millisecond, 2*sec, 0, false); j >= 0 {
 			t.Fatalf("fast: goes to %d", j)
 		}
 	}
 	// the source publishes late (behind by 2, downloads fast): the connection is not the cause, stays
-	if j := a.next(1000000, 200*time.Millisecond, 2*sec, 2, false); j >= 0 {
+	if j := a.next(1000000, 0, 200*time.Millisecond, 2*sec, 2, false); j >= 0 {
 		t.Fatalf("late source: goes to %d", j)
 	}
 	// a download that would take far longer than its segment lasts is given up for the quality the connection carries
-	if j := a.abandon(125000, 1000000, sec, 2*sec); j != 0 {
+	if j := a.abandon(125000, 1000000, sec, sec, 2*sec); j != 0 {
 		t.Fatalf("1 MB at 1 Mb/s: abandon for %d", j)
 	}
-	if j := a.abandon(900000, 1000000, sec, 2*sec); j != -1 {
+	if j := a.abandon(900000, 1000000, sec, sec, 2*sec); j != -1 {
 		t.Fatalf("almost done: abandon for %d", j)
 	}
-	if j := a.abandon(60000, -1, sec, 2*sec); j != 0 {
+	if j := a.abandon(60000, -1, sec, sec, 2*sec); j != 0 {
 		t.Fatalf("no length, 0.5 Mb/s: abandon for %d", j)
 	}
 	// 1 Mb/s: 1 MB segments take 8 s for 2 s: down to the best one using 80 % of it at most (360p)
 	b := newHLSABR(h, master, "http://x/m.m3u8", "http://x/hi.m3u8")
 	now := time.Now()
 	b.bw.clock = func() time.Time { return now }
-	b.next(1000000, 8*sec, 2*sec, 1, false)
-	j := b.next(1000000, 8*sec, 2*sec, 3, false)
+	b.next(1000000, 0, 8*sec, 2*sec, 1, false)
+	j := b.next(1000000, 0, 8*sec, 2*sec, 3, false)
 	if j != 0 {
 		t.Fatalf("1 Mb/s: goes to %d", j)
 	}
@@ -296,14 +296,14 @@ func TestHLSABRRules(t *testing.T) {
 	// back on a fast link, at the live edge: up again
 	for i := 0; i < 6; i++ {
 		now = now.Add(2 * sec)
-		b.next(100000, 20*time.Millisecond, 2*sec, 0, false)
+		b.next(100000, 0, 20*time.Millisecond, 2*sec, 0, false)
 	}
-	if j := b.next(100000, 20*time.Millisecond, 2*sec, 0, false); j != 2 {
+	if j := b.next(100000, 0, 20*time.Millisecond, 2*sec, 0, false); j != 2 {
 		t.Fatalf("fast again: goes to %d", j)
 	}
 	// the option off: back to the top quality
 	h.cfg.Tracks.Adaptive = false
-	if j := b.next(100000, 20*time.Millisecond, 2*sec, 0, false); j != 2 {
+	if j := b.next(100000, 0, 20*time.Millisecond, 2*sec, 0, false); j != 2 {
 		t.Fatalf("option off: goes to %d", j)
 	}
 	// a reconnect within 2 minutes starts on the quality it had

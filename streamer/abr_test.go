@@ -284,14 +284,16 @@ func TestBwEstShared(t *testing.T) {
 	// 4 at once on a 3 Mb/s connection: each 375 KB segment takes 4 s, they end 1 s apart (a new one starts each time)
 	for i := 0; i < 4; i++ {
 		b.begin()
+		b.first()
 	}
 	ms := 0
 	for i := 0; i < 40; i++ {
 		ms += 1000
 		at(ms)
 		b.add(375000)
-		b.end()
+		b.end(true)
 		b.begin()
+		b.first()
 	}
 	e, ok := b.estimate()
 	if !ok || e < 2.7e6 || e > 3.3e6 {
@@ -303,10 +305,11 @@ func TestBwEstShared(t *testing.T) {
 		ms += 1000
 		at(ms)
 		c.begin()
+		c.first()
 		ms += 1000
 		at(ms)
 		c.add(375000)
-		c.end()
+		c.end(true)
 	}
 	if e, _ := c.estimate(); e < 2.9e6 || e > 3.1e6 {
 		t.Fatalf("alone 3 Mb/s measured %.2f Mb/s", e/1e6)
@@ -316,10 +319,11 @@ func TestBwEstShared(t *testing.T) {
 		ms += 1000
 		at(ms)
 		c.begin()
+		c.first()
 		ms += 100
 		at(ms)
 		c.add(375000)
-		c.end()
+		c.end(true)
 	}
 	e2, _ := c.estimate()
 	up, _ := c.upEstimate(time.Minute)
@@ -331,10 +335,11 @@ func TestBwEstShared(t *testing.T) {
 		ms += 700
 		at(ms)
 		c.begin()
+		c.first()
 		ms += 300
 		at(ms)
 		c.add(375000)
-		c.end()
+		c.end(true)
 	}
 	if up, _ := c.upEstimate(time.Minute); up < 9e6 || up > 11e6 {
 		t.Fatalf("held 10 Mb/s: up estimate %.1f Mb/s", up/1e6)
@@ -345,12 +350,14 @@ func TestBwEstShared(t *testing.T) {
 		ms += 850
 		at(ms)
 		f.begin()
+		f.first()
 		ms += 150
 		at(ms)
 		f.add(375000)
-		f.end()
+		f.end(true)
 	}
 	f.begin()
+	f.first()
 	for i := 0; i < 24; i++ {
 		ms += 170
 		at(ms)
@@ -365,12 +372,18 @@ func TestBwEstShared(t *testing.T) {
 type linkLimit struct {
 	mu   sync.Mutex
 	kbps atomic.Int64 // 0: no limit
+	hang atomic.Int64 // unix ns: nothing goes through until then
+	arm  atomic.Int64 // ns: the link hangs that long once a download is 128 KB in
 	next time.Time
 }
 
 func (l *linkLimit) write(w http.ResponseWriter, b []byte) {
 	f, _ := w.(http.Flusher)
+	sent := 0
 	for len(b) > 0 {
+		for time.Now().UnixNano() < l.hang.Load() {
+			time.Sleep(20 * time.Millisecond)
+		}
 		n := min(len(b), 8192)
 		if r := l.kbps.Load(); r > 0 {
 			l.mu.Lock()
@@ -392,6 +405,305 @@ func (l *linkLimit) write(w http.ResponseWriter, b []byte) {
 			f.Flush()
 		}
 		b = b[n:]
+		if sent += n; sent >= 128000 && len(b) > 0 {
+			if d := l.arm.Swap(0); d > 0 {
+				l.hang.Store(time.Now().Add(time.Duration(d)).UnixNano())
+			}
+		}
+	}
+}
+
+// a pause of the link (a route or a source hanging) is not its speed: a download stalled for 6 s in the middle, or
+// waiting 6 s for its first byte, leaves the estimate where the link was; what really came, pauses included, shows it
+func TestBwEstPause(t *testing.T) {
+	now := time.Unix(1000, 0)
+	at := func(d time.Duration) { now = now.Add(d) }
+	b := &bwEst{clock: func() time.Time { return now }}
+	steady := func(k int) { // 10 Mb/s, one 375 KB segment at a time
+		for i := 0; i < k; i++ {
+			b.begin()
+			at(50 * time.Millisecond)
+			b.first()
+			at(300 * time.Millisecond)
+			b.add(375000)
+			b.end(true)
+			at(650 * time.Millisecond)
+		}
+	}
+	steady(60)
+	b.begin()
+	b.first()
+	at(100 * time.Millisecond)
+	b.add(125000)
+	at(6 * time.Second) // stalled in the middle
+	for i := 0; i < 2; i++ {
+		at(100 * time.Millisecond)
+		b.add(125000)
+	}
+	b.end(true)
+	if e, _ := b.estimate(); e < 8e6 || e > 12e6 {
+		t.Fatalf("after a 6 s stall: estimate %.1f Mb/s, want the link's 10", e/1e6)
+	}
+	if g, _ := b.goodput(); g > 2e6 {
+		t.Fatalf("after a 6 s stall: what came %.1f Mb/s, want the pause counted", g/1e6)
+	}
+	steady(10)
+	b.begin()
+	at(6 * time.Second) // no answer for 6 s
+	b.first()
+	at(300 * time.Millisecond)
+	b.add(375000)
+	b.end(true)
+	if e, _ := b.estimate(); e < 8e6 || e > 12e6 {
+		t.Fatalf("after a 6 s wait: estimate %.1f Mb/s", e/1e6)
+	}
+	if w := b.waitPerSeg(); w > time.Second {
+		t.Fatalf("after a 6 s wait: wait per segment %v (a pause, not the server's answer)", w)
+	}
+	if g, _ := b.goodput(); g > 2e6 {
+		t.Fatalf("after a 6 s wait: what came %.1f Mb/s, want the pause counted", g/1e6)
+	}
+}
+
+// the link hangs 28 s in the middle of a download (nothing comes) with 44 s of 60 s ready: like ExoPlayer the quality
+// stays (the stalled transfer is not the link's speed, a lower quality would not come faster), the downloads go on
+// once it answers again; the picture never stops. Before, the stall made the estimate 1.3 Mb/s: 720p -> 360p at 29 s
+// ready, then back up a minute later (the up and down seen on real channels)
+func TestAdaptiveLinkPause(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(s *Settings) {
+		s.LatencyProfile, s.DashBuffer, s.Prebuffer, s.StallTimeout = "", 60, 4, 15
+		applyProfile(s)
+	})
+	ui, uu := abrInterval, abrUpAfter
+	abrInterval, abrUpAfter = 3*time.Second, 20*time.Second
+	t.Cleanup(func() { abrInterval, abrUpAfter = ui, uu })
+	o := newCencOrigin(t, 4000)
+	lo, _ := cencFixture(t, 400)
+	mid, _ := cencFixture(t, 1500)
+	o.ladder = []*ladderRep{{"l", 400, 640, 360, lo}, {"m", 1500, 960, 540, mid}, {"h", 4000, 1280, 720, o.v}}
+	var link linkLimit
+	serve := o.srv.Config.Handler
+	o.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, ".m4s") {
+			serve.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		serve.ServeHTTP(rec, r)
+		time.Sleep(20 * time.Millisecond)
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		link.write(w, rec.Body.Bytes())
+	})
+	link.kbps.Store(20000)
+	h := perfChannel(t, o, 9833)
+	h.mu.Lock()
+	h.cfg.Tracks.Adaptive = true
+	h.mu.Unlock()
+	ds := waitPlaying(t, h, 30*time.Second)
+	var most time.Duration
+	last, since := h.dashPos.Load(), time.Now()
+	watch := func(d time.Duration, done func() bool) bool {
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if p := h.dashPos.Load(); p != last {
+				last, since = p, time.Now()
+			}
+			most = max(most, time.Since(since))
+			if done != nil && done() {
+				return true
+			}
+		}
+		return false
+	}
+	if !watch(90*time.Second, func() bool { return h.health().readyMs.Load() >= 44000 }) {
+		t.Fatalf("buffer not filled: %d ms", h.health().readyMs.Load())
+	}
+	sw := ds.abrSwitches.Load()
+	link.arm.Store(int64(28 * time.Second))
+	watch(5*time.Second, func() bool { return link.arm.Load() == 0 })
+	least := int64(1 << 40)
+	watch(31*time.Second, func() bool { least = min(least, h.health().readyMs.Load()); return false })
+	watch(30*time.Second, nil)
+	q, _ := ds.abrPlay.Load().(string)
+	t.Logf("lowest ready %d ms, switches %d, playing %s, longest pause %v, rebuffered %d, stats %v",
+		least, ds.abrSwitches.Load()-sw, q, most.Round(10*time.Millisecond), ds.st.rebuffered.Load(), ds.abrStats())
+	if least >= 25000 {
+		t.Fatalf("the pause did not take the buffer under half its target (%d ms): nothing tested", least)
+	}
+	if ds.abrSwitches.Load() != sw || q != "720p25" {
+		t.Fatalf("a 28 s pause of the link changed the quality: playing %s", q)
+	}
+	if most > 2500*time.Millisecond || ds.st.rebuffered.Load() != 0 {
+		t.Fatal("the picture stopped")
+	}
+}
+
+// the admin's buffer decides when the quality may go down: with a 120 s buffer and a link that no longer carries
+// 720p (1.2 Mb/s for 4), it goes down once less than half of it (60 s) is ready, with time left to fill it again,
+// not at 25 s like before (ExoPlayer's fixed maxDurationForQualityDecreaseMs); the picture never stops
+func TestAdaptiveFollowsBuffer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(s *Settings) {
+		s.LatencyProfile, s.DashBuffer, s.Prebuffer, s.StallTimeout = "", 120, 4, 15
+		applyProfile(s)
+	})
+	ui, uu := abrInterval, abrUpAfter
+	abrInterval, abrUpAfter = 3*time.Second, 20*time.Second
+	t.Cleanup(func() { abrInterval, abrUpAfter = ui, uu })
+	o := newCencOrigin(t, 4000)
+	lo, _ := cencFixture(t, 400)
+	mid, _ := cencFixture(t, 1500)
+	o.ladder = []*ladderRep{{"l", 400, 640, 360, lo}, {"m", 1500, 960, 540, mid}, {"h", 4000, 1280, 720, o.v}}
+	var link linkLimit
+	serve := o.srv.Config.Handler
+	o.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, ".m4s") {
+			serve.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		serve.ServeHTTP(rec, r)
+		time.Sleep(20 * time.Millisecond)
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		link.write(w, rec.Body.Bytes())
+	})
+	link.kbps.Store(30000)
+	h := perfChannel(t, o, 9839)
+	h.mu.Lock()
+	h.cfg.Tracks.Adaptive = true
+	h.mu.Unlock()
+	ds := waitPlaying(t, h, 30*time.Second)
+	var most time.Duration
+	last, since := h.dashPos.Load(), time.Now()
+	watch := func(d time.Duration, done func() bool) bool {
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if p := h.dashPos.Load(); p != last {
+				last, since = p, time.Now()
+			}
+			most = max(most, time.Since(since))
+			if done != nil && done() {
+				return true
+			}
+		}
+		return false
+	}
+	if !watch(120*time.Second, func() bool { return h.health().readyMs.Load() >= 95000 }) {
+		t.Fatalf("buffer not filled: %d ms", h.health().readyMs.Load())
+	}
+	sw := ds.abrSwitches.Load()
+	link.kbps.Store(1200)
+	at := int64(-1)
+	down := watch(150*time.Second, func() bool {
+		if ds.abrSwitches.Load() != sw {
+			at = h.health().readyMs.Load()
+			return true
+		}
+		return false
+	})
+	// what was downloaded in 720p plays first: the lower quality shows once it is played
+	watch(80*time.Second, func() bool { q, _ := ds.abrPlay.Load().(string); return q != "720p25" })
+	q, _ := ds.abrPlay.Load().(string)
+	t.Logf("down at %d ms ready, playing %s, longest pause %v, rebuffered %d, stats %v", at, q, most.Round(10*time.Millisecond), ds.st.rebuffered.Load(), ds.abrStats())
+	if !down || q == "720p25" {
+		t.Fatal("1.2 Mb/s for a 4 Mb/s quality: still on 720p")
+	}
+	if at > 62000 || at < 40000 {
+		t.Fatalf("went down with %d ms ready: want under half the 120 s buffer, well before 25 s", at)
+	}
+	if most > 2500*time.Millisecond || ds.st.rebuffered.Load() != 0 {
+		t.Fatal("the picture stopped")
+	}
+}
+
+// a link degraded in bursts (2.6 s with nothing, then 0.4 s at 20 Mb/s: 2.7 Mb/s, every pause longer than abrGap)
+// cannot carry 720p (4 Mb/s): the pauses are not its speed, but once the buffer is almost empty what really came
+// decides and the quality goes down before the picture stops
+func TestAdaptiveBurstyLink(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(s *Settings) {
+		s.LatencyProfile, s.DashBuffer, s.Prebuffer, s.StallTimeout = "", 20, 4, 15
+		applyProfile(s)
+	})
+	ui, uu := abrInterval, abrUpAfter
+	abrInterval, abrUpAfter = 3*time.Second, 20*time.Second
+	t.Cleanup(func() { abrInterval, abrUpAfter = ui, uu })
+	o := newCencOrigin(t, 4000)
+	lo, _ := cencFixture(t, 400)
+	mid, _ := cencFixture(t, 1500)
+	o.ladder = []*ladderRep{{"l", 400, 640, 360, lo}, {"m", 1500, 960, 540, mid}, {"h", 4000, 1280, 720, o.v}}
+	var link linkLimit
+	serve := o.srv.Config.Handler
+	o.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, ".m4s") {
+			serve.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		serve.ServeHTTP(rec, r)
+		time.Sleep(20 * time.Millisecond)
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		link.write(w, rec.Body.Bytes())
+	})
+	link.kbps.Store(20000)
+	h := perfChannel(t, o, 9834)
+	h.mu.Lock()
+	h.cfg.Tracks.Adaptive = true
+	h.mu.Unlock()
+	ds := waitPlaying(t, h, 30*time.Second)
+	var most time.Duration
+	last, since := h.dashPos.Load(), time.Now()
+	watch := func(d time.Duration, done func() bool) bool {
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if p := h.dashPos.Load(); p != last {
+				last, since = p, time.Now()
+			}
+			most = max(most, time.Since(since))
+			if done != nil && done() {
+				return true
+			}
+		}
+		return false
+	}
+	playing := func() string { q, _ := ds.abrPlay.Load().(string); return q }
+	if !watch(40*time.Second, func() bool { return h.health().readyMs.Load() >= 16000 }) {
+		t.Fatalf("buffer not filled: %d ms", h.health().readyMs.Load())
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		for {
+			link.hang.Store(time.Now().Add(2600 * time.Millisecond).UnixNano())
+			select {
+			case <-stop:
+				link.hang.Store(0)
+				return
+			case <-time.After(3 * time.Second):
+			}
+		}
+	}()
+	down := watch(60*time.Second, func() bool { return playing() != "720p25" && playing() != "" })
+	watch(20*time.Second, nil)
+	t.Logf("playing %s, switches %d, longest pause %v, rebuffered %d, stats %v", playing(), ds.abrSwitches.Load(), most.Round(10*time.Millisecond), ds.st.rebuffered.Load(), ds.abrStats())
+	if !down || playing() == "720p25" || ds.abrSwitches.Load() != 1 {
+		t.Fatal("2.7 Mb/s in bursts: still on 720p, or back up to it")
+	}
+	if most > 2500*time.Millisecond || ds.st.rebuffered.Load() != 0 {
+		t.Fatal("the picture stopped")
 	}
 }
 
@@ -488,7 +800,7 @@ func TestAbrResume(t *testing.T) {
 	if c := old.carry(); !c.at.IsZero() {
 		t.Fatalf("nothing measured: carried %+v", c)
 	}
-	old.bw.seed(2.9e6)
+	old.bw.seed(2.9e6, 0)
 	old.stepTo("480p", 0)
 	c := old.carry()
 	ds := newDashSession("http://x/a.mpd", Content{})
@@ -502,5 +814,139 @@ func TestAbrResume(t *testing.T) {
 	ds.resume(c)
 	if _, ok := ds.bw.estimate(); ok || len(ds.steps) != 0 {
 		t.Fatalf("3 minutes later: still resumed (%v, %+v)", ok, ds.steps)
+	}
+}
+
+// the wait for a server's first byte is not bandwidth (hls.js, dash.js, ExoPlayer): measured apart, per segment, and
+// taken off the segment's time; one at a time it is the whole wait, several at once it overlaps
+func TestBwEstWait(t *testing.T) {
+	now := time.Unix(1000, 0)
+	at := func(d time.Duration) { now = now.Add(d) }
+	// a proxy answering after 1 s, then 150 KB in 0.24 s (5 Mb/s), one 2 s segment at a time (180p at the live edge)
+	b := &bwEst{clock: func() time.Time { return now }}
+	for i := 0; i < 20; i++ {
+		b.begin()
+		at(time.Second)
+		b.first()
+		at(240 * time.Millisecond)
+		b.add(150000)
+		b.end(true)
+		at(760 * time.Millisecond)
+	}
+	e, ok := b.estimate()
+	if !ok || e < 4.5e6 || e > 5.5e6 {
+		t.Fatalf("5 Mb/s after a 1 s wait measured %.2f Mb/s (the wait must not count)", e/1e6)
+	}
+	if w := b.waitPerSeg(); w < 900*time.Millisecond || w > 1100*time.Millisecond {
+		t.Fatalf("wait per segment %v, want 1 s", w)
+	}
+	u := b.usable(e, 2*time.Second)
+	if u < 2.2e6 || u > 2.8e6 {
+		t.Fatalf("usable with 2 s segments %.2f Mb/s, want 2.5 (5 x (2 - 1) / 2)", u/1e6)
+	}
+	q := func(h int, mbps float64) *dashRep { return &dashRep{height: h, fps: 29.97, bw: int(mbps * 1e6)} }
+	lad := []*dashRep{q(180, 0.6), q(480, 2.1), q(720, 3.7)}
+	if j := stepUp(lad, 0, u, true, func(*dashRep) bool { return false }); j != 1 {
+		t.Fatalf("from 180p with 5 Mb/s and a 1 s wait: up to %d, want 480p", j)
+	}
+	// 4 at once on the link: always something coming, no wait counted
+	c := &bwEst{clock: func() time.Time { return now }}
+	for i := 0; i < 4; i++ {
+		c.begin()
+	}
+	at(time.Second)
+	for i := 0; i < 4; i++ {
+		c.first()
+	}
+	for i := 0; i < 30; i++ {
+		at(time.Second)
+		c.add(375000)
+		c.end(true)
+		c.begin()
+		c.first()
+	}
+	if w := c.waitPerSeg(); w > 300*time.Millisecond {
+		t.Fatalf("4 at once: wait per segment %v (overlapping waits count once)", w)
+	}
+	if e, _ := c.estimate(); e < 2.7e6 || e > 3.3e6 {
+		t.Fatalf("4 at once on 3 Mb/s measured %.2f Mb/s", e/1e6)
+	}
+}
+
+// a source answering late (0.7 s before its first byte, like a slow proxy) on a 4 Mb/s link: the wait is measured
+// apart, so 360p's small segments do not keep the channel down there (the old measure saw 0.9 Mb/s): it goes up to
+// the best quality the link carries once each segment waited (540p), not to 720p
+func TestAdaptiveSlowAnswer(t *testing.T) {
+	if testing.Short() {
+		t.Skip("real time")
+	}
+	testSettings(t, func(s *Settings) {
+		s.LatencyProfile, s.DashBuffer, s.Prebuffer, s.StallTimeout = "", 20, 4, 15
+		applyProfile(s)
+	})
+	ui, uu := abrInterval, abrUpAfter
+	abrInterval, abrUpAfter = 3*time.Second, 20*time.Second
+	t.Cleanup(func() { abrInterval, abrUpAfter = ui, uu })
+	o := newCencOrigin(t, 4000)
+	lo, _ := cencFixture(t, 400)
+	mid, _ := cencFixture(t, 1500)
+	o.ladder = []*ladderRep{{"l", 400, 640, 360, lo}, {"m", 1500, 960, 540, mid}, {"h", 4000, 1280, 720, o.v}}
+	var link linkLimit
+	serve := o.srv.Config.Handler
+	o.srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, ".m4s") {
+			serve.ServeHTTP(w, r)
+			return
+		}
+		rec := httptest.NewRecorder()
+		serve.ServeHTTP(rec, r)
+		time.Sleep(700 * time.Millisecond) // the proxy answers late
+		for k, v := range rec.Header() {
+			w.Header()[k] = v
+		}
+		w.WriteHeader(rec.Code)
+		link.write(w, rec.Body.Bytes())
+	})
+	link.kbps.Store(4000)
+	h := perfChannel(t, o, 9832)
+	h.mu.Lock()
+	h.cfg.Tracks.Adaptive = true
+	h.mu.Unlock()
+	ds := waitPlaying(t, h, 40*time.Second)
+	playing := func() string { q, _ := ds.abrPlay.Load().(string); return q }
+	until := func(d time.Duration, q string) bool {
+		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+			if playing() == q {
+				return true
+			}
+		}
+		return false
+	}
+	if !until(90*time.Second, "540p25") {
+		t.Fatalf("4 Mb/s, 0.7 s answers: playing %s, stats %v", playing(), ds.abrStats())
+	}
+	base := ds.st.rebuffered.Load() // starting on a quality the link cannot carry may wait once before the first measure
+	t.Logf("settled: %v, rebuffered %d", ds.abrStats(), base)
+	var q360 string
+	ids := qualityIDs(dashQualities(hlsVideo(ds.refPeriod())))
+	for i, r := range hlsVideo(ds.refPeriod()) {
+		if r.height == 360 {
+			q360 = ids[i]
+		}
+	}
+	ds.stepTo(q360, h.dashPos.Load()+h.health().readyMs.Load()*90) // down to 360p after what is ready (as adaptive does)
+	if !until(20*time.Second, "360p25") {
+		t.Fatalf("not on 360p: %s", playing())
+	}
+	t.Logf("on 360p: rebuffered %d", ds.st.rebuffered.Load())
+	if !until(60*time.Second, "540p25") {
+		t.Fatalf("stuck on %s: the small segments' wait was taken for a slow link, stats %v", playing(), ds.abrStats())
+	}
+	if w := ds.bw.waitPerSeg(); w < 300*time.Millisecond {
+		t.Fatalf("wait per segment %v, want about 0.7 s", w)
+	}
+	t.Logf("back up: %v, rebuffered %d", ds.abrStats(), ds.st.rebuffered.Load())
+	if ds.st.rebuffered.Load() != base {
+		t.Fatal("the picture stopped")
 	}
 }
