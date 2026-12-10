@@ -2,7 +2,8 @@
 -behaviour(gen_server).
 %% Scheduled backups of the panel database on the panel server (pg_dump custom format), 1 to 24 a day, kept N days; manual
 %% backup, download and restore from the Backups page. Modules: a copy before each install / update (nexpanel-...-mod-ID.dump).
--export([start_link/0, list/0, create/0, create/1, delete/1, file/1, restore/1, toc/1, hours/0]).
+%% A backup downloaded from a NexPanel panel (this one before a reinstall, or another) is sent back by parts, then listed.
+-export([start_link/0, list/0, create/0, create/1, delete/1, file/1, restore/1, toc/1, hours/0, upload/2, upsize/0, uploaded/1]).
 -export([init/1, handle_call/3, handle_cast/2, handle_info/2]).
 
 -define(DIR, "/var/lib/nexpanel/backups").
@@ -16,6 +17,11 @@ list() ->
 create() -> gen_server:call(?MODULE, create, 1800000).
 create(Tag) -> gen_server:call(?MODULE, {create, Tag}, 1800000).
 restore(Name) -> gen_server:call(?MODULE, {restore, Name}, 3600000).
+upload(Offset, Data) -> gen_server:call(?MODULE, {upload, Offset, Data}, 60000).
+upsize() -> gen_server:call(?MODULE, upsize).
+uploaded(Name) -> gen_server:call(?MODULE, {uploaded, Name}, 600000).
+
+part() -> filename:join(?DIR, "upload.part").
 
 delete(Name) ->
     case file(Name) of
@@ -42,6 +48,7 @@ valid(F) -> re:run(F, "^nexpanel-[0-9]{8}-[0-9]{6}(-mod-[a-z][a-z0-9_]{1,39})?\\
 init([]) ->
     filelib:ensure_dir(?DIR ++ "/"),
     file:change_mode(?DIR, 8#700),
+    file:delete(part()),
     erlang:send_after(60000, self(), tick),
     {ok, #{last => newest_slot()}}.
 
@@ -67,7 +74,48 @@ handle_call({restore, Name}, _, S) ->
             {ok, P} -> restore_file(P);
             E -> E
         end,
-    {reply, R, S}.
+    {reply, R, S};
+%% a pg_dump custom file starts with PGDMP (what this page makes); the browser sends it as it is, 8 MB at a time
+handle_call({upload, 0, <<"PGDMP", _/binary>> = D}, _, S) ->
+    ok = file:write_file(part(), D),
+    ok = file:change_mode(part(), 8#600),
+    {reply, {ok, byte_size(D)}, S#{up => byte_size(D)}};
+handle_call({upload, 0, _}, _, S) ->
+    {reply, {error, <<"This is not a NexPanel backup (a .dump file downloaded from the Backups page of a NexPanel panel)">>}, S};
+handle_call({upload, Off, D}, _, S = #{up := Off}) ->
+    ok = file:write_file(part(), D, [append]),
+    {reply, {ok, Off + byte_size(D)}, S#{up := Off + byte_size(D)}};
+handle_call({upload, _, _}, _, S = #{up := _}) -> {reply, {error, offset}, S};
+handle_call({upload, _, _}, _, S) -> {reply, {error, <<"Send the file again from the start">>}, S};
+handle_call(upsize, _, S) -> {reply, maps:get(up, S, 0), S};
+handle_call({uploaded, Name}, _, S = #{up := _}) ->
+    S1 = maps:remove(up, S),
+    case run("/usr/bin/pg_restore", ["-l", part()], [stderr_to_stdout]) of
+        {0, _} ->
+            N = keep_name(binary_to_list(Name)),
+            ok = file:rename(part(), filename:join(?DIR, N)),
+            {reply, {ok, list_to_binary(N)}, S1};
+        {_, Out} ->
+            file:delete(part()),
+            {reply, {error, iolist_to_binary(["This backup cannot be read: ", binary:part(Out, 0, min(300, byte_size(Out)))])}, S1}
+    end;
+handle_call({uploaded, _}, _, S) -> {reply, {error, <<"Send a backup file first">>}, S}.
+
+%% its own name when it is a NexPanel one not here yet, else the time it was sent (the next free second: never over
+%% another backup)
+keep_name(F) ->
+    case valid(F) andalso not filelib:is_file(filename:join(?DIR, F)) of
+        true -> F;
+        false -> free_name(erlang:system_time(second))
+    end.
+
+free_name(T) ->
+    {{Y, M, D}, {H, Mi, Se}} = calendar:system_time_to_local_time(T, second),
+    N = lists:flatten(io_lib:format("nexpanel-~4..0B~2..0B~2..0B-~2..0B~2..0B~2..0B.dump", [Y, M, D, H, Mi, Se])),
+    case filelib:is_file(filename:join(?DIR, N)) of
+        true -> free_name(T + 1);
+        false -> N
+    end.
 
 %% the extensions belong to the database superuser (made by the installer and already there): the panel user may not drop them
 restore_file(P) ->
@@ -79,11 +127,26 @@ restore_file(P) ->
             R = pg("/usr/bin/pg_restore", ["--clean", "--if-exists", "--no-owner", "--single-transaction", "-L", L, P]),
             file:delete(L),
             case R of
-                {0, _} -> ok;
+                {0, _} -> upgrade();
                 {_, Out} -> {error, iolist_to_binary(["Restore failed: ", binary:part(Out, 0, min(400, byte_size(Out)))])}
             end;
         {_, Out} -> {error, iolist_to_binary(["Restore failed: unreadable backup ", binary:part(Out, 0, min(200, byte_size(Out)))])}
     end.
+
+%% a backup of an older version gets the tables and columns of this one (the schema each update applies), and the
+%% panel reads the restored content at once
+upgrade() ->
+    R = case [F || F <- ["/opt/nexpanel/db/schema.sql", "/opt/nexpanel/src/db/schema.sql"], filelib:is_regular(F)] of
+            [F | _] ->
+                case pg("/usr/bin/psql", ["-q", "-v", "ON_ERROR_STOP=1", "-f", F]) of
+                    {0, _} -> ok;
+                    {_, Out} -> {error, iolist_to_binary(["Restored, but its tables could not be brought to this version: ",
+                                                         binary:part(Out, 0, min(300, byte_size(Out)))])}
+                end;
+            [] -> ok
+        end,
+    np_cache:bump(),
+    R.
 
 handle_cast(_, S) -> {noreply, S}.
 

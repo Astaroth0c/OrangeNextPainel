@@ -1465,3 +1465,21 @@ CREATE TRIGGER np_sync_u AFTER UPDATE OF name, sources, proxy_id, user_agent, he
         IS DISTINCT FROM ROW(NEW.name, NEW.sources, NEW.proxy_id, NEW.user_agent, NEW.headers, NEW.enabled, NEW.always_on, NEW.stopped, NEW.server_ids,
             NEW.server_tree, NEW.tree_fallback, NEW.tv_archive, NEW.tv_archive_days, NEW.archive_server_id, NEW.drm_keys, NEW.stream_type, NEW.playlist, NEW.tracks, NEW.source_proxy))
   EXECUTE FUNCTION np_sync_row();
+
+-- 1.6.2: logos and posters saved on this server (own files, like XC VM / XUI images): a file of the logo folders by its
+-- path or its name, or XC VM / XUI "s:1:/images/x.png" (its file name); apps get <this server>/images/<name>: np_img
+-- gives '@np-img@' || name, the panel puts the address the app used in its place (np_logos:imgs/2, same rules: rel/1)
+INSERT INTO settings(key, value) VALUES ('logo_dirs', '"/var/lib/nexpanel/logos"') ON CONFLICT (key) DO NOTHING;
+CREATE OR REPLACE FUNCTION np_img(t text) RETURNS text LANGUAGE sql STABLE PARALLEL SAFE AS $$
+  SELECT CASE
+    WHEN t IS NULL OR t = '' THEN t
+    WHEN t ~ '^s:[0-9]+:' THEN coalesce('@np-img@' || nullif(regexp_replace(t, '^s:[0-9]+:(.*/)?', ''), ''), t)
+    WHEN t ~ '^[a-zA-Z][a-zA-Z0-9+.-]*:' OR t LIKE '//%' THEN t
+    WHEN left(t, 1) = '/' THEN coalesce((SELECT '@np-img@' || substr(t, length(z.d) + 2)
+        FROM settings s, LATERAL (SELECT rtrim(btrim(x), '/') AS d FROM regexp_split_to_table(s.value #>> '{}', '[\n,]') AS x) z
+        WHERE s.key = 'logo_dirs' AND left(z.d, 1) = '/' AND length(t) > length(z.d) + 1 AND left(t, length(z.d) + 1) = z.d || '/' LIMIT 1), t)
+    ELSE coalesce('@np-img@' || nullif(regexp_replace(t, '^(\./)+', ''), ''), t)
+  END $$;
+
+-- 1.6.2: Status videos > Too many connections: a card (the admin's words, the same for everybody) instead of the video, when he wants
+INSERT INTO settings(key, value) VALUES ('conn_card', '{"on": false, "title": "This account is already in use", "body": "This subscription is already playing on another device. Stop it there, then try again.", "style": "alert"}') ON CONFLICT (key) DO NOTHING;

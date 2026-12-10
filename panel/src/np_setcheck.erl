@@ -70,6 +70,12 @@ typed(K, V, Cur) ->
                            _ -> "has a wrong value"
                        end).
 
+%% Status videos > Too many connections: the card shown instead of the video
+value(<<"conn_card">> = K, V) ->
+    is_boolean(maps:get(<<"on">>, V, false)) orelse bad(K, "on must be on or off"),
+    [is_binary(T) andalso string:length(T) =< Max orelse bad(K, Why)
+     || {F, Max, Why} <- [{<<"title">>, 120, "title: 120 characters at most"}, {<<"body">>, 600, "message: 600 characters at most"}], T <- [maps:get(F, V, <<>>)]],
+    lists:member(maps:get(<<"style">>, V, <<"alert">>), [<<"night">>, <<"alert">>, <<"light">>]) orelse bad(K, "has an unknown style");
 value(K, V) when is_number(V) ->
     case maps:find(K, ?RANGES) of
         {ok, {Lo, Hi}} ->
@@ -87,6 +93,11 @@ value(_, _) -> ok.
 text(_, <<>>) -> ok;
 text(K, V) ->
     case K of
+        <<"logo_dirs">> ->
+            lists:all(fun(<<"/", _/binary>> = D) -> string:trim(D, trailing, "/") =/= <<>> andalso binary:match(D, [<<"..">>, <<"\\">>]) =:= nomatch;
+                         (_) -> false
+                      end, [D || P <- re:split(V, "[\\n,]", [{return, binary}]), D <- [string:trim(P)], D =/= <<>>])
+                orelse bad(K, "needs full folder paths, one per line (e.g. /home/logos), not the whole disk");
         <<"reminders_webhook">> ->
             url(V) orelse bad(K, "must be an address starting with http:// or https://"),
             case np_util:safe_url(V) of ok -> true; {error, Why} -> bad(K, binary_to_list(Why)) end;

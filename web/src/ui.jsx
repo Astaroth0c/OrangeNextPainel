@@ -248,6 +248,9 @@ export const PageHead = ({ title, sub, children, small }) => (
 );
 
 /* ordered bouquet choice: the order is the channel order in apps when "bouquet order" is on */
+// a logo / poster: an address as it is, a file of the logo folders (path, name or XC VM "s:1:/images/x.png") from the panel
+export const imgSrc = (v) => !v ? "" : /^s:\d+:/.test(v) || !/^([a-z][a-z0-9+.-]*:|\/\/)/i.test(v) ? `/images/?p=${encodeURIComponent(v)}` : v;
+
 export function BouquetOrder({ options = [], value = [], onChange, testid = "bouquet-order" }) {
   const name = (id) => options.find((o) => o.id === id)?.name || `#${id}`;
   const sel = (value || []).filter((id) => options.some((o) => o.id === id));
@@ -255,6 +258,15 @@ export function BouquetOrder({ options = [], value = [], onChange, testid = "bou
   const rest = options.filter((o) => !sel.includes(o.id));
   return (
     <div className="rounded-md bg-side border border-white/15 p-2 space-y-2" data-testid={testid}>
+      {options.length > 1 && (
+        <div className="flex items-center gap-2 text-[11px]">
+          <span className="flex-1 text-slate-500" data-testid={`${testid}-count`}>{sel.length} of {options.length} chosen</span>
+          <button type="button" disabled={rest.length === 0} onClick={() => onChange([...sel, ...rest.map((o) => o.id)])} data-testid={`${testid}-all`}
+            className="px-2 py-0.5 rounded border border-white/10 text-slate-300 hover:text-white hover:border-white/25 transition-colors disabled:opacity-30">Select all</button>
+          <button type="button" disabled={sel.length === 0} onClick={() => onChange([])} data-testid={`${testid}-none`}
+            className="px-2 py-0.5 rounded border border-white/10 text-slate-300 hover:text-white hover:border-white/25 transition-colors disabled:opacity-30">Deselect all</button>
+        </div>
+      )}
       {sel.length === 0 && <p className="text-[11px] text-slate-500">No bouquet chosen</p>}
       {sel.map((id, i) => (
         <div key={id} className="flex items-center gap-1 rounded bg-blue-600/10 border border-blue-500/30 px-2 h-7 text-[11px] text-blue-100" data-testid={`${testid}-sel-${id}`}>

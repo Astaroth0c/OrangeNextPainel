@@ -1,5 +1,5 @@
 -module(np_live).
--export([redis/0, admit/3, other_ips/2, refresh/1, remove/1, details/1, all/0, field/2, line_cids/1, counts/1, peek/1, active/1, total/0,
+-export([redis/0, admit/3, first_ip/2, refresh/1, remove/1, details/1, all/0, field/2, line_cids/1, counts/1, peek/1, active/1, total/0,
          kill_mark/2, take_kills/1, forget/1, migrate/2]).
 
 %% Live connection store: Redis/Valkey (default) or PostgreSQL when Redis is disabled in Settings.
@@ -7,6 +7,9 @@
                "if redis.call('ZSCORE', KEYS[1], ARGV[2]) then redis.call('ZADD', KEYS[1], now, ARGV[2]) return 2 end "
                "if redis.call('ZCARD', KEYS[1]) >= tonumber(ARGV[3]) then return 0 end "
                "redis.call('ZADD', KEYS[1], now, ARGV[2]) redis.call('EXPIRE', KEYS[1], 3600) return 1">>).
+%% heartbeat: a connection still known (its details) counts again; one closed meanwhile (replaced, killed) stays closed
+-define(REFRESH, <<"for i = 3, #ARGV, 2 do if redis.call('EXPIRE', 'np:c:' .. ARGV[i + 1], ARGV[2]) == 1 then "
+                   "redis.call('ZADD', ARGV[i], ARGV[1], ARGV[i + 1]) end end return 0">>).
 -define(FIELDS, [<<"line_id">>, <<"owner_id">>, <<"type">>, <<"content_id">>, <<"node">>, <<"content_name">>, <<"ip">>, <<"ua">>, <<"fmt">>, <<"started">>,
                  <<"cc">>, <<"isp">>]).
 -define(PGCOLS, "conn_id, line_id::text, coalesce(owner_id::text, '') AS owner_id, type, content_id::text, node::text, content_name, ip, ua, fmt, started::text, cc, isp").
@@ -80,15 +83,20 @@ store(true, Cid, F, keep_started) ->
 %% a viewer coming back to a channel just replaced must not be closed by the pending kill of the old connection
 unkill(true, Cid, F) -> rq(["SREM", <<"np:kills:", (maps:get(<<"node">>, F, <<"1">>))/binary>>, Cid]).
 
-other_ips(Lid, Cid) ->
+%% the IP of the line's oldest live connection (other than Cid), undefined when none: the one "One IP per line" accepts (XC VM's acceptedIP)
+first_ip(Lid, Cid) ->
     LidB = b(Lid),
     case redis() of
         true ->
             Members = case rq(["ZRANGEBYSCORE", <<"np:lc:", LidB/binary>>, np_util:now() - stale(), "+inf"]) of M when is_list(M) -> M -- [Cid]; _ -> [] end,
-            case Members of [] -> []; _ -> [I || I <- rqp([["HGET", <<"np:c:", C/binary>>, "ip"] || C <- Members]), is_binary(I)] end;
+            Known = case Members of [] -> []; _ -> [{np_util:int(S, 0), C, I} || {C, [I, S]} <- lists:zip(Members, rqp([["HMGET", <<"np:c:", C/binary>>, "ip", "started"] || C <- Members])), is_binary(I)] end,
+            case lists:sort(Known) of [{_, _, I} | _] -> I; [] -> undefined end;
         false ->
-            [I || #{<<"ip">> := I} <- np_db:rows("SELECT ip FROM live_conns WHERE line_id = $1 AND conn_id <> $2 AND last_seen >= $3",
-                                                 [np_util:int(LidB), Cid, np_util:now() - stale()])]
+            case np_db:rows("SELECT ip FROM live_conns WHERE line_id = $1 AND conn_id <> $2 AND last_seen >= $3 ORDER BY started, conn_id LIMIT 1",
+                            [np_util:int(LidB), Cid, np_util:now() - stale()]) of
+                [#{<<"ip">> := I}] -> I;
+                [] -> undefined
+            end
     end.
 
 %% heartbeat: [{Cid, Lid}]
@@ -96,7 +104,7 @@ refresh([]) -> ok;
 refresh(Alive) ->
     Now = np_util:now(),
     case redis() of
-        true -> rqp(lists:append([[["ZADD", <<"np:lc:", (b(L))/binary>>, Now, C], ["EXPIRE", <<"np:c:", C/binary>>, K]] || K <- [keep()], {C, L} <- Alive]));
+        true -> rq(["EVAL", ?REFRESH, 0, Now, keep() | lists:append([[<<"np:lc:", (b(L))/binary>>, C] || {C, L} <- Alive])]);
         false -> np_db:q("UPDATE live_conns SET last_seen = $2 WHERE conn_id = ANY($1::text[])", [[C || {C, _} <- Alive], Now])
     end,
     ok.

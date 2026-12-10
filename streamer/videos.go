@@ -85,6 +85,11 @@ func serveVideoUntil(w http.ResponseWriter, r *http.Request, kind, fmtx string, 
 	if c == nil {
 		return false
 	}
+	return serveClip(w, r, kind, c, "/nexvideo/"+kind+".ts", fmtx, back)
+}
+
+// serveClip plays c (HLS: its segment at seg, a looping TS stream, or once for movies)
+func serveClip(w http.ResponseWriter, r *http.Request, kind string, c *clip, seg, fmtx string, back func() bool) bool {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set(npStatusHeader, kind)
 	if fmtx == "m3u8" {
@@ -93,7 +98,7 @@ func serveVideoUntil(w http.ResponseWriter, r *http.Request, kind, fmtx string, 
 		w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
 		fmt.Fprintf(w, "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:%d\n#EXT-X-MEDIA-SEQUENCE:%d\n", d, seq)
 		for i := 0; i < 3; i++ {
-			fmt.Fprintf(w, "#EXT-X-DISCONTINUITY\n#EXTINF:%d.0,\n/nexvideo/%s.ts\n", d, kind)
+			fmt.Fprintf(w, "#EXT-X-DISCONTINUITY\n#EXTINF:%d.0,\n%s\n", d, seg)
 		}
 		return true
 	}
@@ -133,8 +138,11 @@ func serveVideoUntil(w http.ResponseWriter, r *http.Request, kind, fmtx string, 
 	return true
 }
 
-func serveVideoFile(w http.ResponseWriter, name string) {
+func serveVideoFile(w http.ResponseWriter, r *http.Request, name string) {
 	c := statusVideo(strings.TrimSuffix(name, ".ts"))
+	if r.URL.Query().Get("c") != "" && name == "connections.ts" && cfg().ConnCard.On && c != nil {
+		c, _ = connCard()
+	}
 	if c == nil || !strings.HasSuffix(name, ".ts") {
 		http.NotFound(w, nil)
 		return

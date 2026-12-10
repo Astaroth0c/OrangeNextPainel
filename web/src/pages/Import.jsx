@@ -201,8 +201,8 @@ function BackupPanel({ bk, reload }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-3">
-        <Field label="Backup file" hint="XC_VM / XUI panel backup: .sql or .sql.gz">
-          <input type="file" accept=".sql,.gz" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="import-backup-file"
+        <Field label="Backup file" hint="XC_VM / XUI panel backup: .sql or .sql.gz (a NexPanel backup goes to Backups > Upload a backup)">
+          <input type="file" accept=".sql,.gz,.dump" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="import-backup-file"
             className="block text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-xs file:text-slate-200 hover:file:bg-white/15" />
         </Field>
         <Button icon={FileUp} disabled={!file} onClick={send} data-testid="import-backup-upload-btn">Send and open</Button>

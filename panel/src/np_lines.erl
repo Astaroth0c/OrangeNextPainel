@@ -212,6 +212,31 @@ clip_lb(L, Kind, Msg) ->
             end
     end.
 
+%% too many connections (XC VM's "connected" video, or the admin's card, the same for everybody): at the main of a
+%% cluster a load balancer shows it (signed address, its own key), the main never sends status videos or cards; no load
+%% balancer online: the refusal without them
+conn_full(Code, Msg) ->
+    On = maps:get(<<"connections">>, case np_db:setting(<<"status_videos">>) of V when is_map(V) -> V; _ -> #{} end, true) =/= false,
+    Lbs = [I || #{<<"id">> := I, <<"role">> := <<"lb">>} <- np_cluster:servers()],
+    case get(np_node) =:= 1 andalso On andalso Lbs =/= [] of
+        false -> {error, Code, Msg};
+        true ->
+            case np_cluster:pick(Lbs, #{cc => cc()}) of
+                {ok, I, S} when I =/= 1 ->
+                    case np_cluster:redirect(S) of
+                        #{<<"redirect">> := _} = R -> {error, Code, Msg, (maps:with([<<"redirect">>, <<"redirect_tls">>], R))#{<<"status">> => status_token(S)}};
+                        _ -> {error, Code, <<Msg/binary, " (no load balancer online for its video)">>}
+                    end;
+                _ -> {error, Code, <<Msg/binary, " (no load balancer online for its video)">>}
+            end
+    end.
+
+%% <payload>.<mac>: what the load balancer shows for 15 min, signed with its own key
+status_token(S) ->
+    P = base64:encode(np_util:enc(#{<<"k">> => <<"connections">>, <<"e">> => np_util:now() + 900}), #{mode => urlsafe, padding => false}),
+    Mac = binary:encode_hex(crypto:mac(hmac, sha256, np_util:bin(maps:get(<<"api_key">>, S, <<>>)), P), lowercase),
+    <<P/binary, ".", Mac/binary>>.
+
 authorize2(Row, Type, Cid0, Ip, Ua, Fmt) ->
     case Row of
         #{<<"allowed_formats">> := F} = L when Type =:= <<"live">>, F =/= null, F =/= [] ->
@@ -641,7 +666,12 @@ renewal_seen(_) -> ok.
 renew({ok, M}, R) when is_map(R) -> {ok, M#{<<"renew">> => R}};
 renew(X, _) -> X.
 
-other_ip(LidB, Cid, Ip) -> lists:any(fun(X) -> not np_util:same_ip(X, Ip) end, np_live:other_ips(LidB, Cid)).
+%% like XC VM: the line's oldest connection keeps its IP, another IP is refused (the "connections" status video)
+other_ip(LidB, Cid, Ip) ->
+    case np_live:first_ip(LidB, Cid) of
+        undefined -> false;
+        First -> not np_util:same_ip(First, Ip)
+    end.
 
 %% Settings > Security > One IP per line: restreamers can be exempt, and lines above "Only for lines up to N connections" too
 no2nd(L) ->
@@ -672,7 +702,7 @@ connect_here(L, C, Type, Id, Ip, Ua, Fmt) ->
                 true -> deny(403, <<"restreaming not allowed">>);
                 false ->
                     case no2nd(L) andalso other_ip(LidB, Cid, Ip) of
-                        true -> deny(403, <<"line already in use from another IP">>);
+                        true -> conn_full(403, <<"line already in use from another IP">>);
                         false ->
                             case vod_full(LidB, Cid, Type) of
                                 true -> deny(429, <<"too many movies at the same time">>);
@@ -722,7 +752,7 @@ viewers_left(Rows, Reason) ->
 connect2(L, C, Type, Id, Ip, Ua, Fmt, Lid, _LidB, Cid) ->
     F = fields(L, Type, Id, maps:get(<<"name">>, C), Ip, Ua, Fmt),
     case admit(L, Cid, F) of
-        {<<"0">>, _} -> deny(429, <<"max connections reached">>);
+        {<<"0">>, _} -> conn_full(429, <<"max connections reached">>);
         {R, Close} ->
             stats(R, L, Ip, Ua, Type, Id, Cid),
             viewer(R, Cid, L, F),

@@ -95,7 +95,7 @@ j(Req, Sql, Params) ->
 %% cached catalogue response (Valkey, invalidated on any content change)
 cj(Req, Key, Ttl, Sql, Params) ->
     case np_cache:xt(Key, Ttl, fun() -> case np_db:json(Sql, Params) of {ok, J} -> J; E -> logger:error("xtream sql ~p", [E]), error end end) of
-        B when is_binary(B) -> np_util:ok(Req, B);
+        B when is_binary(B) -> np_util:ok(Req, np_logos:imgs(Req, B));
         _ -> np_util:ok(Req, <<"[]">>)
     end.
 
@@ -126,7 +126,7 @@ action(<<"get_vod_categories">>, _P, L, Req) -> cats(Req, <<"movie">>, "movies",
 action(<<"get_series_categories">>, _P, L, Req) -> cats(Req, <<"series">>, "series", "series_ids", L);
 
 action(<<"get_live_streams">>, P, L, Req) ->
-    cj(Req, ["live:", bqk(L), ":", catkey(P)], 300, ["SELECT coalesce(json_agg(json_build_object('num', rn, 'name', name, 'stream_type', CASE WHEN stream_type = 'radio' THEN 'radio_streams' ELSE 'live' END, 'stream_id', id, 'stream_icon', logo, "
+    cj(Req, ["live:", bqk(L), ":", catkey(P)], 300, ["SELECT coalesce(json_agg(json_build_object('num', rn, 'name', name, 'stream_type', CASE WHEN stream_type = 'radio' THEN 'radio_streams' ELSE 'live' END, 'stream_id', id, 'stream_icon', np_img(logo), "
            "'epg_channel_id', nullif(epg_channel_id, ''), 'added', extract(epoch FROM created_at)::bigint::text, 'category_id', coalesce(cat::text, ''), "
            "'category_ids', to_json(array_remove(category_id || category_ids, NULL)), 'custom_sid', '', 'tv_archive', CASE WHEN tv_archive THEN 1 ELSE 0 END, "
            "'direct_source', '', 'tv_archive_duration', CASE WHEN tv_archive THEN tv_archive_days ELSE 0 END, 'thumbnail', '', 'is_adult', CASE WHEN adult THEN 1 ELSE 0 END) ORDER BY rn), '[]') FROM ("
@@ -137,7 +137,7 @@ action(<<"get_live_streams">>, P, L, Req) ->
 action(<<"get_vod_streams">>, P, L, Req) ->
     Order = by_year("m.", case {np_util:sb(<<"vod_sort_newest">>), by_bouquet()} of {true, _} -> "m.id DESC"; {_, true} -> bq_order("movie_ids", "m"); _ -> "m.name, m.id" end),
     cj(Req, ["vod:", bqk(L), ":", catkey(P)], 300, ["SELECT coalesce(json_agg(json_build_object('num', rn, 'name', ", vname(), ", 'title', name, 'year', coalesce(year::text, ''), 'stream_type', 'movie', 'stream_id', id, "
-           "'stream_icon', poster, 'rating', coalesce(rating::text, '0'), 'rating_5based', coalesce(round(rating / 2, 1), 0), "
+           "'stream_icon', np_img(poster), 'rating', coalesce(rating::text, '0'), 'rating_5based', coalesce(round(rating / 2, 1), 0), "
            "'added', extract(epoch FROM created_at)::bigint::text, "
            "'plot', plot, 'cast', cast_names, 'director', director, 'genre', genre, "
            "'release_date', CASE WHEN release_date <> '' THEN release_date ELSE coalesce(year::text, '') END, 'youtube_trailer', trailer, "
@@ -151,7 +151,7 @@ action(<<"get_vod_streams">>, P, L, Req) ->
 action(<<"get_vod_info">>, P, L, Req) ->
     Vid = np_util:int(maps:get(<<"vod_id">>, P, <<"0">>), 0),
     B = case np_cache:xt(["vodinfo:", bqk(L), ":", integer_to_binary(Vid)], 600, fun() ->
-            case np_db:json(["SELECT json_build_object('info', json_build_object('movie_image', poster, 'cover_big', poster, 'name', ", vname(), ", "
+            case np_db:json(["SELECT json_build_object('info', json_build_object('movie_image', np_img(poster), 'cover_big', np_img(poster), 'name', ", vname(), ", "
            "'o_name', CASE WHEN original_name = '' THEN name ELSE original_name END, 'plot', plot, 'description', plot, "
            "'releasedate', CASE WHEN release_date <> '' THEN release_date ELSE coalesce(year::text, '') END, "
            "'release_date', CASE WHEN release_date <> '' THEN release_date ELSE coalesce(year::text, '') END, 'year', coalesce(year::text, ''), "
@@ -160,7 +160,7 @@ action(<<"get_vod_info">>, P, L, Req) ->
            "'duration_secs', coalesce(duration_min, 0) * 60, 'duration', to_char(make_interval(mins => coalesce(duration_min, 0)), 'HH24:MI:SS'), "
            "'episode_run_time', coalesce(duration_min::text, ''), 'genre', genre, 'cast', cast_names, 'actors', cast_names, 'director', director, "
            "'country', country, 'age', age_rating, 'mpaa_rating', age_rating, 'tmdb_id', coalesce(tmdb_id::text, ''), "
-           "'backdrop_path', CASE WHEN backdrop = '' THEN '[]'::json ELSE json_build_array(backdrop) END, 'youtube_trailer', trailer, 'subtitles', '[]'::json), "
+           "'backdrop_path', CASE WHEN backdrop = '' THEN '[]'::json ELSE json_build_array(np_img(backdrop)) END, 'youtube_trailer', trailer, 'subtitles', '[]'::json), "
            "'movie_data', json_build_object('stream_id', id, 'name', ", vname(), ", 'title', name, 'year', coalesce(year::text, ''), 'added', extract(epoch FROM created_at)::bigint::text, "
            "'category_id', coalesce(category_id::text, ''), 'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
            "'container_extension', container, 'custom_sid', '', 'direct_source', CASE WHEN direct_source THEN source ELSE '' END)) "
@@ -169,15 +169,15 @@ action(<<"get_vod_info">>, P, L, Req) ->
             X when is_binary(X) -> X;
             _ -> <<"[]">>
         end,
-    np_util:ok(Req, with_subs(Req, P, <<"movie">>, Vid, jdec(np_db:val("SELECT subtitles::text FROM movies WHERE id = $1", [Vid])), B));
+    np_util:ok(Req, np_logos:imgs(Req, with_subs(Req, P, <<"movie">>, Vid, jdec(np_db:val("SELECT subtitles::text FROM movies WHERE id = $1", [Vid])), B)));
 
 action(<<"get_series">>, P, L, Req) ->
-    cj(Req, ["series:", bqk(L), ":", catkey(P)], 300, ["SELECT coalesce(json_agg(json_build_object('num', rn, 'name', ", vname(), ", 'title', name, 'year', coalesce(year::text, ''), 'stream_type', 'series', 'series_id', id, 'cover', poster, 'plot', plot, "
+    cj(Req, ["series:", bqk(L), ":", catkey(P)], 300, ["SELECT coalesce(json_agg(json_build_object('num', rn, 'name', ", vname(), ", 'title', name, 'year', coalesce(year::text, ''), 'stream_type', 'series', 'series_id', id, 'cover', np_img(poster), 'plot', plot, "
            "'cast', cast_names, 'director', director, 'genre', genre, 'releaseDate', CASE WHEN release_date <> '' THEN release_date ELSE coalesce(year::text, '') END, "
            "'release_date', CASE WHEN release_date <> '' THEN release_date ELSE coalesce(year::text, '') END, "
            "'last_modified', extract(epoch FROM created_at)::bigint::text, "
            "'rating', coalesce(rating::text, '0'), 'rating_5based', coalesce(round(rating / 2, 1), 0), "
-           "'backdrop_path', CASE WHEN backdrop = '' THEN '[]'::json ELSE json_build_array(backdrop) END, 'youtube_trailer', trailer, "
+           "'backdrop_path', CASE WHEN backdrop = '' THEN '[]'::json ELSE json_build_array(np_img(backdrop)) END, 'youtube_trailer', trailer, "
            "'episode_run_time', coalesce(episode_run_time::text, ''), 'category_id', coalesce(category_id::text, ''), "
            "'category_ids', to_json(array_remove(category_id || category_ids, NULL)), "
            "'tmdb', coalesce(tmdb_id::text, ''), 'is_adult', CASE WHEN adult THEN 1 ELSE 0 END) ORDER BY rn), '[]') FROM ("
@@ -191,21 +191,21 @@ action(<<"get_series_info">>, P, L, Req) ->
     B = case np_cache:xt(["serinfo:", bqk(L), ":", integer_to_binary(Sid)], 600, fun() ->
             case np_db:json(["SELECT json_build_object("
            "'seasons', coalesce((SELECT json_agg(json_build_object('season_number', z.season, 'name', coalesce(nullif(ss.name, ''), 'Season ' || z.season), 'episode_count', z.n, "
-           "'cover', coalesce(nullif(ss.poster, ''), s.poster), 'cover_big', coalesce(nullif(ss.poster, ''), s.poster), 'air_date', coalesce(ss.air_date, ''), "
+           "'cover', np_img(coalesce(nullif(ss.poster, ''), s.poster)), 'cover_big', np_img(coalesce(nullif(ss.poster, ''), s.poster)), 'air_date', coalesce(ss.air_date, ''), "
            "'overview', coalesce(ss.overview, '')) ORDER BY z.season) FROM (SELECT season, count(*) AS n FROM episodes WHERE series_id = s.id AND enabled GROUP BY season) z "
            "LEFT JOIN seasons ss ON ss.series_id = s.id AND ss.season = z.season), '[]'), "
-           "'info', json_build_object('name', ", vname("s."), ", 'title', s.name, 'year', coalesce(s.year::text, ''), 'cover', s.poster, 'plot', s.plot, 'cast', s.cast_names, 'director', s.director, 'genre', s.genre, "
+           "'info', json_build_object('name', ", vname("s."), ", 'title', s.name, 'year', coalesce(s.year::text, ''), 'cover', np_img(s.poster), 'plot', s.plot, 'cast', s.cast_names, 'director', s.director, 'genre', s.genre, "
            "'releaseDate', CASE WHEN s.release_date <> '' THEN s.release_date ELSE coalesce(s.year::text, '') END, "
            "'release_date', CASE WHEN s.release_date <> '' THEN s.release_date ELSE coalesce(s.year::text, '') END, "
            "'last_modified', extract(epoch FROM s.created_at)::bigint::text, 'rating', coalesce(s.rating::text, '0'), "
-           "'rating_5based', coalesce(round(s.rating / 2, 1), 0), 'backdrop_path', CASE WHEN s.backdrop = '' THEN '[]'::json ELSE json_build_array(s.backdrop) END, "
+           "'rating_5based', coalesce(round(s.rating / 2, 1), 0), 'backdrop_path', CASE WHEN s.backdrop = '' THEN '[]'::json ELSE json_build_array(np_img(s.backdrop)) END, "
            "'youtube_trailer', s.trailer, 'episode_run_time', coalesce(s.episode_run_time::text, ''), 'category_id', coalesce(s.category_id::text, ''), "
            "'category_ids', to_json(array_remove(s.category_id || s.category_ids, NULL)), 'tmdb', coalesce(s.tmdb_id::text, ''), 'age', s.age_rating, 'country', s.country), "
            "'episodes', coalesce((SELECT json_object_agg(season::text, eps) FROM (SELECT season, json_agg(json_build_object('id', id::text, 'episode_num', episode, "
            "'title', CASE WHEN title = '' THEN s.name || ' S' || lpad(season::text, greatest(2, length(season::text)), '0') || 'E' || lpad(episode::text, greatest(2, length(episode::text)), '0') ELSE title END, "
            "'container_extension', container, 'info', json_build_object('plot', plot, 'duration_secs', coalesce(duration_min, 0) * 60, "
-           "'duration', to_char(make_interval(mins => coalesce(duration_min, 0)), 'HH24:MI:SS'), 'movie_image', coalesce(nullif(image, ''), s.poster), "
-           "'cover_big', coalesce(nullif(image, ''), s.poster), 'releasedate', release_date, 'release_date', release_date, 'rating', coalesce(rating::text, ''), 'season', season, 'subtitles', '[]'::json), "
+           "'duration', to_char(make_interval(mins => coalesce(duration_min, 0)), 'HH24:MI:SS'), 'movie_image', np_img(coalesce(nullif(image, ''), s.poster)), "
+           "'cover_big', np_img(coalesce(nullif(image, ''), s.poster)), 'releasedate', release_date, 'release_date', release_date, 'rating', coalesce(rating::text, ''), 'season', season, 'subtitles', '[]'::json), "
            "'subtitles', '[]'::json, 'custom_sid', '', 'added', extract(epoch FROM created_at)::bigint::text, 'season', season, "
            "'direct_source', CASE WHEN direct_source THEN source ELSE '' END) ORDER BY episode) AS eps "
            "FROM episodes WHERE series_id = s.id AND enabled GROUP BY season) e), '{}'::json)) "
@@ -214,7 +214,7 @@ action(<<"get_series_info">>, P, L, Req) ->
             X when is_binary(X) -> X;
             _ -> <<"[]">>
         end,
-    np_util:ok(Req, case B of <<"null">> -> B; <<"[]">> -> B; _ -> with_ep_subs(Req, P, Sid, B) end);
+    np_util:ok(Req, np_logos:imgs(Req, case B of <<"null">> -> B; <<"[]">> -> B; _ -> with_ep_subs(Req, P, Sid, B) end));
 
 action(<<"get_short_epg">>, P, L, Req) -> epg(Req, P, L, short);
 action(<<"get_simple_data_table">>, P, L, Req) -> epg(Req, P, L, full);
@@ -384,7 +384,7 @@ m3u_body(B, Ext, Plus, Base) ->
                 Inf = case Plus of
                           true -> ["#EXTINF:-1 ", case maps:get(<<"arc">>, R, 0) of A when is_integer(A), A > 0 -> ["timeshift=\"", integer_to_binary(A), "\" "]; _ -> "" end,
                                    case maps:find(<<"arc">>, R) of {ok, _} -> ["tvg-id=\"", np_util:xml(maps:get(<<"epg_channel_id">>, R)), "\" "]; error -> "" end,
-                                   "tvg-name=\"", np_util:xml(Name), "\" tvg-logo=\"", np_util:xml(maps:get(<<"logo">>, R)), "\" group-title=\"", np_util:xml(maps:get(<<"cat">>, R)), "\",", Name];
+                                   "tvg-name=\"", np_util:xml(Name), "\" tvg-logo=\"", np_util:xml(np_logos:url(Base, maps:get(<<"logo">>, R))), "\" group-title=\"", np_util:xml(maps:get(<<"cat">>, R)), "\",", Name];
                           false -> ["#EXTINF:-1,", Name]
                       end,
                 [Inf, "\n", Url, "\n"]
@@ -411,9 +411,10 @@ xmltv_req(Req0, Extra) ->
         false -> forbidden(Req, <<"Invalid or expired account">>);
         true ->
             dl(L, Req, fun() ->
-                Xml = fun() -> np_cache:xt(["xmltv:", bqk(L)], 600, fun() -> xmltv_body(bq(L)) end) end,
+                Base = np_util:public_base(Req),
+                Xml = fun() -> np_cache:xt(["xmltv:", bqk(L), ":", Base], 600, fun() -> xmltv_body(bq(L), Base) end) end,
                 {Body, Ct, Name} = case Gz of
-                                       true -> {np_cache:xt(["xmltvgz:", bqk(L)], 600, fun() -> zlib:gzip(Xml()) end), <<"application/octet-stream">>, <<"epg.xml.gz">>};
+                                       true -> {np_cache:xt(["xmltvgz:", bqk(L), ":", Base], 600, fun() -> zlib:gzip(Xml()) end), <<"application/octet-stream">>, <<"epg.xml.gz">>};
                                        false -> {Xml(), <<"application/xml; charset=utf-8">>, <<"epg.xml">>}
                                    end,
                 cowboy_req:reply(200, #{<<"content-type">> => Ct, <<"cache-control">> => <<"no-store">>,
@@ -421,7 +422,7 @@ xmltv_req(Req0, Extra) ->
             end)
     end.
 
-xmltv_body(B) ->
+xmltv_body(B, Base) ->
             Chans = np_db:rows("SELECT DISTINCT ON (s.epg_channel_id) s.epg_channel_id AS id, s.name, s.logo FROM streams s WHERE s.enabled AND s.epg_channel_id <> '' "
                                "AND s.id IN (SELECT unnest(live_ids) FROM bouquets WHERE id = ANY($1::bigint[]))", [B]),
             Progs = np_db:rows("SELECT DISTINCT ON (p.channel_id, p.start_at) p.channel_id, to_char(p.start_at AT TIME ZONE 'UTC', 'YYYYMMDDHH24MISS') AS s, "
@@ -434,7 +435,7 @@ xmltv_body(B) ->
             iolist_to_binary([
                 "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv>\n",
                 [["<channel id=\"", X(maps:get(<<"id">>, C)), "\"><display-name>", X(maps:get(<<"name">>, C)), "</display-name>",
-                  case maps:get(<<"logo">>, C) of <<>> -> ""; Lg -> ["<icon src=\"", X(Lg), "\"/>"] end, "</channel>\n"] || C <- Chans],
+                  case maps:get(<<"logo">>, C) of <<>> -> ""; Lg -> ["<icon src=\"", X(np_logos:url(Base, Lg)), "\"/>"] end, "</channel>\n"] || C <- Chans],
                 [["<programme start=\"", maps:get(<<"s">>, Pr), " +0000\" stop=\"", maps:get(<<"e">>, Pr), " +0000\" channel=\"", X(maps:get(<<"channel_id">>, Pr)),
                   "\"><title>", X(maps:get(<<"title">>, Pr)), "</title><desc>", X(maps:get(<<"descr">>, Pr)), "</desc></programme>\n"] || Pr <- Progs],
                 "</tv>\n"]).

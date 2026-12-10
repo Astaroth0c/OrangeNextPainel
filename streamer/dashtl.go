@@ -1966,6 +1966,9 @@ func (p *dashPull) livePos(lead []piece) int64 {
 // audio under it)
 func (p *dashPull) ahead(lead []piece, i int, win time.Duration) {
 	budget := win + 15*time.Second
+	// gone down because the link could not keep up, the buffer under half: 2 video downloads at a time, in play
+	// order (players download one at a time): the next segment to play gets the link, not an eighth of it
+	narrow, busy := p.abrFell && p.underHalf(win), 0
 	horizon := lead[i].start + int64(win/time.Millisecond)*90
 	lines := make([][]piece, len(p.slots))
 	next := make([]int, len(p.slots))
@@ -1980,6 +1983,14 @@ func (p *dashPull) ahead(lead []piece, i int, win time.Duration) {
 		if !lead[n].fill && p.ds.refusing(lead[n]) && p.ds.markRefused(lead[n].rep) {
 			return // an ad break the ad server refuses, seen ahead: the programme under it is downloaded instead
 		}
+		if narrow {
+			if st := p.ds.state(lead[n]); st != segReady {
+				if st != segInflight && busy >= aheadLow {
+					break
+				}
+				busy++
+			}
+		}
 		in := time.Duration(lead[n].start-lead[i].start) * time.Millisecond / 90 // plays in (90 kHz clock)
 		p.ds.warm(lead[n], budget, in)
 		for k := 1; k < len(p.slots); k++ {
@@ -1988,6 +1999,23 @@ func (p *dashPull) ahead(lead []piece, i int, win time.Duration) {
 			}
 		}
 	}
+}
+
+// aheadLow: video downloads at once while narrow (ahead)
+const aheadLow = 2
+
+// underHalf: less than half the buffer (the admin's, or what the source lists if less) is ready
+func (p *dashPull) underHalf(win time.Duration) bool {
+	hl := p.h.health()
+	full := min(win, time.Duration(hl.listedMs.Load())*time.Millisecond)
+	return full > 0 && time.Duration(hl.readyMs.Load())*time.Millisecond < full/2
+}
+
+func (d *dashSession) state(pc piece) int {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	st, _, _ := d.readyLocked(pc)
+	return st
 }
 
 // window: what is downloaded ahead now, the profile's read-ahead (the delay) or less when the memory manager caps it

@@ -88,3 +88,14 @@ M3U+ lines carry `tvg-id`, `tvg-name`, `tvg-logo`, `group-title` and, on channel
 the header carries the line's guide address (`url-tvg` and `x-tvg-url`). Categories come in the order set in
 Categories > Reorder. The guide language of a channel is a preference: when the guide has no programme in that
 language, the programme in the language it has is sent.
+
+### Logos and posters saved on the server
+
+Like XC VM and XUI.one, a logo or a poster does not have to be an address: it can be a file of the logo folders
+(Settings > Playlists & API > **Logo folders**, `/var/lib/nexpanel/logos` by default, one folder per line). Write its
+full path (`/var/lib/nexpanel/logos/sport/tf1.png`), its name in a folder (`sport/tf1.png`) or the XC VM / XUI form
+(`s:1:/images/tf1.png`, its file name is looked for); lists imported from XC VM / XUI keep theirs, copy their images
+folder into a logo folder. Apps get `http://<the address they use>/images/<name>` in the player API, M3U+, XMLTV,
+Enigma2 and MAG answers; addresses (`https://...`) are sent as they are. The server only serves PNG, JPEG, GIF and
+WebP pictures of these folders (8 MB at most), readable by the `nexpanel` user: any other file, path or folder
+answers 404.

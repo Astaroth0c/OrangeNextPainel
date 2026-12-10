@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { Archive, Download, RotateCcw, Trash2 } from "lucide-react";
+import { Archive, Download, FileUp, RotateCcw, Trash2 } from "lucide-react";
 import { api, auth, fmt } from "../api";
+import { DB_BACKUP, uploadBackup } from "./importUpload";
 import { Button, Card, Confirm, Field, IconBtn, Input, PageHead, useToast } from "../ui";
 
 async function download(name) {
@@ -48,6 +49,34 @@ function Schedule({ d, reload }) {
   );
 }
 
+// a backup downloaded from a NexPanel panel (this one before a reinstall, or another) sent back here, then restored from the list
+function Upload({ reload }) {
+  const toast = useToast();
+  const [file, setFile] = useState(null);
+  const [pct, setPct] = useState(null);
+  const [pick, setPick] = useState(0); // a new input once sent (the old one keeps showing the file name)
+  const send = async () => {
+    setPct(0);
+    try {
+      await uploadBackup(file, setPct, DB_BACKUP);
+      const r = await api("/admin/backups/upload/done", { method: "POST", body: { name: file.name } });
+      toast(`Uploaded as ${r.name}: restore it from the list`); setFile(null); setPick((x) => x + 1); reload();
+    } catch (e) { toast(e.message, "err"); }
+    setPct(null);
+  };
+  return (
+    <div className="space-y-2 border-t border-white/5 pt-4" data-testid="backup-upload">
+      <div className="text-xs text-slate-300 font-medium">Upload a backup</div>
+      <p className="text-[11px] text-slate-500">A .dump file downloaded from the Backups page of a NexPanel panel (this one before a reinstall, or another). It is added to the list below, then Restore replaces this panel's database with it. An XC_VM / XUI.one backup goes to Import a panel.</p>
+      <div className="flex flex-wrap items-center gap-3">
+        <input key={pick} type="file" accept=".dump" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="backup-upload-file"
+          className="text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-xs file:text-slate-100" />
+        <Button icon={FileUp} disabled={!file || pct !== null} loading={pct !== null} onClick={send} data-testid="backup-upload-btn">{pct !== null ? `Sending ${pct}%` : "Upload"}</Button>
+      </div>
+    </div>
+  );
+}
+
 export default function Backups() {
   const toast = useToast();
   const [d, setD] = useState(null);
@@ -75,6 +104,7 @@ export default function Backups() {
       <Card className="p-4 space-y-4">
         {d && <Schedule d={d} reload={load} />}
         <Button variant="primary" icon={Archive} loading={busy} onClick={now} data-testid="backup-now-btn">Back up now</Button>
+        <Upload reload={load} />
       </Card>
       <Card className="divide-y divide-white/5" data-testid="backup-list">
         {d && !d.items.length && <div className="p-4 text-xs text-slate-500">No backup yet.</div>}

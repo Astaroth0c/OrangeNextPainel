@@ -14,7 +14,7 @@
                       <<"waf_enabled">>, <<"waf_mode">>, <<"waf_ban_minutes">>, <<"waf_sqli">>, <<"waf_xss">>, <<"waf_traversal">>, <<"waf_cmd">>,
                       <<"waf_scanners">>, <<"waf_probes">>, <<"waf_404_limit">>, <<"waf_denied_limit">>, <<"waf_perm_attacks">>, <<"waf_perm_logins">>,
                       <<"waf_ssh">>, <<"ssh_bf_users">>, <<"ssh_bf_fails">>, <<"ssh_bf_fast">>, <<"ssh_bf_window">>, <<"ssh_perm_tries">>,
-                      <<"status_videos">>, <<"status_video_ver">>,
+                      <<"status_videos">>, <<"status_video_ver">>, <<"conn_card">>, <<"service_name">>,
                       %% restreamer lines
                       <<"restreamer_multi_ip">>, <<"restreamer_no_flood">>, <<"restreamer_no_kick">>, <<"restreamer_own_prebuffer">>,
                       <<"restreamer_prebuffer_s">>, <<"disable_ts_allow_restream">>, <<"disable_hls_allow_restream">>,
@@ -71,7 +71,8 @@ route([<<"internal">>, <<"authorize">>], Req, Node) ->
     {B, R} = np_util:body(Req),
     case np_lines:authorize(B#{<<"node">> => Node}) of
         {ok, M} -> np_util:ok(R, M);
-        {error, Code, Msg} -> np_util:err(R, Code, Msg)
+        {error, Code, Msg} -> np_util:err(R, Code, Msg);
+        {error, Code, Msg, X} -> np_util:reply(R, Code, np_util:enc(X#{<<"error">> => Msg}))
     end;
 route([<<"internal">>, <<"login_ok">>], Req, _Node) ->
     {B, R} = np_util:body(Req),

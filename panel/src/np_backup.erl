@@ -102,6 +102,7 @@ restore() ->
     D = ?DIR,
     maybe
         true ?= filelib:is_regular(?BASE "/bin/mariadbd") orelse {error, <<"The backup reader is not installed on this panel server (redeploy the panel)">>},
+        ok ?= kind(head()),
         ok ?= run(["rm -rf ", D, "/data && ", ?BASE, "/scripts/mariadb-install-db --no-defaults --basedir=", ?BASE, " --datadir=", D,
                    "/data --auth-root-authentication-method=normal --skip-test-db --skip-name-resolve >", D, "/install.log 2>&1"],
                   <<"The backup reader could not be prepared (see install.log in /var/lib/nexpanel/importdb)">>),
@@ -113,11 +114,65 @@ restore() ->
         Db = dump_db(),
         ok ?= run([client(), " --no-defaults --socket=", sock(), " -uroot -e 'CREATE DATABASE IF NOT EXISTS `", Db, "`'"],
                   <<"The backup reader did not accept the restore">>),
-        _ = sh(["gzip -dcf ", upfile(), " | awk -v T=", ?TABLES, " ", q(filter()), " | ", client(), " --no-defaults --socket=", sock(),
+        _ = sh(["gzip -dcf ", upfile(), " | awk -v T=", ?TABLES, " -v F=", D, "/tables.txt ", q(filter()), " | ", client(), " --no-defaults --socket=", sock(),
                 " -uroot --force --max-allowed-packet=1G --default-character-set=utf8mb4 ", Db, " 2>&1 >/dev/null | tail -c 20000 >", D, "/restore.err"]),
         file:delete(upfile()),
-        np_import:inspect_local()
+        {ok, _, _, _} ?= said(found(np_import:inspect_local()))
     end.
+
+%% no panel tables: what the file holds instead (its tables, written by filter())
+found({error, _}) ->
+    Ts = [T || T <- binary:split(case file:read_file(?DIR "/tables.txt") of {ok, B} -> B; _ -> <<>> end, <<"\n">>, [global, trim_all])],
+    case {Ts, lists:member(<<"reg_users">>, Ts) andalso lists:member(<<"stream_categories">>, Ts)} of
+        {[], _} -> {error, <<"This file holds no table (CREATE TABLE): send a full SQL backup of the XC_VM / XUI.one database">>};
+        {_, true} -> {error, <<"This is an Xtream Codes backup (reg_users, stream_categories): only XC_VM and XUI.one backups are imported">>};
+        _ ->
+            {Some, More} = lists:split(min(8, length(Ts)), lists:usort(Ts)),
+            {error, iolist_to_binary(["This is not an XC_VM / XUI.one database backup (no streams, streams_categories and lines tables; it holds ",
+                                      lists:join(", ", Some), case More of [] -> ""; _ -> [" and ", integer_to_binary(length(More)), " more"] end, ")"])}
+    end;
+found(R) -> R.
+
+%% what the file is when it is not an SQL dump (GitHub #12: a NexPanel backup sent here): said, not "not a database"
+kind(<<"PGDMP", _/binary>>) ->
+    {error, <<"This is a NexPanel backup (Backups page): restore it from Backups > Upload a backup, not here">>};
+kind(<<"SQLite format 3", 0, _/binary>>) -> {error, <<"This is an SQLite database, not an XC_VM / XUI.one (MySQL) backup">>};
+kind(<<"PK", 3, 4, _/binary>>) -> {error, <<"This is a ZIP archive: extract the .sql file inside and send that one">>};
+kind(<<16#FD, "7zXZ", _/binary>>) -> archive();
+kind(<<"BZh", _/binary>>) -> archive();
+kind(<<"7z", 16#BC, 16#AF, _/binary>>) -> archive();
+kind(<<"Rar!", _/binary>>) -> archive();
+kind(<<16#28, 16#B5, 16#2F, 16#FD, _/binary>>) -> archive();
+kind(<<_:257/binary, "ustar", _/binary>>) -> {error, <<"This is a TAR archive: extract the .sql file inside and send that one">>};
+kind(_) -> ok.
+
+%% the first bytes of what was sent, uncompressed (the page gzips a file before sending it)
+head() ->
+    {ok, F} = file:open(upfile(), [read, binary, raw]),
+    D = case file:read(F, 65536) of {ok, B} -> B; _ -> <<>> end,
+    file:close(F),
+    case D of
+        <<31, 139, _/binary>> ->
+            Z = zlib:open(),
+            try
+                zlib:inflateInit(Z, 31),
+                iolist_to_binary(element(2, zlib:safeInflate(Z, D)))
+            catch _:_ -> <<>>
+            after zlib:close(Z)
+            end;
+        _ -> D
+    end.
+
+archive() -> {error, <<"This is a compressed archive (xz, bz2, 7z, rar or zstd): extract the .sql file inside and send that one (.sql or .sql.gz)">>}.
+
+%% no panel tables in what was restored: what the reader refused first, if it refused something
+said({error, E}) ->
+    case [L || L <- binary:split(case file:read_file(?DIR "/restore.err") of {ok, B} -> B; _ -> <<>> end, <<"\n">>, [global]),
+               binary:match(L, <<"ERROR">>) =/= nomatch] of
+        [L | _] -> {error, iolist_to_binary([E, " (the reader said: ", binary:part(L, 0, min(200, byte_size(L))), ")"])};
+        [] -> {error, E}
+    end;
+said(R) -> R.
 
 %% restored under its original name ("-- ... Database: xc_vm" in the dump header) so refs match an SSH import of the same panel
 dump_db() ->
@@ -129,13 +184,26 @@ dump_db() ->
 
 run(Cmd, Err) -> case sh(Cmd) of 0 -> ok; _ -> {error, Err} end.
 
-%% keep the statements of the needed tables only; everything else (SET, comments, views, triggers) goes through
+%% keep the statements of the needed tables only; everything else (SET, comments, views, triggers) goes through.
+%% Like XC_VM's restore (tools migration), USE and CREATE DATABASE are left out: whatever database the dump names
+%% (--databases, --all-databases), it is restored into ours; the MySQL system databases of an --all-databases dump are
+%% skipped (their tables would replace the reader's own). The name of each table of the file goes to F
 filter() ->
     ~"""
-    function tn(s) { return match(s, /`[^`]*`/) ? substr(s, RSTART + 1, RLENGTH - 2) : "" }
-    BEGIN { n = split(T, a, ","); for (i = 1; i <= n; i++) w[a[i]] = 1 }
+    function tn(s,   t) {
+      if (!match(s, /`[^`]*`(\.`[^`]*`)?/)) return ""
+      t = substr(s, RSTART, RLENGTH); sub(/^`[^`]*`\./, "", t); return substr(t, 2, length(t) - 2)
+    }
+    BEGIN { n = split(T, a, ","); for (i = 1; i <= n; i++) w[a[i]] = 1
+            split("mysql,sys,performance_schema,information_schema", b, ","); for (i in b) sysdb[b[i]] = 1 }
     c { if (k) print; if ($0 ~ /;[ \t\r]*$/) c = 0; next }
-    /^(CREATE TABLE|INSERT INTO|REPLACE INTO) `/ { k = (tn($0) in w); if (k) print; if ($0 !~ /;[ \t\r]*$/) c = 1; next }
+    toupper($0) ~ /^[ \t]*USE[ \t]/ { sys = (tn($0) in sysdb); next }
+    toupper($0) ~ /^[ \t]*CREATE[ \t]+DATABASE/ { next }
+    sys { next }
+    /^(CREATE TABLE( IF NOT EXISTS)?|INSERT( IGNORE)? INTO|REPLACE INTO) `/ {
+      t = tn($0); if ($0 ~ /^CREATE/) print t > F
+      k = (t in w); if (k) print; if ($0 !~ /;[ \t\r]*$/) c = 1; next
+    }
     /^(DROP TABLE IF EXISTS|LOCK TABLES|\/\*!40000 ALTER TABLE) `/ { if (tn($0) in w) print; next }
     { print }
     """.
@@ -151,7 +219,7 @@ wait_ping(N) ->
 wipe() ->
     sh(["P=$(cat ", ?DIR, "/mysqld.pid 2>/dev/null); if [ -n \"$P\" ] && grep -q importdb /proc/$P/cmdline 2>/dev/null; then kill $P; "
         "for i in $(seq 60); do kill -0 $P 2>/dev/null || break; sleep 0.5; done; kill -9 $P 2>/dev/null; fi; "
-        "rm -rf ", ?DIR, "/data ", ?DIR, "/mysqld.pid ", ?DIR, "/restore.err ", upfile(), "; mkdir -p ", ?DIR]),
+        "rm -rf ", ?DIR, "/data ", ?DIR, "/mysqld.pid ", ?DIR, "/restore.err ", ?DIR, "/tables.txt ", upfile(), "; mkdir -p ", ?DIR]),
     ok.
 
 sh(Cmd) ->

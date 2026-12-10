@@ -1038,6 +1038,11 @@ func (h *Hub) pull(ctx context.Context, src string, c *Content, onData func()) e
 	if err := npStatus(resp); err != nil {
 		return err
 	}
+	// the parent server's source sends a segment at a time: this channel is online between two of them, as there
+	if s, _ := strconv.ParseInt(resp.Header.Get(relaySegHdr), 10, 64); s > 0 && h.rawIn.Load() {
+		h.hlsTarget.Store(min(s, 60))
+		defer h.hlsTarget.Store(0)
+	}
 	br := bufio.NewReaderSize(resp.Body, 64<<10)
 	if peek, _ := br.Peek(7); string(peek) == "#EXTM3U" {
 		h.kind.Store("hls")
@@ -1081,12 +1086,18 @@ func (h *Hub) copyTS(ctx context.Context, cancel context.CancelFunc, r io.Reader
 			}
 			full := len(pend) / 188 * 188
 			if full > 0 {
-				h.feed(pend[:full])
-				pend = append(pend[:0], pend[full:]...)
-				if first {
-					first = false
-					onData()
+				p := pend[:full]
+				if h.rawIn.Load() {
+					p = dropNull(p) // the parent's keepalive: it already reset the stall timer
 				}
+				if len(p) > 0 {
+					h.feed(p)
+					if first {
+						first = false
+						onData()
+					}
+				}
+				pend = append(pend[:0], pend[full:]...)
 			}
 		}
 		if err != nil {
@@ -1700,12 +1711,22 @@ var (
 
 // waitData blocks until data is available at off or the hub stops; while the source reconnects the viewer waits
 // (up to 60 s), it is only let go when every source failed
-func (h *Hub) waitData(ctx context.Context, ch <-chan struct{}, kill <-chan struct{}, hand <-chan struct{}) error {
+func (h *Hub) waitData(ctx context.Context, ch <-chan struct{}, kill <-chan struct{}, hand <-chan struct{}, keep func() error) error {
 	t := time.NewTimer(time.Duration(cfg().StallTimeout+15) * time.Second)
 	defer t.Stop()
 	limit := time.Now().Add(60 * time.Second)
+	var tick <-chan time.Time
+	if keep != nil {
+		k := time.NewTicker(time.Second)
+		defer k.Stop()
+		tick = k.C
+	}
 	for {
 		select {
+		case <-tick:
+			if err := keep(); err != nil {
+				return err
+			}
 		case <-ch:
 			return nil
 		case <-ctx.Done():

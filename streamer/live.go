@@ -166,6 +166,20 @@ func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{
 	}
 	buf := getBuf(188 * 700)
 	defer putBuf(buf)
+	// server tree: while the channel plays here, a child server gets a null packet each second without data; it counts
+	// its stall time only once this server no longer has the channel either
+	var keep func() error
+	if t != nil && t.relay {
+		keep = func() error {
+			if h.status() != "online" {
+				return nil
+			}
+			if _, err := w.Write(tsNull); err != nil {
+				return err
+			}
+			return w.rc.Flush() // 188 bytes would wait in the connection's buffer
+		}
+	}
 	var card *cardState
 	var cardSeen int64
 	for {
@@ -182,7 +196,7 @@ func pumpTS(rw http.ResponseWriter, r *http.Request, h *Hub, kill <-chan struct{
 			return
 		}
 		if n == 0 {
-			if err := h.waitData(r.Context(), wait, kill, hand); err != nil && err != errHandover {
+			if err := h.waitData(r.Context(), wait, kill, hand, keep); err != nil && err != errHandover {
 				return
 			}
 			continue

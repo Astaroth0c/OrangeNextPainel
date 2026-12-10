@@ -1,4 +1,4 @@
-# Announcement Cards and Renewal Cards (beta)
+# Announcement Cards, Renewal Cards and the Too many connections card (beta)
 
 Both show a picture over the live channel for a few seconds, then the channel comes back live. The picture is
 drawn by the streaming server from text (Go fonts, accents included): there is no FFmpeg and no transcoding of
@@ -91,3 +91,17 @@ Test servers (16 cores), one 720p H.264 channel at 1.5 Mb/s, 100 viewers at the 
   with viewers.
 - An announcement picture: drawn in a few milliseconds, encoded once per channel size (0.07 s for 720p, 0.16 s for
   1080p of one core).
+
+## Too many connections card
+
+Settings > Status videos > **Too many connections** > **Show a card instead of the video**: a title, a message and a
+style (Night, Notice, Light) with a preview. Like the video, it is the same card for everybody, made once ahead (again
+when its text changes) on the servers with viewers. It is shown exactly where the video is, like XC VM's "connected"
+video: to the place refused by
+**One IP per line at a time** (Settings > Security) or when the line has no connection left. Without that option, a
+new connection closes the oldest one of the line, as in XC VM, and nothing is shown.
+
+The card is a 10 s picture with silent sound, played like the video (MPEG-TS loop, HLS, once for a film). With load
+balancers, the main server sends the refused viewer to an online load balancer (a signed address, valid 15 min) that
+plays the video or the card; with no load balancer online, the viewer is refused without them.
+

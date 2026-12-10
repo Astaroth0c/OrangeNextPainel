@@ -213,6 +213,7 @@ install -d -m 700 -o nexpanel -g nexpanel /var/lib/nexpanel-valkey /var/backups/
 chmod -R go-rwx /var/lib/nexpanel-valkey /var/backups/nexpanel /var/lib/nexpanel/backups
 install -d -m 700 -o nexpanel -g nexpanel /var/lib/nexpanel/ssh
 install -d -m 750 -o nexpanel -g nexpanel /var/lib/nexpanel/modules
+install -d -m 755 -o nexpanel -g nexpanel /var/lib/nexpanel/logos
 install -d -m 755 /var/lib/nexpanel/acme /var/lib/nexpanel/acme/.well-known /var/lib/nexpanel/acme/.well-known/acme-challenge
 install -d -m 750 -o root -g nexpanel /etc/nexpanel /etc/nexpanel/tls
 install -d -m 750 -o nexpanel -g nexpanel /var/lib/nexpanel/update /var/lib/nexpanel/action
@@ -296,6 +297,8 @@ if ! OUT=$(PGPASSWORD=$NP_DB_PASS psql -q -h 127.0.0.1 -U nexpanel -d nexpanel -
   echo "$OUT" | grep -vi notice | tail -5
   die "the database schema could not be applied"
 fi
+# kept: a backup of an older version restored from the Backups page gets the tables of this one
+install -D -m 644 "$R/db/schema.sql" $ROOT/db/schema.sql
 if [ "$FRESH_DB" = 1 ]; then
   # the main server row is created at first start from these settings
   PGPASSWORD=$NP_DB_PASS psql -q -h 127.0.0.1 -U nexpanel -d nexpanel -c \

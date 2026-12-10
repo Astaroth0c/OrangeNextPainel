@@ -504,8 +504,9 @@ func (d *dashSession) stepTo(q string, from int64) {
 	d.mu.Unlock()
 }
 
-// abandon: going down, the video downloads from `from` on still in the quality that cannot keep up are cancelled
-// unless half there: on a slow connection they would keep its bandwidth from the new quality
+// abandon: going down, the video downloads from `from` on (the new quality's place) are cancelled: on a slow
+// connection they would keep its bandwidth from the new quality. The ones half there before it play as they are
+// (firstNotReady)
 func (d *dashSession) abandon(lead []piece, from int64) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -522,13 +523,16 @@ func (d *dashSession) abandon(lead []piece, from int64) {
 			continue
 		default:
 		}
-		size := int64(pc.rep.bw) / 8 * (pc.end - pc.start) / 90000
-		if size > 0 && e.got.Load()*2 >= size {
-			continue
-		}
 		e.dropped.Store(true)
 		e.stop()
 	}
+}
+
+// halfThereLocked (d.mu held): a video download in progress already has half its segment
+func (d *dashSession) halfThereLocked(pc piece) bool {
+	e, ok := d.cache[pc.rep.segKey(pc.seg)]
+	size := int64(pc.rep.bw) / 8 * (pc.end - pc.start) / 90000
+	return ok && size > 0 && e.got.Load()*2 >= size
 }
 
 // abrCarry: what a reconnect to the same source starts from: the quality last asked for and the bandwidth measured
@@ -566,8 +570,8 @@ func (d *dashSession) resume(c abrCarry) {
 	}
 }
 
-// firstNotReady: start of the first lead segment from i on not downloaded (nor downloading, unless abandon): where a
-// new quality starts
+// firstNotReady: start of the first lead segment from i on not downloaded (nor downloading; with abandon, nor half
+// there): where a new quality starts
 func (d *dashSession) firstNotReady(lead []piece, i int, abandon bool) int64 {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -579,7 +583,7 @@ func (d *dashSession) firstNotReadyLocked(lead []piece, i int, abandon bool) int
 		return lead[len(lead)-1].end
 	}
 	for n := i; n < len(lead); n++ {
-		if st, _, _ := d.readyLocked(lead[n]); st == segPending || st == segFailed || abandon && st == segInflight {
+		if st, _, _ := d.readyLocked(lead[n]); st == segPending || st == segFailed || abandon && st == segInflight && !d.halfThereLocked(lead[n]) {
 			return lead[n].start
 		}
 	}

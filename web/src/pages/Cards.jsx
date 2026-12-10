@@ -12,7 +12,7 @@ import { AdminRenewalCards } from "./RenewalCard";
 export const STYLES = { night: "Night", alert: "Notice", light: "Light" };
 
 // the picture as the engine draws it (a moment after the last key)
-function CardPreview({ value }) {
+export function CardPreview({ value }) {
   const [url, setUrl] = useState(null), [err, setErr] = useState("");
   const { title, body, style } = value;
   useEffect(() => {

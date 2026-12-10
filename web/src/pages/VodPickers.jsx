@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowUp, CheckCircle2, CheckSquare, Download, FileVideo, Folder, FolderInput, FolderOpen, FolderPlus, Search, Server, Square, Subtitles, X } from "lucide-react";
 import { api } from "../api";
-import { Button, Input, Modal, Select, Toggle, cx, usePoll, useToast } from "../ui";
+import { Button, Input, Modal, Select, Toggle, cx, imgSrc, usePoll, useToast } from "../ui";
 import { TMDB_LANGS } from "./Content";
 
 const opts = (list) => (list || []).map((x) => ({ value: x.id, label: x.name }));
@@ -132,7 +132,7 @@ export function ProviderPick({ open, onClose, kind, providers, onPick, initial =
             {res.map((r) => (
               <button type="button" key={`${r.provider_id}-${r.ref}`} onClick={() => pick(r)} disabled={!!busy} data-testid={`provider-pick-result-${r.ref}`}
                 className="w-full flex items-center gap-3 p-2 text-left hover:bg-white/5 disabled:opacity-60">
-                {r.poster ? <img src={r.poster} alt="" className="w-8 h-12 object-cover rounded" /> : <div className="w-8 h-12 rounded bg-slate-800" />}
+                {r.poster ? <img src={imgSrc(r.poster)} alt="" className="w-8 h-12 object-cover rounded" /> : <div className="w-8 h-12 rounded bg-slate-800" />}
                 <div className="min-w-0 flex-1"><div className="text-xs truncate">{r.name} {r.year ? <span className="text-slate-500">({r.year})</span> : null}</div>
                   <div className="text-[10px] text-slate-500">{r.provider_name}{r.container ? ` · ${r.container}` : ""}</div></div>
                 {busy === `${r.provider_id}-${r.ref}` && <span className="text-[10px] text-slate-400">Loading…</span>}

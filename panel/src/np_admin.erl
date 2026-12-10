@@ -475,6 +475,24 @@ handle(<<"GET">>, [<<"backups">>, Name, <<"download">>], Req, _U) ->
                                     {sendfile, 0, filelib:file_size(P), P}, Req);
         {error, E} -> np_util:err(Req, 404, E)
     end;
+handle(<<"GET">>, [<<"backups">>, <<"upload">>], Req, _U) -> np_util:ok(Req, #{<<"size">> => np_dbbackup:upsize()});
+handle(<<"POST">>, [<<"backups">>, <<"upload">>], Req, _U) ->
+    Qs = cowboy_req:parse_qs(Req),
+    case np_util:raw_body(Req) of
+        {too_big, R} -> np_util:err(R, 413, <<"Upload chunk too big">>);
+        {Data, R} ->
+            case np_dbbackup:upload(np_util:int(proplists:get_value(<<"offset">>, Qs, <<>>), -1), Data) of
+                {ok, Size} -> np_util:ok(R, #{<<"size">> => Size});
+                {error, offset} -> np_util:err(R, 409, <<"The upload was interrupted">>);
+                {error, E} -> np_util:err(R, 400, E)
+            end
+    end;
+handle(<<"POST">>, [<<"backups">>, <<"upload">>, <<"done">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    case np_dbbackup:uploaded(np_util:bin(maps:get(<<"name">>, B, <<>>))) of
+        {ok, N} -> np_log:act(U, np_util:ip(R), <<"backup_upload">>, <<"backups">>, 0, #{name => N}), np_util:ok(R, #{<<"name">> => N});
+        {error, E} -> np_util:err(R, 400, E)
+    end;
 handle(<<"POST">>, [<<"backups">>, Name, <<"restore">>], Req, U) ->
     case np_dbbackup:restore(Name) of
         ok -> np_log:act(U, np_util:ip(Req), <<"restore">>, <<"backups">>, 0, #{name => Name}), np_util:ok(Req, #{<<"ok">> => true});

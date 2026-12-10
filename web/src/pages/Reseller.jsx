@@ -4,7 +4,7 @@ import { Plus, CalendarPlus, Link2, Users, Clock, Activity, Coins, Gift, Search 
 import { api, fmt } from "../api";
 import { useAuth } from "../App";
 import ResourcePage, { DataTable } from "../Resource";
-import { BouquetOrder, Button, Card, CopyBtn, Field, IconBtn, Input, Modal, PageHead, Select, Status, Tabs, Textarea, cx, useCopy, useToast } from "../ui";
+import { BouquetOrder, Button, Card, CopyBtn, Field, IconBtn, Input, Modal, PageHead, Select, Status, Tabs, Textarea, cx, imgSrc, useCopy, useToast } from "../ui";
 import { can } from "../perms";
 import { RefundBtn } from "./Support";
 import { Kpi } from "./Dashboard";
@@ -284,7 +284,7 @@ export function ResellerContent() {
         {err && <div className="px-3 py-2 text-xs text-rose-300 border-b border-white/10 flex items-center gap-2" data-testid="reseller-content-error">
           {err}<button type="button" className="underline" onClick={() => { setErr(""); setItems((x) => ({ ...x, [tab]: undefined })); }} data-testid="reseller-content-retry">Retry</button></div>}
         <DataTable testid="reseller-content-table" rows={list} loading={!items[tab]} columns={[
-          { key: "name", label: "Name", render: (r) => <span className="inline-flex items-center gap-2">{r.logo ? <img src={r.logo} alt="" className="w-6 h-6 object-contain rounded" /> : <span className="w-6" />}{r.name}</span> },
+          { key: "name", label: "Name", render: (r) => <span className="inline-flex items-center gap-2">{r.logo ? <img src={imgSrc(r.logo)} alt="" className="w-6 h-6 object-contain rounded" /> : <span className="w-6" />}{r.name}</span> },
           { key: "category", label: "Category", render: (r) => <span className="text-slate-400">{r.category || "—"}</span> },
         ]} />
         <div className="px-3 py-2 text-[11px] text-slate-500 font-mono" data-testid="reseller-content-total">{list.length} item(s)</div>

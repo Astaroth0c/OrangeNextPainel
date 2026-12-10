@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -46,6 +47,15 @@ func serveRelay(w http.ResponseWriter, r *http.Request, idS, childS, tokS string
 	}
 	h := getHub(id, c)
 	h.lastUse.Store(time.Now().Unix())
+	relayOut(w, r, h)
+}
+
+// relaySegHdr: how far apart this channel's data comes (an HLS source: a segment at a time), for the child's status
+const relaySegHdr = "X-Np-Segment"
+
+// relayOut: the channel to a child server; while it plays here the child also gets a null packet each second without
+// data (pumpTS), so a source with long segments (6-10 s apart) does not look stalled there
+func relayOut(w http.ResponseWriter, r *http.Request, h *Hub) {
 	h.join()
 	h.relays.Add(1)
 	defer func() { h.leave(); h.relays.Add(-1) }()
@@ -59,8 +69,29 @@ func serveRelay(w http.ResponseWriter, r *http.Request, idS, childS, tokS string
 		http.Error(w, "stream unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	if s := h.hlsTarget.Load(); s > 0 {
+		w.Header().Set(relaySegHdr, strconv.FormatInt(s, 10))
+	}
 	w.WriteHeader(200)
 	pumpTS(w, r, h, nil, &tsHand{relay: true})
+}
+
+// tsNull: an MPEG-TS null packet (PID 0x1FFF), what players skip
+var tsNull = append([]byte{0x47, 0x1F, 0xFF, 0x10}, bytes.Repeat([]byte{0xFF}, 184)...)
+
+// dropNull: the packets without the null ones (the parent's keepalive), in place
+func dropNull(p []byte) []byte {
+	o := 0
+	for i := 0; i+188 <= len(p); i += 188 {
+		if p[i+1]&0x1F == 0x1F && p[i+2] == 0xFF {
+			continue
+		}
+		if o != i {
+			copy(p[o:o+188], p[i:i+188])
+		}
+		o += 188
+	}
+	return p[:o]
 }
 
 // beacons: what each child server relaying a channel last told (anyone watching there), for "stay on the backup while

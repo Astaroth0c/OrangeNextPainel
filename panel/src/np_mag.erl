@@ -25,7 +25,7 @@ portal(Req0) ->
 
 js(Req, V) -> out(Req, #{<<"js">> => V}).
 out(Req, M) ->
-    cowboy_req:reply(200, #{<<"content-type">> => <<"text/javascript; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, np_util:enc(M), Req).
+    cowboy_req:reply(200, #{<<"content-type">> => <<"text/javascript; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, np_logos:imgs(base(Req), np_util:enc(M)), Req).
 
 %% answers that need no box
 stub(<<"stb">>, A) when A =:= <<"get_ad">>; A =:= <<"get_storages">>; A =:= <<"get_countries">>; A =:= <<"get_timezones">>;
@@ -342,7 +342,7 @@ channel(R = #{<<"id">> := Id}, Pl, Url, Favs) ->
            <<"service_id">> => <<>>, <<"bonus_ch">> => <<"0">>, <<"volume_correction">> => <<"0">>, <<"use_http_tmp_link">> => 0, <<"mc_cmd">> => <<>>,
            <<"enable_tv_archive">> => b(Arc), <<"wowza_tmp_link">> => <<"0">>, <<"wowza_dvr">> => <<"0">>, <<"monitoring_status">> => <<"1">>,
            <<"enable_monitoring">> => <<"0">>, <<"enable_wowza_load_balancing">> => <<"0">>, <<"cmd_1">> => <<>>, <<"cmd_2">> => <<>>, <<"cmd_3">> => <<>>,
-           <<"logo">> => str(maps:get(<<"logo">>, R)), <<"correct_time">> => <<"0">>, <<"nimble_dvr">> => <<"0">>, <<"allow_pvr">> => 0, <<"allow_local_pvr">> => 0,
+           <<"logo">> => str(np_logos:mark(maps:get(<<"logo">>, R))), <<"correct_time">> => <<"0">>, <<"nimble_dvr">> => <<"0">>, <<"allow_pvr">> => 0, <<"allow_local_pvr">> => 0,
            <<"allow_remote_pvr">> => 0, <<"modified">> => <<>>, <<"allow_local_timeshift">> => <<"1">>, <<"nginx_secure_link">> => 0,
            <<"tv_archive_duration">> => case Arc of true -> Days * 24; false -> 0 end, <<"locked">> => 0, <<"lock">> => Ad,
            <<"fav">> => b(lists:member(Id, Favs)), <<"archive">> => b(Arc), <<"genres_str">> => <<>>,
@@ -541,7 +541,7 @@ vitem(R, Name) ->
       <<"rating_im">> => na(maps:get(<<"rating">>, R)), <<"rating_count_im">> => <<>>, <<"rating_last_update">> => <<"0000-00-00 00:00:00">>, <<"age">> => <<"12+">>,
       <<"high_quality">> => 0, <<"rating_kinopoisk">> => na(maps:get(<<"rating">>, R)), <<"comments">> => <<>>, <<"low_quality">> => 0, <<"year_end">> => 0,
       <<"autocomplete_provider">> => <<"im">>, <<"screenshots">> => <<>>, <<"is_movie">> => 1, <<"for_rent">> => 0,
-      <<"screenshot_uri">> => str(maps:get(<<"poster">>, R)), <<"genres_str">> => <<"N/A">>}.
+      <<"screenshot_uri">> => str(np_logos:mark(maps:get(<<"poster">>, R))), <<"genres_str">> => <<"N/A">>}.
 
 %% ---------- catch-up (timeshift) ----------
 ts_url(Req, D, Ch, Start, Min) ->

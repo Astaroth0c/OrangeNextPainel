@@ -326,15 +326,20 @@ func admitLocal(l *rLine, cid, ip, ua, typ string, id int64, fmtx, name string, 
 		}
 	}
 	var same []*conn
+	var first *conn
 	for _, c := range conns {
 		if c.line != l.ID || c.killed || c.id == cid {
 			continue
 		}
-		if o := localOpen[c.id]; no2nd && o != nil && !sameIP(anyStr(o["ip"]), ip, cfg().SubnetMatch) {
-			connMu.Unlock()
-			return deny(403, "line already in use from another IP")
+		if localOpen[c.id] != nil && (first == nil || c.started.Before(first.started)) {
+			first = c
 		}
 		same = append(same, c)
+	}
+	// like XC VM: the line's oldest connection keeps its IP, another IP is refused
+	if no2nd && first != nil && !sameIP(anyStr(localOpen[first.id]["ip"]), ip, cfg().SubnetMatch) {
+		connMu.Unlock()
+		return deny(403, "line already in use from another IP")
 	}
 	if lim := cfg().MaxVod; lim > 0 && (typ == "movie" || typ == "series") {
 		n := 0

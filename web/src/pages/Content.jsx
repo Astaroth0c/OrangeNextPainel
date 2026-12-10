@@ -6,7 +6,7 @@ import ResourcePage, { useLookups } from "../Resource";
 import { LookupSelect } from "../Filters";
 import { useUrlAction } from "../urlAction";
 import { ServerTree, TimeshiftField } from "./StreamServers";
-import { Button, Card, Go, IconBtn, Input, Modal, PageHead, Status, Tabs, Textarea, Toggle, usePoll, useToast } from "../ui";
+import { Button, Card, Go, IconBtn, Input, Modal, PageHead, Status, Tabs, Textarea, Toggle, imgSrc, usePoll, useToast } from "../ui";
 import { BackupBadge, DrmKids, DrmWarning, PlaylistField, ProbeModal, SourceList, StreamDetails, SubtitlesField, cleanSubs, infoLine } from "./Media";
 import { BulkMap, TracksField } from "./Tracks";
 import { TranscodeField } from "./Overlay";
@@ -386,7 +386,7 @@ const streamFields = (reload) => [
   { key: "playlist", tab: "details", full: true, label: "Created channel content", type: "custom", show: (v) => v.stream_type === "created", render: (v, set) => <PlaylistField value={v.playlist || []} onChange={(x) => set("playlist", x)} />, hint: "Played one after another in a loop at normal speed, without re-encoding: use files with the same video and audio codecs (TS, MP4 or MKV). Files and folders must be on the channel's servers. After an engine update or a restart the channel goes on with the item that was playing." },
   catsField("live", reload),
   { key: "bouquet_ids", label: "Bouquets", type: "custom", full: true, tab: "details", render: (v, set, l) => <BouquetsPick res="streams" id={v.id} value={v.bouquet_ids} set={(x) => set("bouquet_ids", x)} lookups={l} reload={reload} /> },
-  { key: "logo", tab: "details", label: "Logo URL" },
+  { key: "logo", tab: "details", label: "Logo", hint: "An address (https://...) or a file saved on this server, like XC VM / XUI: its full path, its name or s:1:/images/name.png (folders in Settings > Playlists & API > Logo folders)." },
   { key: "sort", tab: "details", label: "Sort order", type: "number" },
   { key: "enabled", tab: "details", label: "Enabled", type: "toggle", toggleLabel: "Channel is available" },
   { key: "notes", tab: "details", label: "Notes", type: "textarea" },
@@ -474,7 +474,7 @@ export function Streams({ created = false }) {
       columns={[
         { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
         { key: "name", label: "Name", sort: true, render: (r) => (
-          <div className="flex items-center gap-2">{r.logo ? <img src={r.logo} alt="" className="w-6 h-6 shrink-0 object-contain rounded bg-black/30" /> : <div className="w-6 h-6 shrink-0 rounded bg-slate-800" />}<div className="min-w-0"><span className="font-medium">{r.name}</span><AdaptiveBadge r={r} />{r.stream_type && r.stream_type !== "live" ? <span data-testid={`stream-type-${r.id}`} className={r.stream_type === "radio" ? "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-amber-500/15 text-amber-300" : "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-blue-500/15 text-blue-300"}>{r.stream_type}</span> : null}{infoLine(r._st?.info) || r._st?.tracks ? <div className="text-[10px] font-mono text-slate-500 truncate max-w-[220px]" data-testid={`stream-info-${r.id}`} title={[infoLine(r._st?.info), r._st?.tracks].filter(Boolean).join("\n")}>{infoLine(r._st?.info) || r._st.tracks}</div> : null}<NowPlaying n={r._st?.now} id={r.id} /></div></div>) },
+          <div className="flex items-center gap-2">{r.logo ? <img src={imgSrc(r.logo)} alt="" className="w-6 h-6 shrink-0 object-contain rounded bg-black/30" /> : <div className="w-6 h-6 shrink-0 rounded bg-slate-800" />}<div className="min-w-0"><span className="font-medium">{r.name}</span><AdaptiveBadge r={r} />{r.stream_type && r.stream_type !== "live" ? <span data-testid={`stream-type-${r.id}`} className={r.stream_type === "radio" ? "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-amber-500/15 text-amber-300" : "ml-1.5 text-[9px] uppercase tracking-wider px-1 py-0.5 rounded bg-blue-500/15 text-blue-300"}>{r.stream_type}</span> : null}{infoLine(r._st?.info) || r._st?.tracks ? <div className="text-[10px] font-mono text-slate-500 truncate max-w-[220px]" data-testid={`stream-info-${r.id}`} title={[infoLine(r._st?.info), r._st?.tracks].filter(Boolean).join("\n")}>{infoLine(r._st?.info) || r._st.tracks}</div> : null}<NowPlaying n={r._st?.now} id={r.id} /></div></div>) },
         { key: "category_name", label: "Category", sort: true, prio: 75, render: catLink },
         { key: "status", label: "Status", sort: true, render: (r) => <StreamStatus r={r} value={status(r)} onOpen={setRs} /> },
         { key: "servers", label: "Servers", sort: true, prio: 70, render: (r) => <Go to="/servers" testid={`stream-servers-${r.id}`} className="text-[11px] font-mono text-slate-400">{(r.server_ids || []).map((i) => ((lk.servers || []).find((s) => s.id === i)?.name || `#${i}`) + ((r.server_tree || {})[String(i)] ? ` ← ${(lk.servers || []).find((s) => s.id === r.server_tree[String(i)])?.name || "#" + r.server_tree[String(i)]}` : "")).join(", ") || "—"}</Go> },
@@ -512,7 +512,7 @@ const VOD_TABS = [["details", "Details", FileText], ["info", "Information", Film
 const catsField = (kind, reload) => ({ key: "category_id", label: "Categories", type: "custom", tab: "details", full: true,
   render: (v, set, l) => <CategoriesPick kind={kind} v={v} set={set} lookups={l} reload={reload} />, hint: kind === "live" ? "The first one is the main category; apps list the channel in each of them. Type a new name to create it." : "The first one is the main category; the title is also listed in the others. Type a new name to create it." });
 const langField = { key: "tmdb_language", label: "TMDB language", type: "select", options: TMDB_LANGS, stringValue: true, placeholder: "Panel setting", tab: "details", hint: "Language of the TMDB info of this title" };
-const posterFields = [{ key: "poster", label: "Poster URL", full: true, tab: "info" }, { key: "plot", label: "Plot", type: "textarea", full: true, tab: "info" }];
+const posterFields = [{ key: "poster", label: "Poster", full: true, tab: "info", hint: "An address (https://...) or a file saved on this server, like XC VM / XUI: its full path, its name or s:1:/images/name.png (folders in Settings > Playlists & API > Logo folders)." }, { key: "plot", label: "Plot", type: "textarea", full: true, tab: "info" }];
 // subtitles typed or picked on a server ("Movie.fr.srt" -> fr)
 const subsField = (tab) => ({ key: "subtitles", label: "Subtitles", type: "custom", full: true, tab, hint: "SRT or WebVTT, sent to apps as WebVTT. Watch folders add Movie.fr.srt / Movie.srt files found next to the video automatically.",
   render: (v, set, l) => <div className="space-y-2"><SubtitlesField value={v.subtitles || []} onChange={(x) => set("subtitles", x)} />
@@ -529,7 +529,7 @@ const infoFields = (series) => [
   { key: "director", label: series ? "Created by" : "Director", tab: "info" },
   { key: "cast_names", label: "Cast", full: true, tab: "info" },
   { key: "trailer", label: "YouTube trailer", tab: "info", placeholder: "video key or YouTube link" },
-  { key: "backdrop", label: "Backdrop URL", full: true, tab: "info" },
+  { key: "backdrop", label: "Backdrop", full: true, tab: "info", hint: "An address (https://...) or a file saved on this server, like XC VM / XUI: its full path, its name or s:1:/images/name.png (folders in Settings > Playlists & API > Logo folders)." },
 ];
 const directField = { key: "direct_source", label: "Direct source", type: "toggle", toggleLabel: "Apps play the source URL directly", tab: "advanced",
   hint: "Like XC VM: the viewer goes straight to the source (no traffic through your servers, no connection counted). URL sources only." };
@@ -580,7 +580,7 @@ export function Movies() {
       columns={[
         { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
         { key: "name", label: "Title", sort: true, render: (r) => (
-          <div className="flex items-center gap-2">{r.poster ? <img src={r.poster} alt="" className="w-6 h-9 object-cover rounded" /> : <div className="w-6 h-9 rounded bg-slate-800" />}<span className="font-medium">{r.name}</span></div>) },
+          <div className="flex items-center gap-2">{r.poster ? <img src={imgSrc(r.poster)} alt="" className="w-6 h-9 object-cover rounded" /> : <div className="w-6 h-9 rounded bg-slate-800" />}<span className="font-medium">{r.name}</span></div>) },
         { key: "category_name", label: "Category", render: catLink },
         { key: "year", label: "Year", sort: true },
         { key: "origin", label: "Source", render: (r) => r.recording_id ? <Go to="/recordings" testid={`movie-origin-${r.id}`} className="text-[11px] font-mono text-rose-300">recording{r.server_name ? ` · ${r.server_name}` : ""}</Go> : /^(\/|file:\/\/)/.test(r.source || "") && !r.watch_folder_id ? <span data-testid={`movie-origin-${r.id}`} className="text-[11px] font-mono text-emerald-300">file{r.server_name ? ` · ${r.server_name}` : ""}</span> : r.server_name ? <Go to="/watch-folders" testid={`movie-origin-${r.id}`} className="text-[11px] font-mono text-emerald-300">file · {r.server_name}</Go> : r.provider_name ? <Go to="/providers" testid={`movie-origin-${r.id}`} className="text-[11px] font-mono text-purple-300">{r.provider_name}</Go> : <span className="text-[11px] text-slate-500">URL</span> },
@@ -655,7 +655,7 @@ const episodeFields = (series) => {
     { key: "title", label: "Title", full: true, tab: "details" },
     { key: "source", label: "Source: link or file on a server", required: true, full: true, type: "custom", tab: "details", render: (v, set, l) => withS(v, (sr) => <SourceField v={v} set={set} lookups={l} kind="episode" series={sr} />) },
     { key: "enabled", label: "Enabled", type: "toggle", tab: "details" },
-    { key: "image", label: "Image URL", full: true, tab: "info" },
+    { key: "image", label: "Image", full: true, tab: "info", hint: "An address (https://...) or a file saved on this server, like XC VM / XUI: its full path, its name or s:1:/images/name.png (folders in Settings > Playlists & API > Logo folders)." },
     { key: "plot", label: "Plot", type: "textarea", full: true, tab: "info" },
     { key: "release_date", label: "Air date", type: "date", tab: "info" },
     { key: "duration_min", label: "Duration (minutes)", type: "number", tab: "info" },
@@ -764,7 +764,7 @@ export function Series() {
         columns={[
           { key: "id", label: "ID", sort: true, render: (r) => <span className="font-mono text-slate-500">{r.id}</span> },
           { key: "name", label: "Title", sort: true, render: (r) => (
-            <div className="flex items-center gap-2">{r.poster ? <img src={r.poster} alt="" className="w-6 h-9 object-cover rounded" /> : <div className="w-6 h-9 rounded bg-slate-800" />}<span className="font-medium">{r.name}</span></div>) },
+            <div className="flex items-center gap-2">{r.poster ? <img src={imgSrc(r.poster)} alt="" className="w-6 h-9 object-cover rounded" /> : <div className="w-6 h-9 rounded bg-slate-800" />}<span className="font-medium">{r.name}</span></div>) },
           { key: "category_name", label: "Category", render: catLink },
           { key: "episode_count", label: "Episodes", render: (r) => <button type="button" onClick={(e) => { e.stopPropagation(); setEp(r); }} data-testid={`series-episode-count-${r.id}`} className="font-mono text-blue-300 hover:underline">{r.episode_count}</button> },
           { key: "year", label: "Year", sort: true },

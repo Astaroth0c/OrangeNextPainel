@@ -4,7 +4,8 @@ import { Save, KeyRound, SlidersHorizontal, Link2, Radio, ShieldCheck, Users, Pl
 import { api, auth, fmt } from "../api";
 import { useAuth } from "../App";
 import { FormFields } from "../Resource";
-import { Button, Card, Field, IconBtn, Input, PageHead, Tabs, Toggle, useToast } from "../ui";
+import { Button, Card, Field, IconBtn, Input, PageHead, Select, Tabs, Textarea, Toggle, useToast } from "../ui";
+import { CardPreview, STYLES } from "./Cards";
 import { FORMATS } from "./Business";
 
 const T = (key, label, hint) => ({ key, label, hint, type: "toggle" });
@@ -42,6 +43,7 @@ const SECTIONS = {
       T("disable_playlist_ministra", "No M3U download for MAG lines", "Lines used by a MAG box cannot download get.php playlists"),
     ]],
     ["Movies and series (VOD)", [
+      { key: "logo_dirs", label: "Logo folders on this server", type: "textarea", hint: "Like XC VM / XUI: a channel logo or a poster can be a file of these folders (one per line), given by its full path (/var/lib/nexpanel/logos/tf1.png), its name (tf1.png, sport/tf1.png) or as imported from XC VM / XUI (s:1:/images/tf1.png). Apps get it from this server at /images/<name>. PNG, JPEG, GIF or WebP, 8 MB at most; nothing else of the disk is served." },
       T("movie_year_append", "Add the year to movie and series names", "\"Dune\" becomes \"Dune (2021)\" in apps, playlists, MAG and Enigma2"),
       T("vod_sort_year", "Movies and series by year", "Newest year first (2026, 2025…), then by title. Comes before \"Newest movies first\""),
       T("vod_sort_newest", "Newest movies first", "Last added first. Off: alphabetical order"),
@@ -340,6 +342,30 @@ function BlockedIps() {
 const VIDEO_KINDS = [["offline", "Channel offline", "Shown when a channel cannot be played"], ["banned", "Line disabled or banned", "Shown to disabled or banned lines"],
   ["expired", "Subscription expired", "Shown when the line has expired"], ["expiring", "Subscription expiring soon", "Played once a day during the last days of the subscription"], ["connections", "Too many connections", "Shown when all the line's connections are in use"]];
 
+// Too many connections: the admin's card instead of the video (where XC VM shows its "connected" video)
+function ConnCard({ v, setV }) {
+  const c = v.conn_card || {};
+  const set = (k, x) => setV({ ...v, conn_card: { ...c, [k]: x } });
+  return (
+    <div className="w-full space-y-3 pl-12" data-testid="conn-card">
+      <Toggle checked={!!c.on} onChange={(x) => set("on", x)} label="Show a card instead of the video" testid="conn-card-toggle" />
+      {c.on && (
+        <div className="grid lg:grid-cols-2 gap-4">
+          <div className="space-y-3">
+            <Field label="Title"><Input value={c.title || ""} maxLength={120} onChange={(e) => set("title", e.target.value)} data-testid="conn-card-title" /></Field>
+            <Field label="Message" hint="The same card for every line, made once (like the video)">
+              <Textarea rows={4} value={c.body || ""} maxLength={600} onChange={(e) => set("body", e.target.value)} data-testid="conn-card-body" />
+            </Field>
+            <Field label="Style"><Select value={c.style || "alert"} onChange={(e) => set("style", e.target.value)} options={Object.entries(STYLES).map(([value, label]) => ({ value, label }))} data-testid="conn-card-style" /></Field>
+            <p className="text-[11px] text-slate-500">Shown like the video: to the place refused by "One IP per line at a time" or when the line has no connection left (MPEG-TS, HLS, movies). With load balancers, they show it, never the main server. Save settings to apply.</p>
+          </div>
+          <CardPreview value={{ title: c.title || "", body: c.body || "", style: c.style || "alert" }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 function StatusVideos({ v, setV }) {
   const toast = useToast();
   const [list, setList] = useState([]);
@@ -386,6 +412,7 @@ function StatusVideos({ v, setV }) {
               </label>
               {it.custom && <IconBtn icon={RotateCcw} title="Use the NexPanel video" onClick={() => reset(k)} data-testid={`status-video-reset-${k}`} />}
             </div>
+            {k === "connections" && <ConnCard v={v} setV={setV} />}
           </div>
         );
       })}

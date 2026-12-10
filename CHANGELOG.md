@@ -3,6 +3,51 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.6.2
+
+### Added
+- **Logos and posters saved on the server**, like XC VM and XUI.one: a channel's logo, a movie's or a series' poster
+  and backdrop, an episode's image can be a file of the logo folders (Settings > Playlists & API > Logo folders,
+  /var/lib/nexpanel/logos by default, one folder per line), given by its full path, its name (sport/tf1.png) or as
+  imported from XC VM / XUI (s:1:/images/tf1.png). Apps get it from the server at /images/<name> (player API, M3U,
+  XMLTV, Enigma2, MAG); addresses stay as they are. Only PNG, JPEG, GIF and WebP pictures of these folders are served
+  (8 MB at most), nothing else of the disk. The panel's lists show them too.
+- **Lines: Select all and Deselect all bouquets** in a line's form (the order of the bouquets already chosen is kept).
+- **Too many connections: a card instead of the video**, if the admin wants (Settings > Status videos > Too many
+  connections > Show a card instead of the video): his title, message and style, with a preview. Like the video, it is
+  the same card for everybody, made once ahead (again when its text changes). It is shown exactly where the video is,
+  like XC VM's "connected" video: to the place refused by One IP per line at a time, or when the line has no connection
+  left (MPEG-TS, HLS, movies). With load balancers, a load balancer shows the video or the card (the main server sends
+  the viewer there with a signed address), never the main.
+
+### Fixed
+- **Max connections: a viewer replaced by a newer connection could come back without being counted**, and both places
+  then kept playing on a one-connection line. It is counted again and the line's limit holds, like XC VM: the newest
+  connection wins and the older one is closed. With One IP per line at a time, the IP of the line's oldest connection is
+  the one accepted (XC VM), another IP gets the "Too many connections" video or card.
+- **Status videos in HLS from a load balancer**: the clip itself (after the playlist) was fetched from the main server;
+  the load balancer sends it now, as it does for MPEG-TS. With load balancers, the "Too many connections" video of a
+  channel the main server carries also comes from a load balancer now, like the other status videos.
+- **Adaptive quality (beta) on a link that comes in bursts**: after going down, the segments of the higher quality
+  already on their way no longer empty the buffer (the picture no longer stops a few seconds), and the quality stays
+  down while the link only carries the lower one.
+- **Import a panel: XC VM and XUI.one dumps in every form** are read like XC VM's own restore: a dump made with
+  --databases or --all-databases (CREATE DATABASE / USE of any name, the MySQL system databases skipped), table names
+  with their database, CREATE TABLE IF NOT EXISTS, INSERT IGNORE. A file that is not one of them says what it holds (an
+  Xtream Codes backup, the first tables it has).
+- **Server tree: a child server no longer drops a parent's channel whose source has long segments** (GitHub #11). With
+  an HLS source of 6-10 s segments, the parent's data comes a segment at a time: the child saw no data for the stall
+  time and logged "parent server failed: no data (stalled)", reconnecting every few seconds. While the channel plays
+  on the parent, the child now gets a null packet each second without data (dropped there, the viewers never get
+  them), and the parent tells how far apart its data comes: the child counts its stall time only once the parent no
+  longer has the channel either, then falls back as before.
+- **Backups: a backup can be sent back** (GitHub #12). A .dump downloaded from the Backups page (this panel before a
+  reinstall, or another NexPanel) is uploaded by parts with Upload a backup, checked, listed, then restored with
+  Restore. A backup of an older version gets the tables of this one after the restore (the installer now keeps its
+  schema). Sent to Import a panel by mistake, it is named ("This is a NexPanel backup...") instead of "not an XC_VM /
+  XUI.one database backup"; ZIP, TAR, xz, bz2, 7z, rar and zstd archives are named too, and a dump without panel tables
+  shows the first error of the reader.
+
 ## 1.6.1
 
 ### Changed

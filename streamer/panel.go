@@ -136,6 +136,8 @@ type AuthResult struct {
 type httpErr struct {
 	code int
 	msg  string
+	// too many connections at the main of a cluster: the load balancer that shows its video or card (signed)
+	status, redirect, redirectTLS string
 }
 
 func (e *httpErr) Error() string { return e.msg }
@@ -181,7 +183,7 @@ func (t panelRetry) RoundTrip(r *http.Request) (*http.Response, error) {
 func doPanel(req *http.Request, out any) error {
 	resp, err := panelHTTP(panelClient).Do(req)
 	if err != nil {
-		return &httpErr{503, "panel unavailable"}
+		return &httpErr{code: 503, msg: "panel unavailable"}
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 500 {
@@ -190,10 +192,13 @@ func doPanel(req *http.Request, out any) error {
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode != 200 {
 		var e struct {
-			Error string `json:"error"`
+			Error       string `json:"error"`
+			Status      string `json:"status"`
+			Redirect    string `json:"redirect"`
+			RedirectTLS string `json:"redirect_tls"`
 		}
 		json.Unmarshal(data, &e)
-		return &httpErr{resp.StatusCode, e.Error}
+		return &httpErr{code: resp.StatusCode, msg: e.Error, status: e.Status, redirect: e.Redirect, redirectTLS: e.RedirectTLS}
 	}
 	if out != nil {
 		return json.Unmarshal(data, out)
@@ -288,6 +293,25 @@ func remoteAuthorize(user, pass, typ string, id int64, ip, ua, fmtx string, via 
 	return &res, nil
 }
 
+// closed viewers (replaced by a newer connection of their line, killed): one coming back asks the panel again, even once
+// its closed connection is forgotten here, so the line's screens are counted again (else both places keep playing)
+func authForget(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	gone := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		gone[id] = true
+	}
+	authMu.Lock()
+	defer authMu.Unlock()
+	for k, e := range authCache {
+		if gone[e.res.ConnID] {
+			delete(authCache, k)
+		}
+	}
+}
+
 // a load balancer or proxy left the rotation: forget the viewers sent there
 func dropRedirects() {
 	authMu.Lock()
@@ -300,10 +324,20 @@ func dropRedirects() {
 }
 
 func authFail(w http.ResponseWriter, r *http.Request, err error, fmtx string) {
-	if k := videoFor(err); k != "" && fmtx != "" && serveVideo(w, r, k, fmtx) {
-		return
-	}
 	var he *httpErr
+	if k := videoFor(err); k != "" && fmtx != "" {
+		if errors.As(err, &he) && he.status != "" && k == "connections" {
+			base := he.redirect
+			if he.redirectTLS != "" && (r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https") {
+				base = he.redirectTLS
+			}
+			http.Redirect(w, r, base+"/nexstatus/"+he.status+"."+fmtx, http.StatusFound)
+			return
+		}
+		if serveStatus(w, r, k, fmtx) {
+			return
+		}
+	}
 	if errors.As(err, &he) {
 		http.Error(w, he.msg, he.code)
 		return
@@ -402,6 +436,8 @@ type Settings struct {
 	WafSoft        string `json:"waf_soft"` // IPs an admin signed in from: checked and logged, never blocked
 	// status videos: which are on, and the version of the admin's own clips
 	Videos   map[string]bool  `json:"status_videos"`
+	ConnCard connCardDef      `json:"conn_card"`
+	Brand    string           `json:"service_name"`
 	VideoVer map[string]int64 `json:"status_video_ver"`
 	// restreamer lines: several IPs, no anti-flood, no auto-kick, their own prebuffer
 	RsMultiIP   bool             `json:"restreamer_multi_ip"`
@@ -495,6 +531,7 @@ func applySettings(s Settings) {
 		set.SSHBfWindow, set.SSHPermTries = max(60, s.SSHBfWindow), max(0, s.SSHPermTries)
 		set.Timezone = s.Timezone
 		set.Videos = s.Videos
+		set.ConnCard, set.Brand = s.ConnCard, s.Brand
 		if fmt.Sprint(set.VideoVer) != fmt.Sprint(s.VideoVer) {
 			set.VideoVer = s.VideoVer
 			go syncClips(s.VideoVer)

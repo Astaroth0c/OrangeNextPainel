@@ -14,7 +14,8 @@ menu(Req0) ->
         {_, #{<<"enabled">> := false}} -> reply(Req, 403, <<"BANNED">>);
         {_, #{<<"valid">> := false}} -> reply(Req, 403, <<"EXPIRED">>);
         {_, L} ->
-            Base = <<(np_util:public_base(Req))/binary, "/">>,
+            put(np_e2_base, np_util:public_base(Req)),
+            Base = <<(get(np_e2_base))/binary, "/">>,
             Auth = <<"username=", (uri_string:quote(maps:get(<<"username">>, L)))/binary, "&password=", (uri_string:quote(maps:get(<<"password">>, L)))/binary>>,
             Body = page(maps:get(<<"type">>, P, <<>>), P, L, Base, Auth),
             cowboy_req:reply(200, #{<<"content-type">> => <<"application/xml; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, Body, Req)
@@ -30,7 +31,7 @@ cat(Id, Title) -> [<<"<category><category_id>">>, integer_to_binary(Id), <<"</ca
 %% a menu entry (playlist_url) or a stream (stream_url)
 item(Title, Desc, Img, Cat, Tag, Url) ->
     [<<"<channel><title>">>, b64(Title), <<"</title><description>">>, b64(Desc), <<"</description>">>,
-     case Img of <<>> -> <<>>; null -> <<>>; _ -> [<<"<desc_image><![CDATA[">>, cdata(Img), <<"]]></desc_image>">>] end,
+     case Img of <<>> -> <<>>; null -> <<>>; _ -> [<<"<desc_image><![CDATA[">>, cdata(np_logos:url(get(np_e2_base), Img)), <<"]]></desc_image>">>] end,
      <<"<category_id>">>, integer_to_binary(Cat), <<"</category_id><">>, Tag, <<"><![CDATA[">>, cdata(Url), <<"]]></">>, Tag, <<"></channel>">>].
 
 b64(V) when is_binary(V) -> base64:encode(V);

@@ -40,6 +40,7 @@ route(<<"/xmltv.php">>, Req) -> np_xtream:xmltv(Req);
 route(<<"/playlist/", _/binary>> = P, Req) -> np_xtream:path(xc_path(P), Req);
 route(<<"/player_api/", _/binary>> = P, Req) -> np_xtream:path(xc_path(P), Req);
 route(<<"/epg/", _/binary>> = P, Req) -> np_xtream:path(xc_path(P), Req);
+route(<<"/images/", Rest/binary>>, Req) -> np_logos:local(Rest, Req);
 route(<<"/enigma2.php">>, Req) -> np_enigma2:menu(Req);
 route(<<"/enigma2">>, Req) -> np_enigma2:menu(Req);
 route(<<"/xplugin.php">>, Req) -> np_enigma2:xplugin(Req);
@@ -59,6 +60,8 @@ route(<<"/lb-join/", Tok/binary>>, Req) -> np_cluster:join_http(Tok, Req);
 %% no public module address: modules are reached only through the panel
 route(<<"/mod/", _/binary>>, Req) -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req);
 route(<<"/favicon.svg">>, Req) -> file(Req, "favicon.svg", <<"image/svg+xml">>);
+%% logos and posters saved on this server (np_logos), like XC VM / XUI /images/
+route(<<"/images/", Rest/binary>>, Req) -> np_logos:local(Rest, Req);
 route(P, Req) ->
     case np_apicodes:route(P, Req) of
         skip -> panel(P, Req);

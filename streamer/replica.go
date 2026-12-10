@@ -318,7 +318,7 @@ func localAuthFail(ip, login string) {
 	}
 }
 
-func deny(code int, msg string) *httpErr { return &httpErr{code, msg} }
+func deny(code int, msg string) *httpErr { return &httpErr{code: code, msg: msg} }
 
 // localAuthorize: decided=true when the local copy settles it (allowed, or refused for a reason the copy cannot have wrong);
 // otherwise err is the local answer to use only if the panel cannot be asked.

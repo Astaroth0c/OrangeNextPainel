@@ -373,7 +373,9 @@ func edge(panel http.Handler) http.Handler {
 		case len(p) == 6 && p[0] == "subtitle":
 			serveSubtitle(w, r, p[1], p[2], p[3], p[4], p[5])
 		case len(p) == 2 && p[0] == "nexvideo":
-			serveVideoFile(w, p[1])
+			serveVideoFile(w, r, p[1])
+		case len(p) == 2 && p[0] == "nexstatus":
+			serveNexStatus(w, r, p[1])
 		case len(p) == 4 && p[0] == "relay":
 			serveRelay(w, r, p[1], p[2], p[3])
 		case len(p) == 3 && !reserved[p[0]] && isNum(strings.TrimSuffix(strings.TrimSuffix(p[2], ".ts"), ".m3u8")):
@@ -385,12 +387,14 @@ func edge(panel http.Handler) http.Handler {
 }
 
 var reserved = map[string]bool{"api": true, "assets": true, "internal": true, "live": true, "movie": true, "series": true, "hls": true, "ctrl": true,
-	"timeshift": true, "streaming": true, "tsarc": true, "relay": true, "hlsd": true, "subtitle": true, "nexvideo": true,
+	"timeshift": true, "streaming": true, "tsarc": true, "relay": true, "hlsd": true, "subtitle": true, "nexvideo": true, "nexstatus": true,
 	// XC VM / XUI account-in-path APIs (/epg/U/P, /playlist/U/P, /player_api/U/P): never a /U/P/id stream, even with a numeric password
-	"epg": true, "playlist": true, "player_api": true}
+	"epg": true, "playlist": true, "player_api": true,
+	// logos and posters saved on the main server (/images/<name>, like XC VM / XUI): the panel's, never a stream
+	"images": true}
 
 // paths a load balancer serves itself (everything else goes to the main panel)
-var streamPath = map[string]bool{"live": true, "movie": true, "series": true, "hls": true, "timeshift": true, "streaming": true, "tsarc": true, "relay": true, "hlsd": true, "subtitle": true}
+var streamPath = map[string]bool{"nexstatus": true, "nexvideo": true, "live": true, "movie": true, "series": true, "hls": true, "timeshift": true, "streaming": true, "tsarc": true, "relay": true, "hlsd": true, "subtitle": true}
 
 func isNum(s string) bool {
 	_, err := strconv.ParseInt(s, 10, 64)
