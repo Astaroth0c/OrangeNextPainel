@@ -3,6 +3,13 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.0.1
+
+Primeira release publicada (a tag v1.0.0 foi criada antes de uma correção de compilação do `np_store` e ficou sem release).
+
+### Fixed
+- Compilação do `np_store.erl` (atualização de mapa após chamada de função e retornos `{ok, J}` de `np_db:json`).
+
 ## 1.0.0
 
 Primeira release do **OrangeNextPainel**, painel IPTV self-hosted em português, baseado no NexPanel (AGPL-3.0).
