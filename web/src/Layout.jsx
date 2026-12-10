@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
-import { LayoutDashboard, Users, ScrollText, Menu, LogOut, X, Wifi, UserCircle, Network, Tv, Tv2, LifeBuoy, ChevronRight, Puzzle } from "lucide-react";
+import { LayoutDashboard, Users, ScrollText, Menu, LogOut, X, Wifi, UserCircle, Network, Tv, Tv2, LifeBuoy, ChevronRight, Puzzle, ShoppingBag } from "lucide-react";
 import { api } from "./api";
 import { ADMIN_PAGES, can, pageOk } from "./perms";
 import { useAuth } from "./App";
@@ -25,6 +25,7 @@ function adminMenu(user) {
 }
 const resellerMenu = (user) => [["Revenda", [["/", "Painel", LayoutDashboard], ["/lines", "Minhas Linhas", Users],
   ...(can(user, "create_subresellers") || user.has_children ? [["/subresellers", "Sub-revendedores", Network]] : []),
+  ["/store", "Loja", ShoppingBag],
   ...(can(user, "view_content") ? [["/content", "Conteúdo", Tv]] : []),
   ...(can(user, "view_connections") ? [["/connections", "Conexões", Wifi]] : []), ["/devices", "MAG & Enigma2", Tv2], ["/tickets", "Chamados", LifeBuoy], ["/logs", "Atividade", ScrollText]]],
   ["Conta", [["/account", "Minha conta", UserCircle]]]];

@@ -101,6 +101,7 @@ domains_reply(R, _, E) -> np_api:db_error(R, E).
 
 handle(M, [<<"update">> | Rest], Req, U) -> np_update:handle(M, Rest, Req, U);
 handle(M, [<<"telegram">> | Rest], Req, U) -> np_telegram:handle(M, Rest, Req, U);
+handle(M, [<<"store">> | Rest], Req, U) -> np_store:admin(M, Rest, Req, U);
 handle(<<"GET">>, [<<"dashboard">>], Req, U) -> np_util:ok(Req, dash_for(U, np_stats:dashboard()));
 handle(<<"GET">>, [<<"stream_status">>], Req, _U) -> np_util:ok(Req, np_stats:streams());
 %% logo library of the transcode (stream editor > Transcode)

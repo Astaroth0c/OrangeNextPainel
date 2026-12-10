@@ -55,6 +55,9 @@ route(P, Req) when P =:= <<"/trial_api">>; P =:= <<"/trial_api.php">> -> np_xcap
 route(P, Req) when P =:= <<"/line_api">>; P =:= <<"/line_api.php">> -> np_xcapi:line(Req);
 route(<<"/xaapi/", _/binary>>, Req) -> np_xaapi:handle(Req);
 route(<<"/modules/", Rest/binary>>, Req) -> np_modules:static(Rest, Req);
+%% OrangeNextPainel: loja pública self-service (/loja/<slug>, sem login — dados por np_store)
+route(<<"/loja">>, Req) -> loja(Req);
+route(<<"/loja/", _/binary>>, Req) -> loja(Req);
 %% the one-line install command of a new load balancer / proxy calls back here (token, see np_cluster:join_new/1)
 route(<<"/lb-join/", Tok/binary>>, Req) -> np_cluster:join_http(Tok, Req);
 %% no public module address: modules are reached only through the panel
@@ -84,6 +87,17 @@ panel(P, Req) ->
     end.
 
 not_found(Req) -> cowboy_req:reply(404, #{<<"content-type">> => <<"text/plain">>}, <<"404 Not Found">>, Req).
+
+%% the public storefront page (loja.html): like the SPA, stamped by the closed core so the
+%% "Powered by NexPanel" notice stays on it and the page never serves without it
+loja(Req) ->
+    case file:read_file(filename:join(np_util:env("NP_WEB_DIR"), "loja.html")) of
+        {ok, B} ->
+            Html = np_core:stamp(B, <<>>),
+            Body = case np_core:branding_ok(Html) of true -> Html; false -> np_core:locked_page() end,
+            cowboy_req:reply(200, #{<<"content-type">> => <<"text/html; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, Body, Req);
+        _ -> not_found(Req)
+    end.
 
 %% the SPA learns its base path (and the code sent at login) from the tag added by np_core:stamp/2, which also
 %% keeps "Powered by NexPanel" on the page. np_core is the native closed core: the panel serves no page without it.

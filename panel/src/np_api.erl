@@ -19,6 +19,9 @@ handle(<<"GET">>, [<<"api">>, <<"ssl_probe">>, Code], Req) ->
 handle(_, [<<"api">>, <<"module_sdk">>, Id | Rest], Req) -> np_modules:sdk(Id, Rest, Req);
 %% a logo of the transcode library, by its SHA-256 (thumbnails in the panel, the engines of every server)
 handle(<<"GET">>, [<<"api">>, <<"logo_lib">>, Sha], Req) -> np_logos:image(Sha, Req);
+%% Loja pública (sem login): vitrine e pedidos — ver np_store
+handle(<<"GET">>, [<<"api">>, <<"store">>, Slug], Req) -> np_store:public_get(Slug, Req);
+handle(<<"POST">>, [<<"api">>, <<"store">>, Slug, <<"order">>], Req) -> np_store:public_order(Slug, Req);
 handle(<<"GET">>, [<<"api">>, <<"info">>], Req) ->
     np_util:ok(Req, #{<<"service_name">> => np_db:setting(<<"service_name">>), <<"public_url">> => np_util:public_base(Req), <<"version">> => version()});
 handle(M, [<<"api">>, Area | Rest], Req) ->

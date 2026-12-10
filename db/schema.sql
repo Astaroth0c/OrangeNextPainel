@@ -1483,3 +1483,31 @@ CREATE OR REPLACE FUNCTION np_img(t text) RETURNS text LANGUAGE sql STABLE PARAL
 
 -- 1.6.2: Status videos > Too many connections: a card (the admin's words, the same for everybody) instead of the video, when he wants
 INSERT INTO settings(key, value) VALUES ('conn_card', '{"on": false, "title": "This account is already in use", "body": "This subscription is already playing on another device. Stop it there, then try again.", "style": "alert"}') ON CONFLICT (key) DO NOTHING;
+
+-- OrangeNextPainel: loja self-service (uma vitrine pública por revendedor/admin)
+CREATE TABLE IF NOT EXISTS store_settings (
+  owner_id bigint PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  enabled boolean NOT NULL DEFAULT false,
+  slug text UNIQUE,
+  name text NOT NULL DEFAULT '',
+  logo text NOT NULL DEFAULT '',
+  message text NOT NULL DEFAULT '',
+  plan_ids bigint[] NOT NULL DEFAULT '{}',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS store_settings_slug_idx ON store_settings(slug) WHERE enabled;
+
+CREATE TABLE IF NOT EXISTS store_orders (
+  id bigserial PRIMARY KEY,
+  owner_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  store_slug text NOT NULL DEFAULT '',
+  plan_id bigint REFERENCES packages(id) ON DELETE SET NULL,
+  line_id bigint,
+  customer_name text NOT NULL DEFAULT '',
+  customer_contact text NOT NULL DEFAULT '',
+  cost numeric(10,2) NOT NULL DEFAULT 0,
+  ip text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS store_orders_owner_idx ON store_orders(owner_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS store_orders_ip_idx ON store_orders(ip, created_at DESC);

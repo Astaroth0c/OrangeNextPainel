@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>Loja</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<style>
+  :root { --orange: #f97316; --orange-d: #ea580c; --bg: #0b0f16; --card: #131a25; --line: #232c3b; --txt: #e2e8f0; --mut: #8b97a8; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: radial-gradient(1200px 500px at 50% -10%, rgba(249,115,22,.14), transparent), var(--bg); color: var(--txt);
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 100vh; display: flex; flex-direction: column; }
+  a { color: var(--orange); }
+  header { text-align: center; padding: 40px 16px 24px; }
+  header img { width: 72px; height: 72px; border-radius: 16px; }
+  header .logo-fallback { width: 72px; height: 72px; margin: 0 auto 12px; border-radius: 16px; background: linear-gradient(135deg, var(--orange), #fb923c);
+    display: flex; align-items: center; justify-content: center; font-size: 34px; }
+  header h1 { font-size: 26px; margin: 12px 0 6px; }
+  header p { color: var(--mut); max-width: 560px; margin: 0 auto; font-size: 14px; line-height: 1.5; }
+  main { flex: 1; width: 100%; max-width: 960px; margin: 0 auto; padding: 8px 16px 40px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 16px; }
+  .plan { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; display: flex; flex-direction: column; gap: 10px; transition: border-color .15s; }
+  .plan:hover { border-color: var(--orange-d); }
+  .plan h2 { font-size: 17px; }
+  .plan .meta { color: var(--mut); font-size: 13px; line-height: 1.7; }
+  .plan .price { font-size: 22px; font-weight: 700; color: var(--orange); margin-top: auto; }
+  .plan .price small { font-size: 12px; font-weight: 500; color: var(--mut); }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--orange); color: #fff; border: 0;
+         border-radius: 10px; padding: 10px 16px; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .15s; }
+  .btn:hover { background: var(--orange-d); }
+  .btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--txt); }
+  .btn.ghost:hover { border-color: var(--orange); background: rgba(249,115,22,.08); }
+  .empty { text-align: center; color: var(--mut); padding: 60px 16px; }
+  .modal-bg { position: fixed; inset: 0; background: rgba(2,6,14,.7); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+  .modal-bg.open { display: flex; }
+  .modal { background: var(--card); border: 1px solid var(--line); border-radius: 14px; width: 100%; max-width: 420px; padding: 24px; }
+  .modal h3 { font-size: 18px; margin-bottom: 4px; }
+  .modal .sub { color: var(--mut); font-size: 13px; margin-bottom: 16px; }
+  .field { margin-bottom: 14px; }
+  .field label { display: block; font-size: 12px; color: var(--mut); margin-bottom: 6px; }
+  .field input { width: 100%; background: #0d1320; border: 1px solid var(--line); color: var(--txt); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+  .field input:focus { outline: none; border-color: var(--orange); }
+  .err { color: #fb7185; font-size: 13px; margin-bottom: 12px; display: none; }
+  .creds { text-align: center; }
+  .creds .ok { width: 56px; height: 56px; margin: 8px auto 14px; border-radius: 50%; background: rgba(249,115,22,.15); display: flex; align-items: center; justify-content: center; font-size: 28px; }
+  .cred-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: #0d1320; border: 1px solid var(--line);
+              border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; font-size: 14px; }
+  .cred-row b { font-family: ui-monospace, monospace; word-break: break-all; }
+  .cred-row button { background: none; border: 0; color: var(--orange); cursor: pointer; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  footer { text-align: center; padding: 18px; color: var(--mut); font-size: 12px; }
+  footer a { text-decoration: none; }
+  .spin { width: 34px; height: 34px; margin: 80px auto; border: 3px solid var(--line); border-top-color: var(--orange); border-radius: 50%; animation: s 1s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+</style>
+</head>
+<body>
+<header>
+  <div id="logo"></div>
+  <h1 id="store-name">Loja</h1>
+  <p id="store-msg"></p>
+</header>
+<main>
+  <div class="spin" id="loading"></div>
+  <div class="empty" id="empty" style="display:none"></div>
+  <div class="grid" id="plans" style="display:none"></div>
+</main>
+
+<div class="modal-bg" id="order-bg">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div id="order-form">
+      <h3 id="order-title">Contratar plano</h3>
+      <p class="sub" id="order-sub"></p>
+      <div class="err" id="order-err"></div>
+      <div class="field">
+        <label for="f-name" title="Seu nome (ou como quer identificar a conta)">Seu nome</label>
+        <input id="f-name" maxlength="80" autocomplete="name" placeholder="Ex.: João da Silva" />
+      </div>
+      <div class="field">
+        <label for="f-contact" title="WhatsApp ou e-mail para receber o contato sobre a conta">WhatsApp ou e-mail</label>
+        <input id="f-contact" maxlength="120" autocomplete="email" placeholder="Ex.: (11) 99999-0000" />
+      </div>
+      <div style="display:flex; gap:10px; margin-top:18px">
+        <button class="btn ghost" style="flex:1" id="order-cancel">Cancelar</button>
+        <button class="btn" style="flex:1" id="order-send">Confirmar pedido</button>
+      </div>
+    </div>
+    <div id="order-done" style="display:none" class="creds">
+      <div class="ok">✓</div>
+      <h3>Pedido criado!</h3>
+      <p class="sub">Guarde seus dados de acesso:</p>
+      <div class="cred-row"><span>Usuário</span><b id="c-user"></b><button data-copy="c-user" title="Copiar o usuário">Copiar</button></div>
+      <div class="cred-row"><span>Senha</span><b id="c-pass"></b><button data-copy="c-pass" title="Copiar a senha">Copiar</button></div>
+      <div class="cred-row" id="c-url-row" style="display:none"><span>Endereço</span><b id="c-url"></b><button data-copy="c-url" title="Copiar o endereço">Copiar</button></div>
+      <button class="btn" style="width:100%; margin-top:14px" id="order-close">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<footer>
+  Loja OrangeNextPainel · <a href="https://github.com/Mightyjay396/nexpanel" target="_blank" rel="noopener">Powered by NexPanel</a>
+</footer>
+
+<script>
+(function () {
+  var m = location.pathname.match(/\/loja\/([^\/]+)/);
+  var slug = m ? decodeURIComponent(m[1]) : "";
+  var state = { plans: [], plan: null };
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; };
+  var dur = function (d) { d = Number(d) || 0; if (d >= 365) { var a = d / 365; return (a % 1 ? a.toFixed(1) : a) + " ano" + (a >= 2 ? "s" : ""); } if (d >= 30) { var ms = d / 30; return (ms % 1 ? ms.toFixed(1) : ms) + (ms >= 2 ? " meses" : " mês"); } return d + " dia" + (d === 1 ? "" : "s"); };
+
+  fetch("/api/store/" + encodeURIComponent(slug)).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+    $("loading").style.display = "none";
+    if (!res.ok) { $("empty").style.display = ""; $("empty").textContent = (res.j && res.j.error) ? "Loja não encontrada ou indisponível." : "Loja indisponível no momento."; document.title = "Loja"; return; }
+    var s = res.j;
+    document.title = s.name ? s.name + " — Loja" : "Loja";
+    if (s.logo) { var img = document.createElement("img"); img.src = s.logo; img.alt = "Logo da loja"; img.onerror = function () { fallbackLogo(); }; $("logo").appendChild(img); }
+    else fallbackLogo();
+    $("store-name").textContent = s.name || "Loja";
+    if (s.message) $("store-msg").textContent = s.message;
+    state.plans = s.plans || [];
+    if (!state.plans.length) { $("empty").style.display = ""; $("empty").textContent = "Nenhum plano disponível no momento. Volte mais tarde."; return; }
+    var g = $("plans"); g.style.display = "";
+    state.plans.forEach(function (p, i) {
+      var d = document.createElement("div"); d.className = "plan";
+      d.innerHTML = "<h2>" + esc(p.name) + "</h2>" +
+        "<div class='meta'>⏱ " + esc(dur(p.duration_days)) + "<br>📺 " + (Number(p.max_connections) || 1) + " tela" + ((Number(p.max_connections) || 1) > 1 ? "s" : "") + " ao mesmo tempo</div>" +
+        "<div class='price'>" + esc(p.credit_cost) + " <small>créditos</small></div>" +
+        "<button class='btn' data-i='" + i + "' title='Fazer o pedido deste plano'>Contratar</button>";
+      g.appendChild(d);
+    });
+    g.addEventListener("click", function (e) {
+      var b = e.target.closest("button[data-i]"); if (!b) return;
+      openOrder(state.plans[Number(b.getAttribute("data-i"))]);
+    });
+  }).catch(function () { $("loading").style.display = "none"; $("empty").style.display = ""; $("empty").textContent = "Não foi possível falar com o servidor. Tente novamente."; });
+
+  function fallbackLogo() { $("logo").innerHTML = "<div class='logo-fallback'>🍊</div>"; }
+
+  function openOrder(p) {
+    state.plan = p;
+    $("order-title").textContent = "Contratar: " + p.name;
+    $("order-sub").textContent = dur(p.duration_days) + " · " + (Number(p.max_connections) || 1) + " tela(s) · " + p.credit_cost + " créditos";
+    $("f-name").value = ""; $("f-contact").value = ""; $("order-err").style.display = "none";
+    $("order-form").style.display = ""; $("order-done").style.display = "none";
+    $("order-bg").classList.add("open");
+    $("f-name").focus();
+  }
+
+  $("order-cancel").onclick = function () { $("order-bg").classList.remove("open"); };
+  $("order-close").onclick = function () { $("order-bg").classList.remove("open"); };
+  $("order-bg").addEventListener("click", function (e) { if (e.target === this) this.classList.remove("open"); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") $("order-bg").classList.remove("open"); });
+
+  $("order-send").onclick = function () {
+    var btn = this; btn.disabled = true; btn.textContent = "Enviando…";
+    $("order-err").style.display = "none";
+    fetch("/api/store/" + encodeURIComponent(slug) + "/order", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ plan_id: state.plan && state.plan.id, customer_name: $("f-name").value.trim(), customer_contact: $("f-contact").value.trim() })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      btn.disabled = false; btn.textContent = "Confirmar pedido";
+      if (!res.ok) { $("order-err").textContent = (res.j && res.j.error) || "Não foi possível criar o pedido. Tente novamente."; $("order-err").style.display = ""; return; }
+      var l = res.j || {};
+      $("c-user").textContent = l.username || "—"; $("c-pass").textContent = l.password || "—";
+      var base = (l.public_url || location.origin).replace(/\/+$/, "");
+      $("c-url").textContent = base; $("c-url-row").style.display = "";
+      $("order-form").style.display = "none"; $("order-done").style.display = "";
+    }).catch(function () { btn.disabled = false; btn.textContent = "Confirmar pedido"; $("order-err").textContent = "Falha de conexão. Tente novamente."; $("order-err").style.display = ""; });
+  };
+
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest("button[data-copy]"); if (!b) return;
+    var t = document.getElementById(b.getAttribute("data-copy"));
+    if (t && navigator.clipboard) navigator.clipboard.writeText(t.textContent);
+    var old = b.textContent; b.textContent = "Copiado!"; setTimeout(function () { b.textContent = old; }, 1500);
+  });
+})();
+</script>
+</body>
+</html>

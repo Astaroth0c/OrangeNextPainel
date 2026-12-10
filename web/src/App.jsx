@@ -12,6 +12,7 @@ import Modules, { ModuleFrame } from "./pages/Modules";
 import Bouquets from "./pages/Bouquets";
 import Epg from "./pages/Epg";
 import { Lines, Resellers, Packages } from "./pages/Business";
+import Store from "./pages/Store";
 import ProxiesHub from "./pages/ProxiesHub";
 import Logs from "./pages/Logs";
 import Security from "./pages/Security";
@@ -91,7 +92,7 @@ export default function App() {
 
 const PAGES = {
   dashboard: <Dashboard />, connections: <Connections admin />, streams: <Streams />, created_channels: <CreatedChannels />, movies: <Movies />, series: <Series />, episodes: <EpisodesAll />, import_list: <ImportList />, modules: <Modules />, categories: <Categories />,
-  bouquets: <Bouquets />, epg: <Epg />, lines: <Lines />, resellers: <Resellers />, packages: <Packages />, proxies: <ProxiesHub />, logs: <Logs />,
+  bouquets: <Bouquets />, epg: <Epg />, lines: <Lines />, resellers: <Resellers />, packages: <Packages />, store: <Store />, proxies: <ProxiesHub />, logs: <Logs />,
   servers: <Servers />, watch_folders: <WatchFolders />, providers: <Providers />, settings: <SettingsPage />, groups: <Groups />, admins: <Admins />,
   access_codes: <AccessCodes />, api: <ApiPage />, recordings: <Recordings />, import: <Import />, backups: <Backups />, updates: <Updates />,
   tickets: <Tickets admin />, blocks: <Blocks />, alerts: <ResaleAlerts />, devices: <Devices admin />, mass_edit: <MassEdit />, cards: <Cards />,
@@ -124,6 +125,7 @@ function ResellerRoutes({ user }) {
   const pages = [
     ["/lines", <ResellerLines key="l" />, true], ["/connections", <Connections key="c" />, can(user, "view_connections")],
     ["/content", <ResellerContent key="ct" />, can(user, "view_content")], ["/subresellers", <SubResellers key="s" />, can(user, "create_subresellers") || user.has_children],
+    ["/store", <Store key="st" />, true],
     ["/logs", <ResellerLogs key="lg" />, true], ["/devices", <Devices key="d" />, true], ["/tickets", <Tickets key="t" />, true],
     ["/renewal-card", <Navigate key="rc" to="/account?tab=renewal" replace />, true], ["/account", <ResellerAccount key="a" />, true],
   ];
