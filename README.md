@@ -1,207 +1,82 @@
-# NexPanel
+# OrangeNextPainel
 
-[![Telegram](https://img.shields.io/badge/Telegram-Join%20the%20NexPanel%20group-26A5E4?logo=telegram&logoColor=white)](https://t.me/+Ir1CPMzRmSkwNTVh)
-[![Donate](https://img.shields.io/badge/Donate-Support%20NexPanel-F7931A?logo=bitcoin&logoColor=white)](https://nowpayments.io/donation/Nexpanel)
+OrangeNextPainel é um painel IPTV self-hosted e servidor de streaming: canais ao vivo, filmes, séries,
+linhas, revendedores (com sub-revendedores) e balanceadores de carga em um único console web, **em português**.
+Fala a **API Xtream Codes** (player_api.php, get.php, xmltv.php), então os apps de IPTV existentes funcionam
+sem mudança, e pode **importar um painel XC_VM / XUI.one** (banco ou arquivo de backup).
 
-> **NexPanel is free.** If it saves you time or money, please **[support its development with a donation](https://nowpayments.io/donation/Nexpanel)**
-> (Bitcoin, USDT and 300+ cryptocurrencies, via NOWPayments). Every donation helps ship new versions faster.
+> Baseado em [NexPanel](https://github.com/Mightyjay396/nexpanel) (AGPL-3.0) — **Powered by
+> [NexPanel](https://github.com/Mightyjay396/nexpanel)**. O núcleo fechado do NexPanel (`np_core`) é
+> mantido intacto, como exige a licença; toda a camada visível foi traduzida e adaptada.
 
-NexPanel is a self-hosted IPTV panel and streaming server: live channels, movies, series, lines, resellers
-and load balancers in one web console. It speaks the **Xtream Codes API** (player_api.php, get.php,
-xmltv.php), so existing IPTV apps work with it, and it can **import an XC_VM / XUI.one panel** (database or
-backup file).
+## Novidades do OrangeNextPainel
 
-It is written from scratch as a native alternative to XC_VM / XUI:
+- **Interface 100% em português** — menus, páginas, formulários e mensagens traduzidos, tema laranja.
+- **Tooltips explicativos** — cada função do painel tem um "❓" com a explicação do que ela faz e quando usar.
+- **Instalação inteligente** — o `install.sh` detecta o sistema, sugere portas livres automaticamente quando
+  alguma está ocupada, pergunta as opções com um resumo final em pt-BR e aceita as opções antigas
+  (`--http-port`, `--https-port`, `--version`) por compatibilidade.
+- **Loja self-service (sub loja)** — cada administrador, revendedor e sub-revendedor tem uma vitrine pública
+  própria: um link (`/loja/SEU-SLUG`) onde o cliente escolhe o plano, informa nome e contato e recebe a linha
+  na hora. Os créditos do dono da loja são debitados por pedido, e os pedidos aparecem no painel (menu **Loja**).
+- **Sub-revendedores em pt-BR** — hierarquia de revenda nativa, cada um com a própria loja e seus próprios clientes.
 
-| Part | Language | Role |
+## Arquitetura
+
+| Parte | Linguagem | Papel |
 |---|---|---|
-| `panel/` | Erlang/OTP (Cowboy) | Control plane: admin & reseller API, Xtream API, authorization, cluster, imports, EPG, backups, updates |
-| `streamer/` | Go | Streaming engine: live TS / HLS / DASH, VOD, series, timeshift, recordings, load balancer and proxy-server roles |
-| `web/` | React + Vite + Tailwind | Admin and reseller web interface |
-| `db/` | PostgreSQL 17 | Single schema file, applied on every install / update (idempotent) |
-| | Valkey | Sessions, live connections, caches |
+| `panel/` | Erlang/OTP (Cowboy) | Plano de controle: API de admin e revendedor, API Xtream, autorização, cluster, imports, EPG, backups, atualizações, loja (`np_store`) |
+| `streamer/` | Go | Motor de streaming: TS/HLS/DASH ao vivo, VOD, séries, timeshift, gravações, balanceador e proxy |
+| `web/` | React + Vite + Tailwind | Interface web de admin e revendedor (pt-BR) + vitrine pública da loja (`loja.html`) |
+| `db/` | PostgreSQL 17 | Um único arquivo de schema, aplicado em toda instalação/atualização (idempotente) |
+| | Valkey | Sessões, conexões ao vivo, caches |
 
-No FFmpeg: the engine parses and remuxes MPEG-TS, HLS, fMP4 and DASH (including ClearKey CENC/CBCS) natively in Go.
+Sem FFmpeg: o motor interpreta e remuxa MPEG-TS, HLS, fMP4 e DASH (inclusive ClearKey CENC/CBCS)
+nativamente em Go. Detalhes: [docs/clearkey.md](docs/clearkey.md).
 
-## Built-in ClearKey engine
+## Instalação
 
-ClearKey channels (DASH / MPD and HLS fMP4) are played **inside the Go engine itself**: no FFmpeg, no external
-decrypter, no extra service, no process per channel. Paste the MPD URL and the `KID:KEY` pairs, and every IPTV
-app gets a normal channel in **MPEG-TS** or **HLS**.
-
-- **Decryption**: `cenc` / `cens` (AES-CTR) and `cbcs` / `cbc1` (AES-CBC pattern), subsample encryption,
-  per-sample or constant IV, several keys per channel matched by KID (video and audio with different keys).
-- **Manifests**: live and VOD MPD, `SegmentTemplate` (`$Number$`, `$Time$`, widths), `SegmentTimeline`,
-  `SegmentBase` + `sidx`, nested `BaseURL`, refresh every 2–10 s, start 3 segments behind the live edge.
-  HLS sources with fMP4 + ClearKey or AES-128 work too.
-- **No re-encoding**: H.264 / H.265 video, AAC / AC-3 / E-AC-3 / MP3 audio passed through untouched, so the
-  quality stays the same and the CPU cost stays low.
-- **TS output**: the chosen quality + audio tracks in one MPEG-TS stream, for every app, MAG and Enigma2;
-  timeshift, recordings, load balancers and the server tree work with ClearKey channels like with any other.
-- **HLS output**: a master playlist with the chosen quality, every audio track with its language and role
-  (commentary, audio description) and **subtitles** (WebVTT / TTML in fMP4 converted to WebVTT).
-- **Adaptive quality (beta)**: per channel, for a server with a slow connection to the source: steps down to a
-  lower quality of the source (DASH or HLS) without cutting, and back up when stable. **Every quality for
-  restreamers (beta)**: on the channels the admin opens, a restreamer's NexPanel gets every quality (never above the
-  channel's own) and adapts to its own connection.
-- **Efficient**: one hub per channel shared by all viewers; each segment is downloaded and decrypted once even
-  when the TS hub and many HLS viewers ask for it together. On the author's server, 67 ClearKey channels online
-  use about 75 % of one CPU core in total.
-- **Per-channel control**: source test (codecs, resolution, fps, audio tracks, bitrate) before saving, choice of
-  quality / audio / subtitles per channel or per category with rules (`fra:*:*`), user agent, headers and source
-  proxy per channel, backup sources.
-- **Fast failure**: refused MPD or segments (401 / 403 / 404 / 410, expired token), unreachable address or a
-  missing key: backups are tried at once, then the "channel unavailable" video in about 0.1 s; the channel comes
-  back as soon as the source plays again.
-- **Expired tokens and missing keys at a glance**: the dashboard lists the ClearKey channels the provider is
-  refusing (401 / 403 token refused, 404 / 410 link gone, no key) with the time they went down; each channel
-  shows every KID met in its content with its state (key saved / no key), and a warning when a track has no key.
-- **Keys stay private**: only the Administrators group can read them, other staff can only replace them, the
-  channel list shows the number of keys and the KIDs (never the keys), and keys are never written to the logs.
-
-ClearKey only: you need the keys; Widevine / PlayReady / FairPlay licences are not supported. Full details:
-[docs/clearkey.md](docs/clearkey.md).
-
-> Status: actively developed, used in production by its author. The one-click updater is used on the author's
-> servers (main server, then load balancer). The one-line installer **has not yet been tested on a brand-new
-> server**. Please report problems in GitHub issues.
-
-## Screenshots
-
-Taken on a demo install with test content (addresses replaced by documentation addresses, demo keys).
-
-| | |
-|---|---|
-| **Channel row** with the DASH renditions, codecs, ClearKey KIDs and a missing-key warning | **Map tab**: quality, audio tracks and subtitles sent to clients |
-| [![Live Streams](docs/screenshots/live-streams-dash.png)](docs/screenshots/live-streams-dash.png) | [![Map tab](docs/screenshots/stream-map-tab.png)](docs/screenshots/stream-map-tab.png) |
-| **Updates**: new GitHub release, notes, update of the main server then each load balancer | **Dashboard** with the ClearKey channels refused by the provider |
-| [![Updates](docs/screenshots/updates.png)](docs/screenshots/updates.png) | [![Dashboard](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) |
-| **Missing key** warning in Edit > Advanced, with the state of each KID | **Refused by the provider** (expired token, link gone) |
-| [![Missing key](docs/screenshots/stream-missing-key.png)](docs/screenshots/stream-missing-key.png) | [![ClearKey alert](docs/screenshots/dashboard-clearkey-alert.png)](docs/screenshots/dashboard-clearkey-alert.png) |
-
-## Install
-
-Ubuntu 22.04 or 24.04, x86_64, as root, on a server where ports 80 and 443 are free:
+Ubuntu 22.04 / 24.04, x86_64, como root:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mightyjay396/nexpanel/main/install.sh | sudo bash
+curl -fsSL https://raw.githubusercontent.com/Astaroth0c/OrangeNextPainel/main/install.sh | sudo bash
 ```
 
-The installer downloads the ready-made files of the latest release (no compiling on your server), installs
-PostgreSQL 17, Valkey, the panel and the streaming engine as systemd services, and prints the panel address
-with a random admin password.
+A instalação inteligente pergunta as portas (sugerindo alternativas livres), o usuário admin e mostra
+um resumo antes de instalar. No final, o painel exibe o endereço, o login e a senha gerada.
 
-Other ports (for example when XC_VM / nginx already uses 80):
+Opções úteis:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Mightyjay396/nexpanel/main/install.sh | sudo bash -s -- --http-port 25461 --https-port 25463
+--porta-http 8080 --porta-https 8081   # portas explícitas (pula as perguntas)
+-y                                     # modo automático, sem perguntas
+--file pacote.tar.gz                   # instalar de um pacote já baixado (servidor sem HTTPS ao GitHub)
+--update                               # atualizar uma instalação existente
 ```
 
-Ports can be changed later in **Servers > Edit server**, without disconnecting viewers.
-See [docs/installation.md](docs/installation.md) for every option.
+Atualização: página **Atualizações** do painel (um clique) ou rodando o instalador de novo.
 
-**The command fails with an HTTPS error** (`curl: (60) SSL certificate problem`, `certificate is not yet valid`,
-`certificate has expired`, `curl: (77)`)? The server's clock or its list of trusted certificates is wrong. Fix both,
-then run the install command again:
+## A loja (sub loja)
 
-```bash
-sudo apt-get update && sudo apt-get install -y --reinstall ca-certificates curl && sudo timedatectl set-ntp true
-date   # must show the right date and time
-```
+1. No painel, abra **Loja** (menu *Negócios*, administradores e revendedores).
+2. Ative a vitrine, escolha o endereço (slug), o nome, a mensagem e os **pacotes** oferecidos.
+3. Divulgue o link `http://SEU-PAINEL/loja/SEU-SLUG`.
+4. O cliente escolhe o plano, envia nome/contato e recebe usuário, senha e endereço na hora;
+   a linha é criada com o pacote escolhido e os créditos do dono da loja são debitados.
+5. Acompanhe tudo na aba **Pedidos** da própria página da Loja.
 
-GitHub only answers over HTTPS, so there is no plain HTTP install. When GitHub is blocked from the server, install
-from the downloaded files: [Install without access to GitHub](docs/installation.md#install-without-access-to-github).
+A loja é pública (sem login), com limite de 10 pedidos por minuto por IP; nenhuma credencial do
+painel é exposta. Pagamento automático (Pix/gateway) não está incluído nesta versão — os créditos
+são administrados manualmente.
 
-## Update
+## Documentação
 
-When a new release is published here, a notice appears at the top of every page of the panel:
-**See what's new and update** opens the **Updates** page (release notes, **Update now**), **Later** hides the notice until tomorrow. The main server is updated
-first, then each load balancer and proxy server **one at a time**: the next one starts only when the previous
-one is back online with the new version; a failure stops the rollout and leaves the other servers untouched.
-**Viewers stay connected during an update**: the server is never rebooted, and a new streaming engine takes over
-from the running one without dropping the people who are watching (see [Seamless engine switch](docs/updates.md#seamless-engine-switch)).
-Running the installer again also updates. See [docs/updates.md](docs/updates.md).
+- [Spec do projeto (pt-BR)](docs/SPEC.md) — decisões e escopo do OrangeNextPainel
+- [Instalação](docs/installation.md) · [Arquitetura](docs/architecture.md) · [APIs Xtream](docs/xc-compatible-apis.md)
+- [Central de Segurança](docs/security-center.md) · [Servidores e proxies](docs/servers-and-proxies.md) · [Atualizações](docs/updates.md)
 
-## Features
+## Licença e atribuição
 
-**Content**
-- Live channels: multiple sources with fallback, on-demand or always-on, per-channel user agent / headers / source proxy,
-  ClearKey keys, quality / audio / subtitle mapping, source tester, technical info (codecs, resolution, tracks).
-- Inputs: MPEG-TS, HLS (TS and fMP4, AES-128, ClearKey), DASH (SegmentTemplate / Timeline / SegmentBase, ClearKey CENC & CBCS, see [ClearKey engine](docs/clearkey.md)),
-  Icecast / Shoutcast radios, created channels (movies or series played in a loop).
-- Movies and series with full TMDb metadata (seasons, episodes, cast, trailer...), subtitles (SRT / VTT to WebVTT), container
-  detected from the file or the link, M3U import, a whole season at once, watch folders (scan a folder, TMDb genre to
-  category mapping, Radarr / Sonarr `[tmdbid-N]` / `[tvdbid-N]` names, TVDB for series TMDb does not have, import once).
-- Categories (Live TV / Movies / Series tabs), bouquets with a fast editor (follow a whole category, bulk add, reorder, duplicate).
-- TV guide: XMLTV sources with queueing, days to keep, time offset, automatic channel matching with review, per-channel guide and language.
-- Timeshift / catch-up and scheduled recordings.
-
-**Business**
-- Lines (connections, formats, IP / user-agent lock, expiry), packages, resellers and unlimited sub-resellers with credits,
-  member groups with page-by-page admin permissions and reseller rights, access codes (secret panel URL).
-- MAG / Ministra portal and Enigma2, tickets with top-bar notifications, resale alerts, refunds.
-- Announcement Cards (beta): a message turned into a picture, shown a few seconds over the live channel to the viewers
-  you choose (lines, resellers' clients, everyone, by channel or category), MPEG-TS and HLS, no transcoding.
-- Renewal Cards (beta): each reseller's own card (logo, contacts, QR code, days left in 5 languages) over the channel
-  for his clients whose subscription ends soon, with the admin's approval; optional, off by default. See [Cards](docs/cards.md).
-- Live connections, connection history, activity logs, blocks (IP / CIDR, country, ASN, user agent), flood protection.
-
-**Infrastructure**
-- Load balancers installed from the panel over SSH, each with a local copy of the lines and catalogue
-  (keeps authorizing viewers if the main server is unreachable), per-server SSL (Let's Encrypt, sslip.io or your domain).
-- Proxy servers (XUI style): a VPS in front of the main server or a load balancer, so viewers never see the real server address.
-- Source proxies: SOCKS5 / HTTP proxies used only to fetch channel sources.
-- Ports changeable from the panel without cutting viewers, PostgreSQL backups 1 to 24 times a day, one-click updates from GitHub.
-- Server tools (restart services, reboot, update binaries, reinstall), Quick Tools in the top bar (start / restart
-  down channels, close connections, clean-ups... on every server) and Mass Edit for channels, movies, series, episodes and lines.
-- Reconnection tuning: attempts, delay, retry interval once every source failed, stall timeout, source 1 check interval.
-- XC VM compatible APIs: trial API, line API and XAccel-compatible stream API, same addresses and answers.
-- Modules like XC VM: install from a `.zip` or a GitHub repository (updates offered), own tables, pages in the menu,
-  settings, own program, scheduled tasks, panel events. Each install and update is checked first (report, serious risks
-  need a typed confirmation) and the database is copied before its migrations (Go back). See [examples/modules](examples/modules/README.md).
-- Import from XC_VM / XUI.one over SSH or from a backup `.sql` file (categories, streams, movies, series, bouquets,
-  packages, resellers, lines, EPG sources, proxies, watch folders, TMDB key...). Nothing is started by an import. On a panel that already has data:
-  import only the differences, or replace the current content and customers (automatic backup first, typed confirmation).
-
-## Documentation
-
-- [Architecture](docs/architecture.md)
-- [ClearKey engine (DASH / MPD, HLS fMP4)](docs/clearkey.md)
-- [Security Center (attack blocking, security log, checkup)](docs/security-center.md)
-- [Installation and ports](docs/installation.md)
-- [Updates](docs/updates.md)
-- [Load balancers, proxy servers and source proxies](docs/servers-and-proxies.md)
-- [XC VM compatible APIs (trial, line, XAccel)](docs/xc-compatible-apis.md)
-- [Announcement Cards and Renewal Cards](docs/cards.md)
-- [Writing a module](examples/modules/README.md)
-- [Development, building and releasing](docs/development.md)
-- [Changelog](CHANGELOG.md)
-
-## Security notes
-
-- The panel (Erlang) and the engine control port listen on 127.0.0.1 only; viewers and admins reach everything through the
-  engine's public port, which forwards `/api` and the web interface to the panel.
-- Secrets live in `/etc/nexpanel/nexpanel.env` (root:nexpanel, 640), generated at install. Passwords are hashed (PBKDF2);
-  ClearKey keys, provider and SSH passwords are never returned to non-administrators nor written to logs.
-- Load balancers authenticate with their own key **and** their registered IP. The SSH root password of a new load balancer
-  is used once; the panel then uses its own SSH key.
-- The updater runs as root only through a systemd path unit, only installs a newer official release of the repository
-  written in the env file, and verifies the archive checksum.
-
-## Support NexPanel
-
-NexPanel is built and maintained for free. If you use it, a donation keeps the updates coming:
-
-[![Donate with crypto](https://img.shields.io/badge/Donate%20with%20crypto-nowpayments.io%2Fdonation%2FNexpanel-F7931A?style=for-the-badge&logo=bitcoin&logoColor=white)](https://nowpayments.io/donation/Nexpanel)
-
-**https://nowpayments.io/donation/Nexpanel** — Bitcoin, Ethereum, USDT, Litecoin and 300+ other cryptocurrencies.
-The **Sponsor** button at the top of this page opens the same donation page.
-
-## Community
-
-Questions, help, news about new releases: join the **[NexPanel Telegram group](https://t.me/+Ir1CPMzRmSkwNTVh)**.
-Bugs and feature requests can also be opened as [GitHub issues](https://github.com/Mightyjay396/nexpanel/issues).
-
-## License
-
-[GNU Affero General Public License v3.0](LICENSE). If you run a modified NexPanel for others, you must publish your changes.
+Distribuído sob a **AGPL-3.0** (veja [LICENSE](LICENSE) e [NOTICE](NOTICE)). Este projeto é um fork
+adaptado do [NexPanel](https://github.com/Mightyjay396/nexpanel); a atribuição "Powered by NexPanel"
+permanece visível na interface, como exige a licença, e o núcleo fechado `np_core` não foi modificado.

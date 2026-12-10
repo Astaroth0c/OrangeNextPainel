@@ -4,7 +4,7 @@ import { Modal, Select, Status, cx } from "../ui";
 import { Run, Safe, useHook } from "../panelHooks";
 
 export const RESTART_WINDOWS = [["1h", "last hour"], ["24h", "last 24 h"], ["7d", "last 7 days"]];
-const KIND = { restart: ["Restart", "bg-rose-500/15 text-rose-300"], fail: ["Failed", "bg-amber-500/15 text-amber-300"], switch: ["Switch", "bg-blue-500/15 text-blue-300"] };
+const KIND = { restart: ["Restart", "bg-rose-500/15 text-rose-300"], fail: ["Failed", "bg-amber-500/15 text-amber-300"], switch: ["Switch", "bg-orange-500/15 text-orange-300"] };
 
 // Online: restarts (or failed attempts) of the last hours only: 0 green, 1 yellow, 2 orange (Settings > Streaming)
 export const onlineLevel = (r) => {
@@ -57,8 +57,8 @@ export function RestartCount({ r, onOpen }) {
 export function RestartWindow({ value, onChange }) {
   return (
     <div className="w-48">
-      <Select value={value} onChange={(e) => onChange(e.target.value)} data-testid="restart-window-select" title="Restarts counted over"
-        placeholder="Restarts: panel default" options={RESTART_WINDOWS.map(([k, l]) => ({ value: k, label: `Restarts: ${l}` }))} />
+      <Select value={value} onChange={(e) => onChange(e.target.value)} data-testid="restart-window-select" title="Reinícios contados em"
+        placeholder="Reinícios: padrão do painel" options={RESTART_WINDOWS.map(([k, l]) => ({ value: k, label: `Restarts: ${l}` }))} />
     </div>
   );
 }
@@ -77,18 +77,18 @@ export function RestartDetails({ stream, window: w0, onClose }) {
       <div className="flex items-center gap-2 mb-3">
         {RESTART_WINDOWS.map(([k, l]) => (
           <button key={k} type="button" onClick={() => setW(k)} data-testid={`restart-details-window-${k}`}
-            className={cx("h-7 px-2.5 rounded text-[11px] border", w === k ? "border-blue-500/50 text-blue-200 bg-blue-600/15" : "border-white/10 text-slate-400 hover:text-slate-200")}>{l}</button>
+            className={cx("h-7 px-2.5 rounded text-[11px] border", w === k ? "border-orange-500/50 text-orange-200 bg-orange-600/15" : "border-white/10 text-slate-400 hover:text-slate-200")}>{l}</button>
         ))}
       </div>
-      {!d ? <p className="text-xs text-slate-500 p-4">Loading…</p> : (
+      {!d ? <p className="text-xs text-slate-500 p-4">Carregando…</p> : (
         <>
           <table className="w-full text-xs mb-4" data-testid="restart-details-servers">
-            <thead><tr className="text-left text-slate-500"><th className="py-1">Server</th><th>Restarts</th><th>Failed attempts</th><th>Source switches</th><th>Last restart</th></tr></thead>
+            <thead><tr className="text-left text-slate-500"><th className="py-1">Servidor</th><th>Reinícios</th><th>Tentativas falhas</th><th>Trocas de fonte</th><th>Último reinício</th></tr></thead>
             <tbody>
               {d.servers.length ? d.servers.map((s) => (
                 <tr key={s.server} className="border-t border-white/5"><td className="py-1.5">{s.server}</td><td className="font-mono text-rose-300">{s.restarts}</td>
-                  <td className="font-mono text-amber-300">{s.failures}</td><td className="font-mono text-blue-300">{s.switches}</td><td className="font-mono text-slate-400">{s.last_restart ? fmt.dateTime(s.last_restart) : "—"}</td></tr>
-              )) : <tr><td colSpan={5} className="py-3 text-slate-500" data-testid="restart-details-none">No restart, failure or source switch in this period.</td></tr>}
+                  <td className="font-mono text-amber-300">{s.failures}</td><td className="font-mono text-orange-300">{s.switches}</td><td className="font-mono text-slate-400">{s.last_restart ? fmt.dateTime(s.last_restart) : "—"}</td></tr>
+              )) : <tr><td colSpan={5} className="py-3 text-slate-500" data-testid="restart-details-none">Nenhum reinício, falha ou troca de fonte neste período.</td></tr>}
             </tbody>
           </table>
           {d.events.length > 0 && (

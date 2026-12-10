@@ -13,7 +13,7 @@ function Picker({ items, value, onChange, testid, empty }) {
     <div className="flex flex-wrap gap-1.5" data-testid={testid}>
       {items.map((it) => (
         <button type="button" key={it.id} onClick={() => flip(it.id)} data-testid={`${testid}-${it.id}`}
-          className={cx("px-3 h-8 rounded-md border text-xs font-medium transition-colors", value.includes(it.id) ? "border-blue-500/60 bg-blue-600/20 text-blue-100" : "border-white/10 text-slate-400 hover:text-slate-200")}>
+          className={cx("px-3 h-8 rounded-md border text-xs font-medium transition-colors", value.includes(it.id) ? "border-orange-500/60 bg-orange-600/20 text-orange-100" : "border-white/10 text-slate-400 hover:text-slate-200")}>
           {it.name}<span className="ml-1.5 text-[10px] text-slate-500">{it.sub}</span>
         </button>
       ))}
@@ -38,22 +38,22 @@ function RegionModal({ region, proxies, relays, onClose, onSaved }) {
   };
   return (
     <Modal open onClose={onClose} title={region.id ? `Edit ${region.name}` : "Add region"} testid="region-modal"
-      footer={<><Button onClick={onClose} data-testid="region-cancel-btn">Cancel</Button><Button variant="primary" onClick={save} data-testid="region-save-btn">Save</Button></>}>
+      footer={<><Button onClick={onClose} data-testid="region-cancel-btn">Cancelar</Button><Button variant="primary" onClick={save} data-testid="region-save-btn">Salvar</Button></>}>
       <div className="space-y-3">
-        <Field label="Name"><Input data-testid="region-name-input" value={f.name} placeholder="UK - Premier League" onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <Field label="Countries" hint="2-letter codes separated by commas (GeoIP of the viewer), e.g. GB, IE">
+        <Field label="Nome"><Input data-testid="region-name-input" value={f.name} placeholder="Reino Unido - Premier League" onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Países" hint="Códigos de 2 letras separados por vírgula (GeoIP do espectador), ex.: GB, IE">
           <Input data-testid="region-countries-input" value={f.cc} placeholder="GB, IE" onChange={(e) => setF({ ...f, cc: e.target.value })} />
         </Field>
-        <Field as="div" label="VPS proxies" hint="They reach every server. A proxy may be in several regions.">
-          <Picker testid="region-proxies" value={f.proxy_ids} onChange={(v) => setF({ ...f, proxy_ids: v })} empty="No VPS proxy yet: Add proxy > Install on a VPS"
+        <Field as="div" label="Proxies VPS" hint="Eles alcançam todos os servidores. Um proxy pode estar em várias regiões.">
+          <Picker testid="region-proxies" value={f.proxy_ids} onChange={(v) => setF({ ...f, proxy_ids: v })} empty="Nenhum proxy VPS ainda: Adicionar proxy > Instalar em um VPS"
             items={proxies.map((p) => ({ id: p.id, name: p.name, sub: p.ip }))} />
         </Field>
-        <Field as="div" label="Relays (HTTPS / SOCKS5)" hint="They lead to every server they reach, nothing to choose. A relay may be in several regions.">
-          <Picker testid="region-relays" value={f.relay_ids} onChange={(v) => setF({ ...f, relay_ids: v })} empty="No relay yet (Relays below)"
+        <Field as="div" label="Relays (HTTPS / SOCKS5)" hint="Eles levam a todos os servidores que alcançam, nada a escolher. Um relay pode estar em várias regiões.">
+          <Picker testid="region-relays" value={f.relay_ids} onChange={(v) => setF({ ...f, relay_ids: v })} empty="Nenhum relay ainda (Relays abaixo)"
             items={relays.map((r) => ({ id: r.id, name: r.name || hostOf(r.url), sub: kindOf(r.kind) }))} />
         </Field>
-        <Field label="Notes"><Input data-testid="region-notes-input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
-        <p className="text-[11px] text-slate-500">Viewers are shared out equally between the online proxies of the region. A new region starts turned off.</p>
+        <Field label="Observações"><Input data-testid="region-notes-input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+        <p className="text-[11px] text-slate-500">Os espectadores são distribuídos igualmente entre os proxies online da região. Uma região nova começa desligada.</p>
       </div>
     </Modal>
   );
@@ -70,14 +70,14 @@ const proxyUrl = (f) => `${f.kind === "socks5" ? "socks5" : (f.url || "").starts
 function RelayTypeModal({ open, onClose, onPick }) {
   const types = [["vps", "VPS", Server, "A VPS proxy already installed by the panel (choose it, nothing to reinstall), or the panel installs its relay on a new VPS over SSH. Viewers connect to it, it fetches what they watch from the right server."],
     ["http", "HTTPS proxy", Globe2, "IP, port, user, password. Each load balancer tests it when you add it: kept only if it can deliver to viewers, else refused with the reason."],
-    ["socks5", "SOCKS5 proxy", Network, "IP, port, user, password. Tested automatically: it must offer BIND (incoming connections). Most reliable for live .ts."]];
+    ["socks5", "Proxy SOCKS5", Network, "IP, port, user, password. Tested automatically: it must offer BIND (incoming connections). Most reliable for live .ts."]];
   return (
-    <Modal open={open} onClose={onClose} title="Add relay" testid="relay-type-modal">
+    <Modal open={open} onClose={onClose} title="Adicionar relay" testid="relay-type-modal">
       <div className="space-y-2">
         {types.map(([k, label, Icon, text]) => (
           <button key={k} type="button" onClick={() => onPick(k)} data-testid={`relay-type-${k}`}
-            className="w-full flex items-start gap-3 p-3 rounded-md border border-white/10 bg-white/[0.02] text-left transition-colors hover:border-blue-500/50 hover:bg-blue-500/10">
-            <span className="w-9 h-9 shrink-0 rounded-md bg-blue-600/15 border border-blue-500/30 grid place-items-center"><Icon className="w-4 h-4 text-blue-300" /></span>
+            className="w-full flex items-start gap-3 p-3 rounded-md border border-white/10 bg-white/[0.02] text-left transition-colors hover:border-orange-500/50 hover:bg-orange-500/10">
+            <span className="w-9 h-9 shrink-0 rounded-md bg-orange-600/15 border border-orange-500/30 grid place-items-center"><Icon className="w-4 h-4 text-orange-300" /></span>
             <span className="min-w-0"><span className="block font-mono text-sm font-semibold">{label}</span><span className="block text-[11px] text-slate-400">{text}</span></span>
           </button>
         ))}
@@ -105,16 +105,16 @@ function VpsPickModal({ open, proxies, regions, onClose, onInstall, onSaved }) {
     } catch (e) { toast(e.message, "err"); } finally { setBusy(false); }
   };
   return (
-    <Modal open={open} onClose={onClose} title="Anti-block VPS" testid="vps-pick-modal"
-      footer={<><Button icon={Plus} onClick={onInstall} data-testid="vps-install-new-btn">Install on a new VPS</Button><Button onClick={onClose} data-testid="vps-pick-cancel-btn">Cancel</Button>
-        <Button variant="primary" loading={busy} disabled={!pid || !regions.length} onClick={save} data-testid="vps-pick-save-btn">Save</Button></>}>
+    <Modal open={open} onClose={onClose} title="VPS anti-bloqueio" testid="vps-pick-modal"
+      footer={<><Button icon={Plus} onClick={onInstall} data-testid="vps-install-new-btn">Instalar em um novo VPS</Button><Button onClick={onClose} data-testid="vps-pick-cancel-btn">Cancelar</Button>
+        <Button variant="primary" loading={busy} disabled={!pid || !regions.length} onClick={save} data-testid="vps-pick-save-btn">Salvar</Button></>}>
       <div className="space-y-3">
-        <Field as="div" label="VPS already installed" hint="Its viewers stay connected to it; it reaches every server, nothing to reinstall.">
-          <Picker testid="vps-pick" value={pid ? [pid] : []} onChange={(v) => pick(v.find((x) => x !== pid) ?? pid)} empty="No VPS proxy installed yet: Install on a new VPS"
+        <Field as="div" label="VPS já instalado" hint="Os espectadores dele continuam conectados a ele; ele alcança todos os servidores, nada a reinstalar.">
+          <Picker testid="vps-pick" value={pid ? [pid] : []} onChange={(v) => pick(v.find((x) => x !== pid) ?? pid)} empty="Nenhum proxy VPS instalado ainda: Instalar em um novo VPS"
             items={proxies.map((p) => ({ id: p.id, name: p.name, sub: `${p.ip} · ${p.live && p.enabled ? "online" : "offline"}` }))} />
         </Field>
-        {pid && <Field as="div" label="Regions" hint="Viewers of these regions go through this VPS (shared out equally with the region's other proxies).">
-          <Picker testid="vps-pick-regions" value={rids} onChange={setRids} empty="No region yet: Add region first"
+        {pid && <Field as="div" label="Regiões" hint="Os espectadores destas regiões passam por este VPS (distribuídos igualmente com os outros proxies da região).">
+          <Picker testid="vps-pick-regions" value={rids} onChange={setRids} empty="Nenhuma região ainda: adicione uma região antes"
             items={regions.map((r) => ({ id: r.id, name: r.name, sub: (r.countries || []).join(",") }))} />
         </Field>}
       </div>
@@ -138,20 +138,20 @@ function RelayModal({ relay, servers, onClose, onSaved }) {
   };
   return (
     <Modal open onClose={onClose} title={relay.id ? `Edit ${relay.name || hostOf(relay.url)}` : socks ? "Add SOCKS5 proxy" : "Add HTTPS proxy"} testid="relay-modal"
-      footer={<><Button onClick={onClose} data-testid="relay-cancel-btn">Cancel</Button><Button variant="primary" loading={busy} onClick={save} data-testid="relay-save-btn">Test & add</Button></>}>
+      footer={<><Button onClick={onClose} data-testid="relay-cancel-btn">Cancelar</Button><Button variant="primary" loading={busy} onClick={save} data-testid="relay-save-btn">Testar e adicionar</Button></>}>
       <div className="space-y-3">
-        <Field label="Name"><Input data-testid="relay-name-input" value={f.name} placeholder={socks ? "SOCKS UK 1" : "HTTPS UK 1"} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Nome"><Input data-testid="relay-name-input" value={f.name} placeholder={socks ? "SOCKS UK 1" : "HTTPS UK 1"} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <div className="grid grid-cols-3 gap-2">
           <Field label="IP / host" className="col-span-2"><Input data-testid="relay-proxy-host" value={f.host} placeholder="51.89.10.20" onChange={(e) => setF({ ...f, host: e.target.value })} /></Field>
-          <Field label="Port"><Input data-testid="relay-proxy-port" value={f.port} onChange={(e) => setF({ ...f, port: e.target.value.replace(/\D/g, "") })} /></Field>
-          <Field label="User"><Input data-testid="relay-proxy-user" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></Field>
-          <Field label="Password" className="col-span-2"><Input data-testid="relay-proxy-pass" type="password" value={f.pass} onChange={(e) => setF({ ...f, pass: e.target.value })} /></Field>
+          <Field label="Porta"><Input data-testid="relay-proxy-port" value={f.port} onChange={(e) => setF({ ...f, port: e.target.value.replace(/\D/g, "") })} /></Field>
+          <Field label="Usuário"><Input data-testid="relay-proxy-user" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} /></Field>
+          <Field label="Senha" className="col-span-2"><Input data-testid="relay-proxy-pass" type="password" value={f.pass} onChange={(e) => setF({ ...f, pass: e.target.value })} /></Field>
         </div>
         <p className="text-[11px] text-slate-500" data-testid="relay-test-help">{socks
           ? "Each load balancer tests BIND (it is the one that opens the proxy for its viewers, never the main server): the proxy must open a port that viewers can reach. Viewers are sent to that port and the stream comes back through the proxy. Live .ts works best; HLS and moving inside a movie need the app to keep its connection."
           : "Each load balancer tests it (it is the one that opens the proxy for its viewers, never the main server). Kept only if it can deliver to viewers: its port must also take incoming connections (SOCKS5 BIND with the same user / password, offered by many providers). A proxy that only opens outgoing connections is refused with what a viewer would get (e.g. 407)."}</p>
-        <Toggle testid="relay-enabled-toggle" checked={f.enabled} onChange={(x) => setF({ ...f, enabled: x })} label="Takes viewers" />
-        <Field label="Notes"><Input data-testid="relay-notes-input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+        <Toggle testid="relay-enabled-toggle" checked={f.enabled} onChange={(x) => setF({ ...f, enabled: x })} label="Recebe espectadores" />
+        <Field label="Observações"><Input data-testid="relay-notes-input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
       </div>
     </Modal>
   );
@@ -162,7 +162,7 @@ function RegionCard({ r, nameOfProxy, relayOf, onToggle, onEdit, onDelete }) {
     <Card className="p-4 space-y-3" data-testid={`region-card-${r.id}`}>
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
-          <div className="font-mono text-sm font-semibold flex items-center gap-1.5" data-testid={`region-name-${r.id}`}><Globe2 className="w-3.5 h-3.5 text-blue-300" />{r.name}</div>
+          <div className="font-mono text-sm font-semibold flex items-center gap-1.5" data-testid={`region-name-${r.id}`}><Globe2 className="w-3.5 h-3.5 text-orange-300" />{r.name}</div>
           <div className="flex flex-wrap gap-1 pt-1.5" data-testid={`region-countries-${r.id}`}>
             {(r.countries || []).length ? r.countries.map((c) => <span key={c} className={cx(chip, "border-white/10 text-slate-200")}>{c}</span>) : <span className="text-[11px] text-amber-300">no country yet</span>}
           </div>
@@ -175,8 +175,8 @@ function RegionCard({ r, nameOfProxy, relayOf, onToggle, onEdit, onDelete }) {
         {!(r.proxy_ids || []).length && !(r.relay_ids || []).length && <span className="text-amber-300">no proxy yet: its viewers go straight to the server</span>}
       </div>
       <div className="flex justify-end gap-0.5 border-t border-white/5 pt-2">
-        <IconBtn icon={Pencil} title="Edit" onClick={() => onEdit(r)} data-testid={`region-edit-${r.id}`} />
-        <IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => onDelete(r)} data-testid={`region-delete-${r.id}`} />
+        <IconBtn icon={Pencil} title="Editar" onClick={() => onEdit(r)} data-testid={`region-edit-${r.id}`} />
+        <IconBtn icon={Trash2} tone="danger" title="Remover" onClick={() => onDelete(r)} data-testid={`region-delete-${r.id}`} />
       </div>
     </Card>
   );
@@ -195,8 +195,8 @@ function RelayRow({ x, s, onEdit, onDelete }) {
       </div>
       <div className="flex items-center gap-1">
         <Status value={!x.enabled ? "disabled" : up === null ? "pending" : up ? "online" : "offline"} label={!x.enabled ? "disabled" : up === null ? "checking" : up ? yes : no} testid={`relay-status-${x.id}`} />
-        {socks && <IconBtn icon={Pencil} title="Edit" onClick={() => onEdit(x)} data-testid={`relay-edit-${x.id}`} />}
-        <IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => onDelete(x)} data-testid={`relay-delete-${x.id}`} />
+        {socks && <IconBtn icon={Pencil} title="Editar" onClick={() => onEdit(x)} data-testid={`relay-edit-${x.id}`} />}
+        <IconBtn icon={Trash2} tone="danger" title="Remover" onClick={() => onDelete(x)} data-testid={`relay-delete-${x.id}`} />
       </div>
     </div>
   );
@@ -237,25 +237,25 @@ export default function AntiBlock({ addTick, onAddVps }) {
   return (
     <div className="space-y-5" data-testid="antiblock-page">
       <p className="text-[11px] text-slate-400" data-testid="antiblock-help">
-        Anti-block (ISP blocks on match days): when a region is on, viewers whose country (GeoIP) is in it connect to one of its proxies, which connects them to the server; viewers are shared out equally between its online proxies. Other countries go straight to the server. If none of its proxies is online, viewers go straight to the server. A line with Force proxy always goes through a proxy. Viewers already watching are never cut when you switch a region.
+        Anti-bloqueio (bloqueios de operadora em dias de jogo): com uma região ativa, os espectadores do país (GeoIP) dela conectam a um dos proxies dela, que os liga ao servidor; os espectadores são distribuídos igualmente entre os proxies online dela. Os demais países vão direto ao servidor. Se nenhum proxy dela estiver online, os espectadores vão direto ao servidor. Uma linha com Forçar proxy sempre passa por um proxy. Quem já está assistindo não é cortado ao mudar uma região.
       </p>
       <div className="flex items-center justify-between">
         <h3 className="font-mono text-sm font-semibold">Regions <span className="text-slate-500">({regions.length})</span></h3>
-        <Button icon={Plus} onClick={() => setEditR({})} data-testid="add-region-btn">Add region</Button>
+        <Button icon={Plus} onClick={() => setEditR({})} data-testid="add-region-btn">Adicionar região</Button>
       </div>
       <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-3">
         {regions.map((r) => <RegionCard key={r.id} r={r} nameOfProxy={nameOfProxy} relayOf={relayOf} onToggle={toggle} onEdit={setEditR} onDelete={(row) => setDel({ kind: "proxy_regions", row })} />)}
-        {!regions.length && <p className="text-xs text-slate-500" data-testid="no-regions">No region yet. Add one (e.g. UK = GB) and choose its proxies.</p>}
+        {!regions.length && <p className="text-xs text-slate-500" data-testid="no-regions">Nenhuma região ainda. Adicione uma (ex.: Reino Unido = GB) e escolha os proxies dela.</p>}
       </div>
       <div className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="font-mono text-sm font-semibold">Relays <span className="text-slate-500">({relays.length})</span></h3>
-          <Button icon={Plus} onClick={() => setPickX(true)} data-testid="add-relay-btn">Add relay</Button>
+          <Button icon={Plus} onClick={() => setPickX(true)} data-testid="add-relay-btn">Adicionar relay</Button>
         </div>
-        <p className="text-[11px] text-slate-500">Viewers of a region stay connected to the relay, which fetches what they watch (live, movies, series, catch-up) from the right server: no server to choose. VPS relays are listed in each region (Add relay &gt; VPS to choose one already installed); HTTPS and SOCKS5 proxies here.</p>
+        <p className="text-[11px] text-slate-500">Os espectadores de uma região ficam conectados ao relay, que busca o que eles assistem (ao vivo, filmes, séries, catch-up) no servidor certo: nada de escolher servidor. Relays VPS aparecem em cada região (Adicionar relay &gt; VPS para escolher um já instalado); proxies HTTPS e SOCKS5 aqui.</p>
         <Card data-testid="relays-list">
           {relays.map((x) => <RelayRow key={x.id} x={x} s={st[x.id]} onEdit={setEditX} onDelete={(row) => setDel({ kind: "proxy_relays", row })} />)}
-          {!relays.length && <p className="text-xs text-slate-500 p-3">No relay yet.</p>}
+          {!relays.length && <p className="text-xs text-slate-500 p-3">Nenhum relay ainda.</p>}
         </Card>
       </div>
       <RegionModal region={editR} proxies={proxies} relays={relays} onClose={() => setEditR(null)} onSaved={() => { setEditR(null); load(); }} />
@@ -263,7 +263,7 @@ export default function AntiBlock({ addTick, onAddVps }) {
       <VpsPickModal open={pickVps} proxies={proxies} regions={regions} onClose={() => setPickVps(false)} onInstall={() => { setPickVps(false); onAddVps?.(); }}
         onSaved={() => { setPickVps(false); load(); }} />
       {editX && <RelayModal key={`${editX.id || "new"}-${editX.kind}`} relay={editX} servers={origins} onClose={() => setEditX(null)} onSaved={() => { setEditX(null); load(); }} />}
-      <Confirm open={!!del} title="Remove" message={`Remove ${del?.row.name || del?.row.url || ""}? Viewers already watching are not cut.`} onCancel={() => setDel(null)} onConfirm={remove} />
+      <Confirm open={!!del} title="Remover" message={`Remove ${del?.row.name || del?.row.url || ""}? Viewers already watching are not cut.`} onCancel={() => setDel(null)} onConfirm={remove} />
     </div>
   );
 }

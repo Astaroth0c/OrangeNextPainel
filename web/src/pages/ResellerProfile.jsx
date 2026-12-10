@@ -11,7 +11,7 @@ export default function ResellerAccount() {
   const { user } = useAuth();
   return (
     <div className="space-y-4 rise" data-testid="reseller-account-page">
-      <PageHead title="My account" sub={`Signed in as ${user.username}${user.group_name ? ` · ${user.group_name}` : ""}`} />
+      <PageHead title="Minha conta" sub={`Signed in as ${user.username}${user.group_name ? ` · ${user.group_name}` : ""}`} />
       <AccountTabs base="/reseller/renewal_card">
         <ApiKeyCard />
         <PasswordCard />
@@ -20,7 +20,7 @@ export default function ResellerAccount() {
   );
 }
 
-const state = (k) => (!k.api_on ? ["off", "Reseller API turned off by the administrator"] : !k.api_enabled ? ["off", "Turned off for your account by the administrator"] : ["on", "Active"]);
+const state = (k) => (!k.api_on ? ["off", "Reseller API turned off by the administrator"] : !k.api_enabled ? ["off", "Turned off for your account by the administrator"] : ["on", "Ativo"]);
 
 function ApiKeyCard() {
   const toast = useToast();
@@ -50,8 +50,8 @@ function ApiKeyCard() {
     <Card className="p-5 space-y-4" data-testid="reseller-api-card">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><KeyRound className="w-4 h-4 text-blue-300" />My API key</h2>
-          <p className="text-xs text-slate-400 mt-1">For your website, shop or bot: the Trial API and the Line API (XC VM compatible) create and renew your lines with <span className="font-mono">api_key=</span>your key.</p>
+          <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><KeyRound className="w-4 h-4 text-orange-300" />Minha chave de API</h2>
+          <p className="text-xs text-slate-400 mt-1">Para seu site, loja ou bot: a API de Teste e a API de Linha (compatível com XC VM) criam e renovam suas linhas com <span className="font-mono">api_key=</span>your key.</p>
         </div>
         <span className={cx("inline-flex items-center gap-1.5 px-2 py-1 rounded border text-[11px] font-medium", st === "on" ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" : "border-rose-500/30 bg-rose-500/10 text-rose-300")}
           data-testid="reseller-api-state">{label}</span>
@@ -62,25 +62,25 @@ function ApiKeyCard() {
         </span>
         <Button onClick={() => setShown(!shown)} data-testid="reseller-api-show-btn">{shown ? "Hide" : "Show"}</Button>
         <CopyBtn text={k.api_key} what="API key" testid="reseller-api-copy-btn" />
-        <Button icon={RefreshCw} onClick={() => setAsk(true)} data-testid="reseller-api-new-btn">New key</Button>
+        <Button icon={RefreshCw} onClick={() => setAsk(true)} data-testid="reseller-api-new-btn">Nova chave</Button>
       </div>
       <div className="rounded-md border border-slate-800 bg-black/20 p-3 space-y-1.5" data-testid="reseller-api-address">
-        <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">API address</div>
+        <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Endereço de API</div>
         {[["Trial API", "/trial_api"], ["Line API", "/line_api"]].map(([l, p]) => (
           <div key={p} className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="w-20 text-slate-500">{l}</span><span className="font-mono text-blue-300 break-all">{base}{p}</span><CopyBtn text={`${base}${p}`} what={l} testid={`reseller-api-copy${p.replace("/", "-")}`} />
+            <span className="w-20 text-slate-500">{l}</span><span className="font-mono text-orange-300 break-all">{base}{p}</span><CopyBtn text={`${base}${p}`} what={l} testid={`reseller-api-copy${p.replace("/", "-")}`} />
           </div>
         ))}
       </div>
-      <Field label="Allowed IPs (optional)" hint="Empty = your key works from any IP. To limit it, one IP or range (CIDR) per line, e.g. 203.0.113.10 or 198.51.100.0/24.">
-        <Textarea rows={3} value={ips} onChange={(e) => setIps(e.target.value)} placeholder="Any IP" data-testid="reseller-api-ips" />
+      <Field label="IPs permitidos (opcional)" hint="Vazio = sua chave funciona de qualquer IP. Para limitar, um IP ou intervalo (CIDR) por linha, ex.: 203.0.113.10 ou 198.51.100.0/24.">
+        <Textarea rows={3} value={ips} onChange={(e) => setIps(e.target.value)} placeholder="Qualquer IP" data-testid="reseller-api-ips" />
       </Field>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-[11px] text-slate-500 flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5" />Keep your key private: anyone who has it can create lines with your credits.</span>
-        <Button variant="primary" icon={Save} loading={busy} disabled={!ipsChanged} onClick={saveIps} data-testid="reseller-api-ips-save-btn">Save IPs</Button>
+        <span className="text-[11px] text-slate-500 flex items-center gap-1.5"><ShieldCheck className="w-3.5 h-3.5" />Mantenha sua chave em segredo: quem a tiver pode criar linhas com seus créditos.</span>
+        <Button variant="primary" icon={Save} loading={busy} disabled={!ipsChanged} onClick={saveIps} data-testid="reseller-api-ips-save-btn">Salvar IPs</Button>
       </div>
-      <Confirm open={ask} danger busy={busy} title="Make a new API key?" onCancel={() => setAsk(false)} onConfirm={renew}
-        message="Your current key stops working right away: put the new one in your website, shop or bot." />
+      <Confirm open={ask} danger busy={busy} title="Criar uma nova chave de API?" onCancel={() => setAsk(false)} onConfirm={renew}
+        message="Sua chave atual para de funcionar imediatamente: coloque a nova no seu site, loja ou bot." />
     </Card>
   );
 }

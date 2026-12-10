@@ -5,7 +5,7 @@ import ResourcePage, { FormFields, useLookups } from "../Resource";
 import { Button, Go, IconBtn, Input, Modal, Status, Tabs, cx, useToast } from "../ui";
 
 const proxyOpts = (l) => (l.proxies || []).map((p) => ({ value: p.id, label: p.name }));
-const KIND_TABS = [["live", "Live channels"], ["movie", "Movies"], ["series", "Series"]];
+const KIND_TABS = [["live", "Canais ao vivo"], ["movie", "Filmes"], ["series", "Séries"]];
 
 function provStatus(r) {
   if (!r.last_check) return ["idle", "not checked"];
@@ -49,34 +49,34 @@ function ImportModal({ provider, onClose }) {
     } catch (e) { toast(e.message, "err"); }
     setBusy("");
   };
-  const catOptions = [{ value: 0, label: "Same category names as the provider" }, ...(lk.categories || []).filter((c) => c.kind === kind).map((c) => ({ value: c.id, label: c.name }))];
+  const catOptions = [{ value: 0, label: "Mesmos nomes de categoria do provedor" }, ...(lk.categories || []).filter((c) => c.kind === kind).map((c) => ({ value: c.id, label: c.name }))];
   return (
     <Modal open={!!provider} onClose={onClose} wide title={`Import from ${provider?.name || ""}`} testid="provider-import-modal"
-      footer={<><Button onClick={onClose} data-testid="import-close-btn">Close</Button>
+      footer={<><Button onClick={onClose} data-testid="import-close-btn">Fechar</Button>
         <Button variant="primary" icon={DownloadCloud} disabled={!sel.size} loading={busy === "import"} onClick={run} data-testid="import-run-btn">Import {sel.size || ""} selected</Button></>}>
       <div className="space-y-3">
         <Tabs testid="import-kind" value={kind} onChange={setKind} tabs={KIND_TABS} />
         <div className="grid md:grid-cols-[220px_1fr] gap-3">
           <div className="rounded-md border border-white/10 max-h-[150px] md:max-h-[360px] overflow-y-auto" data-testid="import-categories">
-            {busy === "cats" && <div className="p-3 text-[11px] text-slate-500">Loading categories…</div>}
-            <button type="button" onClick={() => loadItems("")} data-testid="import-cat-all" className={cx("w-full text-left px-3 py-1.5 text-xs hover:bg-white/5", cat === "" && items.length ? "bg-blue-600/15 text-blue-200" : "text-slate-300")}>All categories</button>
+            {busy === "cats" && <div className="p-3 text-[11px] text-slate-500">Carregando categorias…</div>}
+            <button type="button" onClick={() => loadItems("")} data-testid="import-cat-all" className={cx("w-full text-left px-3 py-1.5 text-xs hover:bg-white/5", cat === "" && items.length ? "bg-orange-600/15 text-orange-200" : "text-slate-300")}>Todas as categorias</button>
             {cats.map((c) => (
               <button type="button" key={c.id} onClick={() => loadItems(c.id)} data-testid={`import-cat-${c.id}`}
-                className={cx("w-full text-left px-3 py-1.5 text-xs hover:bg-white/5 truncate", cat === c.id ? "bg-blue-600/15 text-blue-200" : "text-slate-300")}>{c.name}</button>
+                className={cx("w-full text-left px-3 py-1.5 text-xs hover:bg-white/5 truncate", cat === c.id ? "bg-orange-600/15 text-orange-200" : "text-slate-300")}>{c.name}</button>
             ))}
           </div>
           <div className="space-y-2 min-w-0">
             <div className="flex gap-2">
               <div className="relative flex-1"><Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
-                <Input className="pl-8" placeholder="Filter…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="import-filter-input" /></div>
-              <Button onClick={all} disabled={!shown.length} data-testid="import-select-all-btn">Select all</Button>
+                <Input className="pl-8" placeholder="Filtrar…" value={q} onChange={(e) => setQ(e.target.value)} data-testid="import-filter-input" /></div>
+              <Button onClick={all} disabled={!shown.length} data-testid="import-select-all-btn">Selecionar todos</Button>
             </div>
             <div className="rounded-md border border-white/10 max-h-[300px] overflow-y-auto divide-y divide-white/5" data-testid="import-items">
-              {busy === "items" && <div className="p-3 text-[11px] text-slate-500">Loading…</div>}
-              {!busy && !items.length && <div className="p-3 text-[11px] text-slate-500">Pick a category in the list.</div>}
+              {busy === "items" && <div className="p-3 text-[11px] text-slate-500">Carregando…</div>}
+              {!busy && !items.length && <div className="p-3 text-[11px] text-slate-500">Escolha uma categoria na lista.</div>}
               {shown.slice(0, 1500).map((i) => (
                 <label key={i.id} className={cx("flex items-center gap-2 px-3 py-1.5 text-xs", i.imported ? "opacity-50" : "cursor-pointer hover:bg-white/5")} data-testid={`import-item-${i.id}`}>
-                  <input type="checkbox" disabled={i.imported} checked={sel.has(i.id)} onChange={() => toggle(i.id)} className="accent-blue-500" />
+                  <input type="checkbox" disabled={i.imported} checked={sel.has(i.id)} onChange={() => toggle(i.id)} className="accent-orange-500" />
                   {i.icon ? <img src={i.icon} alt="" className="w-5 h-5 object-contain" onError={(e) => (e.target.style.display = "none")} /> : <span className="w-5" />}
                   <span className="truncate flex-1">{i.name}</span>
                   {i.imported && <span className="text-[10px] text-emerald-300">imported</span>}
@@ -87,11 +87,11 @@ function ImportModal({ provider, onClose }) {
           </div>
         </div>
         <FormFields value={opt} set={(k, v) => setOpt({ ...opt, [k]: v })} lookups={lk} fields={[
-          { key: "category_id", label: "Put into", type: "select", options: catOptions, placeholder: undefined },
-          { key: "bouquet_ids", label: "Add to bouquets", type: "multiselect", optionsFrom: (l) => (l.bouquets || []).map((b) => ({ value: b.id, label: b.name })) },
+          { key: "category_id", label: "Colocar em", type: "select", options: catOptions, placeholder: undefined },
+          { key: "bouquet_ids", label: "Adicionar aos bouquets", type: "multiselect", optionsFrom: (l) => (l.bouquets || []).map((b) => ({ value: b.id, label: b.name })) },
           ...(kind === "live" ? [
-            { key: "server_ids", label: "Delivered by", type: "multiselect", optionsFrom: (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.name })) },
-            { key: "always_on", label: "Mode", type: "toggle", toggleLabel: "Always live (off = on demand)" },
+            { key: "server_ids", label: "Entregue por", type: "multiselect", optionsFrom: (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.name })) },
+            { key: "always_on", label: "Modo", type: "toggle", toggleLabel: "Always live (off = on demand)" },
           ] : []),
         ]} />
       </div>
@@ -107,32 +107,32 @@ export default function Providers() {
   };
   return (
     <>
-      <ResourcePage testid="providers-page" title="Providers" sub="Xtream accounts of your source providers: check the account, browse and import channels, movies and series"
+      <ResourcePage testid="providers-page" title="Provedores" sub="Contas Xtream dos seus provedores de fonte: verifique a conta, navegue e importe canais, filmes e séries"
         endpoint="/admin/providers" createLabel="Add provider" defaults={{ output: "ts", enabled: true }}
         fields={[
-          { key: "name", label: "Name", required: true },
-          { key: "url", label: "Server URL", required: true, placeholder: "http://provider.example:8080" },
-          { key: "username", label: "Username", required: true },
-          { key: "password", label: "Password", type: "password", required: true, show: (v) => !v.id },
-          { key: "password", label: "New password", type: "password", placeholder: "Leave empty to keep the current one", show: (v) => !!v.id },
-          { key: "output", label: "Live format", type: "select", stringValue: true, placeholder: undefined, options: [{ value: "ts", label: "MPEG-TS (.ts)" }, { value: "m3u8", label: "HLS (.m3u8)" }] },
-          { key: "proxy_id", label: "Source proxy", type: "select", optionsFrom: proxyOpts, placeholder: "Direct (no proxy)" },
-          { key: "user_agent", label: "User agent", placeholder: "Default from settings" },
-          { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Check the account every 10 minutes" },
-          { key: "notes", label: "Notes", type: "textarea", full: true },
+          { key: "name", label: "Nome", required: true },
+          { key: "url", label: "URL do servidor", required: true, placeholder: "http://provider.example:8080" },
+          { key: "username", label: "Usuário", required: true },
+          { key: "password", label: "Senha", type: "password", required: true, show: (v) => !v.id },
+          { key: "password", label: "Nova senha", type: "password", placeholder: "Deixe vazio para manter o atual", show: (v) => !!v.id },
+          { key: "output", label: "Formato ao vivo", type: "select", stringValue: true, placeholder: undefined, options: [{ value: "ts", label: "MPEG-TS (.ts)" }, { value: "m3u8", label: "HLS (.m3u8)" }] },
+          { key: "proxy_id", label: "Proxy da fonte", type: "select", optionsFrom: proxyOpts, placeholder: "Direta (sem proxy)" },
+          { key: "user_agent", label: "User agent", placeholder: "Padrão das configurações" },
+          { key: "enabled", label: "Ativado", type: "toggle", toggleLabel: "Check the account every 10 minutes" },
+          { key: "notes", label: "Observações", type: "textarea", full: true },
         ]}
         columns={[
-          { key: "name", label: "Name", render: (r) => <span className="font-medium">{r.name}</span> },
-          { key: "url", label: "Server", className: "max-w-[220px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-400">{r.url}</span> },
-          { key: "status", label: "Account", render: (r) => { const [v, l] = provStatus(r); return <span title={r.status}><Status value={v} label={l} testid={`provider-status-${r.id}`} /></span>; } },
-          { key: "cons", label: "Connections", render: (r) => <span className="font-mono" data-testid={`provider-cons-${r.id}`}>{r.active_cons ?? "—"}<span className="text-slate-600">/{r.max_connections ?? "—"}</span></span> },
-          { key: "expires_at", label: "Expires", render: (r) => <span className="font-mono text-slate-400">{r.expires_at ? fmt.date(r.expires_at) : "—"}</span> },
+          { key: "name", label: "Nome", render: (r) => <span className="font-medium">{r.name}</span> },
+          { key: "url", label: "Servidor", className: "max-w-[220px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-400">{r.url}</span> },
+          { key: "status", label: "Conta", render: (r) => { const [v, l] = provStatus(r); return <span title={r.status}><Status value={v} label={l} testid={`provider-status-${r.id}`} /></span>; } },
+          { key: "cons", label: "Conexões", render: (r) => <span className="font-mono" data-testid={`provider-cons-${r.id}`}>{r.active_cons ?? "—"}<span className="text-slate-600">/{r.max_connections ?? "—"}</span></span> },
+          { key: "expires_at", label: "Expira em", render: (r) => <span className="font-mono text-slate-400">{r.expires_at ? fmt.date(r.expires_at) : "—"}</span> },
           { key: "imported", label: "Imported", render: (r) => <span className="font-mono text-[11px]">
-            <Go to={`/streams?provider_id=${r.id}`} testid={`provider-live-${r.id}`} className="text-blue-300">{r.live_count} live</Go> · <Go to={`/movies?provider_id=${r.id}`} testid={`provider-movies-${r.id}`} className="text-blue-300">{r.movie_count} movies</Go> · <span className="text-slate-400">{r.series_count} series</span></span> },
+            <Go to={`/streams?provider_id=${r.id}`} testid={`provider-live-${r.id}`} className="text-orange-300">{r.live_count} live</Go> · <Go to={`/movies?provider_id=${r.id}`} testid={`provider-movies-${r.id}`} className="text-orange-300">{r.movie_count} movies</Go> · <span className="text-slate-400">{r.series_count} series</span></span> },
         ]}
         rowActions={(r, ctx) => <>
-          <IconBtn icon={RefreshCw} title="Check account" data-testid={`provider-check-${r.id}`} onClick={() => check(r, ctx)} />
-          <IconBtn icon={DownloadCloud} title="Browse & import" data-testid={`provider-import-${r.id}`} onClick={() => setImp(r)} />
+          <IconBtn icon={RefreshCw} title="Verificar conta" data-testid={`provider-check-${r.id}`} onClick={() => check(r, ctx)} />
+          <IconBtn icon={DownloadCloud} title="Procurar e importar" data-testid={`provider-import-${r.id}`} onClick={() => setImp(r)} />
         </>}
       />
       <ImportModal provider={imp} onClose={() => setImp(null)} />

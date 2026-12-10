@@ -80,11 +80,11 @@ function RunTool({ tool, onClose }) {
   };
   return (
     <Modal open onClose={onClose} title={label} testid="quick-tool-dialog"
-      footer={done ? <Button onClick={onClose} data-testid="quick-tool-close-btn">Close</Button>
-        : <><Button onClick={onClose} data-testid="quick-tool-cancel-btn">Cancel</Button>
-          <Button variant={danger ? "danger" : "primary"} loading={busy} onClick={run} icon={Zap} data-testid="quick-tool-run-btn">Run on every server</Button></>}>
+      footer={done ? <Button onClick={onClose} data-testid="quick-tool-close-btn">Fechar</Button>
+        : <><Button onClick={onClose} data-testid="quick-tool-cancel-btn">Cancelar</Button>
+          <Button variant={danger ? "danger" : "primary"} loading={busy} onClick={run} icon={Zap} data-testid="quick-tool-run-btn">Executar em todos os servidores</Button></>}>
       <p className="text-sm text-slate-300" data-testid="quick-tool-desc">{desc}</p>
-      {danger && !done && <p className="mt-3 text-[11px] text-rose-300" data-testid="quick-tool-warning">This cannot be undone.</p>}
+      {danger && !done && <p className="mt-3 text-[11px] text-rose-300" data-testid="quick-tool-warning">Isto não pode ser desfeito.</p>}
       {done && <p className="mt-3 text-xs font-mono text-emerald-300" data-testid="quick-tool-result">{done}</p>}
     </Modal>
   );
@@ -107,13 +107,13 @@ export function QuickToolsMenu() {
       <button onClick={() => setOpen(!open)} data-testid="topbar-quick-tools-btn" aria-expanded={open}
         className={cx("inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium border transition-colors",
           open ? "bg-amber-500/15 border-amber-400/40 text-amber-200" : "border-white/10 text-slate-300 hover:text-amber-200 hover:border-amber-400/30")}>
-        <Zap className="w-3.5 h-3.5" />Quick Tools<ChevronDown className={cx("w-3 h-3 transition-transform", open && "rotate-180")} />
+        <Zap className="w-3.5 h-3.5" />Ferramentas Rápidas<ChevronDown className={cx("w-3 h-3 transition-transform", open && "rotate-180")} />
       </button>
       {open && (
         <div className="rise fixed left-2 right-2 top-14 sm:absolute sm:left-0 sm:right-auto sm:top-10 z-50 sm:w-[min(980px,calc(100vw-2rem))] max-h-[75vh] overflow-y-auto rounded-lg border border-white/10 bg-side/95 backdrop-blur-xl shadow-2xl p-4"
           data-testid="quick-tools-menu">
           <div className="flex items-center justify-between mb-3">
-            <span className="text-[11px] font-mono text-slate-400">Every tool runs on every server, after a confirmation</span>
+            <span className="text-[11px] font-mono text-slate-400">Cada ferramenta roda em todos os servidores, após uma confirmação</span>
           </div>
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {QUICK_TOOLS.map(([g, Icon, items]) => (
@@ -139,7 +139,7 @@ export function MassEditLink() {
   return (
     <NavLink to="/mass-edit" data-testid="topbar-mass-edit-link"
       className={({ isActive }) => cx("inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium border transition-colors",
-        isActive ? "bg-blue-600/15 border-blue-500/40 text-blue-200" : "border-white/10 text-slate-300 hover:text-blue-200 hover:border-blue-400/30")}>
+        isActive ? "bg-orange-600/15 border-orange-500/40 text-orange-200" : "border-white/10 text-slate-300 hover:text-orange-200 hover:border-orange-400/30")}>
       <ListChecks className="w-3.5 h-3.5" />Mass Edit
     </NavLink>
   );
@@ -148,10 +148,10 @@ export function MassEditLink() {
 // Announcement cards (np_cards / engine card.go)
 export function CardsLink() {
   return (
-    <NavLink to="/cards" data-testid="topbar-cards-link" title="Announcement Cards"
+    <NavLink to="/cards" data-testid="topbar-cards-link" title="Cartões de Aviso"
       className={({ isActive }) => cx("inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium border transition-colors",
-        isActive ? "bg-blue-600/15 border-blue-500/40 text-blue-200" : "border-white/10 text-slate-300 hover:text-blue-200 hover:border-blue-400/30")}>
-      <Megaphone className="w-3.5 h-3.5" /><span className="hidden sm:inline">Cards</span>
+        isActive ? "bg-orange-600/15 border-orange-500/40 text-orange-200" : "border-white/10 text-slate-300 hover:text-orange-200 hover:border-orange-400/30")}>
+      <Megaphone className="w-3.5 h-3.5" /><span className="hidden sm:inline">Cartões</span>
       <span className="hidden sm:inline text-[9px] font-mono font-semibold uppercase tracking-wider text-amber-300" data-testid="topbar-cards-beta">Beta</span>
     </NavLink>
   );
@@ -169,7 +169,7 @@ export function RenewalApprovals() {
   }, []);
   if (!n) return null;
   return (
-    <NavLink to="/cards?tab=renewal" data-testid="topbar-renewal-approvals" title="Reseller renewal cards waiting for your approval"
+    <NavLink to="/cards?tab=renewal" data-testid="topbar-renewal-approvals" title="Cartões de renovação de revendedores esperando sua aprovação"
       className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md text-xs font-medium border border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20 transition-colors">
       <BellRing className="w-3.5 h-3.5" /><span data-testid="topbar-renewal-approvals-count">{n}</span><span className="hidden sm:inline">card{n === 1 ? "" : "s"} to approve</span>
     </NavLink>

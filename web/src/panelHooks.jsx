@@ -159,7 +159,7 @@ export function PageSlot({ path, own }) {
   const h = useHook("page", path);
   const loc = useLocation();
   const navigate = useNavigate();
-  const missing = <p className="p-6 text-xs text-slate-500" data-testid="module-page-missing">This page belongs to a module that is turned off.</p>;
+  const missing = <p className="p-6 text-xs text-slate-500" data-testid="module-page-missing">Esta página pertence a um módulo que está desligado.</p>;
   if (!h) return own ?? missing;
   return <Safe key={h.id} id={h.id} what={`page ${path}`} fallback={own ?? missing}><Run fn={h.fn} ctx={{ own, path, location: loc, navigate }} /></Safe>;
 }
@@ -168,8 +168,8 @@ export function SafeBar() {
   if (!safeMode()) return null;
   return (
     <div className="px-4 py-2 text-xs bg-amber-500/10 border-b border-amber-500/30 text-amber-200 flex items-center justify-between gap-3" data-testid="safe-mode-bar">
-      <span>Safe mode: the modules' scripts are not loaded in this tab (the panel's own menu and pages).</span>
-      <button type="button" onClick={leaveSafeMode} className="underline hover:text-amber-100" data-testid="safe-mode-leave-btn">Leave safe mode</button>
+      <span>Modo seguro: os scripts dos módulos não são carregados nesta aba (o menu e as páginas próprios do painel).</span>
+      <button type="button" onClick={leaveSafeMode} className="underline hover:text-amber-100" data-testid="safe-mode-leave-btn">Sair do modo seguro</button>
     </div>
   );
 }

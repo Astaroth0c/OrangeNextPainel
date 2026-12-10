@@ -10,7 +10,7 @@ export function ChannelsCard({ cfg, setCfg, chans, setChans, alwaysOn }) {
   const set = (k, v) => setCfg(setIn(cfg, ["channels", k], v));
   return (
     <Card data-testid="tg-channels-card">
-      <CardHead icon={Tv} title="Channels to watch" sub="Only these channels send alerts, with their name in the message" />
+      <CardHead icon={Tv} title="Canais a observar" sub="Só estes canais enviam alertas, com o nome deles na mensagem" />
       <div className="p-5 space-y-4">
         <Tabs value={ch.scope} onChange={(v) => set("scope", v)} testid="tg-scope"
           tabs={[["always_on", `All 24/7 channels (${alwaysOn})`], ["selected", `Only the channels I choose (${chans.length})`]]} />
@@ -46,17 +46,17 @@ function Picker({ chans, setChans }) {
       <div className="flex flex-wrap gap-2">
         <div className="relative flex-1 min-w-[200px]">
           <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search a channel by name or ID" className="pl-8" data-testid="tg-picker-search" />
+          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar um canal por nome ou ID" className="pl-8" data-testid="tg-picker-search" />
         </div>
-        <Button icon={ListPlus} onClick={all} data-testid="tg-picker-add-always-btn">Add every 24/7 channel</Button>
-        {chans.length > 0 && <Button variant="danger" icon={Trash2} onClick={() => setChans([])} data-testid="tg-picker-clear-btn">Remove all</Button>}
+        <Button icon={ListPlus} onClick={all} data-testid="tg-picker-add-always-btn">Adicionar todos os canais 24/7</Button>
+        {chans.length > 0 && <Button variant="danger" icon={Trash2} onClick={() => setChans([])} data-testid="tg-picker-clear-btn">Remover todos</Button>}
       </div>
       {res.length > 0 && (
-        <div className="rounded-md border border-blue-500/20 bg-blue-500/5 max-h-52 overflow-y-auto divide-y divide-white/5" data-testid="tg-picker-results">
+        <div className="rounded-md border border-orange-500/20 bg-orange-500/5 max-h-52 overflow-y-auto divide-y divide-white/5" data-testid="tg-picker-results">
           {res.map((r) => (
             <button key={r.id} disabled={has(r.id)} onClick={() => add([r])} data-testid={`tg-picker-result-${r.id}`}
               className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-white/5 disabled:opacity-40">
-              <Plus className="w-3.5 h-3.5 text-blue-300" /><span className="flex-1 truncate text-slate-200">{r.name}</span>
+              <Plus className="w-3.5 h-3.5 text-orange-300" /><span className="flex-1 truncate text-slate-200">{r.name}</span>
               {r.always_on && <span className="text-[10px] text-emerald-300">24/7</span>}<span className="font-mono text-[10px] text-slate-500">#{r.id}</span>
             </button>
           ))}
@@ -68,14 +68,14 @@ function Picker({ chans, setChans }) {
 }
 
 function Chosen({ chans, setChans }) {
-  if (!chans.length) return <p className="text-[11px] text-amber-300/90" data-testid="tg-picker-empty">No channel chosen: no channel alert will be sent.</p>;
+  if (!chans.length) return <p className="text-[11px] text-amber-300/90" data-testid="tg-picker-empty">Nenhum canal escolhido: nenhum alerta de canal será enviado.</p>;
   return (
     <div className="rounded-md border border-white/10 max-h-64 overflow-y-auto divide-y divide-white/5" data-testid="tg-picker-chosen">
       {chans.map((c) => (
         <div key={c.id} className="flex items-center gap-2 px-3 py-1.5 text-xs" data-testid={`tg-picker-chosen-${c.id}`}>
           <span className="flex-1 truncate text-slate-200">{c.name}</span>
           {c.always_on && <span className="text-[10px] text-emerald-300">24/7</span>}<span className="font-mono text-[10px] text-slate-500">#{c.id}</span>
-          <IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => setChans(chans.filter((x) => x.id !== c.id))} data-testid={`tg-picker-remove-${c.id}`} />
+          <IconBtn icon={Trash2} tone="danger" title="Remover" onClick={() => setChans(chans.filter((x) => x.id !== c.id))} data-testid={`tg-picker-remove-${c.id}`} />
         </div>
       ))}
     </div>

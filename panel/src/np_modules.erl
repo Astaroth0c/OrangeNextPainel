@@ -107,7 +107,7 @@ review_update(Id, U, Ip) ->
 
 %% module market: a list kept in the NexPanel repository (market/modules.json), read online so a new module or a new
 %% version shows without a panel update; the list shipped with the panel when GitHub cannot be read
-market_url() -> os:getenv("NP_MARKET_URL", "https://raw.githubusercontent.com/Mightyjay396/nexpanel/main/market/modules.json").
+market_url() -> os:getenv("NP_MARKET_URL", "https://raw.githubusercontent.com/Astaroth0c/OrangeNextPainel/main/market/modules.json").
 
 market() ->
     Inst = np_db:rows("SELECT id, version, latest, repo, source FROM modules", []),

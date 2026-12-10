@@ -26,7 +26,7 @@ function TranscodeState({ id }) {
     const t = setInterval(get, 3000);
     return () => clearInterval(t);
   }, [id]);
-  if (!st) return <p className="text-[11px] text-slate-500" data-testid="transcode-state">Not running now: the transcode starts with the channel.</p>;
+  if (!st) return <p className="text-[11px] text-slate-500" data-testid="transcode-state">Não está rodando agora: a transcodificação inicia com o canal.</p>;
   const [label, tone] = STATE[st.state] || [st.state, "text-slate-300"];
   const nums = st.state === "on" ? [st.width && `${st.width}×${st.height}`, st.fps && `${st.fps} fps`, typeof st.cores === "number" && `${st.cores} CPU cores`, st.kbps && `${st.kbps} kb/s`,
     st.enc && `encode ${ENGINE[st.enc] || st.enc}`, st.dec && `decode ${ENGINE[st.dec] || st.dec}`].filter(Boolean) : [];
@@ -50,7 +50,7 @@ function LogoFields({ o, put, set, logo }) {
   const [src, setSrc] = useState(o.url && !(o.logo_id > 0) ? "url" : "lib");
   const tab = (k, label) => (
     <button type="button" onClick={() => setSrc(k)} data-testid={`logo-source-${k}`}
-      className={cx("h-7 px-3 rounded-md text-[11px] font-semibold transition-colors", src === k ? "bg-blue-500/20 text-blue-200" : "text-slate-400 hover:text-white hover:bg-white/5")}>{label}</button>
+      className={cx("h-7 px-3 rounded-md text-[11px] font-semibold transition-colors", src === k ? "bg-orange-500/20 text-orange-200" : "text-slate-400 hover:text-white hover:bg-white/5")}>{label}</button>
   );
   return (
     <div className="space-y-2.5 pl-3 border-l border-slate-700/60" data-testid="transcode-logo-fields">
@@ -60,17 +60,17 @@ function LogoFields({ o, put, set, logo }) {
       ) : (
         <div className="flex gap-2">
           <Input data-testid="overlay-url" value={o.url ?? ""} placeholder="https://…/logo.png (PNG with transparency)" onChange={(e) => set({ url: e.target.value, logo_id: 0, logo: true })} />
-          {logo && logo !== o.url ? <Button type="button" onClick={() => set({ url: logo, logo_id: 0, logo: true })} data-testid="overlay-use-channel-logo">Use the channel logo</Button> : null}
+          {logo && logo !== o.url ? <Button type="button" onClick={() => set({ url: logo, logo_id: 0, logo: true })} data-testid="overlay-use-channel-logo">Usar o logo do canal</Button> : null}
         </div>
       )}
       <div className="grid grid-cols-3 gap-2">
-        <Pick label="Position" testid="overlay-pos" value={o.pos || "tr"} onChange={(x) => put("pos", x)} options={POS} />
+        <Pick label="Posição" testid="overlay-pos" value={o.pos || "tr"} onChange={(x) => put("pos", x)} options={POS} />
         <label className="text-[11px] text-slate-400 space-y-1">
-          <span>Height (% of the picture)</span>
+          <span>Altura (% da imagem)</span>
           <Input data-testid="overlay-size" type="number" min={3} max={30} value={o.size ?? 10} onChange={(e) => put("size", Number(e.target.value))} />
         </label>
         <label className="text-[11px] text-slate-400 space-y-1">
-          <span>Opacity (%)</span>
+          <span>Opacidade (%)</span>
           <Input data-testid="overlay-opacity" type="number" min={10} max={100} value={o.opacity ?? 85} onChange={(e) => put("opacity", Number(e.target.value))} />
         </label>
       </div>
@@ -88,18 +88,18 @@ export function TranscodeField({ v, set }) {
   return (
     <div className="space-y-3" data-testid="transcode-field">
       <div className="flex items-center gap-2">
-        <Toggle testid="transcode-enabled" checked={on} label="Transcode this channel in Go" onChange={(x) => set("overlay", x ? { ...DEF, ...o, on: true } : {})} />
+        <Toggle testid="transcode-enabled" checked={on} label="Transcodificar este canal em Go" onChange={(x) => set("overlay", x ? { ...DEF, ...o, on: true } : {})} />
         <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300" data-testid="transcode-beta-badge">Beta</span>
       </div>
       {on ? (
         <div className="space-y-3">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-2">
-            <Pick label="Resolution" testid="transcode-res" value={o.res || "auto"} onChange={(x) => put("res", x)} options={RES} />
-            <Pick label="Quality / bitrate" testid="transcode-quality" value={o.quality || "normal"} onChange={(x) => put("quality", x)} options={QUALITY} />
-            <Pick label="Frames per second" testid="transcode-fps" value={String(o.fps || 0)} onChange={(x) => put("fps", Number(x))} options={FPS} />
+            <Pick label="Resolução" testid="transcode-res" value={o.res || "auto"} onChange={(x) => put("res", x)} options={RES} />
+            <Pick label="Qualidade / bitrate" testid="transcode-quality" value={o.quality || "normal"} onChange={(x) => put("quality", x)} options={QUALITY} />
+            <Pick label="Quadros por segundo" testid="transcode-fps" value={String(o.fps || 0)} onChange={(x) => put("fps", Number(x))} options={FPS} />
             <Pick label="Hardware" testid="transcode-hw" value={o.hw || "auto"} onChange={(x) => put("hw", x)} options={HW} />
           </div>
-          <Toggle testid="overlay-enabled" checked={logoOn} label="Add a logo on the picture"
+          <Toggle testid="overlay-enabled" checked={logoOn} label="Adicionar um logo na imagem"
             onChange={(x) => many(x ? { logo: true } : { url: "", logo_id: 0, logo: false })} />
           {logoOn ? <LogoFields o={o} put={put} set={many} logo={v.logo} /> : null}
           {v.id ? <TranscodeState id={v.id} /> : null}

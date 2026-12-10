@@ -28,12 +28,12 @@ const COLS = [
     <span className="font-mono text-[11px] text-slate-400" title={`${r.method} ${r.path}\n${r.detail}`}>{r.method} {r.path || "—"}
       {r.detail && <span className="block text-slate-500 truncate">{r.detail}</span>}</span>) },
   { key: "ua", label: "User agent", className: "max-w-[200px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-500" title={r.ua}>{r.ua || "—"}</span> },
-  { key: "server_name", label: "Server", render: (r) => <span className="font-mono text-[11px] text-slate-500">{r.server_name || "—"}</span> },
+  { key: "server_name", label: "Servidor", render: (r) => <span className="font-mono text-[11px] text-slate-500">{r.server_name || "—"}</span> },
 ];
 const FILTERS = [
-  { key: "kind", label: "All attacks", options: Object.entries(KINDS).map(([value, label]) => ({ value, label })) },
-  { key: "action", label: "All results", options: ["permanent", "banned", "blocked", "logged"].map((x) => ({ value: x, label: x })) },
-  { key: "server_id", label: "All servers", options: (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.name })) },
+  { key: "kind", label: "Todos os ataques", options: Object.entries(KINDS).map(([value, label]) => ({ value, label })) },
+  { key: "action", label: "Todos os resultados", options: ["permanent", "banned", "blocked", "logged"].map((x) => ({ value: x, label: x })) },
+  { key: "server_id", label: "Todos os servidores", options: (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.name })) },
 ];
 
 function Stat({ label, value, icon: Icon, tone, testid }) {
@@ -51,11 +51,11 @@ function Activity({ s }) {
   const kinds = s.by_kind || [];
   return (
     <Card className="p-5 lg:col-span-2 space-y-4" data-testid="security-activity">
-      <H2 icon={Crosshair} tone="text-rose-300">Attacks, last 24 hours</H2>
+      <H2 icon={Crosshair} tone="text-rose-300">Ataques nas últimas 24 horas</H2>
       <div className="flex items-end gap-1 h-28 border-b border-white/10" data-testid="security-hourly">
         {h.map((v, i) => <div key={i} title={`${v} hit(s)`} className="flex-1 rounded-t bg-rose-500/50 hover:bg-rose-400 transition-colors" style={{ height: `${Math.max(2, (v / top) * 100)}%` }} />)}
       </div>
-      {kinds.length === 0 ? <p className="text-[11px] text-slate-500" data-testid="security-no-attack">No attack in the last 24 hours.</p> : (
+      {kinds.length === 0 ? <p className="text-[11px] text-slate-500" data-testid="security-no-attack">Nenhum ataque nas últimas 24 horas.</p> : (
         <div className="flex flex-wrap gap-2">
           {kinds.map((k) => (
             <span key={k.kind} data-testid={`security-kind-${k.kind}`} className="px-2 py-1 rounded-md bg-white/5 text-[11px] text-slate-300">
@@ -73,8 +73,8 @@ function TopIps({ s, ban, unban }) {
   const rows = s.top_ips || [];
   return (
     <Card className="p-5 space-y-3" data-testid="security-top-ips">
-      <H2 icon={ShieldAlert} tone="text-amber-300">Most active attackers (24 h)</H2>
-      {rows.length === 0 ? <p className="text-[11px] text-slate-500">Nobody yet.</p> : (
+      <H2 icon={ShieldAlert} tone="text-amber-300">Atacantes mais ativos (24 h)</H2>
+      {rows.length === 0 ? <p className="text-[11px] text-slate-500">Ninguém ainda.</p> : (
         <div className="divide-y divide-white/5">
           {rows.map((r) => (
             <div key={r.ip} className="flex items-center justify-between gap-2 py-1.5" data-testid={`top-ip-${r.ip}`}>
@@ -85,8 +85,8 @@ function TopIps({ s, ban, unban }) {
               <span className="flex items-center gap-2 shrink-0">
                 <span className="font-mono text-[11px] text-slate-400">{r.hits}</span>
                 {banned.has(r.ip)
-                  ? <IconBtn icon={Trash2} title="Unban" onClick={() => unban(r.ip)} data-testid={`top-ip-unban-${r.ip}`} />
-                  : <IconBtn icon={Ban} tone="danger" title="Ban 24 h" onClick={() => ban(r.ip, 1440)} data-testid={`top-ip-ban-${r.ip}`} />}
+                  ? <IconBtn icon={Trash2} title="Desbanir" onClick={() => unban(r.ip)} data-testid={`top-ip-unban-${r.ip}`} />
+                  : <IconBtn icon={Ban} tone="danger" title="Banir por 24 h" onClick={() => ban(r.ip, 1440)} data-testid={`top-ip-ban-${r.ip}`} />}
               </span>
             </div>
           ))}
@@ -107,20 +107,20 @@ function Bans({ s, ban, unban }) {
   return (
     <Card className="p-5 space-y-4" data-testid="security-bans">
       <H2 icon={Ban} tone="text-rose-300"><span data-testid="bans-title">{`Banned IPs (${rows.length}${perm > 0 ? `, ${perm} permanent` : ""})`}</span></H2>
-      <p className="text-xs text-slate-500">An attack or a brute force first blocks the IP for a few minutes. If it keeps going while blocked, it is banned permanently, until you unban it.</p>
+      <p className="text-xs text-slate-500">Um ataque ou força bruta primeiro bloqueia o IP por alguns minutos. Se continuar enquanto bloqueado, é banido permanentemente, até você desbanir.</p>
       <div className="flex flex-wrap items-end gap-3">
-        <Field label="IP address" className="flex-1 min-w-[160px]"><Input data-testid="ban-ip-input" value={f.ip} placeholder="203.0.113.5" onChange={(e) => setF({ ...f, ip: e.target.value })} /></Field>
-        <Field label="Minutes" className="w-24"><Input data-testid="ban-minutes-input" type="number" disabled={f.permanent} className="disabled:opacity-40" value={f.minutes} onChange={(e) => setF({ ...f, minutes: Number(e.target.value) })} /></Field>
-        <div className="h-9 flex items-center"><Toggle testid="ban-permanent-toggle" checked={f.permanent} label="Permanent" onChange={(x) => setF({ ...f, permanent: x })} /></div>
-        <Button variant="danger" icon={Ban} data-testid="ban-submit-btn" onClick={async () => { if (await ban(f.ip.trim(), f.minutes, f.permanent)) setF({ ...f, ip: "" }); }}>Ban</Button>
+        <Field label="Endereço IP" className="flex-1 min-w-[160px]"><Input data-testid="ban-ip-input" value={f.ip} placeholder="203.0.113.5" onChange={(e) => setF({ ...f, ip: e.target.value })} /></Field>
+        <Field label="Minutos" className="w-24"><Input data-testid="ban-minutes-input" type="number" disabled={f.permanent} className="disabled:opacity-40" value={f.minutes} onChange={(e) => setF({ ...f, minutes: Number(e.target.value) })} /></Field>
+        <div className="h-9 flex items-center"><Toggle testid="ban-permanent-toggle" checked={f.permanent} label="Permanente" onChange={(x) => setF({ ...f, permanent: x })} /></div>
+        <Button variant="danger" icon={Ban} data-testid="ban-submit-btn" onClick={async () => { if (await ban(f.ip.trim(), f.minutes, f.permanent)) setF({ ...f, ip: "" }); }}>Banir</Button>
       </div>
-      {rows.length === 0 ? <p className="text-[11px] text-slate-500" data-testid="bans-empty">No IP is banned right now.</p> : (
+      {rows.length === 0 ? <p className="text-[11px] text-slate-500" data-testid="bans-empty">Nenhum IP está banido agora.</p> : (
         <div className="divide-y divide-white/5 max-h-72 overflow-y-auto">
           {[...rows].sort((a, b) => (a.ttl < 0) - (b.ttl < 0) || b.ttl - a.ttl).map((r) => (
             <div key={r.ip} className="flex items-center justify-between py-1.5" data-testid={`ban-row-${r.ip}`}>
               <span><span className="font-mono text-xs">{r.ip}</span><span className="ml-2 text-[11px] text-slate-500">{KINDS[r.reason] || r.reason}</span></span>
               <span className="flex items-center gap-3"><BanLeft ttl={r.ttl} testid={`ban-left-${r.ip}`} />
-                <IconBtn icon={Trash2} tone="danger" title="Unban" onClick={() => unban(r.ip)} data-testid={`unban-btn-${r.ip}`} /></span>
+                <IconBtn icon={Trash2} tone="danger" title="Desbanir" onClick={() => unban(r.ip)} data-testid={`unban-btn-${r.ip}`} /></span>
             </div>
           ))}
         </div>
@@ -135,18 +135,18 @@ const N = (key, label, hint) => ({ key, label, hint, type: "number" });
 const GROUPS = [
   { id: "web", title: "Web attacks", icon: ShieldCheck, tone: "text-emerald-300", fields: [
     T("waf_enabled", "Attack protection", "Every request to the panel, the API, apps and streams is checked, on every server"),
-    { key: "waf_mode", label: "When an attack is seen", type: "select", stringValue: true, noEmpty: true,
-      options: [{ value: "block", label: "Block the IP everywhere (a few minutes, permanently if it keeps going)" }, { value: "log", label: "Log only (nothing blocked)" }] },
+    { key: "waf_mode", label: "Quando um ataque é detectado", type: "select", stringValue: true, noEmpty: true,
+      options: [{ value: "block", label: "Bloquear o IP em todos (alguns minutos; permanente se continuar)" }, { value: "log", label: "Log only (nothing blocked)" }] },
     T("waf_sqli", "SQL injection"), T("waf_xss", "Script injection (XSS)"), T("waf_traversal", "File access (path traversal)"), T("waf_cmd", "Command injection"),
     T("waf_scanners", "Attack tools", "sqlmap, Nikto, Nmap, Nuclei, WPScan…"), T("waf_probes", "Secret file probes", ".env, .git, wp-login, phpMyAdmin, database dumps…"),
     N("waf_404_limit", "Missing pages before a block", "Different missing pages per IP within 60 s (images, logos, styles and the same page asked again are not counted). 0 = off. Recommended: 40."),
     N("waf_denied_limit", "Refused API calls before a block", "Wrong or stolen panel sessions, per IP within 60 s. 0 = off. Recommended: 30."),
   ] },
-  { id: "ban", title: "Block, then permanent ban", icon: Ban, tone: "text-rose-300", fields: [
+  { id: "ban", title: "Bloquear, depois banimento permanente", icon: Ban, tone: "text-rose-300", fields: [
     N("waf_ban_minutes", "First block (minutes)", "An attack or a brute force first blocks the IP on every server for this long. Recommended: 5."),
     N("waf_perm_attacks", "New attacks while blocked before a permanent ban", "Real viewers never send one; an app retrying the same request is not counted. 0 = never permanent. Recommended: 1."),
   ] },
-  { id: "lines", title: "Brute force: app logins (lines)", icon: KeyRound, tone: "text-amber-300", fields: [
+  { id: "lines", title: "Força bruta: logins de apps (linhas)", icon: KeyRound, tone: "text-amber-300", fields: [
     N("bruteforce_username_attempts", "Different usernames or passwords before a block", "From one IP (or for one username) within the window below. A customer fixing a typo tries 1 to 3. 0 = off. Recommended: 10."),
     N("bruteforce_frequency", "Brute force window (seconds)", "For lines and MAC addresses. Recommended: 600 (10 minutes)."),
     N("waf_perm_logins", "New logins while blocked before a permanent ban", "Different wrong usernames, passwords or MAC addresses within 30 s while blocked. A customer's valid login never counts (many customers can share one IP), nor an app retrying the same login; a person retyping is slower. 0 = never permanent. Recommended: 5."),
@@ -154,10 +154,10 @@ const GROUPS = [
     N("auth_flood_seconds", "…within (seconds)", "Recommended: 60."),
     N("ban_minutes", "Block for repeated wrong logins (minutes)", "Recommended: 5."),
   ] },
-  { id: "mac", title: "Brute force: MAG / Enigma2 boxes (MAC)", icon: Tv, tone: "text-sky-300", fields: [
+  { id: "mac", title: "Força bruta: aparelhos MAG / Enigma2 (MAC)", icon: Tv, tone: "text-sky-300", fields: [
     N("bruteforce_mac_attempts", "Different unknown MAC addresses before a block", "From one IP within the brute force window. A shop setting up a few new boxes stays below it. 0 = off. Recommended: 10."),
   ] },
-  { id: "ssh", title: "Brute force: SSH (server access)", icon: Terminal, tone: "text-violet-300", fields: [
+  { id: "ssh", title: "Força bruta: SSH (acesso ao servidor)", icon: Terminal, tone: "text-violet-300", fields: [
     T("waf_ssh", "SSH protection", "Reads the SSH logins of every server and blocks brute force (SSH, panel and streams, on every server). fail2ban keeps working alongside."),
     N("ssh_bf_users", "Different usernames before a block", "Robots try root, admin, test, ubuntu… You use one or two. 0 = off. Recommended: 4."),
     N("ssh_bf_fails", "Failed logins before a block", "Within the window below. A typo or two never blocks you. 0 = off. Recommended: 10."),
@@ -165,9 +165,9 @@ const GROUPS = [
     N("ssh_bf_window", "SSH window (seconds)", "Recommended: 600 (10 minutes)."),
     N("ssh_perm_tries", "New SSH connections within 30 s while blocked before a permanent ban", "0 = never permanent. Recommended: 5."),
   ] },
-  { id: "misc", title: "Never block and log", icon: ShieldAlert, tone: "text-slate-300", fields: [
-    { key: "waf_whitelist", label: "Never block these IPs", type: "textarea",
-      hint: "One IP or CIDR per line. Your servers and the \"Never block\" and \"Allowed admin IPs\" lists of Settings > Security are never blocked either." },
+  { id: "misc", title: "Nunca bloquear, apenas registrar", icon: ShieldAlert, tone: "text-slate-300", fields: [
+    { key: "waf_whitelist", label: "Nunca bloquear estes IPs", type: "textarea",
+      hint: "Um IP ou CIDR por linha. Seus servidores e o \"Never block\" and \"Allowed admin IPs\" lists of Settings > Security are never blocked either." },
     N("keep_security_days", "Keep the security log (days)"),
   ] },
 ];
@@ -184,14 +184,14 @@ function Protection({ s, saved }) {
   };
   return (
     <Card className="p-5 space-y-5" data-testid="security-settings">
-      <H2 icon={ShieldCheck} tone="text-emerald-300">Protection</H2>
+      <H2 icon={ShieldCheck} tone="text-emerald-300">Proteção</H2>
       {GROUPS.map((g) => (
         <section key={g.id} className="space-y-3 border-t border-white/5 pt-4 first-of-type:border-0 first-of-type:pt-0" data-testid={`security-group-${g.id}`}>
           <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-2"><g.icon className={cx("w-3.5 h-3.5", g.tone)} />{g.title}</h3>
           <FormFields fields={g.fields} value={v} set={(k, x) => setV({ ...v, [k]: x })} />
         </section>
       ))}
-      <div className="flex justify-end"><Button variant="primary" icon={Save} loading={busy} onClick={save} data-testid="security-save-btn">Save</Button></div>
+      <div className="flex justify-end"><Button variant="primary" icon={Save} loading={busy} onClick={save} data-testid="security-save-btn">Salvar</Button></div>
     </Card>
   );
 }
@@ -240,15 +240,15 @@ function Checkup() {
   return (
     <Card className="p-5 space-y-3" data-testid="security-checkup">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <H2 icon={Stethoscope} tone="text-sky-300">Security checkup</H2>
+        <H2 icon={Stethoscope} tone="text-sky-300">Verificação de segurança</H2>
         <div className="flex items-center gap-3">
           {a && <span className="text-[11px] font-mono text-slate-500" data-testid="checkup-time">checked {fmt.dateTime(a.checked_at)}</span>}
           <Button icon={RefreshCw} loading={busy} onClick={() => run(true)} data-testid="checkup-run-btn">{busy ? "Checking…" : "Run checkup"}</Button>
         </div>
       </div>
-      <p className="text-xs text-slate-500">Looks for weak spots on the panel and on every server (settings, passwords, leaks on the public addresses, database and internal ports). It only reports: nothing is changed.</p>
-      {!a ? <div className="text-xs text-slate-500" data-testid="checkup-loading">Checking… (up to 30 s)</div>
-        : bad.length === 0 ? <div className="flex items-center gap-2 text-sm text-emerald-300" data-testid="checkup-all-ok"><CheckCircle2 className="w-4 h-4" />No problem found</div>
+      <p className="text-xs text-slate-500">Procura pontos fracos no painel e em todos os servidores (configurações, senhas, vazamentos nos endereços públicos, banco e portas internas). Apenas relata: nada é alterado.</p>
+      {!a ? <div className="text-xs text-slate-500" data-testid="checkup-loading">Verificando… (até 30 s)</div>
+        : bad.length === 0 ? <div className="flex items-center gap-2 text-sm text-emerald-300" data-testid="checkup-all-ok"><CheckCircle2 className="w-4 h-4" />Nenhum problema encontrado</div>
         : <ul data-testid="checkup-findings">{bad.map((x, i) => <Finding key={i} x={x} i={i} />)}</ul>}
       {ok.length > 0 && (
         <button type="button" onClick={() => setShowOk(!showOk)} data-testid="checkup-toggle-ok" className="flex items-center gap-1 text-xs text-emerald-300/80 hover:text-emerald-300 transition-colors">
@@ -278,28 +278,28 @@ export default function Security() {
   const unban = async (ip) => {
     try { await api(`/admin/bans/${encodeURIComponent(ip)}`, { method: "DELETE" }); toast(`${ip} unbanned`); reload(); } catch (e) { toast(e.message, "err"); }
   };
-  if (!s) return <div className="text-xs text-slate-500" data-testid="security-loading">Loading…</div>;
+  if (!s) return <div className="text-xs text-slate-500" data-testid="security-loading">Carregando…</div>;
   const on = s.settings?.waf_enabled;
   const block = on && s.settings?.waf_mode !== "log";
   return (
     <div className="space-y-4 rise" data-testid="security-page">
-      <PageHead title="Security Center" sub="Attacks on the panel, the API, apps and streams are blocked on every server, and everything is written here">
+      <PageHead title="Central de Segurança" sub="Ataques ao painel, à API, aos apps e às streams são bloqueados em todos os servidores, e tudo fica registrado aqui">
         <span data-testid="security-status" className={cx("inline-flex items-center gap-1.5 h-8 px-3 rounded-md border text-xs font-semibold",
           block ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300" : on ? "border-amber-500/30 bg-amber-500/10 text-amber-300" : "border-rose-500/30 bg-rose-500/10 text-rose-300")}>
           {block ? <ShieldCheck className="w-4 h-4" /> : <ShieldOff className="w-4 h-4" />}{block ? "Protected" : on ? "Log only" : "Protection off"}
         </span>
-        <Button icon={RefreshCw} onClick={reload} data-testid="security-refresh-btn">Refresh</Button>
+        <Button icon={RefreshCw} onClick={reload} data-testid="security-refresh-btn">Atualizar</Button>
       </PageHead>
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <Stat testid="stat-attacks" label="Attack hits (24 h)" value={s.attacks_24h ?? 0} icon={Crosshair} tone="text-rose-300" />
-        <Stat testid="stat-banned-now" label="IPs banned now" value={(s.bans || []).length} icon={Ban} tone="text-rose-300" />
-        <Stat testid="stat-banned-24h" label="IPs banned (24 h)" value={s.banned_24h ?? 0} icon={ShieldAlert} tone="text-amber-300" />
-        <Stat testid="stat-servers" label="Servers protected" value={s.servers_trusted ?? 0} icon={ShieldCheck} tone="text-emerald-300" />
+        <Stat testid="stat-attacks" label="Tentativas de ataque (24 h)" value={s.attacks_24h ?? 0} icon={Crosshair} tone="text-rose-300" />
+        <Stat testid="stat-banned-now" label="IPs banidos agora" value={(s.bans || []).length} icon={Ban} tone="text-rose-300" />
+        <Stat testid="stat-banned-24h" label="IPs banidos (24 h)" value={s.banned_24h ?? 0} icon={ShieldAlert} tone="text-amber-300" />
+        <Stat testid="stat-servers" label="Servidores protegidos" value={s.servers_trusted ?? 0} icon={ShieldCheck} tone="text-emerald-300" />
       </div>
       <Checkup />
       <div className="grid lg:grid-cols-3 gap-4"><Activity s={s} /><TopIps s={s} ban={ban} unban={unban} /></div>
       <Card data-testid="security-log">
-        <div className="px-4 pt-4"><H2 icon={ShieldAlert} tone="text-blue-300">Security log</H2></div>
+        <div className="px-4 pt-4"><H2 icon={ShieldAlert} tone="text-orange-300">Registro de segurança</H2></div>
         <LogTable key={tick} base="/admin/security" kind="events" columns={COLS} filters={FILTERS} lookups={lk} testid="security" />
       </Card>
       <div className="grid lg:grid-cols-5 gap-4 items-start">

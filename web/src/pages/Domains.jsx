@@ -6,7 +6,7 @@ import { Button, CopyBtn, IconBtn, Input, Modal, cx, useToast } from "../ui";
 // the indicative check of a domain: it is saved whatever the answer
 const OK = "text-emerald-300 border-emerald-500/30 bg-emerald-500/10";
 const WARN = "text-amber-300 border-amber-500/30 bg-amber-500/10";
-const BUSY = "text-blue-300 border-blue-500/30 bg-blue-500/10";
+const BUSY = "text-orange-300 border-orange-500/30 bg-orange-500/10";
 const BAD = "text-rose-300 border-rose-500/30 bg-rose-500/10";
 const CHECK = {
   direct: [OK, "Reaches this server"],
@@ -22,7 +22,7 @@ const Chip = ({ tone, title, testid, children }) => (
 );
 
 export function CheckBadge({ status, detail, testid }) {
-  if (!status) return <span className="text-[10px] text-slate-500" data-testid={testid}>Not checked</span>;
+  if (!status) return <span className="text-[10px] text-slate-500" data-testid={testid}>Não verificado</span>;
   const [c, l] = CHECK[status] || CHECK.unreachable;
   return <span title={detail} data-testid={testid} data-status={status} className={cx("inline-flex px-1.5 py-0.5 rounded border text-[10px] font-medium whitespace-nowrap", c)}>{l}</span>;
 }
@@ -43,7 +43,7 @@ export function renewInfo(exp) {
 }
 
 const HELP = {
-  main: "Every domain or IP your viewers use: pointed to this server, behind Cloudflare or behind a reverse proxy (no check needed, the badge is only a hint). The first one goes in playlists and apps; an app connected on another domain of the list keeps that domain. Tick \"Offered for playlists\" on the domains you want to choose from when you give a line's playlist. Each domain can get its own free Let's Encrypt certificate (port 80 must reach this server). Write the full address (https://tv.example.com) when a proxy in front uses other ports than this server's.",
+  main: "Every domain or IP your viewers use: pointed to this server, behind Cloudflare or behind a reverse proxy (no check needed, the badge is only a hint). The first one goes in playlists and apps; an app connected on another domain of the list keeps that domain. Tick \"Oferecido nas playlists\" on the domains you want to choose from when you give a line's playlist. Each domain can get its own free Let's Encrypt certificate (port 80 must reach this server). Write the full address (https://tv.example.com) when a proxy in front uses other ports than this server's.",
   lb: (s) => `Viewers of this load balancer are sent to the first one instead of its IP. Point it to ${s.ip}, or put Cloudflare or a reverse proxy in front that forwards to ${s.ip}:${s.http_port} and write the full address (https://lb1.example.com). HTTPS viewers get that https address, else the address of its SSL certificate.`,
 };
 
@@ -51,8 +51,8 @@ const HELP = {
 function DomainSsl({ row, i, onCert, busy }) {
   const st = row.ssl_status || "";
   const t = `srv-domain-ssl-${i}`;
-  if (row.ssl_main) return <Chip tone={OK} testid={t} title={row.ssl_expires ? `expires ${fmt.dateTime(row.ssl_expires)}` : ""}><ShieldCheck className="w-3 h-3" />Server certificate</Chip>;
-  if (st === "issuing") return <Chip tone={BUSY} testid={t}><RefreshCw className="w-3 h-3 animate-spin" />Requesting certificate…</Chip>;
+  if (row.ssl_main) return <Chip tone={OK} testid={t} title={row.ssl_expires ? `expires ${fmt.dateTime(row.ssl_expires)}` : ""}><ShieldCheck className="w-3 h-3" />Certificado do servidor</Chip>;
+  if (st === "issuing") return <Chip tone={BUSY} testid={t}><RefreshCw className="w-3 h-3 animate-spin" />Solicitando certificado…</Chip>;
   if (st === "active") {
     const rn = renewInfo(row.ssl_expires);
     return (
@@ -62,11 +62,11 @@ function DomainSsl({ row, i, onCert, busy }) {
       </span>
     );
   }
-  if (isIp(row.address)) return <span className="text-[10px] text-slate-500" data-testid={t}>No certificate for an IP address</span>;
+  if (isIp(row.address)) return <span className="text-[10px] text-slate-500" data-testid={t}>Sem certificado para um endereço IP</span>;
   const failed = st.startsWith("failed");
   return (
     <span className="inline-flex flex-wrap items-center gap-2 min-w-0">
-      {failed && <Chip tone={BAD} testid={t} title={st}>Certificate failed</Chip>}
+      {failed && <Chip tone={BAD} testid={t} title={st}>Falha no certificado</Chip>}
       {failed && <span className="text-[10px] font-mono text-rose-300/80 truncate max-w-[260px]" title={st} data-testid={`srv-domain-ssl-error-${i}`}>{st.replace(/^failed: /, "")}</span>}
       <Button className="h-6 px-2 text-[11px]" icon={Lock} loading={busy === row.id} disabled={!!busy} onClick={() => onCert(row.id)} data-testid={`srv-domain-ssl-btn-${i}`}>{failed ? "Try again" : "Get certificate"}</Button>
     </span>
@@ -79,22 +79,22 @@ function DomainItem({ d, i, n, row, main, busy, certBusy, onMove, onCheck, onRem
       <div className="flex items-center gap-2">
         <span className="w-5 shrink-0 text-[10px] font-mono text-slate-500">{i + 1}</span>
         <div className="min-w-0 flex-1">
-          <div className="font-mono text-xs text-slate-100 truncate" data-testid={`srv-domain-address-${i}`}>{d.address}{i === 0 && <span className="ml-2 text-[10px] font-sans text-blue-300" data-testid="srv-domain-first-label">{main ? "Playlists & apps" : "Viewers are sent here"}</span>}</div>
+          <div className="font-mono text-xs text-slate-100 truncate" data-testid={`srv-domain-address-${i}`}>{d.address}{i === 0 && <span className="ml-2 text-[10px] font-sans text-orange-300" data-testid="srv-domain-first-label">{main ? "Playlists & apps" : "Viewers are sent here"}</span>}</div>
           <div className="font-mono text-[10px] text-slate-500 truncate" title={row?.check_detail}>{row ? row.base : "Checked after Save"}</div>
         </div>
         {row && <CheckBadge status={row.check_status} detail={row.check_detail} testid={`srv-domain-check-${i}`} />}
-        <IconBtn icon={ChevronUp} title="Move up" disabled={i === 0} onClick={() => onMove(i, -1)} data-testid={`srv-domain-up-${i}`} />
-        <IconBtn icon={ChevronDown} title="Move down" disabled={i === n - 1} onClick={() => onMove(i, 1)} data-testid={`srv-domain-down-${i}`} />
-        {row && <IconBtn icon={RefreshCw} title="Check again" disabled={!!busy} className={busy === row.id ? "animate-spin" : ""} onClick={() => onCheck(row.id)} data-testid={`srv-domain-recheck-${i}`} />}
-        <IconBtn icon={Trash2} title="Remove" tone="danger" onClick={() => onRemove(i)} data-testid={`srv-domain-remove-${i}`} />
+        <IconBtn icon={ChevronUp} title="Mover para cima" disabled={i === 0} onClick={() => onMove(i, -1)} data-testid={`srv-domain-up-${i}`} />
+        <IconBtn icon={ChevronDown} title="Mover para baixo" disabled={i === n - 1} onClick={() => onMove(i, 1)} data-testid={`srv-domain-down-${i}`} />
+        {row && <IconBtn icon={RefreshCw} title="Verificar de novo" disabled={!!busy} className={busy === row.id ? "animate-spin" : ""} onClick={() => onCheck(row.id)} data-testid={`srv-domain-recheck-${i}`} />}
+        <IconBtn icon={Trash2} title="Remover" tone="danger" onClick={() => onRemove(i)} data-testid={`srv-domain-remove-${i}`} />
       </div>
       {main && (
         <div className="pl-7 flex flex-wrap items-center gap-x-4 gap-y-1.5">
           <label className={cx("inline-flex items-center gap-1.5 text-[11px]", i === 0 ? "text-slate-500" : "text-slate-300 cursor-pointer")} title={i === 0 ? "The first domain is always offered" : ""}>
-            <input type="checkbox" className="accent-blue-500 w-3.5 h-3.5" checked={i === 0 || d.playlist} disabled={i === 0} onChange={(e) => onPlaylist(i, e.target.checked)} data-testid={`srv-domain-playlist-${i}`} />
-            Offered for playlists
+            <input type="checkbox" className="accent-orange-500 w-3.5 h-3.5" checked={i === 0 || d.playlist} disabled={i === 0} onChange={(e) => onPlaylist(i, e.target.checked)} data-testid={`srv-domain-playlist-${i}`} />
+            Oferecido nas playlists
           </label>
-          {row ? <DomainSsl row={row} i={i} onCert={onCert} busy={certBusy} /> : <span className="text-[10px] text-slate-500">Save to get a certificate</span>}
+          {row ? <DomainSsl row={row} i={i} onCert={onCert} busy={certBusy} /> : <span className="text-[10px] text-slate-500">Salve para obter um certificado</span>}
         </div>
       )}
     </div>
@@ -107,12 +107,12 @@ function CertDomain({ server, cert, onUse }) {
     <div className="flex items-center gap-2 px-3 py-2" data-testid="srv-domain-cert-row">
       <span className="w-5 shrink-0 text-[10px] font-mono text-slate-500">1</span>
       <div className="min-w-0 flex-1">
-        <div className="font-mono text-xs text-slate-100 truncate" data-testid="srv-domain-cert-address">{cert.domain}<span className="ml-2 text-[10px] font-sans text-emerald-300">From the SSL certificate</span></div>
+        <div className="font-mono text-xs text-slate-100 truncate" data-testid="srv-domain-cert-address">{cert.domain}<span className="ml-2 text-[10px] font-sans text-emerald-300">Do certificado SSL</span></div>
         <div className="text-[10px] text-slate-500" data-testid="srv-domain-cert-help">
           {cert.enabled ? `HTTPS viewers are sent to https://${cert.domain}:${server.https_port}; HTTP viewers to ${server.ip}:${server.http_port}.` : `SSL is off: viewers are sent to ${server.ip}:${server.http_port}.`} Add it to the list to send every viewer to this name.
         </div>
       </div>
-      <Button className="h-7 px-2.5" icon={Plus} onClick={onUse} data-testid="srv-domain-cert-add-btn">Add to the list</Button>
+      <Button className="h-7 px-2.5" icon={Plus} onClick={onUse} data-testid="srv-domain-cert-add-btn">Adicionar à lista</Button>
     </div>
   );
 }
@@ -135,7 +135,7 @@ export function ServerDomains({ server, list, setList, saved = [], onCheck, busy
       <div className="flex gap-2">
         <Input data-testid="srv-domain-input" value={addr} onChange={(e) => setAddr(e.target.value)} placeholder="tv.example.com, https://tv.example.com or 203.0.113.10"
           onKeyDown={(e) => { if (e.key === "Enter" && addr.trim()) add(); }} />
-        <Button icon={Plus} disabled={!addr.trim()} onClick={add} data-testid="srv-domain-add-btn">Add</Button>
+        <Button icon={Plus} disabled={!addr.trim()} onClick={add} data-testid="srv-domain-add-btn">Adicionar</Button>
       </div>
       <div className="rounded-md border border-white/10 divide-y divide-white/5 bg-side" data-testid="srv-domain-list">
         {list.length === 0 && (!main && cert?.domain ? <CertDomain server={server} cert={cert} onUse={() => setList([{ address: cert.domain, playlist: true }])} />
@@ -163,7 +163,7 @@ export function ResellerDomain({ value, onChange, domains = [] }) {
       <div className="flex gap-2">
         <Input data-testid="field-dns" list="reseller-dns-options" value={value || ""} onChange={(e) => { onChange(e.target.value); setRes(null); }} placeholder="tv.example.com or https://tv.example.com" />
         <datalist id="reseller-dns-options">{domains.map((d) => <option key={d.address} value={d.address} />)}</datalist>
-        <Button icon={Globe} loading={busy} disabled={!value} onClick={test} data-testid="reseller-dns-test-btn">Test</Button>
+        <Button icon={Globe} loading={busy} disabled={!value} onClick={test} data-testid="reseller-dns-test-btn">Testar</Button>
       </div>
       {res && <div className="flex items-center gap-2 text-[11px] text-slate-400" data-testid="reseller-dns-test-result"><CheckBadge status={res.status} detail={res.detail} testid="reseller-dns-check" /><span className="truncate">{res.detail}</span></div>}
     </div>
@@ -177,8 +177,8 @@ const byScheme = (b) => (b?.startsWith("https://") ? { http: null, https: b } : 
 export const playlistOptions = (domains = [], fallback, ownerBase) => {
   const pl = domains.filter((d) => d.playlist || d.default);
   const all = [
-    ...(ownerBase ? [{ key: "reseller", label: "Reseller's domain", ...byScheme(ownerBase) }] : []),
-    ...(pl.length ? pl.map((d) => ({ key: d.address, label: d.address, def: d.default, http: d.http, https: d.https })) : [{ key: "panel", label: "Panel address", def: true, ...byScheme(fallback) }]),
+    ...(ownerBase ? [{ key: "reseller", label: "Domínio do revendedor", ...byScheme(ownerBase) }] : []),
+    ...(pl.length ? pl.map((d) => ({ key: d.address, label: d.address, def: d.default, http: d.http, https: d.https })) : [{ key: "panel", label: "Endereço do painel", def: true, ...byScheme(fallback) }]),
   ];
   return all.filter((x) => x.http || x.https);
 };
@@ -192,15 +192,15 @@ export function PlaylistModal({ title, opts, urlFor, onClose }) {
   const p = o && ((proto === "https" && o.https) || !o.http) ? "https" : "http";
   const url = o ? urlFor(o[p]) : "";
   return (
-    <Modal open={!!opts} onClose={onClose} title={title} wide testid="line-links-modal" footer={<Button variant="primary" onClick={onClose} data-testid="line-links-done-btn">Done</Button>}>
-      <p className="text-[11px] text-slate-400">The same line works on every domain: pick the one to give to this customer. The list is set in Servers &gt; Edit server &gt; Domains &amp; IPs.</p>
+    <Modal open={!!opts} onClose={onClose} title={title} wide testid="line-links-modal" footer={<Button variant="primary" onClick={onClose} data-testid="line-links-done-btn">Concluído</Button>}>
+      <p className="text-[11px] text-slate-400">A mesma linha funciona em todos os domínios: escolha qual entregar a este cliente. A lista é definida em Servidores &gt; Editar servidor &gt; Domínios &amp; IPs.</p>
       <div className="grid sm:grid-cols-2 gap-2" data-testid="playlist-domains">
         {(opts || []).map((x, i) => (
           <button key={x.key} type="button" onClick={() => setSel(i)} data-testid={`playlist-domain-${i}`} data-selected={i === sel}
-            className={cx("flex items-center gap-2 rounded-md border px-3 py-2 text-left transition-colors", i === sel ? "border-blue-500/60 bg-blue-500/10" : "border-white/10 bg-side hover:border-white/25")}>
-            <span className={cx("w-3 h-3 rounded-full border shrink-0", i === sel ? "border-blue-400 bg-blue-500" : "border-slate-500")} />
+            className={cx("flex items-center gap-2 rounded-md border px-3 py-2 text-left transition-colors", i === sel ? "border-orange-500/60 bg-orange-500/10" : "border-white/10 bg-side hover:border-white/25")}>
+            <span className={cx("w-3 h-3 rounded-full border shrink-0", i === sel ? "border-orange-400 bg-orange-500" : "border-slate-500")} />
             <span className="font-mono text-xs text-slate-100 truncate flex-1" title={x.label}>{x.label}</span>
-            {x.def && <Star className="w-3 h-3 text-amber-300 shrink-0" aria-label="Default" />}
+            {x.def && <Star className="w-3 h-3 text-amber-300 shrink-0" aria-label="Padrão" />}
             {x.https && <Lock className="w-3 h-3 text-emerald-300 shrink-0" aria-label="HTTPS" data-testid={`playlist-domain-https-${i}`} />}
           </button>
         ))}
@@ -210,14 +210,14 @@ export function PlaylistModal({ title, opts, urlFor, onClose }) {
           <div className="inline-flex p-0.5 rounded-lg bg-black/40 border border-white/10">
             {["http", "https"].map((k) => (
               <button key={k} type="button" disabled={!o[k]} onClick={() => setProto(k)} data-testid={`playlist-proto-${k}`} data-active={p === k}
-                className={cx("px-3 h-7 rounded-md text-[11px] font-medium uppercase transition-colors disabled:opacity-40 disabled:cursor-not-allowed", p === k ? "bg-blue-600/25 text-blue-100" : "text-slate-400 hover:text-slate-200")}>{k}</button>
+                className={cx("px-3 h-7 rounded-md text-[11px] font-medium uppercase transition-colors disabled:opacity-40 disabled:cursor-not-allowed", p === k ? "bg-orange-600/25 text-orange-100" : "text-slate-400 hover:text-slate-200")}>{k}</button>
             ))}
           </div>
-          {!o.https && <p className="text-[10px] text-slate-500" data-testid="playlist-no-https">HTTPS: get a certificate for this domain in Edit server &gt; Domains &amp; IPs (SSL must be on).</p>}
+          {!o.https && <p className="text-[10px] text-slate-500" data-testid="playlist-no-https">HTTPS: obtenha um certificado para este domínio em Editar servidor &gt; Domínios &amp; IPs (o SSL precisa estar ligado).</p>}
           <div className="flex items-center gap-2 rounded-md bg-side border border-white/10 px-3 py-2">
             <span className="font-mono text-xs text-slate-100 truncate flex-1" data-testid="playlist-url">{url}</span>
             <CopyBtn text={url} what="M3U link" testid="playlist-copy" />
-            <a href={url} target="_blank" rel="noreferrer" download title="Download" data-testid="playlist-download"
+            <a href={url} target="_blank" rel="noreferrer" download title="Baixar" data-testid="playlist-download"
               className="h-7 w-7 inline-flex items-center justify-center rounded text-slate-400 hover:text-white hover:bg-white/10 transition-colors"><Download className="w-3.5 h-3.5" /></a>
           </div>
         </div>

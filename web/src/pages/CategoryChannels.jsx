@@ -20,8 +20,8 @@ export function CategoryChannels({ id, value, onChange }) {
     const by = new Map(base.map((c) => [c.id, c]));
     return [...value.map((i) => by.get(i)).filter(Boolean), ...base.filter((c) => !value.includes(c.id))];
   }, [base, value]);
-  if (!list) return <p className="text-xs text-slate-500" data-testid="category-channels-loading">Loading the channels…</p>;
-  if (!list.length) return <p className="text-xs text-slate-500" data-testid="category-channels-empty">No channel in this category yet.</p>;
+  if (!list) return <p className="text-xs text-slate-500" data-testid="category-channels-loading">Carregando os canais…</p>;
+  if (!list.length) return <p className="text-xs text-slate-500" data-testid="category-channels-empty">Nenhum canal nesta categoria ainda.</p>;
   const put = (a) => onChange(a.map((c) => c.id));
   const move = (from, to) => { if (to < 0 || to >= list.length || from === to) return; const a = [...list]; const [x] = a.splice(from, 1); a.splice(to, 0, x); put(a); };
   const az = () => put([...list].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" })));
@@ -32,14 +32,14 @@ export function CategoryChannels({ id, value, onChange }) {
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative flex-1 min-w-[160px]">
           <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
-          <Input className="pl-8 text-xs" value={q} placeholder="Find a channel in the list" onChange={(e) => setQ(e.target.value)} data-testid="category-channels-search-input" />
+          <Input className="pl-8 text-xs" value={q} placeholder="Encontrar um canal na lista" onChange={(e) => setQ(e.target.value)} data-testid="category-channels-search-input" />
         </div>
         <Button icon={ArrowDownAZ} onClick={az} data-testid="category-channels-az-btn">A → Z</Button>
-        <Button icon={RotateCcw} onClick={() => onChange(undefined)} disabled={!value} data-testid="category-channels-reset-btn">Undo changes</Button>
+        <Button icon={RotateCcw} onClick={() => onChange(undefined)} disabled={!value} data-testid="category-channels-reset-btn">Desfazer alterações</Button>
       </div>
       {mode === "bouquet" && (
         <div className="text-[11px] rounded-md border border-amber-400/30 bg-amber-500/10 text-amber-200 px-2.5 py-1.5" data-testid="category-channels-bouquet-note">
-          Apps follow the bouquet order for now: this order is used once <Go to="/settings?tab=playlists" testid="category-channels-settings-link" className="underline">Channel order in apps</Go> is set to “Category order, then channel order”.
+          Os apps seguem por ora a ordem dos bouquets: esta ordem é aplicada uma vez <Go to="/settings?tab=playlists" testid="category-channels-settings-link" className="underline">Ordem dos canais nos apps</Go> is set to “Category order, then channel order”.
         </div>
       )}
       <div className="max-h-[50vh] overflow-y-auto overscroll-contain rounded-md border border-white/10" data-testid="category-channels-list">
@@ -51,10 +51,10 @@ export function CategoryChannels({ id, value, onChange }) {
             <span className="font-mono text-[10px] text-slate-500 w-8 text-right shrink-0" data-testid={`category-channel-pos-${c.id}`}>{i + 1}</span>
             {c.logo ? <img src={c.logo} alt="" className="w-6 h-6 object-contain rounded bg-black/30 shrink-0" loading="lazy" onError={(e) => { e.currentTarget.style.visibility = "hidden"; }} /> : <span className="w-6 h-6 shrink-0" />}
             <span className={cx("flex-1 min-w-0 truncate", !c.enabled && "text-slate-500 line-through")} title={c.enabled ? c.name : `${c.name} (disabled)`}>{c.name}</span>
-            <button type="button" title="To the top" disabled={i === 0} onClick={() => move(i, 0)} className={btn} data-testid={`category-channel-top-${c.id}`}><ChevronsUp className="w-4 h-4" /></button>
-            <button type="button" title="Up" disabled={i === 0} onClick={() => move(i, i - 1)} className={btn} data-testid={`category-channel-up-${c.id}`}><ChevronUp className="w-4 h-4" /></button>
-            <button type="button" title="Down" disabled={i === list.length - 1} onClick={() => move(i, i + 1)} className={btn} data-testid={`category-channel-down-${c.id}`}><ChevronDown className="w-4 h-4" /></button>
-            <button type="button" title="To the bottom" disabled={i === list.length - 1} onClick={() => move(i, list.length - 1)} className={btn} data-testid={`category-channel-bottom-${c.id}`}><ChevronsDown className="w-4 h-4" /></button>
+            <button type="button" title="Para o topo" disabled={i === 0} onClick={() => move(i, 0)} className={btn} data-testid={`category-channel-top-${c.id}`}><ChevronsUp className="w-4 h-4" /></button>
+            <button type="button" title="Para cima" disabled={i === 0} onClick={() => move(i, i - 1)} className={btn} data-testid={`category-channel-up-${c.id}`}><ChevronUp className="w-4 h-4" /></button>
+            <button type="button" title="Para baixo" disabled={i === list.length - 1} onClick={() => move(i, i + 1)} className={btn} data-testid={`category-channel-down-${c.id}`}><ChevronDown className="w-4 h-4" /></button>
+            <button type="button" title="Para o fim" disabled={i === list.length - 1} onClick={() => move(i, list.length - 1)} className={btn} data-testid={`category-channel-bottom-${c.id}`}><ChevronsDown className="w-4 h-4" /></button>
           </div>
         ))}
       </div>

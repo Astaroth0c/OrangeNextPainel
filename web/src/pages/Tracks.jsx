@@ -19,8 +19,8 @@ const summary = (t) => [(t.video ? `${t.video.split("@")[0]}p` : "Best quality")
 function Choice({ on, radio, label, sub, onClick, testid }) {
   return (
     <button type="button" onClick={onClick} data-testid={testid}
-      className={cx("flex items-center gap-2.5 w-full text-left rounded-md border px-3 py-2 transition-colors", on ? "border-blue-500/50 bg-blue-600/15" : "border-white/10 hover:border-white/25")}>
-      <span className={cx("w-3.5 h-3.5 shrink-0 border flex items-center justify-center", radio ? "rounded-full" : "rounded-sm", on ? "border-blue-400 bg-blue-500" : "border-slate-500")}>
+      className={cx("flex items-center gap-2.5 w-full text-left rounded-md border px-3 py-2 transition-colors", on ? "border-orange-500/50 bg-orange-600/15" : "border-white/10 hover:border-white/25")}>
+      <span className={cx("w-3.5 h-3.5 shrink-0 border flex items-center justify-center", radio ? "rounded-full" : "rounded-sm", on ? "border-orange-400 bg-orange-500" : "border-slate-500")}>
         {on && <span className={cx("w-1.5 h-1.5 bg-white", radio ? "rounded-full" : "rounded-[1px]")} />}
       </span>
       <span className="min-w-0"><span className="block text-xs text-slate-100 truncate">{label}</span>{sub && <span className="block text-[10px] font-mono text-slate-500 truncate">{sub}</span>}</span>
@@ -44,13 +44,13 @@ function RsAll({ scan, t, put }) {
   if (!can && !t.rs_all) return null;
   return (
     <div className="space-y-1.5" data-testid="tracks-rsall">
-      {can && <Toggle checked={!!t.rs_all} onChange={(x) => put("rs_all", x)} label="Every quality for restreamers (beta)" testid="tracks-rsall-toggle" />}
+      {can && <Toggle checked={!!t.rs_all} onChange={(x) => put("rs_all", x)} label="Todas as qualidades para restreamers (beta)" testid="tracks-rsall-toggle" />}
       <p className="text-[11px] text-slate-500" data-testid="tracks-rsall-note">{can
         ? "Beta. Restreamer lines get every quality of this source in the channel's HLS link (.m3u8), up to the quality chosen here and never above what the channel plays when adaptive quality lowers it. Each restreamer turns it on per channel on its own NexPanel, with Adaptive quality on that channel: it then switches quality to its own connection. Restreamers without it, and other lines, keep one quality."
         : scan.kind === "dash"
           ? "Every quality for restreamers is on, but this source has a single quality: restreamers get that one."
           : "Every quality for restreamers is on, but it works for DASH sources only: restreamers of this source get one quality."}</p>
-      {!can && <button type="button" className="text-[11px] text-blue-400 hover:underline" onClick={() => put("rs_all", false)} data-testid="tracks-rsall-off-btn">Turn it off</button>}
+      {!can && <button type="button" className="text-[11px] text-orange-400 hover:underline" onClick={() => put("rs_all", false)} data-testid="tracks-rsall-off-btn">Desativar</button>}
     </div>
   );
 }
@@ -61,11 +61,11 @@ function Adaptive({ scan, t, put }) {
   if (!can && !t.adaptive) return null;
   return (
     <div className="space-y-1.5" data-testid="tracks-adaptive">
-      {can && <Toggle checked={!!t.adaptive} onChange={(x) => put("adaptive", x)} label="Adaptive quality (beta)" testid="tracks-adaptive-toggle" />}
+      {can && <Toggle checked={!!t.adaptive} onChange={(x) => put("adaptive", x)} label="Qualidade adaptativa (beta)" testid="tracks-adaptive-toggle" />}
       <p className="text-[11px] text-slate-500" data-testid="tracks-adaptive-note">{can
         ? "Beta. For a server with a slow connection, or when the source's segments reach your server too slowly: the channel steps down to a lower quality so the stream does not cut, and goes back up after 30 s of stable bandwidth. It does not adapt the quality to each client: every viewer of the channel gets the same picture. It steps down only when less than half of the DASH buffer (Settings, or the live delay profile's) is ready and the connection cannot keep up: a short cut of the link the buffer covers changes nothing (from 60 fps, to a 60 fps quality first when the source has one), never above the quality chosen here. On a NexPanel channel opened to restreamers (HLS link), it also asks for every quality. A backup source with a single quality plays normally."
         : "Adaptive quality is on, but this source has a single quality: it has no effect."}</p>
-      {!can && <button type="button" className="text-[11px] text-blue-400 hover:underline" onClick={() => put("adaptive", false)} data-testid="tracks-adaptive-off-btn">Turn it off</button>}
+      {!can && <button type="button" className="text-[11px] text-orange-400 hover:underline" onClick={() => put("adaptive", false)} data-testid="tracks-adaptive-off-btn">Desativar</button>}
     </div>
   );
 }
@@ -88,21 +88,21 @@ function ScanChoices({ scan, t, put, toast }) {
     <div className="space-y-4" data-testid="tracks-choices">
       {scan.note && <p className="text-[11px] text-slate-400" data-testid="tracks-note">{scan.note}</p>}
       {scan.video.length > 0 && (
-        <Group icon={Film} title="Video quality (one)" testid="tracks-video" note={t.video && !exactV ? `Saved as ${t.video.split("@")[0]}p: the closest quality of this source is checked.` : null}>
-          <Choice radio on={!t.video} label="Best available" sub="follows the source" onClick={() => put("video", "")} testid="tracks-video-best" />
+        <Group icon={Film} title="Qualidade de vídeo (uma)" testid="tracks-video" note={t.video && !exactV ? `Saved as ${t.video.split("@")[0]}p: the closest quality of this source is checked.` : null}>
+          <Choice radio on={!t.video} label="Melhor disponível" sub="segue a fonte" onClick={() => put("video", "")} testid="tracks-video-best" />
           {scan.video.map((x, i) => <Choice radio key={x.id} on={vOn(x)} label={x.label} onClick={() => put("video", x.id)} testid={`tracks-video-${i}`} />)}
         </Group>
       )}
       <Adaptive scan={scan} t={t} put={put} />
       <RsAll scan={scan} t={t} put={put} />
       {scan.audio.length > 0 && (
-        <Group icon={AudioLines} title="Audio tracks" testid="tracks-audio" note={aNote}>
+        <Group icon={AudioLines} title="Faixas de áudio" testid="tracks-audio" note={aNote}>
           {scan.audio.map((x, i) => <Choice key={x.id} on={effA.includes(x.id)} label={x.label} sub={[x.codec, x.kbps ? `${x.kbps} kb/s` : ""].filter(Boolean).join(" · ")} onClick={() => flipA(x.id)} testid={`tracks-audio-${i}`} />)}
         </Group>
       )}
-      <Group icon={Captions} title="Subtitles" testid="tracks-subs" note={t.subs?.length && !exactS && isRule(t.subs) ? `Rule for many channels: subtitles ${t.subs.map(pretty).join(", ")}.` : null}>
+      <Group icon={Captions} title="Legendas" testid="tracks-subs" note={t.subs?.length && !exactS && isRule(t.subs) ? `Rule for many channels: subtitles ${t.subs.map(pretty).join(", ")}.` : null}>
         {scan.subs.length > 0 && <p className="sm:col-span-2 text-[11px] text-slate-500" data-testid="tracks-subs-default">{t.subs?.length ? "Checked subtitles are offered in the client's app (off at start)." : "Default: every subtitle is offered in the client's app, off at start. Uncheck all to send none."}</p>}
-        {scan.subs.length === 0 && <span className="text-[11px] text-slate-500" data-testid="tracks-subs-none">This source has no subtitles.</span>}
+        {scan.subs.length === 0 && <span className="text-[11px] text-slate-500" data-testid="tracks-subs-none">Esta fonte não tem legendas.</span>}
         {scan.subs.map((x, i) => <Choice key={x.id} on={subs.includes(x.id)} label={x.label} sub={x.lang} onClick={() => flipS(x.id)} testid={`tracks-sub-${i}`} />)}
       </Group>
     </div>
@@ -131,7 +131,7 @@ export function TracksField({ v, set }) {
         <Button icon={ScanSearch} loading={busy} disabled={!clean(v.sources).length} onClick={run} data-testid="tracks-scan-btn">{scan ? "Scan again" : "Scan the source"}</Button>
         <span className="text-[11px] font-mono text-slate-400" data-testid="tracks-summary">{summary(t)}</span>
       </div>
-      {scan ? <ScanChoices scan={scan} t={t} put={put} toast={toast} /> : <p className="text-[11px] text-slate-500">Scan the source to list its qualities, audio tracks and subtitles.</p>}
+      {scan ? <ScanChoices scan={scan} t={t} put={put} toast={toast} /> : <p className="text-[11px] text-slate-500">Analise a fonte para listar qualidades, faixas de áudio e legendas.</p>}
     </div>
   );
 }
@@ -141,9 +141,9 @@ const KEEP = "keep";
 const QUALITIES = [[KEEP, "Don't change"], ["", "Best available"], ...["2160", "1080", "720", "576", "540", "480", "360"].map((h) => [h, `${h}p (or the closest lower)`])];
 const AUDIO_MODES = [[KEEP, "Don't change"], ["first", "First track only (default)"], ["all", "Every track"], ["rule", "By language / format…"]];
 const FORMATS = [["*", "Any format"], ["aac", "AAC"], ["eac3", "E-AC-3 (Dolby)"], ["ac3", "AC-3"], ["mp3", "MP3"]];
-const ADAPTIVE = [[KEEP, "Don't change"], ["on", "On (slow server connection or segments arriving too slowly; DASH or HLS with several qualities)"], ["off", "Off"]];
-const RS_ALL = [[KEEP, "Don't change"], ["on", "On (restreamer lines get every quality in HLS; DASH with several qualities)"], ["off", "Off"]];
-const SUB_MODES = [[KEEP, "Don't change"], ["default", "Default (all offered)"], ["off", "Off"], ["all", "Every subtitle"], ["rule", "By language…"]];
+const ADAPTIVE = [[KEEP, "Don't change"], ["on", "On (slow server connection or segments arriving too slowly; DASH or HLS with several qualities)"], ["off", "Desligado"]];
+const RS_ALL = [[KEEP, "Don't change"], ["on", "On (restreamer lines get every quality in HLS; DASH with several qualities)"], ["off", "Desligado"]];
+const SUB_MODES = [[KEEP, "Don't change"], ["default", "Default (all offered)"], ["off", "Desligado"], ["all", "Every subtitle"], ["rule", "By language…"]];
 const langs = (s) => [...new Set((s || "").toLowerCase().split(/[\s,;]+/).filter((x) => /^[a-z]{2,3}$/.test(x)))];
 const opts = (l) => l.map(([value, label]) => ({ value, label }));
 
@@ -179,20 +179,20 @@ export function BulkMap({ open, ids, cats, onClose, onDone }) {
     setBusy(false);
   };
   return (
-    <Modal open={open} onClose={onClose} title="Map for many channels" testid="bulk-map-modal"
-      footer={<><Button onClick={onClose} data-testid="bulk-map-cancel-btn">Cancel</Button><Button variant="primary" loading={busy} disabled={!ready} onClick={apply} data-testid="bulk-map-apply-btn">Apply</Button></>}>
+    <Modal open={open} onClose={onClose} title="Mapear para vários canais" testid="bulk-map-modal"
+      footer={<><Button onClick={onClose} data-testid="bulk-map-cancel-btn">Cancelar</Button><Button variant="primary" loading={busy} disabled={!ready} onClick={apply} data-testid="bulk-map-apply-btn">Aplicar</Button></>}>
       <div className="grid sm:grid-cols-2 gap-3">
-        <Field label="Apply to"><Select value={scope} onChange={up("scope")} data-testid="bulk-map-scope" options={opts([...(ids.length ? [["sel", `The ${ids.length} selected channel(s)`]] : []), ["cat", "Every channel of a category"]])} /></Field>
-        {scope === "cat" && <Field label="Category"><Select value={f.cat} onChange={up("cat")} placeholder="Choose…" data-testid="bulk-map-category" options={cats} /></Field>}
-        <Field label="Video quality"><Select value={f.video} onChange={up("video")} data-testid="bulk-map-video" options={opts(QUALITIES)} /></Field>
-        <Field label="Adaptive quality (beta)" hint="Keeps the stream from cutting when your server is slow to get the source; not a per-client quality"><Select value={f.adaptive} onChange={up("adaptive")} data-testid="bulk-map-adaptive" options={opts(ADAPTIVE)} /></Field>
-        <Field label="Every quality for restreamers (beta)" hint="Restreamer lines get every quality in the HLS link, never above the channel's own"><Select value={f.rsAll} onChange={up("rsAll")} data-testid="bulk-map-rsall" options={opts(RS_ALL)} /></Field>
-        <Field label="Audio"><Select value={f.audio} onChange={up("audio")} data-testid="bulk-map-audio" options={opts(AUDIO_MODES)} /></Field>
-        {f.audio === "rule" && <Field label="Audio format"><Select value={f.aFmt} onChange={up("aFmt")} data-testid="bulk-map-audio-format" options={opts(FORMATS)} /></Field>}
-        {f.audio === "rule" && <Field label="Audio languages (empty = any)"><Input value={f.aLang} onChange={up("aLang")} placeholder="fra, eng" data-testid="bulk-map-audio-lang" /></Field>}
-        {f.audio === "rule" && <Field label="Audio description"><div className="h-9 flex items-center"><Toggle checked={f.aAD} onChange={up("aAD")} label="Also send the described tracks" testid="bulk-map-audio-ad" /></div></Field>}
-        <Field label="Subtitles"><Select value={f.subs} onChange={up("subs")} data-testid="bulk-map-subs" options={opts(SUB_MODES)} /></Field>
-        {f.subs === "rule" && <Field label="Subtitle languages"><Input value={f.sLang} onChange={up("sLang")} placeholder="fra" data-testid="bulk-map-subs-lang" /></Field>}
+        <Field label="Aplicar a"><Select value={scope} onChange={up("scope")} data-testid="bulk-map-scope" options={opts([...(ids.length ? [["sel", `The ${ids.length} selected channel(s)`]] : []), ["cat", "Every channel of a category"]])} /></Field>
+        {scope === "cat" && <Field label="Categoria"><Select value={f.cat} onChange={up("cat")} placeholder="Escolha…" data-testid="bulk-map-category" options={cats} /></Field>}
+        <Field label="Qualidade de vídeo"><Select value={f.video} onChange={up("video")} data-testid="bulk-map-video" options={opts(QUALITIES)} /></Field>
+        <Field label="Qualidade adaptativa (beta)" hint="Evita que a stream trave quando seu servidor demora a buscar a fonte; não é qualidade por cliente"><Select value={f.adaptive} onChange={up("adaptive")} data-testid="bulk-map-adaptive" options={opts(ADAPTIVE)} /></Field>
+        <Field label="Todas as qualidades para restreamers (beta)" hint="Linhas de restreamer recebem todas as qualidades no link HLS, nunca acima da do canal"><Select value={f.rsAll} onChange={up("rsAll")} data-testid="bulk-map-rsall" options={opts(RS_ALL)} /></Field>
+        <Field label="Áudio"><Select value={f.audio} onChange={up("audio")} data-testid="bulk-map-audio" options={opts(AUDIO_MODES)} /></Field>
+        {f.audio === "rule" && <Field label="Formato de áudio"><Select value={f.aFmt} onChange={up("aFmt")} data-testid="bulk-map-audio-format" options={opts(FORMATS)} /></Field>}
+        {f.audio === "rule" && <Field label="Idiomas de áudio (vazio = qualquer)"><Input value={f.aLang} onChange={up("aLang")} placeholder="fra, eng" data-testid="bulk-map-audio-lang" /></Field>}
+        {f.audio === "rule" && <Field label="Áudio descrito"><div className="h-9 flex items-center"><Toggle checked={f.aAD} onChange={up("aAD")} label="Enviar também as faixas descritas" testid="bulk-map-audio-ad" /></div></Field>}
+        <Field label="Legendas"><Select value={f.subs} onChange={up("subs")} data-testid="bulk-map-subs" options={opts(SUB_MODES)} /></Field>
+        {f.subs === "rule" && <Field label="Idiomas das legendas"><Input value={f.sLang} onChange={up("sLang")} placeholder="fra" data-testid="bulk-map-subs-lang" /></Field>}
       </div>
       <p className="text-[11px] text-slate-500" data-testid="bulk-map-summary">{Object.keys(set).length ? `Sets ${[set.video !== undefined && (set.video ? `${set.video}p` : "best quality"), set.adaptive !== undefined && `adaptive quality ${set.adaptive ? "on" : "off"}`, set.rs_all !== undefined && `every quality for restreamers ${set.rs_all ? "on" : "off"}`, set.audio && (set.audio.length ? `audio ${set.audio.map(pretty).join(", ")}` : "first audio track"), set.subs && subsText(set.subs)].filter(Boolean).join(" · ")}. ` : "Nothing to change yet. "}A channel without a matching audio track sends its first one; a missing quality uses the closest lower one. Live channels only.</p>
     </Modal>

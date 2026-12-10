@@ -9,8 +9,8 @@ export const genCode = () => Array.from(crypto.getRandomValues(new Uint8Array(10
 export function CodeInput({ v, set }) {
   return (
     <div className="flex gap-2">
-      <Input data-testid="field-code" value={v.code || ""} onChange={(e) => set("code", e.target.value.replace(/[^A-Za-z0-9]/g, ""))} placeholder="4 to 32 letters or digits" />
-      <Button icon={Shuffle} onClick={() => set("code", genCode())} data-testid="generate-code-btn">Generate</Button>
+      <Input data-testid="field-code" value={v.code || ""} onChange={(e) => set("code", e.target.value.replace(/[^A-Za-z0-9]/g, ""))} placeholder="4 a 32 letras ou dígitos" />
+      <Button icon={Shuffle} onClick={() => set("code", genCode())} data-testid="generate-code-btn">Gerar</Button>
     </div>
   );
 }
@@ -32,7 +32,7 @@ export function CodeSwitch({ r, done, endpoint = "/admin/access_codes", what = "
   return (
     <span onClick={(e) => e.stopPropagation()}>
       <Toggle checked={r.enabled} onChange={() => (r.enabled ? setAsk(true) : flip())} label={r.enabled ? "On" : "Off"} testid={`access-toggle-${r.id}`} />
-      <Confirm open={ask} danger busy={busy} title="Turn this code off?" onCancel={() => setAsk(false)} onConfirm={flip}
+      <Confirm open={ask} danger busy={busy} title="Desligar este código?" onCancel={() => setAsk(false)} onConfirm={flip}
         message={`${what} The code is kept: turn it on again at any time.`} />
     </span>
   );

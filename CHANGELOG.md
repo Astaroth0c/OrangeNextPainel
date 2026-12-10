@@ -3,6 +3,26 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.0.0
+
+Primeira release do **OrangeNextPainel**, painel IPTV self-hosted em português, baseado no NexPanel (AGPL-3.0).
+
+### Added
+- **Interface 100% em português**: menus, páginas, formulários e mensagens traduzidos, tema laranja, e **tooltips
+  explicativos** (❓) em todas as funções do painel.
+- **Loja self-service (sub loja)**: vitrine pública por administrador/revendedor/sub-revendedor em `/loja/{slug}`
+  (sem login, rate limit de 10 pedidos/min por IP). O cliente escolhe o plano, informa nome e contato e recebe
+  usuário, senha e endereço na hora; a linha é criada com o pacote escolhido e o custo em créditos é debitado do
+  dono da loja (`np_store`). Página **Loja** no painel com configuração, seleção de pacotes e pedidos. Pagamento
+  automático (Pix/gateway) fica para uma próxima versão — créditos são manuais.
+- **Instalação inteligente em pt-BR**: o instalador detecta o sistema, sugere portas livres quando há conflito,
+  pergunta as opções com resumo final e aceita as opções antigas (`--http-port`, `--https-port`, `--version`).
+
+### Changed
+- Mercado de módulos e atualizações servidos a partir deste repositório.
+- Release publicada como OrangeNextPainel (identidade própria; atribuição "Powered by NexPanel" mantida conforme
+  a AGPL-3.0; núcleo fechado `np_core` inalterado).
+
 ## 1.6.2
 
 ### Added

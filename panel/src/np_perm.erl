@@ -5,7 +5,7 @@
 -define(ADMIN_KEYS, [<<"dashboard">>, <<"connections">>, <<"streams">>, <<"movies">>, <<"series">>, <<"categories">>, <<"bouquets">>, <<"epg">>,
                      <<"watch_folders">>, <<"providers">>, <<"lines">>, <<"resellers">>, <<"packages">>, <<"groups">>, <<"admins">>,
                      <<"access_codes">>, <<"servers">>, <<"proxies">>, <<"logs">>, <<"settings">>, <<"recordings">>, <<"import">>, <<"backups">>,
-                     <<"tickets">>, <<"blocks">>, <<"alerts">>, <<"devices">>, <<"updates">>, <<"quick_tools">>, <<"mass_edit">>, <<"cards">>, <<"telegram">>, <<"security">>, <<"modules">>, <<"api">>]).
+                     <<"tickets">>, <<"blocks">>, <<"alerts">>, <<"devices">>, <<"updates">>, <<"quick_tools">>, <<"mass_edit">>, <<"cards">>, <<"telegram">>, <<"security">>, <<"modules">>, <<"api">>, <<"store">>]).
 -define(RESELLER_KEYS, [<<"create_subresellers">>, <<"delete_lines">>, <<"view_connections">>, <<"view_content">>, <<"change_usernames">>,
                         <<"change_passwords">>, <<"line_restrictions">>, <<"edit_bouquets">>, <<"view_history">>, <<"anti_block">>]).
 
@@ -59,6 +59,8 @@ need([<<"videos">> | _]) -> [<<"settings">>];
 need([<<"domains">>, <<"check">>]) -> [<<"servers">>, <<"resellers">>];
 need([<<"domains">> | _]) -> [<<"servers">>];
 need([<<"update">> | _]) -> [<<"updates">>];
+%% Loja (OrangeNextPainel): a própria permissão da página ou quem gerencia revendedores
+need([<<"store">> | _]) -> [<<"store">>, <<"resellers">>];
 need([<<"quick_tools">> | _]) -> [<<"quick_tools">>];
 need([R | _]) when R =:= <<"proxy_regions">>; R =:= <<"proxy_relays">>; R =:= <<"anti_block_status">> -> [<<"proxies">>, <<"servers">>];
 need([<<"proxy_groups">> | _]) -> [<<"proxies">>];

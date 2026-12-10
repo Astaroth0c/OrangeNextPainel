@@ -106,8 +106,8 @@ export function ProbeModal({ open, body, title, onClose }) {
   useEffect(() => { if (open) run(); else setRes(null); }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Modal open={open} onClose={onClose} title={title || "Stream information"} testid="probe-modal"
-      footer={<Button icon={Gauge} loading={busy} onClick={run} data-testid="probe-run-btn">Test again</Button>}>
-      {busy && <div className="text-xs text-slate-400" data-testid="probe-busy">Reading the source for a few seconds…</div>}
+      footer={<Button icon={Gauge} loading={busy} onClick={run} data-testid="probe-run-btn">Testar novamente</Button>}>
+      {busy && <div className="text-xs text-slate-400" data-testid="probe-busy">Lendo a fonte por alguns segundos…</div>}
       <ProbeResult res={res} />
     </Modal>
   );
@@ -151,11 +151,11 @@ function SourceProxy({ i, value, onChange, lookups, chan }) {
   const groups = lookups?.proxy_groups || [];
   const cur = px.find((p) => p.id === chan);
   return (
-    <select value={value || ""} onChange={(e) => onChange(e.target.value)} data-testid={`source-proxy-${i}`} title="How this source is fetched, only while it is the one played"
-      className="h-8 w-40 shrink-0 rounded-md bg-side border border-white/15 px-1.5 text-[11px] text-slate-200 focus:outline-none focus:border-blue-500/60">
+    <select value={value || ""} onChange={(e) => onChange(e.target.value)} data-testid={`source-proxy-${i}`} title="Como esta fonte é buscada, apenas enquanto for a que toca"
+      className="h-8 w-40 shrink-0 rounded-md bg-side border border-white/15 px-1.5 text-[11px] text-slate-200 focus:outline-none focus:border-orange-500/60">
       <option value="">{`Channel default (${cur ? cur.name : "direct"})`}</option>
-      <option value="direct">Direct (no proxy)</option>
-      {groups.length > 0 && <optgroup label="Proxy group">{groups.map((g) => <option key={`g${g.id}`} value={`g:${g.id}`}>{`Group: ${g.name}`}</option>)}</optgroup>}
+      <option value="direct">Direta (sem proxy)</option>
+      {groups.length > 0 && <optgroup label="Grupo de proxies">{groups.map((g) => <option key={`g${g.id}`} value={`g:${g.id}`}>{`Group: ${g.name}`}</option>)}</optgroup>}
       {px.length > 0 && <optgroup label="Proxy">{px.map((p) => <option key={`p${p.id}`} value={`p:${p.id}`}>{p.name}</option>)}</optgroup>}
     </select>
   );
@@ -169,18 +169,18 @@ function SourceBox({ s, i, n, t, dnd, edit, move, remove, mode, setMode, lookups
       onDragOver={(e) => { if (drag === null) return; e.preventDefault(); if (over !== i) setOver(i); }}
       onDrop={(e) => { e.preventDefault(); if (drag !== null) move(drag, i); setDrag(null); setOver(null); setGrab(null); }}
       onDragEnd={() => { setDrag(null); setOver(null); setGrab(null); }}
-      className={`rounded-md border bg-white/[0.02] transition-colors ${over === i && drag !== null && drag !== i ? "border-blue-400/70 bg-blue-500/5" : "border-white/10"} ${drag === i ? "opacity-40" : ""}`}>
+      className={`rounded-md border bg-white/[0.02] transition-colors ${over === i && drag !== null && drag !== i ? "border-orange-400/70 bg-orange-500/5" : "border-white/10"} ${drag === i ? "opacity-40" : ""}`}>
       <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 px-2 py-2">
-        <span onMouseDown={() => setGrab(i)} onMouseUp={() => setGrab(null)} title="Drag to move" data-testid={`source-drag-${i}`}
+        <span onMouseDown={() => setGrab(i)} onMouseUp={() => setGrab(null)} title="Arraste para mover" data-testid={`source-drag-${i}`}
           className="shrink-0 p-1 rounded text-slate-500 hover:text-slate-200 hover:bg-white/10 cursor-grab active:cursor-grabbing"><GripVertical className="w-4 h-4" /></span>
         <span className="w-7 shrink-0 font-mono text-[11px] text-slate-500" data-testid={`source-num-${i}`}>#{i + 1}</span>
         <span className="flex-1 sm:hidden" />
         <Input className="order-last w-full sm:order-none sm:w-auto sm:flex-1 min-w-0 text-xs" value={s} placeholder={i ? "Backup source: http://backup.example.com/stream.ts" : "https://example.com/live/playlist.m3u8"}
           onChange={(e) => edit(i, e.target.value)} data-testid={`source-input-${i}`} />
         <SourceProxy i={i} value={mode} onChange={(x) => setMode(i, x)} lookups={lookups} chan={chan} />
-        <IconBtn icon={ArrowUp} title="Move up" disabled={i === 0} onClick={() => move(i, i - 1)} className="disabled:opacity-30" data-testid={`source-up-${i}`} />
-        <IconBtn icon={ArrowDown} title="Move down" disabled={i === n - 1} onClick={() => move(i, i + 1)} className="disabled:opacity-30" data-testid={`source-down-${i}`} />
-        <IconBtn icon={Trash2} title="Remove" tone="danger" onClick={() => remove(i)} data-testid={`source-remove-${i}`} />
+        <IconBtn icon={ArrowUp} title="Mover para cima" disabled={i === 0} onClick={() => move(i, i - 1)} className="disabled:opacity-30" data-testid={`source-up-${i}`} />
+        <IconBtn icon={ArrowDown} title="Mover para baixo" disabled={i === n - 1} onClick={() => move(i, i + 1)} className="disabled:opacity-30" data-testid={`source-down-${i}`} />
+        <IconBtn icon={Trash2} title="Remover" tone="danger" onClick={() => remove(i)} data-testid={`source-remove-${i}`} />
       </div>
       <SourceResult t={t} i={i} />
     </div>
@@ -236,7 +236,7 @@ export function SourceList({ v, set, lookups }) {
           remove={(j) => (list.length > 1 ? put(list.filter((_, k) => k !== j), modes.filter((_, k) => k !== j)) : put([""], [""]))} />
       ))}
       <div className="flex flex-wrap items-center gap-2">
-        <Button icon={Plus} onClick={() => put([...list, ""], [...modes, ""])} data-testid="source-add-btn">Add a source</Button>
+        <Button icon={Plus} onClick={() => put([...list, ""], [...modes, ""])} data-testid="source-add-btn">Adicionar uma fonte</Button>
         <Button icon={Gauge} loading={busy} disabled={!srcs.length} onClick={testAll} data-testid="source-test-all-btn">{srcs.length > 1 ? `Test all ${srcs.length} sources` : "Test the source"}</Button>
         {done > 0 && !busy && <span className="text-[11px] text-slate-400" data-testid="source-test-all-summary">{ok} of {done} tested source{done === 1 ? "" : "s"} work{ok === 1 && done === 1 ? "s" : ""}{!v.id ? " · results kept once the channel is saved and tested again" : ""}</span>}
       </div>
@@ -245,8 +245,8 @@ export function SourceList({ v, set, lookups }) {
 }
 
 /* created channel: movies, whole series, files or folders played one after another in a loop */
-const ITEM_TYPES = [{ value: "movie", label: "Movie" }, { value: "series", label: "Series (every episode)" }, { value: "file", label: "File on the server" },
-  { value: "folder", label: "Folders on the server" }];
+const ITEM_TYPES = [{ value: "movie", label: "Filme" }, { value: "series", label: "Séries (todos os episódios)" }, { value: "file", label: "Arquivo no servidor" },
+  { value: "folder", label: "Pastas no servidor" }];
 
 // a folder item: how many videos it plays on its server right now and in which order (read again by the engine at every loop)
 function FolderInfo({ it, i, server }) {
@@ -309,20 +309,20 @@ export function PlaylistField({ value = [], onChange }) {
   const move = (i, d) => { const a = [...value]; [a[i], a[i + d]] = [a[i + d], a[i]]; onChange(a); };
   return (
     <div className="space-y-2" data-testid="playlist-field">
-      <div className="flex flex-wrap items-center gap-3 rounded-md border border-blue-500/30 bg-blue-500/5 p-3" data-testid="playlist-folders-cta">
-        <Button variant="primary" icon={FolderTree} disabled={!servers.length} onClick={() => setBrowse("folders")} data-testid="playlist-choose-folders-btn">Choose folders on the servers</Button>
-        <span className="text-[11px] text-slate-400">Pick a server, then tick its folders: every video plays in name order, sub folders included.</span>
+      <div className="flex flex-wrap items-center gap-3 rounded-md border border-orange-500/30 bg-orange-500/5 p-3" data-testid="playlist-folders-cta">
+        <Button variant="primary" icon={FolderTree} disabled={!servers.length} onClick={() => setBrowse("folders")} data-testid="playlist-choose-folders-btn">Escolher pastas nos servidores</Button>
+        <span className="text-[11px] text-slate-400">Escolha um servidor e marque as pastas dele: todos os vídeos tocam em ordem de nome, subpastas incluídas.</span>
       </div>
       <div className="rounded-md border border-white/10 divide-y divide-white/5 max-h-60 overflow-y-auto" data-testid="playlist-items">
-        {value.length === 0 && <div className="p-3 text-[11px] text-slate-500" data-testid="playlist-empty">Nothing yet: choose folders on the servers above, or add movies, series or files below</div>}
+        {value.length === 0 && <div className="p-3 text-[11px] text-slate-500" data-testid="playlist-empty">Nada ainda: escolha pastas nos servidores acima, ou adicione filmes, séries ou arquivos abaixo</div>}
         {value.map((it, i) => (
           <div key={i} className="flex flex-wrap items-center gap-2 px-2 py-1.5" data-testid={`playlist-item-${i}`}>
             <span className={`text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded w-14 text-center ${it.type === "folder" ? "bg-amber-500/15 text-amber-200" : "bg-slate-800 text-slate-300"}`}>{it.type}</span>
             <span className="flex-1 min-w-0 truncate text-xs font-mono" title={it.path || it.name}>{it.type === "file" || it.type === "folder" ? it.path : it.name || `#${it.id}`}</span>
             {it.type === "folder" && <FolderInfo it={it} i={i} server={mainId} />}
-            <IconBtn icon={ArrowUp} title="Up" disabled={i === 0} onClick={() => move(i, -1)} data-testid={`playlist-up-${i}`} />
-            <IconBtn icon={ArrowDown} title="Down" disabled={i === value.length - 1} onClick={() => move(i, 1)} data-testid={`playlist-down-${i}`} />
-            <IconBtn icon={Trash2} title="Remove" tone="danger" onClick={() => onChange(value.filter((_, j) => j !== i))} data-testid={`playlist-remove-${i}`} />
+            <IconBtn icon={ArrowUp} title="Para cima" disabled={i === 0} onClick={() => move(i, -1)} data-testid={`playlist-up-${i}`} />
+            <IconBtn icon={ArrowDown} title="Para baixo" disabled={i === value.length - 1} onClick={() => move(i, 1)} data-testid={`playlist-down-${i}`} />
+            <IconBtn icon={Trash2} title="Remover" tone="danger" onClick={() => onChange(value.filter((_, j) => j !== i))} data-testid={`playlist-remove-${i}`} />
           </div>
         ))}
       </div>
@@ -331,11 +331,11 @@ export function PlaylistField({ value = [], onChange }) {
         <Input value={q} onChange={(e) => setQ(e.target.value)} data-testid="playlist-add-input"
           placeholder={type === "file" ? "/home/vod/clip.mkv (TS, MP4 or MKV)" : type === "folder" ? "/home/vod/My Series (full path of the folder)" : `Search a ${type === "movie" ? "movie" : "series"} by name`}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (onServer) addItem(); } }} />
-        {onServer && <Button icon={Plus} disabled={!q.trim()} onClick={addItem} data-testid="playlist-add-file-btn">Add</Button>}
-        {type === "file" && <Button icon={FolderOpen} disabled={!servers.length} onClick={() => setBrowse(true)} data-testid="playlist-browse-btn">Browse</Button>}
-        {type === "folder" && <Button icon={FolderTree} disabled={!servers.length} onClick={() => setBrowse("folders")} data-testid="playlist-browse-folders-btn">Choose folders</Button>}
+        {onServer && <Button icon={Plus} disabled={!q.trim()} onClick={addItem} data-testid="playlist-add-file-btn">Adicionar</Button>}
+        {type === "file" && <Button icon={FolderOpen} disabled={!servers.length} onClick={() => setBrowse(true)} data-testid="playlist-browse-btn">Procurar</Button>}
+        {type === "folder" && <Button icon={FolderTree} disabled={!servers.length} onClick={() => setBrowse("folders")} data-testid="playlist-browse-folders-btn">Escolher pastas</Button>}
       </div>
-      {type === "folder" && <p className="text-[11px] text-slate-500" data-testid="playlist-folder-hint">Each folder plays all its videos, sub folders included, in name order (Saison 2 before Saison 10), then the next item. The folder is read again at every loop: new files play, removed ones are skipped.</p>}
+      {type === "folder" && <p className="text-[11px] text-slate-500" data-testid="playlist-folder-hint">Cada pasta toca todos os vídeos dela, subpastas incluídas, em ordem de nome (Temporada 2 antes da Temporada 10), depois o próximo item. A pasta é relida a cada loop: arquivos novos tocam, os removidos são pulados.</p>}
       <FileBrowser open={browse === true} onClose={() => setBrowse(false)} servers={servers} onPick={({ path }) => add({ type: "file", path })}
         onFolder={addFolder} folderLabel="Add every video of this folder" />
       <FileBrowser open={browse === "folders"} mode="folders" onClose={() => setBrowse(false)} servers={servers} onPickMany={addFolders} />
@@ -363,10 +363,10 @@ export function SubtitlesField({ value = [], onChange }) {
           <div className="w-16 shrink-0"><Input value={s.lang || ""} onChange={(e) => set(i, "lang", e.target.value)} placeholder="fr" data-testid={`subtitle-lang-${i}`} /></div>
           <div className="w-28 shrink-0"><Input value={s.label || ""} onChange={(e) => set(i, "label", e.target.value)} placeholder="Français" data-testid={`subtitle-label-${i}`} /></div>
           <Input className="min-w-0" value={s.path || ""} onChange={(e) => set(i, "path", e.target.value)} placeholder="/home/vod/movie.fr.srt or https://…/movie.vtt" data-testid={`subtitle-path-${i}`} />
-          <IconBtn icon={Trash2} title="Remove" tone="danger" onClick={() => onChange(value.filter((_, j) => j !== i))} data-testid={`subtitle-remove-${i}`} />
+          <IconBtn icon={Trash2} title="Remover" tone="danger" onClick={() => onChange(value.filter((_, j) => j !== i))} data-testid={`subtitle-remove-${i}`} />
         </div>
       ))}
-      <Button icon={Plus} onClick={() => onChange([...value, { lang: "", label: "", path: "" }])} data-testid="subtitle-add-btn">Add a subtitle</Button>
+      <Button icon={Plus} onClick={() => onChange([...value, { lang: "", label: "", path: "" }])} data-testid="subtitle-add-btn">Adicionar uma legenda</Button>
     </div>
   );
 }
@@ -379,7 +379,7 @@ const hideUrls = (m) => (m || "").replace(/[a-zA-Z][a-zA-Z0-9+.-]*:\/\/[^\s"']+/
 
 const Box = ({ icon: Icon, title, children, testid }) => (
   <div className="rounded-md border border-white/10 bg-side/60 p-3 min-w-0" data-testid={testid}>
-    <div className="flex items-center gap-1.5 mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400"><Icon className="w-3.5 h-3.5 text-blue-400" />{title}</div>
+    <div className="flex items-center gap-1.5 mb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-400"><Icon className="w-3.5 h-3.5 text-orange-400" />{title}</div>
     {children}
   </div>
 );
@@ -446,7 +446,7 @@ export function StreamDetails({ r, lookups = {}, onProbe }) {
         <Box icon={Radio} title="Stream" testid={`stream-details-stream-${r.id}`}>
           <div className="mb-1.5"><Status value={!r.enabled ? "disabled" : st ? st.status : "idle"} testid={`stream-details-status-${r.id}`} /></div>
           <KV k="Uptime" v={on && st.uptime ? fmt.dur(st.uptime) : "—"} testid={`stream-details-uptime-${r.id}`} />
-          <KV k="Viewers" v={st ? String(st.viewers ?? 0) : "0"} testid={`stream-details-viewers-${r.id}`} tone="text-blue-300" />
+          <KV k="Viewers" v={st ? String(st.viewers ?? 0) : "0"} testid={`stream-details-viewers-${r.id}`} tone="text-orange-300" />
           <KV k="Bitrate" v={on ? fmt.kbps(st.bps) : "—"} testid={`stream-details-bitrate-${r.id}`} />
           <KV k="Input" v={KIND[st?.kind] || (r.stream_type === "created" ? KIND.playlist : "—")} testid={`stream-details-kind-${r.id}`} />
           {r.stream_type !== "created" && <KV k="Source in use" v={st ? `${st.source} of ${st.sources}` : `${(r.sources || []).length} configured`} testid={`stream-details-source-${r.id}`} />}
@@ -455,7 +455,7 @@ export function StreamDetails({ r, lookups = {}, onProbe }) {
           {st?.error ? <KV k="Last error" v={hideUrls(st.error)} tone="text-rose-300" testid={`stream-details-error-${r.id}`} /> : null}
           <ChannelUsage st={st} id={r.id} />
         </Box>
-        <Box icon={Video} title="Video" testid={`stream-details-video-${r.id}`}>
+        <Box icon={Video} title="Vídeo" testid={`stream-details-video-${r.id}`}>
           {i.video ? (
             <>
               <KV k="Codec" v={i.video} testid={`stream-details-vcodec-${r.id}`} tone="text-emerald-300" />
@@ -465,19 +465,19 @@ export function StreamDetails({ r, lookups = {}, onProbe }) {
           ) : <div className="text-[11px] text-slate-500" data-testid={`stream-details-novideo-${r.id}`}>{on ? (r.stream_type === "radio" ? "Radio: audio only" : "Reading the stream…") : "Shown while the channel runs"}</div>}
           {st?.tracks ? <div className="mt-1.5 pt-1.5 border-t border-white/5 text-[10px] font-mono text-slate-400 break-words whitespace-normal" data-testid={`stream-details-renditions-${r.id}`}>{st.tracks}</div> : null}
         </Box>
-        <Box icon={AudioLines} title="Audio & subtitles" testid={`stream-details-audio-${r.id}`}>
+        <Box icon={AudioLines} title="Áudio e legendas" testid={`stream-details-audio-${r.id}`}>
           {(i.audio || []).length ? i.audio.map((a, n) => (
             <KV key={n} k={`Track ${n + 1}${a.lang ? ` · ${a.lang}` : ""}`} v={[a.codec, a.channels ? `${a.channels}ch` : "", a.rate ? `${a.rate / 1000} kHz` : ""].filter(Boolean).join(" · ")} tone="text-amber-200" testid={`stream-details-atrack-${r.id}-${n}`} />
           )) : <div className="text-[11px] text-slate-500">{on ? "No audio found yet" : "Shown while the channel runs"}</div>}
           <KV k="Subtitles" v={String(i.subtitles || 0)} testid={`stream-details-subs-${r.id}`} />
         </Box>
-        <Box icon={Server} title="Servers" testid={`stream-details-servers-${r.id}`}>
+        <Box icon={Server} title="Servidores" testid={`stream-details-servers-${r.id}`}>
           {(r.server_ids || []).map((id) => {
             const n = nodes.find((x) => x.id === id);
             return (
               <div key={id} className="flex items-center justify-between gap-2 py-0.5 text-[11px]" data-testid={`stream-details-node-${r.id}-${id}`}>
                 <span className="truncate">{srv(id)}{tree[String(id)] ? <span className="text-slate-500"> ← {srv(tree[String(id)])}</span> : null}</span>
-                <span className="flex items-center gap-2 shrink-0">{typeof n?.backup_s === "number" && n.status === "online" ? <span className="text-[10px] text-amber-300" title={`Plays source ${n.source} (a backup) for ${fmt.dur(n.backup_s)}`} data-testid={`stream-details-node-backup-${r.id}-${id}`}>backup {n.source} · {fmt.dur(n.backup_s)}</span> : null}{n?.mem ? <span className="font-mono text-slate-400" data-testid={`stream-details-node-usage-${r.id}-${id}`}>{fmt.bytes(n.mem.total)} · {pct(n.cpu?.total)}</span> : null}{n ? <><span className="font-mono text-blue-300">{n.viewers || 0}</span><Status value={n.status || "idle"} /></> : <Status value="idle" />}</span>
+                <span className="flex items-center gap-2 shrink-0">{typeof n?.backup_s === "number" && n.status === "online" ? <span className="text-[10px] text-amber-300" title={`Plays source ${n.source} (a backup) for ${fmt.dur(n.backup_s)}`} data-testid={`stream-details-node-backup-${r.id}-${id}`}>backup {n.source} · {fmt.dur(n.backup_s)}</span> : null}{n?.mem ? <span className="font-mono text-slate-400" data-testid={`stream-details-node-usage-${r.id}-${id}`}>{fmt.bytes(n.mem.total)} · {pct(n.cpu?.total)}</span> : null}{n ? <><span className="font-mono text-orange-300">{n.viewers || 0}</span><Status value={n.status || "idle"} /></> : <Status value="idle" />}</span>
               </div>
             );
           })}
@@ -491,7 +491,7 @@ export function StreamDetails({ r, lookups = {}, onProbe }) {
           </div>
         </Box>
       </div>
-      {r.stream_type !== "created" && <Button icon={Gauge} onClick={onProbe} data-testid={`stream-details-probe-${r.id}`}>Full source test</Button>}
+      {r.stream_type !== "created" && <Button icon={Gauge} onClick={onProbe} data-testid={`stream-details-probe-${r.id}`}>Teste completo da fonte</Button>}
     </div>
   );
 }

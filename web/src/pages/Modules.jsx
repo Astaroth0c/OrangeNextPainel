@@ -35,24 +35,24 @@ function InstallModal({ open, onClose, onReview }) {
   };
   const ready = tab === "zip" ? !!file : !!url.trim();
   return (
-    <Modal open={open} onClose={onClose} title="Install a module" testid="module-install-modal"
-      footer={<><Button onClick={onClose} data-testid="module-install-cancel">Cancel</Button><Button variant="primary" icon={ShieldCheck} loading={busy} disabled={!ready} onClick={go} data-testid="module-check-btn">Check the module</Button></>}>
+    <Modal open={open} onClose={onClose} title="Instalar um módulo" testid="module-install-modal"
+      footer={<><Button onClick={onClose} data-testid="module-install-cancel">Cancelar</Button><Button variant="primary" icon={ShieldCheck} loading={busy} disabled={!ready} onClick={go} data-testid="module-check-btn">Verificar o módulo</Button></>}>
       <div className="flex gap-2 mb-4">
         {[["zip", "Send a .zip", Upload], ["github", "From GitHub", GitBranch]].map(([k, l, I]) => (
           <button key={k} type="button" onClick={() => setTab(k)} data-testid={`module-install-tab-${k}`}
-            className={cx("h-8 px-3 rounded-md text-xs border inline-flex items-center gap-1.5", tab === k ? "border-blue-500/50 text-blue-200 bg-blue-600/15" : "border-white/10 text-slate-400")}><I className="w-3.5 h-3.5" />{l}</button>
+            className={cx("h-8 px-3 rounded-md text-xs border inline-flex items-center gap-1.5", tab === k ? "border-orange-500/50 text-orange-200 bg-orange-600/15" : "border-white/10 text-slate-400")}><I className="w-3.5 h-3.5" />{l}</button>
         ))}
       </div>
       {tab === "zip" ? (
-        <Field label="Module (.zip, 30 MB max)" hint="Sending the .zip of a module already installed updates it (its settings and data are kept)">
+        <Field label="Módulo (.zip, máx. 30 MB)" hint="Enviar o .zip de um módulo já instalado o atualiza (as configurações e os dados dele são mantidos)">
           <input type="file" accept=".zip,application/zip" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="module-zip-input" className="text-xs text-slate-300" />
         </Field>
       ) : (
-        <Field label="GitHub repository" hint="Public repository with module.json. Its latest release is installed (else its main branch); the panel checks for updates every 6 hours">
+        <Field label="Repositório do GitHub" hint="Repositório público com module.json. O release mais recente é instalado (ou o branch principal); o painel verifica atualizações a cada 6 horas">
           <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://github.com/owner/module" data-testid="module-github-input" />
         </Field>
       )}
-      <p className="mt-4 text-[11px] text-slate-500">The panel first checks the module (risky database changes, system commands, hidden code, outside addresses) and shows you the report. Nothing is installed before you confirm.</p>
+      <p className="mt-4 text-[11px] text-slate-500">O painel primeiro verifica o módulo (mudanças de banco arriscadas, comandos do sistema, código oculto, endereços externos) e mostra o relatório. Nada é instalado antes de você confirmar.</p>
     </Modal>
   );
 }
@@ -82,14 +82,14 @@ function ExampleCard({ rows, onReview }) {
         <BookOpen className="w-6 h-6 text-amber-300 shrink-0" />
         <div className="min-w-0 flex-1">
           <div className="text-sm text-slate-100 font-medium flex flex-wrap items-baseline gap-x-2">Example module for developers <span className="font-mono text-[11px] text-slate-500" data-testid="module-example-version">{ex.name} v{ex.version}</span></div>
-          <p className="text-[11px] text-slate-400 mt-0.5">Every part of a module, commented: its own tables, a page in the menu, settings, its own program, a scheduled task and panel events. Install it to see it work, download it to start your own; read its README.md.</p>
+          <p className="text-[11px] text-slate-400 mt-0.5">Todas as partes de um módulo, comentadas: tabelas próprias, página no menu, configurações, programa próprio, tarefa agendada e eventos do painel. Instale para ver funcionando, baixe para criar o seu; leia o README.md dele.</p>
         </div>
       </div>
       <div className="mt-3 sm:pl-9 flex flex-wrap items-center gap-2">
       {installed ? <span className="text-[11px] text-emerald-300" data-testid="module-example-installed">Installed (v{ex.installed})</span>
-        : <Button variant="primary" icon={ShieldCheck} loading={busy} onClick={check} data-testid="module-example-install">Install the example</Button>}
-      <Button icon={Download} onClick={() => downloadExample().catch((e) => toast(e.message, "err"))} data-testid="module-example-download">Download .zip</Button>
-      <a href={DOCS} target="_blank" rel="noreferrer" className="text-[11px] text-blue-300 hover:underline" data-testid="module-example-docs">Module guide</a>
+        : <Button variant="primary" icon={ShieldCheck} loading={busy} onClick={check} data-testid="module-example-install">Instalar o exemplo</Button>}
+      <Button icon={Download} onClick={() => downloadExample().catch((e) => toast(e.message, "err"))} data-testid="module-example-download">Baixar .zip</Button>
+      <a href={DOCS} target="_blank" rel="noreferrer" className="text-[11px] text-orange-300 hover:underline" data-testid="module-example-docs">Guia de módulos</a>
       </div>
     </Card>
   );
@@ -105,8 +105,8 @@ function SettingsModal({ m, onClose, onSaved }) {
   };
   return (
     <Modal open={!!m} onClose={onClose} title={`Settings · ${m?.name || ""}`} testid="module-settings-modal"
-      footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" onClick={save} data-testid="module-settings-save">Save</Button></>}>
-      {defs.length === 0 ? <p className="text-xs text-slate-500">This module has no settings.</p> : defs.map((d) => (
+      footer={<><Button onClick={onClose}>Cancelar</Button><Button variant="primary" onClick={save} data-testid="module-settings-save">Salvar</Button></>}>
+      {defs.length === 0 ? <p className="text-xs text-slate-500">Este módulo não tem configurações.</p> : defs.map((d) => (
         <Field key={d.key} label={d.label || d.key} hint={d.hint}>
           {d.type === "toggle" ? <Toggle checked={!!v[d.key]} onChange={(x) => setV({ ...v, [d.key]: x })} testid={`module-setting-${d.key}`} />
             : <Input type={d.type === "password" ? "password" : d.type === "number" ? "number" : "text"} value={v[d.key] ?? ""} data-testid={`module-setting-${d.key}`}
@@ -137,7 +137,7 @@ function LogsModal({ m, onClose }) {
 function ModuleRow({ m, act, full }) {
   return (
     <div className="flex flex-wrap items-center gap-3 px-4 py-3 border-b border-white/5" data-testid={`module-row-${m.id}`}>
-      <Puzzle className="w-5 h-5 text-blue-300 shrink-0" />
+      <Puzzle className="w-5 h-5 text-orange-300 shrink-0" />
       <div className="min-w-0 flex-1 basis-[calc(100%-2.5rem)] sm:basis-0">
         <div className="text-sm text-slate-100 font-medium flex flex-wrap items-center gap-x-2 gap-y-1">{m.name} <span className="font-mono text-[11px] text-slate-500" data-testid={`module-version-${m.id}`}>v{m.version}</span>
           <Creator name={m.author} url={m.author_url} testid={`module-author-${m.id}`} />
@@ -150,11 +150,11 @@ function ModuleRow({ m, act, full }) {
       <Status value={m.enabled ? "enabled" : "disabled"} />
       {full && <>
       <Toggle checked={m.enabled} onChange={(v) => act.enable(m, v)} testid={`module-enable-${m.id}`} />
-      {m.source === "github" && <IconBtn icon={ArrowUpCircle} title="Update from GitHub (checked again first)" onClick={() => act.update(m)} data-testid={`module-update-${m.id}`} />}
+      {m.source === "github" && <IconBtn icon={ArrowUpCircle} title="Atualizar do GitHub (verificado antes de novo)" onClick={() => act.update(m)} data-testid={`module-update-${m.id}`} />}
       {m.rollback && <IconBtn icon={History} title={`Go back to before ${m.rollback.from ? `the update to v${m.rollback.to}` : "its install"} (${fmt.dateTime(m.rollback.at)})`} onClick={() => act.rollback(m)} data-testid={`module-rollback-${m.id}`} />}
-      <IconBtn icon={Settings2} title="Settings" onClick={() => act.settings(m)} data-testid={`module-settings-${m.id}`} />
-      <IconBtn icon={ScrollText} title="Program log" onClick={() => act.logs(m)} data-testid={`module-logs-${m.id}`} />
-      <IconBtn icon={Trash2} tone="danger" title="Uninstall" onClick={() => act.remove(m)} data-testid={`module-uninstall-${m.id}`} />
+      <IconBtn icon={Settings2} title="Configurações" onClick={() => act.settings(m)} data-testid={`module-settings-${m.id}`} />
+      <IconBtn icon={ScrollText} title="Registro do programa" onClick={() => act.logs(m)} data-testid={`module-logs-${m.id}`} />
+      <IconBtn icon={Trash2} tone="danger" title="Desinstalar" onClick={() => act.remove(m)} data-testid={`module-uninstall-${m.id}`} />
       </>}
     </div>
   );
@@ -174,8 +174,8 @@ function EnableModal({ m, onClose, onDone }) {
   };
   return (
     <Modal open onClose={onClose} title={`Turn on ${m.name}`} testid="module-enable-modal"
-      footer={<><Button onClick={onClose} data-testid="module-enable-cancel">Cancel</Button><Button variant="primary" loading={busy} disabled={!pw} onClick={go} data-testid="module-enable-confirm">Turn on</Button></>}>
-      <p className="text-xs text-slate-400 mb-3">Its program starts on the main server, with full access to the database.</p>
+      footer={<><Button onClick={onClose} data-testid="module-enable-cancel">Cancelar</Button><Button variant="primary" loading={busy} disabled={!pw} onClick={go} data-testid="module-enable-confirm">Ativar</Button></>}>
+      <p className="text-xs text-slate-400 mb-3">O programa dele inicia no servidor principal, com acesso total ao banco.</p>
       <Unlock pw={pw} setPw={setPw} />
     </Modal>
   );
@@ -209,24 +209,24 @@ export default function Modules() {
   const refresh = () => { load(); window.dispatchEvent(new Event("np-modules")); };
   return (
     <div data-testid="modules-page">
-      <PageHead title="Modules" sub="Like XC VM: add features to the panel. A module can create its own tables, add pages to the menu and run its own program."
+      <PageHead title="Módulos" sub="Como no XC VM: adiciona funções ao painel. Um módulo pode criar tabelas próprias, adicionar páginas ao menu e rodar o próprio programa."
 >
         {full && <>
-        <Button icon={RefreshCw} onClick={() => run(api("/admin/modules/check", { method: "POST" }), "Updates checked")} data-testid="modules-check-btn">Check for updates</Button>
-        <Button variant="primary" icon={Upload} onClick={() => setInst(true)} data-testid="modules-install-btn">Install a module</Button>
+        <Button icon={RefreshCw} onClick={() => run(api("/admin/modules/check", { method: "POST" }), "Updates checked")} data-testid="modules-check-btn">Verificar atualizações</Button>
+        <Button variant="primary" icon={Upload} onClick={() => setInst(true)} data-testid="modules-install-btn">Instalar um módulo</Button>
         </>}
       </PageHead>
       <Card className="p-0 mt-3 sm:mt-0">
-        {!rows ? <p className="p-6 text-xs text-slate-500">Loading…</p> : rows.length === 0
-          ? <p className="p-6 text-xs text-slate-500" data-testid="modules-empty">No module yet. Install one from a .zip or a GitHub repository.</p>
+        {!rows ? <p className="p-6 text-xs text-slate-500">Carregando…</p> : rows.length === 0
+          ? <p className="p-6 text-xs text-slate-500" data-testid="modules-empty">Nenhum módulo ainda. Instale um de um .zip ou repositório do GitHub.</p>
           : rows.map((m) => <ModuleRow key={m.id} m={m} act={act} full={full} />)}
       </Card>
       <ModuleMarket rows={rows} full={full} onReview={setRv} />
       {full ? <ExampleCard rows={rows} onReview={setRv} />
-        : <p className="mt-3 text-[11px] text-slate-500" data-testid="modules-full-admin-only">Only a full administrator can install, update, turn on or remove modules.</p>}
+        : <p className="mt-3 text-[11px] text-slate-500" data-testid="modules-full-admin-only">Só um administrador total pode instalar, atualizar, ativar ou remover módulos.</p>}
       <p className="mt-3 text-[11px] text-slate-500" data-testid="modules-safe-mode-hint">
         A module changed the panel's menu or pages and you want the panel as before: turn the module off (the panel's own menu is back at once).
-        If you cannot reach this page, open <a href={`${window.NP_CODE ? `/${window.NP_CODE}` : ""}/modules?np_safe=1`} className="text-blue-300 hover:underline font-mono" data-testid="modules-safe-mode-link">/modules?np_safe=1</a>: the panel opens without the modules' scripts.
+        If you cannot reach this page, open <a href={`${window.NP_CODE ? `/${window.NP_CODE}` : ""}/modules?np_safe=1`} className="text-orange-300 hover:underline font-mono" data-testid="modules-safe-mode-link">/modules?np_safe=1</a>: the panel opens without the modules' scripts.
       </p>
       <EnableModal m={en} onClose={() => setEn(null)} onDone={refresh} />
       <InstallModal open={inst} onClose={() => setInst(false)} onReview={setRv} />
@@ -237,10 +237,10 @@ export default function Modules() {
       <SettingsModal m={set} onClose={() => setSet(null)} onSaved={load} />
       <LogsModal m={lg} onClose={() => setLg(null)} />
       <Modal open={!!del} onClose={() => setDel(null)} title={`Uninstall ${del?.name || ""}?`} testid="module-uninstall-modal"
-        footer={<><Button onClick={() => setDel(null)}>Cancel</Button><Button variant="danger" data-testid="module-uninstall-confirm"
-          onClick={() => { const m = del; setDel(null); run(api(`/admin/modules/${m.id}`, { method: "DELETE", query: keep ? { keep_data: 1 } : {} }), `${m.name} uninstalled`); }}>Uninstall</Button></>}>
-        <p className="text-xs text-slate-400 mb-3">Its program stops, its files and pages are removed. Without the box below, its uninstall.sql also removes its tables.</p>
-        <Toggle checked={keep} onChange={setKeep} label="Keep its data (tables)" testid="module-keep-data" />
+        footer={<><Button onClick={() => setDel(null)}>Cancelar</Button><Button variant="danger" data-testid="module-uninstall-confirm"
+          onClick={() => { const m = del; setDel(null); run(api(`/admin/modules/${m.id}`, { method: "DELETE", query: keep ? { keep_data: 1 } : {} }), `${m.name} uninstalled`); }}>Desinstalar</Button></>}>
+        <p className="text-xs text-slate-400 mb-3">O programa dele para, os arquivos e páginas são removidos. Sem a caixa abaixo, o uninstall.sql dele também remove as tabelas.</p>
+        <Toggle checked={keep} onChange={setKeep} label="Manter os dados dele (tabelas)" testid="module-keep-data" />
       </Modal>
     </div>
   );
@@ -259,8 +259,8 @@ function RollbackModal({ m, onClose, onDone }) {
   const go = async () => { setBusy(true); try { setJob((await api(`/admin/modules/${m.id}/rollback`, { method: "POST", body: { password: pw } })).job); } catch (e) { setBusy(false); toast(e.message, "err"); } };
   return (
     <Modal open onClose={job && !st?.done ? () => {} : onClose} title={`Go back · ${m.name}`} testid="module-rollback-modal"
-      footer={<><JobStatus st={st} /><span className="flex-1" /><Button onClick={onClose} disabled={!!job && !st?.done} data-testid="module-rollback-cancel">Cancel</Button>
-        <Button variant="danger" loading={busy} disabled={!!job || !pw} onClick={go} data-testid="module-rollback-confirm">Go back</Button></>}>
+      footer={<><JobStatus st={st} /><span className="flex-1" /><Button onClick={onClose} disabled={!!job && !st?.done} data-testid="module-rollback-cancel">Cancelar</Button>
+        <Button variant="danger" loading={busy} disabled={!!job || !pw} onClick={go} data-testid="module-rollback-confirm">Voltar</Button></>}>
       <p className="text-xs text-slate-300">{r.from ? `Back to v${r.from}, as it was before the update to v${r.to}` : "Back to before this module was installed"}.</p>
       <div className="p-3 rounded-md border border-rose-500/40 bg-rose-500/10 text-[12px] text-rose-200" data-testid="module-rollback-warning">
         The whole database goes back to the copy made on {fmt.dateTime(r.at)}: everything changed since then (lines, credits, channels, settings, other modules) is lost. {r.from ? "The previous files of the module come back." : "The module and its tables are removed."}</div>

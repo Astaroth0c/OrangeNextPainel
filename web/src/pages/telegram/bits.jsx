@@ -11,11 +11,11 @@ export function NumIn({ value, onChange, min, max, testid, w = "w-16" }) {
     <input type="number" inputMode="numeric" min={min} max={max} value={value ?? ""} data-testid={testid}
       onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))}
       onBlur={(e) => onChange(Math.min(max, Math.max(min, Number(e.target.value) || min)))}
-      className={cx(w, "mx-1 h-7 px-2 rounded bg-side border border-white/15 text-xs font-mono text-white text-center focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500")} />
+      className={cx(w, "mx-1 h-7 px-2 rounded bg-side border border-white/15 text-xs font-mono text-white text-center focus:outline-none focus:border-orange-500 focus:ring-1 focus:ring-orange-500")} />
   );
 }
 
-export function CardHead({ icon: Icon, title, sub, children, tone = "text-blue-300 bg-blue-500/10 border-blue-500/20" }) {
+export function CardHead({ icon: Icon, title, sub, children, tone = "text-orange-300 bg-orange-500/10 border-orange-500/20" }) {
   return (
     <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-4 pb-3 border-b border-white/5">
       <div className="flex items-start gap-3 min-w-0">

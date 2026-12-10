@@ -45,15 +45,15 @@ function Load({ s, wide }) {
   const up = !!s.live;
   return (
     <div className={cx("grid gap-2 grid-cols-2 sm:grid-cols-3", wide && (l.copy ? "xl:grid-cols-7" : "lg:grid-cols-6"))}>
-      <Meter testid={`srv-${s.id}-clients`} icon={Users} label="Viewers" value={l.clients ?? "—"} sub={s.max_clients ? `max ${s.max_clients}` : "no limit"}
+      <Meter testid={`srv-${s.id}-clients`} icon={Users} label="Espectadores" value={l.clients ?? "—"} sub={s.max_clients ? `max ${s.max_clients}` : "no limit"}
         gauge={s.max_clients ? (up ? pct(l.clients || 0, s.max_clients) : null) : undefined} />
-      <Meter testid={`srv-${s.id}-out`} icon={Activity} label="Output" value={l.out_mbps != null ? `${Number(l.out_mbps).toFixed(1)} Mb/s` : "—"} sub="to viewers" />
+      <Meter testid={`srv-${s.id}-out`} icon={Activity} label="Saída" value={l.out_mbps != null ? `${Number(l.out_mbps).toFixed(1)} Mb/s` : "—"} sub="aos espectadores" />
       <Meter testid={`srv-${s.id}-cpu`} icon={Cpu} label="CPU" value={l.cpu != null ? `${l.cpu}%` : "—"} sub={l.cores ? `${l.cores} cores` : ""} gauge={l.cpu != null ? Number(l.cpu) : null} />
       <Meter testid={`srv-${s.id}-ram`} icon={MemoryStick} label="RAM" value={l.mem_total ? `${pct(l.mem_used, l.mem_total)}%` : "—"} sub={l.mem_total ? `${fmt.bytes(l.mem_used)} / ${fmt.bytes(l.mem_total)}` : ""}
         gauge={l.mem_total ? pct(l.mem_used, l.mem_total) : null} />
-      <Meter testid={`srv-${s.id}-engine-ram`} icon={Boxes} label="Engine RAM" value={em ? fmt.bytes(em.used) : "—"}
+      <Meter testid={`srv-${s.id}-engine-ram`} icon={Boxes} label="RAM da engine" value={em ? fmt.bytes(em.used) : "—"}
         sub={em?.limit ? `limit ${fmt.bytes(em.limit)}${em.auto ? " · auto" : " · fixed"}` : ""} gauge={em ? (em.limit ? pct(em.used, em.limit) : undefined) : null} />
-      {l.copy && <Meter testid={`srv-${s.id}-copy`} icon={Copy} label="Local copy" value={cv} sub={cs} />}
+      {l.copy && <Meter testid={`srv-${s.id}-copy`} icon={Copy} label="Cópia local" value={cv} sub={cs} />}
       <Meter testid={`srv-${s.id}-gpu`} icon={Zap} label="GPU" value={!l.gpu ? "None" : l.gpu.enc ? { nvenc: "NVIDIA NVENC", vaapi: "Intel Quick Sync" }[l.gpu.enc] || l.gpu.enc : l.gpu.nvdec ? "NVDEC only" : "Not usable"}
         sub={!l.gpu ? "transcodes use the CPU" : l.gpu.error || (l.gpu.nvdec ? "NVDEC decoding on" : "")} />
     </div>
@@ -61,9 +61,9 @@ function Load({ s, wide }) {
 }
 
 // card frame: a thin bar on the left edge shows the server state
-const ACCENT = { online: "bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.45)]", offline: "bg-rose-500/80", failed: "bg-rose-600", waiting: "bg-amber-500 animate-pulse", installing: "bg-blue-500 animate-pulse" };
-const TILE = { main: "bg-blue-500/10 border-blue-500/25 text-blue-300", lb: "bg-slate-800/80 border-white/10 text-slate-300", proxy: "bg-sky-500/10 border-sky-500/25 text-sky-300" };
-const ROLE = { main: ["Main", "bg-blue-500/10 text-blue-300 border-blue-500/20"], lb: ["Load balancer", "bg-white/[0.04] text-slate-400 border-white/10"], proxy: ["VPS proxy", "bg-sky-500/10 text-sky-300 border-sky-500/20"] };
+const ACCENT = { online: "bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.45)]", offline: "bg-rose-500/80", failed: "bg-rose-600", waiting: "bg-amber-500 animate-pulse", installing: "bg-orange-500 animate-pulse" };
+const TILE = { main: "bg-orange-500/10 border-orange-500/25 text-orange-300", lb: "bg-slate-800/80 border-white/10 text-slate-300", proxy: "bg-sky-500/10 border-sky-500/25 text-sky-300" };
+const ROLE = { main: ["Main", "bg-orange-500/10 text-orange-300 border-orange-500/20"], lb: ["Load balancer", "bg-white/[0.04] text-slate-400 border-white/10"], proxy: ["VPS proxy", "bg-sky-500/10 text-sky-300 border-sky-500/20"] };
 
 function Shell({ st, testid, children }) {
   return (
@@ -97,7 +97,7 @@ function DomainLine({ s, testid }) {
   const name = d[0] || (c?.st === "active" ? c.dom : "");
   if (!name) return null;
   return (
-    <div className="flex items-center gap-1.5 text-[11px] font-mono text-blue-300/90 min-w-0" data-testid={testid} title={d.length ? "" : "Name of its SSL certificate"}>
+    <div className="flex items-center gap-1.5 text-[11px] font-mono text-orange-300/90 min-w-0" data-testid={testid} title={d.length ? "" : "Name of its SSL certificate"}>
       {d.length ? <Globe className="w-3 h-3 shrink-0" /> : <ShieldCheck className="w-3 h-3 shrink-0 text-emerald-300" />}<span className="truncate">{name}</span>{d.length > 1 && <span className="shrink-0 text-slate-500">+{d.length - 1}</span>}
     </div>
   );
@@ -106,7 +106,7 @@ function DomainLine({ s, testid }) {
 const SSL_CHIP = {
   on: ["HTTPS active", "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"],
   ready: ["Certificate ready · SSL off", "border-white/10 bg-white/[0.04] text-slate-400"],
-  busy: ["Working…", "border-blue-500/30 bg-blue-500/10 text-blue-300"],
+  busy: ["Working…", "border-orange-500/30 bg-orange-500/10 text-orange-300"],
   failed: ["Failed", "border-rose-500/30 bg-rose-500/10 text-rose-300"],
   off: ["HTTP only", "border-white/10 bg-white/[0.04] text-slate-400"],
 };
@@ -120,12 +120,12 @@ function Foot({ s, p, onLog, onTools, onUpdate, onEdit, onDel }) {
       <span className="flex items-center gap-1.5 text-[11px] font-mono text-slate-500 min-w-0" data-testid={`${p}-seen-${s.id}`}><Clock className="w-3 h-3 shrink-0" /><span className="truncate">{s.last_seen ? `last seen ${fmt.dateTime(s.last_seen)}` : "never connected"}</span></span>
       <div className="flex items-center gap-1 shrink-0">
         <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-white/[0.03] border border-white/[0.06]">
-          <IconBtn icon={ScrollText} title="Installation log" onClick={onLog} data-testid={`${p}-log-${s.id}`} />
-          <IconBtn icon={Wrench} title="Server tools" onClick={onTools} data-testid={`${p}-tools-${s.id}`} />
-          <IconBtn icon={Download} title="Update binaries" onClick={onUpdate} data-testid={`${p}-update-${s.id}`} />
-          <IconBtn icon={Pencil} title="Edit" onClick={onEdit} data-testid={`${p}-edit-${s.id}`} />
+          <IconBtn icon={ScrollText} title="Registro da instalação" onClick={onLog} data-testid={`${p}-log-${s.id}`} />
+          <IconBtn icon={Wrench} title="Ferramentas do servidor" onClick={onTools} data-testid={`${p}-tools-${s.id}`} />
+          <IconBtn icon={Download} title="Atualizar binários" onClick={onUpdate} data-testid={`${p}-update-${s.id}`} />
+          <IconBtn icon={Pencil} title="Editar" onClick={onEdit} data-testid={`${p}-edit-${s.id}`} />
         </div>
-        <div className="pl-1 ml-0.5 border-l border-white/10"><IconBtn icon={Trash2} tone="danger" title="Remove" onClick={onDel} data-testid={`${p}-delete-${s.id}`} /></div>
+        <div className="pl-1 ml-0.5 border-l border-white/10"><IconBtn icon={Trash2} tone="danger" title="Remover" onClick={onDel} data-testid={`${p}-delete-${s.id}`} /></div>
       </div>
     </div>
   );
@@ -154,7 +154,7 @@ function SslSwitch({ s, reload, testid }) {
 function HealthBadge({ s }) {
   if (!s.live || !s.health || s.health === "ok" || !s.enabled) return null;
   return (
-    <span data-testid={`srv-health-${s.id}`} className="inline-flex items-center gap-1 px-2 h-6 rounded-md border border-rose-500/30 bg-rose-500/10 text-rose-300 text-[11px] font-mono" title="New viewers are sent to the other servers">
+    <span data-testid={`srv-health-${s.id}`} className="inline-flex items-center gap-1 px-2 h-6 rounded-md border border-rose-500/30 bg-rose-500/10 text-rose-300 text-[11px] font-mono" title="Novos espectadores vão para os outros servidores">
       <Unplug className="w-3 h-3" />{s.health === "unreachable" ? "port not answering" : "link lost"}
     </span>
   );
@@ -187,7 +187,7 @@ function certOf(s) {
 function DomainCerts({ s, shown }) {
   const xs = (s.domain_certs || []).filter((c) => hostOf(c.address) !== shown);
   if (!xs.length) return null;
-  const tone = xs.some((c) => c.status.startsWith("failed")) ? "text-rose-300" : xs.some((c) => c.status === "issuing") ? "text-blue-300" : "text-slate-400";
+  const tone = xs.some((c) => c.status.startsWith("failed")) ? "text-rose-300" : xs.some((c) => c.status === "issuing") ? "text-orange-300" : "text-slate-400";
   const list = xs.map((c) => `${hostOf(c.address)}: ${c.status === "active" ? `expires ${fmt.dateTime(c.expires)}` : c.status}`).join("\n");
   return <span className={cx("text-[11px] font-mono shrink-0", tone)} title={list} data-testid="main-cert-domains">+{xs.length} domain certificate{xs.length > 1 ? "s" : ""}</span>;
 }
@@ -203,15 +203,15 @@ function CertRow({ s, onManage }) {
   return (
     <div className="border-t border-white/[0.06] bg-slate-950/20 pl-5 pr-4 sm:pr-5 py-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid={t("")}>
       <ShieldCheck className={cx("w-4 h-4 shrink-0", k === "on" ? "text-emerald-300" : k === "failed" ? "text-rose-300" : "text-slate-500")} />
-      <span className="text-xs font-semibold text-slate-200 shrink-0">SSL certificate</span>
+      <span className="text-xs font-semibold text-slate-200 shrink-0">Certificado SSL</span>
       <SslChip k={k} testid={t("-chip")} />
-      {url ? <a href={url} target="_blank" rel="noreferrer" className="font-mono text-[11px] text-blue-300 hover:underline truncate min-w-0" data-testid={t("-link")}>{url}</a>
+      {url ? <a href={url} target="_blank" rel="noreferrer" className="font-mono text-[11px] text-orange-300 hover:underline truncate min-w-0" data-testid={t("-link")}>{url}</a>
         : dom && st === "active" ? <span className="font-mono text-[11px] text-slate-400 truncate min-w-0" data-testid={t("-domain")}>{dom}</span> : null}
       {exp && st === "active" && <span className="font-mono text-[11px] text-slate-400 shrink-0" data-testid={t("-expires")}>expires {fmt.dateTime(exp)}</span>}
       {rn && <span className={cx("text-[11px]", rn[1])} data-testid={t("-renew")}>{rn[0]}</span>}
       {k === "failed" && <span className="text-[11px] font-mono text-rose-300 truncate min-w-0" title={st} data-testid={t("-error")}>{st}</span>}
       {main && <DomainCerts s={s} shown={dom} />}
-      <Button className="ml-auto h-7 px-2.5" icon={Settings2} onClick={onManage} data-testid={t("-manage-btn")}>Manage</Button>
+      <Button className="ml-auto h-7 px-2.5" icon={Settings2} onClick={onManage} data-testid={t("-manage-btn")}>Gerenciar</Button>
     </div>
   );
 }
@@ -221,7 +221,7 @@ function ModeSwitch({ mode, setMode, ids }) {
     <div className="inline-flex p-0.5 rounded-lg bg-black/40 border border-white/10">
       {[["sslip", "Free address (sslip.io)"], ["domain", "My domain"]].map(([m, l]) => (
         <button key={m} type="button" onClick={() => setMode(m)} data-testid={ids[m]}
-          className={cx("px-2.5 h-7 rounded-md text-[11px] font-medium transition-colors", mode === m ? "bg-blue-600/25 text-blue-100" : "text-slate-400 hover:text-slate-200")}>{l}</button>
+          className={cx("px-2.5 h-7 rounded-md text-[11px] font-medium transition-colors", mode === m ? "bg-orange-600/25 text-orange-100" : "text-slate-400 hover:text-slate-200")}>{l}</button>
       ))}
     </div>
   );
@@ -256,15 +256,15 @@ function LbSsl({ s, reload }) {
         : <><Input data-testid={`lb-ssl-domain-input-${s.id}`} list={`lb-ssl-domains-${s.id}`} placeholder={`lb1.example.com → A record to ${s.ip}`} value={domain} onChange={(e) => setDomain(e.target.value.trim())} />
           <datalist id={`lb-ssl-domains-${s.id}`}>{hostDomains(s).map((d) => <option key={d} value={d} />)}</datalist></>}
       <div className="flex flex-wrap items-center gap-2">
-        <Button data-testid={`lb-ssl-test-btn-${s.id}`} loading={busy === "test"} disabled={!name || working || !online(s)} onClick={() => run(true)} icon={Globe}>Verify</Button>
-        <Button data-testid={`lb-ssl-issue-btn-${s.id}`} variant="primary" loading={busy === "issue"} disabled={!name || working || !online(s)} onClick={() => run(false)} icon={Lock}>Get certificate</Button>
+        <Button data-testid={`lb-ssl-test-btn-${s.id}`} loading={busy === "test"} disabled={!name || working || !online(s)} onClick={() => run(true)} icon={Globe}>Verificar</Button>
+        <Button data-testid={`lb-ssl-issue-btn-${s.id}`} variant="primary" loading={busy === "issue"} disabled={!name || working || !online(s)} onClick={() => run(false)} icon={Lock}>Obter certificado</Button>
         <span data-testid={`lb-ssl-status-${s.id}`} className={cx("text-[11px] font-mono", tone)}>
           {st === "issuing" ? "Requesting the certificate…" : st === "testing" ? "Checking the address…" : st || (online(s) ? "No certificate yet" : "Server offline")}
         </span>
       </div>
       {st === "active" && live?.domain && (
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] font-mono">
-          {s.ssl_enabled && <a className="text-blue-300 hover:underline" href={`https://${live.domain}:${s.https_port}`} target="_blank" rel="noreferrer" data-testid={`lb-ssl-link-${s.id}`}>https://{live.domain}:{s.https_port}</a>}
+          {s.ssl_enabled && <a className="text-orange-300 hover:underline" href={`https://${live.domain}:${s.https_port}`} target="_blank" rel="noreferrer" data-testid={`lb-ssl-link-${s.id}`}>https://{live.domain}:{s.https_port}</a>}
           {live.expires && <span className="text-slate-400" data-testid={`lb-ssl-expires-${s.id}`}>expires {fmt.dateTime(live.expires)}</span>}
           {rn && <span className={cx("font-sans", rn[1])} data-testid={`lb-ssl-renew-${s.id}`}>{rn[0]}</span>}
         </div>
@@ -295,21 +295,21 @@ function SslCard({ main, reload }) {
   return (
     <div className="space-y-3" data-testid="ssl-card">
       <SslSwitch s={main} reload={reload} testid="ssl-enabled-toggle" />
-      <p className="text-[11px] text-slate-500">Get a free Let's Encrypt certificate for the free address, or for your domain: point an A record to <span className="font-mono text-slate-300">{main.ip || "this server"}</span> (a Cloudflare proxied record works too: the real viewer IPs are then read from Cloudflare). Domains behind a reverse proxy, more than one domain, and a certificate for each of your other domains: tab Domains &amp; IPs.</p>
+      <p className="text-[11px] text-slate-500">Obtenha um certificado grátis Let's Encrypt para o endereço gratuito, ou para o seu domínio: aponte um registro A para <span className="font-mono text-slate-300">{main.ip || "this server"}</span> (a Cloudflare proxied record works too: the real viewer IPs are then read from Cloudflare). Domains behind a reverse proxy, more than one domain, and a certificate for each of your other domains: tab Domains &amp; IPs.</p>
       <ModeSwitch mode={mode} setMode={setMode} ids={{ sslip: "ssl-use-sslip-btn", domain: "ssl-mode-domain-btn" }} />
       {mode === "sslip"
         ? <p className="text-[11px] text-slate-500">Works right away, no DNS needed: <span className="font-mono text-slate-300" data-testid="ssl-sslip">{free || "set the IP of this server first"}</span></p>
-        : <><Input data-testid="ssl-domain-input" list="ssl-main-domains" placeholder="tv.example.com" value={domain} onChange={(e) => setDomain(e.target.value.trim())} />
+        : <><Input data-testid="ssl-domain-input" list="ssl-main-domains" placeholder="tv.exemplo.com" value={domain} onChange={(e) => setDomain(e.target.value.trim())} />
           <datalist id="ssl-main-domains">{hostDomains(main).map((d) => <option key={d} value={d} />)}</datalist></>}
       <div className="flex flex-wrap items-center gap-2">
-        <Button data-testid="ssl-test-btn" loading={busy === "test"} disabled={!name || working} onClick={() => run(true)} icon={Globe}>Verify</Button>
-        <Button data-testid="ssl-issue-btn" variant="primary" loading={busy === "issue"} disabled={!name || working} onClick={() => run(false)} icon={Lock}>Get certificate</Button>
+        <Button data-testid="ssl-test-btn" loading={busy === "test"} disabled={!name || working} onClick={() => run(true)} icon={Globe}>Verificar</Button>
+        <Button data-testid="ssl-issue-btn" variant="primary" loading={busy === "issue"} disabled={!name || working} onClick={() => run(false)} icon={Lock}>Obter certificado</Button>
         <span data-testid="ssl-status" className={cx("text-[11px] font-mono", tone)}>{st === "testing" ? "Checking the domain…" : st === "issuing" ? "Requesting the certificate…" : st || "No certificate yet"}</span>
       </div>
-      <Toggle testid="ssl-use-playlists-toggle" checked={usePl} onChange={setUsePl} label="Use this address in playlists and apps (first in Domains & IPs)" />
+      <Toggle testid="ssl-use-playlists-toggle" checked={usePl} onChange={setUsePl} label="Use este endereço nas playlists e apps (primeiro em Domínios & IPs)" />
       {st === "active" && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono">
-          {main.domain && main.ssl_enabled && <a className="text-blue-300 hover:underline" href={`https://${main.domain}:${main.https_port}`} target="_blank" rel="noreferrer" data-testid="ssl-https-link">https://{main.domain}:{main.https_port}</a>}
+          {main.domain && main.ssl_enabled && <a className="text-orange-300 hover:underline" href={`https://${main.domain}:${main.https_port}`} target="_blank" rel="noreferrer" data-testid="ssl-https-link">https://{main.domain}:{main.https_port}</a>}
           {main.ssl_expires && <span className="text-slate-400" data-testid="ssl-expires">expires {fmt.dateTime(main.ssl_expires)}</span>}
           {rn && <span className={cx("font-sans", rn[1])} data-testid="ssl-renew">{rn[0]}</span>}
         </div>
@@ -329,7 +329,7 @@ function ParentPicker({ rows, value, onChange, testid }) {
     <div className="flex flex-wrap gap-1.5" data-testid={testid}>
       {opts.map((r) => (
         <button type="button" key={r.id} onClick={() => flip(r.id)} data-testid={`${testid}-${r.id}`}
-          className={cx("px-3 h-8 rounded-md border text-xs font-medium transition-colors", value.includes(r.id) ? "border-blue-500/60 bg-blue-600/20 text-blue-100" : "border-white/10 text-slate-400 hover:text-slate-200")}>
+          className={cx("px-3 h-8 rounded-md border text-xs font-medium transition-colors", value.includes(r.id) ? "border-orange-500/60 bg-orange-600/20 text-orange-100" : "border-white/10 text-slate-400 hover:text-slate-200")}>
           {r.name}<span className="ml-1.5 text-[10px] uppercase text-slate-500">{r.role === "main" ? "main" : "LB"}</span>
         </button>
       ))}
@@ -370,8 +370,8 @@ const PORT_HELP = {
 function PortFields({ f, setF, proxy, prefix, hint }) {
   const n = (k) => (e) => setF({ ...f, [k]: e.target.value === "" ? "" : Number(e.target.value) });
   return <>
-    <Field label="HTTP port" hint={hint || "Port viewers and apps connect to"}><Input data-testid={`${prefix}-http-port-input`} type="number" value={f.http_port ?? ""} onChange={n("http_port")} /></Field>
-    {!proxy && <Field label="HTTPS port" hint="Used once an SSL certificate is installed"><Input data-testid={`${prefix}-https-port-input`} type="number" value={f.https_port ?? ""} onChange={n("https_port")} /></Field>}
+    <Field label="Porta HTTP" hint={hint || "Port viewers and apps connect to"}><Input data-testid={`${prefix}-http-port-input`} type="number" value={f.http_port ?? ""} onChange={n("http_port")} /></Field>
+    {!proxy && <Field label="Porta HTTPS" hint="Usado depois que um certificado SSL é instalado"><Input data-testid={`${prefix}-https-port-input`} type="number" value={f.https_port ?? ""} onChange={n("https_port")} /></Field>}
   </>;
 }
 
@@ -396,7 +396,7 @@ function JoinCommand({ join }) {
   const mins = Math.max(0, Math.round((join.join_expires * 1000 - Date.now()) / 60000));
   return (
     <div className="space-y-3" data-testid="join-command-view">
-      <p className="text-[11px] text-slate-400">Paste this in a terminal on the new server (as root, or a user with sudo). It adds the panel's SSH key there, then the main server installs everything: the progress shows in that terminal and below. No password needed.</p>
+      <p className="text-[11px] text-slate-400">Cole isto num terminal do novo servidor (como root, ou um usuário com sudo). Ele adiciona a chave SSH do painel lá, e o servidor principal instala tudo: o progresso aparece naquele terminal e aqui embaixo. Sem senha.</p>
       <div className="flex items-start gap-2">
         <pre data-testid="join-command-text" className="flex-1 min-w-0 max-h-40 overflow-auto rounded-md bg-black/40 border border-white/10 p-3 text-[11px] font-mono text-emerald-200 whitespace-pre-wrap break-all select-all">{join.join_command}</pre>
         <CopyBtn text={join.join_command} what="Install command copied" testid="join-command-copy-btn" />
@@ -437,31 +437,31 @@ function AddServer({ open, onClose, onCreated, server, kind = "lb", rows = [], r
     setBusy(false);
   };
   const footer = join
-    ? <Button variant="primary" onClick={onClose} data-testid="join-done-btn">Done</Button>
-    : <><Button onClick={onClose} data-testid="add-server-cancel-btn">Cancel</Button><Button variant="primary" icon={cmd ? Terminal : Download} loading={busy} onClick={save} data-testid="add-server-install-btn">{cmd ? "Create command" : "Install"}</Button></>;
+    ? <Button variant="primary" onClick={onClose} data-testid="join-done-btn">Concluído</Button>
+    : <><Button onClick={onClose} data-testid="add-server-cancel-btn">Cancelar</Button><Button variant="primary" icon={cmd ? Terminal : Download} loading={busy} onClick={save} data-testid="add-server-install-btn">{cmd ? "Create command" : "Install"}</Button></>;
   return (
     <Modal open={open} onClose={onClose} wide={!!join} title={server ? `Reinstall ${server.name}` : relay ? "Add VPS relay (anti-block)" : proxy ? "Add proxy" : "Add load balancer"} testid="add-server-modal" footer={footer}>
       {join ? <JoinCommand join={join} /> : <div className="space-y-3">
-        {relay && !server && <p className="text-[11px] text-slate-300 rounded-md bg-blue-500/10 border border-blue-500/20 p-2.5" data-testid="add-relay-vps-help">This VPS serves the stream to the viewers of your anti-block regions: they connect to it and stay on it, and it fetches what they watch (live, movies, series, catch-up) from the right server. Nothing to choose; add it to a region afterwards.</p>}
-        {proxy && !relay && !server && <p className="text-[11px] text-slate-300 rounded-md bg-blue-500/10 border border-blue-500/20 p-2.5" data-testid="add-proxy-help">A proxy is a small server placed in front of your main server or load balancers. When "Enable proxy" is on for a server, its viewers are sent to one of its proxies, which forwards the stream: the server's own address is never given to them.</p>}
+        {relay && !server && <p className="text-[11px] text-slate-300 rounded-md bg-orange-500/10 border border-orange-500/20 p-2.5" data-testid="add-relay-vps-help">Este VPS entrega a stream aos espectadores das suas regiões anti-bloqueio: eles conectam nele e permanecem nele, e ele busca o que assistem (ao vivo, filmes, séries, catch-up) no servidor certo. Nada a escolher; adicione-o a uma região depois.</p>}
+        {proxy && !relay && !server && <p className="text-[11px] text-slate-300 rounded-md bg-orange-500/10 border border-orange-500/20 p-2.5" data-testid="add-proxy-help">Um proxy é um pequeno servidor na frente do seu servidor principal ou dos balanceadores. Com "Ativar proxy" ligado num servidor, os espectadores dele vão para um dos proxies, que repassa a stream: o endereço do servidor nunca é entregue a eles.</p>}
         <Tabs tabs={METHODS} value={method} onChange={setMethod} testid="install-method" />
         {cmd
-          ? <p className="text-[11px] text-slate-400" data-testid="install-method-command-help">No password: the panel gives you one command to paste on the new server. Use it when root password login is off (most cloud VMs) or you only have a sudo user. The main server then installs the Go streaming engine over SSH with its own key.</p>
-          : <p className="text-[11px] text-slate-400">The panel connects once over SSH as root, installs the Go streaming engine as a service, tunes the network and adds its own SSH key for future updates. <span className="text-slate-200">The password is used for this installation only and is never saved.</span></p>}
+          ? <p className="text-[11px] text-slate-400" data-testid="install-method-command-help">Sem senha: o painel lhe dá um comando para colar no novo servidor. Use quando o login por senha de root estiver desligado (a maioria das VMs de nuvem) ou você só tem um usuário sudo. O servidor principal então instala a engine de streaming em Go por SSH com a própria chave.</p>
+          : <p className="text-[11px] text-slate-400">The panel connects once over SSH as root, installs the Go streaming engine as a service, tunes the network and adds its own SSH key for future updates. <span className="text-slate-200">A senha é usada apenas nesta instalação e nunca é salva.</span></p>}
         <div className="grid sm:grid-cols-2 gap-3">
           {!server && <>
-            <Field label="Name"><Input data-testid="srv-name-input" value={f.name} onChange={s("name")} placeholder={proxy ? "Proxy Paris 1" : "LB Montreal 1"} /></Field>
-            <Field label="IP address *"><Input data-testid="srv-ip-input" value={f.ip} onChange={s("ip")} placeholder="203.0.113.10" /></Field>
-            <PortFields f={f} setF={setF} proxy={proxy} prefix="srv" hint="80 by default. If XC_VM already runs on this server it uses 80: pick another port (e.g. 25461)" />
-            {!proxy && <Field label="Max viewers" hint="0 = no limit"><Input data-testid="srv-max-clients-input" type="number" value={f.max_clients} onChange={s("max_clients")} /></Field>}
-            {proxy && !relay && <Field label="Protects" className="sm:col-span-2" hint={PROTECTS_HINT}><ParentPicker rows={rows} value={f.parent_ids} onChange={(v) => setF({ ...f, parent_ids: v })} testid="srv-parents" /></Field>}
+            <Field label="Nome"><Input data-testid="srv-name-input" value={f.name} onChange={s("name")} placeholder={proxy ? "Proxy Paris 1" : "LB Montreal 1"} /></Field>
+            <Field label="Endereço IP *"><Input data-testid="srv-ip-input" value={f.ip} onChange={s("ip")} placeholder="203.0.113.10" /></Field>
+            <PortFields f={f} setF={setF} proxy={proxy} prefix="srv" hint="80 por padrão. Se um XC_VM já roda neste servidor ele usa a 80: escolha outra porta (ex.: 25461)" />
+            {!proxy && <Field label="Máx. de espectadores" hint="0 = sem limite"><Input data-testid="srv-max-clients-input" type="number" value={f.max_clients} onChange={s("max_clients")} /></Field>}
+            {proxy && !relay && <Field label="Protege" className="sm:col-span-2" hint={PROTECTS_HINT}><ParentPicker rows={rows} value={f.parent_ids} onChange={(v) => setF({ ...f, parent_ids: v })} testid="srv-parents" /></Field>}
           </>}
-          <Field label="SSH port"><Input data-testid="srv-ssh-port-input" type="number" value={f.ssh_port} onChange={s("ssh_port")} /></Field>
+          <Field label="Porta SSH"><Input data-testid="srv-ssh-port-input" type="number" value={f.ssh_port} onChange={s("ssh_port")} /></Field>
           {!cmd && <>
-            <Field label="SSH user"><Input data-testid="srv-ssh-user-input" value={f.ssh_user} onChange={s("ssh_user")} /></Field>
-            <Field label="Root password *" className="sm:col-span-2"><Input data-testid="srv-ssh-password-input" type="password" autoComplete="new-password" value={f.ssh_password} onChange={s("ssh_password")} /></Field>
+            <Field label="Usuário SSH"><Input data-testid="srv-ssh-user-input" value={f.ssh_user} onChange={s("ssh_user")} /></Field>
+            <Field label="Senha de root *" className="sm:col-span-2"><Input data-testid="srv-ssh-password-input" type="password" autoComplete="new-password" value={f.ssh_password} onChange={s("ssh_password")} /></Field>
           </>}
-          {!server && <Field label="Notes" className="sm:col-span-2"><Textarea data-testid="srv-notes-input" value={f.notes} onChange={s("notes")} /></Field>}
+          {!server && <Field label="Observações" className="sm:col-span-2"><Textarea data-testid="srv-notes-input" value={f.notes} onChange={s("notes")} /></Field>}
         </div>
       </div>}
     </Modal>
@@ -474,20 +474,20 @@ const GEO_MODES = [{ value: "high_priority", label: "High priority" }, { value: 
 function LbFields({ f, setF }) {
   return (
     <div className="sm:col-span-2 grid sm:grid-cols-2 gap-3 border-t border-white/5 pt-3" data-testid="edit-srv-lb-section">
-      <div className="sm:col-span-2 text-xs font-semibold text-slate-200">Load balancing</div>
-      <Field label="Network speed (Mb/s)" hint="Guaranteed speed of this server, used by Settings > Load balancing. 0 = not set (1000)">
+      <div className="sm:col-span-2 text-xs font-semibold text-slate-200">Balanceamento de carga</div>
+      <Field label="Velocidade de rede (Mb/s)" hint="Velocidade garantida deste servidor, usada em Configurações > Balanceamento de carga. 0 = não definido (1000)">
         <Input data-testid="edit-srv-net-speed-input" type="number" min="0" value={f.net_speed_mbps ?? 0} onChange={(e) => setF({ ...f, net_speed_mbps: e.target.value === "" ? 0 : Number(e.target.value) })} />
       </Field>
-      <Field label="Private IP" hint="Internal network address. Servers that both have one pull channels from each other through it">
+      <Field label="IP privado" hint="Endereço interno de rede. Servidores que ambos têm um puxam canais um do outro por ele">
         <Input data-testid="edit-srv-private-ip-input" value={f.private_ip || ""} placeholder="10.0.0.2" onChange={(e) => setF({ ...f, private_ip: e.target.value.trim() })} />
       </Field>
-      <div className="flex items-end pb-2"><Toggle testid="edit-srv-timeshift-only-toggle" checked={!!f.timeshift_only} onChange={(x) => setF({ ...f, timeshift_only: x })} label="Timeshift only (no live viewers, archives only)" /></div>
-      <div className="sm:col-span-2"><Toggle testid="edit-srv-geoip-toggle" checked={!!f.geoip_enabled} onChange={(x) => setF({ ...f, geoip_enabled: x })} label="GeoIP load balancing" /></div>
+      <div className="flex items-end pb-2"><Toggle testid="edit-srv-timeshift-only-toggle" checked={!!f.timeshift_only} onChange={(x) => setF({ ...f, timeshift_only: x })} label="Só timeshift (sem espectadores ao vivo, só arquivos)" /></div>
+      <div className="sm:col-span-2"><Toggle testid="edit-srv-geoip-toggle" checked={!!f.geoip_enabled} onChange={(x) => setF({ ...f, geoip_enabled: x })} label="Balanceamento GeoIP" /></div>
       {f.geoip_enabled && <>
-        <Field label="GeoIP countries" hint="Country codes separated by commas (e.g. CA, US). Viewers from these countries go to this server first.">
+        <Field label="Países GeoIP" hint="Códigos de país separados por vírgula (ex.: CA, US). Espectadores destes países vão primeiro a este servidor.">
           <Input data-testid="edit-srv-geoip-countries-input" value={f.geoip_cc || ""} placeholder="CA, US" onChange={(e) => setF({ ...f, geoip_cc: e.target.value })} />
         </Field>
-        <Field label="GeoIP priority" hint="For viewers from other countries: high = like any server, low = only after the others, strict = never">
+        <Field label="Prioridade GeoIP" hint="Para espectadores de outros países: alta = como qualquer servidor, baixa = só depois dos outros, estrita = nunca">
           <Select data-testid="edit-srv-geoip-mode-select" options={GEO_MODES} value={f.geoip_mode || "high_priority"} onChange={(e) => setF({ ...f, geoip_mode: e.target.value })} />
         </Field>
       </>}
@@ -555,38 +555,38 @@ function EditServer({ server, startTab, onClose, onSaved, reload, rows = [] }) {
   };
   return (
     <Modal open={!!server} onClose={onClose} title={`Edit ${server?.name || ""}`} testid="edit-server-modal"
-      footer={<><Button onClick={onClose} data-testid="edit-server-cancel-btn">Cancel</Button><Button variant="primary" onClick={save} data-testid="edit-server-save-btn">Save</Button></>}>
-      {hasDomains && <div className="mb-3"><Tabs tabs={[["details", "Details", Settings2], ["domains", "Domains & IPs", Globe], ["ssl", "SSL certificate", ShieldCheck]]} value={tab} onChange={setTab} testid="edit-srv-tabs" /></div>}
+      footer={<><Button onClick={onClose} data-testid="edit-server-cancel-btn">Cancelar</Button><Button variant="primary" onClick={save} data-testid="edit-server-save-btn">Salvar</Button></>}>
+      {hasDomains && <div className="mb-3"><Tabs tabs={[["details", "Detalhes", Settings2], ["domains", "Domains & IPs", Globe], ["ssl", "Certificado SSL", ShieldCheck]]} value={tab} onChange={setTab} testid="edit-srv-tabs" /></div>}
       {server && tab === "ssl" && (cur.role === "main" ? <SslCard main={cur} reload={reload} /> : <LbSsl s={cur} reload={reload} />)}
       {server && tab === "domains" && (doms ? <ServerDomains server={cur} list={list} setList={setList} saved={doms.rows} onCheck={recheck} busy={checking} onCert={getCert} certBusy={certBusy}
         cert={lbCert?.st === "active" && lbCert.dom ? { domain: lbCert.dom, enabled: !!cur.ssl_enabled } : null} />
-        : <p className="text-[11px] text-slate-500">Loading…</p>)}
+        : <p className="text-[11px] text-slate-500">Carregando…</p>)}
       {server && tab === "details" && (
         <div className="grid sm:grid-cols-2 gap-3">
-          <Field label="Name"><Input data-testid="edit-srv-name-input" value={f.name || ""} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-          <Field label="Max viewers" hint="0 = no limit"><Input data-testid="edit-srv-max-input" type="number" value={f.max_clients ?? 0} onChange={(e) => setF({ ...f, max_clients: Number(e.target.value) })} /></Field>
-          {server.role === "main" && <Field label="Public IP" className="sm:col-span-2" hint="Address the load balancers use to reach this server"><Input data-testid="edit-srv-ip-input" value={f.ip || ""} onChange={(e) => setF({ ...f, ip: e.target.value.trim() })} /></Field>}
+          <Field label="Nome"><Input data-testid="edit-srv-name-input" value={f.name || ""} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+          <Field label="Máx. de espectadores" hint="0 = sem limite"><Input data-testid="edit-srv-max-input" type="number" value={f.max_clients ?? 0} onChange={(e) => setF({ ...f, max_clients: Number(e.target.value) })} /></Field>
+          {server.role === "main" && <Field label="IP público" className="sm:col-span-2" hint="Endereço que os balanceadores usam para alcançar este servidor"><Input data-testid="edit-srv-ip-input" value={f.ip || ""} onChange={(e) => setF({ ...f, ip: e.target.value.trim() })} /></Field>}
           <PortFields f={f} setF={setF} proxy={server.role === "proxy"} prefix="edit-srv" />
           <p className="sm:col-span-2 text-[11px] text-slate-500" data-testid="edit-srv-port-help">Ports are set per server. A new port opens at once and viewers already watching stay connected. {PORT_HELP[server.role] || ""} Ports below 1024 (80, 443) are allowed.</p>
-          {server.role !== "main" && <div className="sm:col-span-2"><Toggle testid="edit-srv-enabled-toggle" checked={!!f.enabled} onChange={(x) => setF({ ...f, enabled: x })} label="Receives viewers" /></div>}
+          {server.role !== "main" && <div className="sm:col-span-2"><Toggle testid="edit-srv-enabled-toggle" checked={!!f.enabled} onChange={(x) => setF({ ...f, enabled: x })} label="Recebe espectadores" /></div>}
           {server.role === "proxy" && (
-            <Field label="Goes out through" className="sm:col-span-2" hint="Optional: this proxy reaches your servers through one of your SOCKS5 / HTTP proxies (Proxies > Channel sources). Viewers still connect to this VPS.">
+            <Field label="Sai através de" className="sm:col-span-2" hint="Opcional: este proxy alcança seus servidores por um dos seus proxies SOCKS5 / HTTP (Proxies > Fontes dos canais). Os espectadores continuam conectando neste VPS.">
               <Select data-testid="edit-srv-exit-select" value={f.exit_proxy_id ?? 0} onChange={(e) => setF({ ...f, exit_proxy_id: Number(e.target.value) })}
-                options={[{ value: 0, label: "Straight to the servers" }, ...exits.map((x) => ({ value: x.id, label: `${x.name} (${(x.url || "").split(":")[0].toUpperCase()})${x.enabled ? "" : " - disabled"}` }))]} />
+                options={[{ value: 0, label: "Direto aos servidores" }, ...exits.map((x) => ({ value: x.id, label: `${x.name} (${(x.url || "").split(":")[0].toUpperCase()})${x.enabled ? "" : " - disabled"}` }))]} />
             </Field>
           )}
-          {server.role === "proxy" && <Field label="Protects" className="sm:col-span-2" hint={PROTECTS_HINT}><ParentPicker rows={rows} value={f.parent_ids || []} onChange={(v) => setF({ ...f, parent_ids: v })} testid="edit-srv-parents" /></Field>}
+          {server.role === "proxy" && <Field label="Protege" className="sm:col-span-2" hint={PROTECTS_HINT}><ParentPicker rows={rows} value={f.parent_ids || []} onChange={(v) => setF({ ...f, parent_ids: v })} testid="edit-srv-parents" /></Field>}
           {server.role !== "proxy" && <LbFields f={f} setF={setF} />}
           {server.role !== "proxy" && (
             <div className="sm:col-span-2 space-y-1.5" data-testid="edit-srv-proxy-section">
-              <Toggle testid="edit-srv-enable-proxy-toggle" checked={!!f.enable_proxy} onChange={(x) => setF({ ...f, enable_proxy: x })} label="Enable proxy" />
-              <p className="text-[11px] text-slate-400">Viewers of this server are sent to one of its proxies, picked at random among those online. If none of its proxies is online, playback is refused. Anti-block regions (Proxies > Regions) send the viewers of their countries through their own proxies.</p>
+              <Toggle testid="edit-srv-enable-proxy-toggle" checked={!!f.enable_proxy} onChange={(x) => setF({ ...f, enable_proxy: x })} label="Ativar proxy" />
+              <p className="text-[11px] text-slate-400">Viewers of this server are sent to one of its proxies, picked at random among those online. If none of its proxies is online, playback is refused. Anti-block regions (Proxies > Regiões) enviam os espectadores de seus países pelos próprios proxies.</p>
               <p className={cx("text-[11px]", mine.length ? "text-slate-500" : f.enable_proxy ? "text-rose-300" : "text-slate-500")} data-testid="edit-srv-proxy-list">
                 {mine.length ? `Proxies: ${mine.map((p) => p.name).join(", ")}` : "No proxy protects this server yet. Add one in Proxies > Add proxy > Install on a VPS."}
               </p>
             </div>
           )}
-          <Field label="Notes" className="sm:col-span-2"><Textarea data-testid="edit-srv-notes-input" value={f.notes || ""} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+          <Field label="Observações" className="sm:col-span-2"><Textarea data-testid="edit-srv-notes-input" value={f.notes || ""} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
         </div>
       )}
     </Modal>
@@ -599,7 +599,7 @@ const SERVER_TOOLS = [
     lb: "Restarts the streaming engine of this server. Its viewers reconnect within a few seconds." }, RotateCw, ["main", "lb", "proxy"]],
   ["reboot", "Reboot server", { main: "Reboots the whole machine. The panel and every viewer of this server are cut for about a minute.",
     lb: "Reboots the whole machine. Its viewers are cut for about a minute; the engine starts again by itself." }, Power, ["main", "lb", "proxy"]],
-  ["update_binaries", "Update binaries", { lb: "Copies the main server's streaming engine to this server. Viewers stay connected when the engine can hand over." }, Package, ["lb", "proxy"]],
+  ["update_binaries", "Atualizar binários", { lb: "Copies the main server's streaming engine to this server. Viewers stay connected when the engine can hand over." }, Package, ["lb", "proxy"]],
   ["reinstall", "Reinstall server", { main: "Runs the installer of the installed version again (repairs files and services). Data, settings and viewers are kept.",
     lb: "Installs everything again over SSH (root password needed)." }, Hammer, ["main", "lb", "proxy"]],
   ["restart_streams", "Restart all channels", { main: "Every channel running on this server restarts.", lb: "Every channel running on this server restarts." }, RefreshCw, ["main", "lb"]],
@@ -644,8 +644,8 @@ function ServerTools({ server, onClose, onReinstall, onLog }) {
           const Icon = t[3];
           return (
             <button key={t[0]} onClick={() => setAsk(t)} data-testid={`server-tool-${t[0]}`}
-              className="text-left p-3 rounded-md border border-white/10 hover:border-blue-400/40 hover:bg-blue-500/5 transition-colors">
-              <div className="flex items-center gap-2 text-xs font-semibold text-slate-200"><Icon className="w-3.5 h-3.5 text-blue-300" />{t[1]}</div>
+              className="text-left p-3 rounded-md border border-white/10 hover:border-orange-400/40 hover:bg-orange-500/5 transition-colors">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-200"><Icon className="w-3.5 h-3.5 text-orange-300" />{t[1]}</div>
               <div className="mt-1 text-[11px] text-slate-500 leading-snug">{t[2][role] || t[2].lb}</div>
             </button>
           );
@@ -709,14 +709,14 @@ export default function Servers({ view, addTick }) {
   return (
     <div className={cx("space-y-4", !px && "rise")} data-testid={px ? "proxy-servers-panel" : "servers-page"}>
       {!px && (
-        <PageHead title="Servers" sub="Main server, domain & SSL and load balancers. Pick the servers of each channel in Live Streams. Proxies are in the Proxies menu.">
-          <IconBtn icon={RefreshCw} title="Refresh" onClick={load} data-testid="servers-refresh-btn" className="h-8 w-8" />
-          <Button icon={Package} onClick={() => setAllAct("update_binaries")} data-testid="update-all-binaries-btn">Update all binaries</Button>
-          <Button icon={RotateCw} onClick={() => setAllAct("restart_services")} data-testid="restart-all-services-btn">Restart all services</Button>
-          <Button variant="primary" icon={Plus} onClick={() => setAdd({})} data-testid="add-server-btn">Add load balancer</Button>
+        <PageHead title="Servidores" sub="Servidor principal, domínio & SSL e balanceadores. Escolha os servidores de cada canal em Canais ao Vivo. Os proxies ficam no menu Proxies.">
+          <IconBtn icon={RefreshCw} title="Atualizar" onClick={load} data-testid="servers-refresh-btn" className="h-8 w-8" />
+          <Button icon={Package} onClick={() => setAllAct("update_binaries")} data-testid="update-all-binaries-btn">Atualizar todos os binários</Button>
+          <Button icon={RotateCw} onClick={() => setAllAct("restart_services")} data-testid="restart-all-services-btn">Reiniciar todos os serviços</Button>
+          <Button variant="primary" icon={Plus} onClick={() => setAdd({})} data-testid="add-server-btn">Adicionar balanceador</Button>
         </PageHead>
       )}
-      {px && <p className="text-[11px] text-slate-400" data-testid="proxy-servers-help">A VPS proxy is placed in front of your main server or load balancers: when "Enable proxy" is on for a server, its viewers are sent to one of its proxies (picked at random among those online) and never see the server's address. If none is online, playback is refused. Anti-block regions (Regions tab): only the viewers of some countries go through proxies.</p>}
+      {px && <p className="text-[11px] text-slate-400" data-testid="proxy-servers-help">Um proxy VPS fica na frente do seu servidor principal ou dos balanceadores: com "Ativar proxy" ligado num servidor, os espectadores dele vão para um dos proxies (escolhido ao acaso entre os online) e nunca veem o endereço do servidor. Se nenhum estiver online, a reprodução é recusada. Regiões anti-bloqueio (aba Regiões): só os espectadores de alguns países passam por proxies.</p>}
 
       {!px && main && (
         <Shell st={online(main) ? "online" : "offline"} testid="main-server-card">
@@ -730,8 +730,8 @@ export default function Servers({ view, addTick }) {
             badges={<>
               <ProxyBadge s={main} rows={rows} /><Status value={online(main) ? "online" : "offline"} testid="main-server-status" />
               <div className="flex items-center gap-0.5 p-0.5 ml-1 rounded-lg bg-white/[0.03] border border-white/[0.06]">
-                <IconBtn icon={Wrench} title="Server tools" onClick={() => setTools(main)} data-testid="main-server-tools-btn" />
-                <IconBtn icon={Pencil} title="Edit" onClick={() => setEdit({ s: main })} data-testid="main-server-edit-btn" />
+                <IconBtn icon={Wrench} title="Ferramentas do servidor" onClick={() => setTools(main)} data-testid="main-server-tools-btn" />
+                <IconBtn icon={Pencil} title="Editar" onClick={() => setEdit({ s: main })} data-testid="main-server-edit-btn" />
               </div>
             </>} />
           <div className="pl-5 pr-4 sm:pr-5 py-4 bg-black/15"><Load s={main} wide /></div>
@@ -747,9 +747,9 @@ export default function Servers({ view, addTick }) {
       {lbs.length === 0 && (
         <div className="p-10 rounded-xl bg-surface/50 border border-dashed border-white/15 flex flex-col items-center text-center gap-3" data-testid="no-lb">
           <div className="w-11 h-11 rounded-lg grid place-items-center border border-white/10 bg-slate-800/60 text-slate-400"><Server className="w-5 h-5" /></div>
-          <div className="font-mono text-sm font-semibold text-slate-300">No load balancer yet</div>
-          <p className="text-xs text-slate-500 max-w-md">Add one with its IP and root password, or with a one-line command: everything is installed automatically.</p>
-          <Button variant="primary" icon={Plus} onClick={() => setAdd({})} data-testid="no-lb-add-btn">Add load balancer</Button>
+          <div className="font-mono text-sm font-semibold text-slate-300">Nenhum balanceador ainda</div>
+          <p className="text-xs text-slate-500 max-w-md">Adicione um com o IP e a senha de root, ou com um comando de uma linha: tudo é instalado automaticamente.</p>
+          <Button variant="primary" icon={Plus} onClick={() => setAdd({})} data-testid="no-lb-add-btn">Adicionar balanceador</Button>
         </div>
       )}
       <div className="grid lg:grid-cols-2 gap-4 items-start">
@@ -773,7 +773,7 @@ export default function Servers({ view, addTick }) {
 
       {px && <>
       <Card className="p-4 space-y-1" data-testid="proxy-targets-card">
-        <h2 className="font-mono text-sm font-semibold pb-1">Protected servers</h2>
+        <h2 className="font-mono text-sm font-semibold pb-1">Servidores protegidos</h2>
         {rows.filter((r) => r.role !== "proxy").map((s) => (
           <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-2" data-testid={`proxy-target-${s.id}`}>
             <div className="min-w-0">
@@ -781,8 +781,8 @@ export default function Servers({ view, addTick }) {
               <div className="text-[11px] font-mono text-slate-500">{s.role === "main" ? "main server" : "load balancer"}</div>
             </div>
             <div className="flex items-center gap-2">
-              {s.enable_proxy ? <ProxyBadge s={s} rows={rows} /> : <span className="text-[11px] font-mono text-slate-500" data-testid={`proxy-target-off-${s.id}`}>Enable proxy: off</span>}
-              <IconBtn icon={Pencil} title="Edit (Enable proxy)" onClick={() => setEdit({ s })} data-testid={`proxy-target-edit-${s.id}`} />
+              {s.enable_proxy ? <ProxyBadge s={s} rows={rows} /> : <span className="text-[11px] font-mono text-slate-500" data-testid={`proxy-target-off-${s.id}`}>Ativar proxy: desligado</span>}
+              <IconBtn icon={Pencil} title="Editar (Ativar proxy)" onClick={() => setEdit({ s })} data-testid={`proxy-target-edit-${s.id}`} />
             </div>
           </div>
         ))}

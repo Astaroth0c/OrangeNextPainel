@@ -18,9 +18,9 @@ export function Pager({ total, page, per, setPage, setPer, testid = "table", siz
         </span>
       </span>
       <div className="flex items-center gap-1">
-        <IconBtn icon={ChevronLeft} title="Previous" disabled={page <= 1} onClick={() => setPage(page - 1)} data-testid="page-prev-btn" />
+        <IconBtn icon={ChevronLeft} title="Anterior" disabled={page <= 1} onClick={() => setPage(page - 1)} data-testid="page-prev-btn" />
         <span>{page} / {pages}</span>
-        <IconBtn icon={ChevronRight} title="Next" disabled={page >= pages} onClick={() => setPage(page + 1)} data-testid="page-next-btn" />
+        <IconBtn icon={ChevronRight} title="Próximo" disabled={page >= pages} onClick={() => setPage(page + 1)} data-testid="page-next-btn" />
       </div>
     </div>
   );
@@ -29,9 +29,9 @@ export function Pager({ total, page, per, setPage, setPer, testid = "table", siz
 export function DateRange({ from, to, onChange, testid = "filter-date" }) {
   return (
     <div className="flex items-center gap-1" data-testid={testid}>
-      <Input type="date" value={from || ""} max={to || undefined} onChange={(e) => onChange({ from: e.target.value, to })} className="w-[140px] px-2" title="From" data-testid={`${testid}-from`} />
+      <Input type="date" value={from || ""} max={to || undefined} onChange={(e) => onChange({ from: e.target.value, to })} className="w-[140px] px-2" title="De" data-testid={`${testid}-from`} />
       <span className="text-slate-600 text-xs">→</span>
-      <Input type="date" value={to || ""} min={from || undefined} onChange={(e) => onChange({ from, to: e.target.value })} className="w-[140px] px-2" title="To" data-testid={`${testid}-to`} />
+      <Input type="date" value={to || ""} min={from || undefined} onChange={(e) => onChange({ from, to: e.target.value })} className="w-[140px] px-2" title="Até" data-testid={`${testid}-to`} />
     </div>
   );
 }
@@ -50,9 +50,9 @@ export function LookupSelect({ endpoint, query, value, onChange, placeholder, la
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, open, endpoint]);
   if (value) return (
-    <div className={cx("flex items-center gap-1 h-9 rounded-md border border-blue-500/40 bg-blue-600/10 pl-2.5 pr-1 text-xs", className)} data-testid={testid}>
+    <div className={cx("flex items-center gap-1 h-9 rounded-md border border-orange-500/40 bg-orange-600/10 pl-2.5 pr-1 text-xs", className)} data-testid={testid}>
       <span className="truncate flex-1">{label || `#${value}`}</span>
-      <IconBtn icon={X} title="Clear" onClick={() => onChange("")} data-testid={`${testid}-clear`} className="h-6 w-6" />
+      <IconBtn icon={X} title="Limpar" onClick={() => onChange("")} data-testid={`${testid}-clear`} className="h-6 w-6" />
     </div>
   );
   return (

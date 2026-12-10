@@ -22,7 +22,7 @@ const useList = (path, query) => {
 };
 
 const when = (r) => <span className="font-mono text-slate-400">{fmt.dateTime(r.updated_at || r.created_at)}</span>;
-const STATUS_TABS = [["open", "Open"], ["closed", "Closed"], ["all", "All"]];
+const STATUS_TABS = [["open", "Abrir"], ["closed", "Closed"], ["all", "Tudo"]];
 
 /* ---------------- Tickets (admin + reseller) ---------------- */
 export function Tickets({ admin }) {
@@ -37,21 +37,21 @@ export function Tickets({ admin }) {
   useEffect(() => { const id = Number(sp.get("id")); if (id) { setOpen(id); setSp({}, { replace: true }); } }, [sp, setSp]);
   const cols = [
     { key: "id", label: "#", render: (r) => <span className="font-mono text-slate-400">{r.id}</span> },
-    { key: "subject", label: "Subject", render: (r) => <span className={cx(r.unread && "font-semibold text-white")} data-testid={`ticket-subject-${r.id}`}>{r.unread && <span className="inline-block w-1.5 h-1.5 rounded-full bg-blue-400 mr-2 align-middle" />}{r.subject}</span> },
-    ...(admin ? [{ key: "reseller", label: "Reseller", render: (r) => <span className="font-mono text-blue-300">{r.reseller}</span> }] : []),
-    { key: "last_message", label: "Last message", className: "max-w-[360px] truncate", render: (r) => <span className="text-slate-400">{r.last_message}</span> },
-    { key: "status", label: "Status", render: (r) => <Status value={r.status === "closed" ? "disabled" : r.status === "answered" ? "active" : "trial"} label={r.status} testid={`ticket-status-${r.id}`} /> },
-    { key: "updated_at", label: "Updated", render: when },
+    { key: "subject", label: "Assunto", render: (r) => <span className={cx(r.unread && "font-semibold text-white")} data-testid={`ticket-subject-${r.id}`}>{r.unread && <span className="inline-block w-1.5 h-1.5 rounded-full bg-orange-400 mr-2 align-middle" />}{r.subject}</span> },
+    ...(admin ? [{ key: "reseller", label: "Revendedor", render: (r) => <span className="font-mono text-orange-300">{r.reseller}</span> }] : []),
+    { key: "last_message", label: "Última mensagem", className: "max-w-[360px] truncate", render: (r) => <span className="text-slate-400">{r.last_message}</span> },
+    { key: "status", label: "Situação", render: (r) => <Status value={r.status === "closed" ? "disabled" : r.status === "answered" ? "active" : "trial"} label={r.status} testid={`ticket-status-${r.id}`} /> },
+    { key: "updated_at", label: "Atualizado", render: when },
   ];
   return (
     <div className="space-y-4 rise" data-testid="tickets-page">
-      <PageHead title="Tickets" sub={admin ? "Questions and requests from your resellers" : "Ask the administrators for help"}>
-        {!admin && <Button variant="primary" icon={Plus} onClick={() => setCreating(true)} data-testid="ticket-new-btn">New ticket</Button>}
+      <PageHead title="Chamados" sub={admin ? "Questions and requests from your resellers" : "Ask the administrators for help"}>
+        {!admin && <Button variant="primary" icon={Plus} onClick={() => setCreating(true)} data-testid="ticket-new-btn">Novo chamado</Button>}
       </PageHead>
       <Card>
         <div className="flex flex-wrap items-center gap-2 p-3 border-b border-white/10">
           <Tabs testid="tickets-status-tab" value={status} onChange={setStatus} tabs={STATUS_TABS} />
-          <Input className="ml-auto w-56" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} data-testid="tickets-search-input" />
+          <Input className="ml-auto w-56" placeholder="Buscar" value={q} onChange={(e) => setQ(e.target.value)} data-testid="tickets-search-input" />
         </div>
         <DataTable testid="tickets-table" rows={rows} columns={cols} loading={loading} onRowClick={(r) => setOpen(r.id)} />
       </Card>
@@ -71,11 +71,11 @@ function NewTicket({ onClose, onDone }) {
     setBusy(false);
   };
   return (
-    <Modal open onClose={onClose} title="New ticket" testid="ticket-new-modal"
-      footer={<><Button onClick={onClose} data-testid="ticket-new-cancel">Cancel</Button><Button variant="primary" icon={Send} loading={busy} onClick={send} data-testid="ticket-new-submit">Send</Button></>}>
+    <Modal open onClose={onClose} title="Novo chamado" testid="ticket-new-modal"
+      footer={<><Button onClick={onClose} data-testid="ticket-new-cancel">Cancelar</Button><Button variant="primary" icon={Send} loading={busy} onClick={send} data-testid="ticket-new-submit">Enviar</Button></>}>
       <div className="space-y-3">
-        <Field label="Subject"><Input value={v.subject} maxLength={150} onChange={(e) => setV({ ...v, subject: e.target.value })} data-testid="ticket-new-subject" /></Field>
-        <Field label="Message"><Textarea rows={6} value={v.body} onChange={(e) => setV({ ...v, body: e.target.value })} data-testid="ticket-new-body" /></Field>
+        <Field label="Assunto"><Input value={v.subject} maxLength={150} onChange={(e) => setV({ ...v, subject: e.target.value })} data-testid="ticket-new-subject" /></Field>
+        <Field label="Mensagem"><Textarea rows={6} value={v.body} onChange={(e) => setV({ ...v, body: e.target.value })} data-testid="ticket-new-body" /></Field>
       </div>
     </Modal>
   );
@@ -97,25 +97,25 @@ function TicketView({ id, base, admin, onClose }) {
   return (
     <Modal open wide onClose={onClose} title={t ? `#${t.id} · ${t.subject}` : "Ticket"} testid="ticket-view-modal"
       footer={t && t.status !== "closed" ? (
-        <><Button icon={Lock} onClick={() => act("close")} disabled={busy} data-testid="ticket-close-btn">Close ticket</Button>
-          <Button variant="primary" icon={Send} loading={busy} disabled={!body.trim()} onClick={() => act("reply", { body })} data-testid="ticket-reply-btn">Reply</Button></>
-      ) : <Button onClick={onClose} data-testid="ticket-view-done">Close</Button>}>
+        <><Button icon={Lock} onClick={() => act("close")} disabled={busy} data-testid="ticket-close-btn">Fechar chamado</Button>
+          <Button variant="primary" icon={Send} loading={busy} disabled={!body.trim()} onClick={() => act("reply", { body })} data-testid="ticket-reply-btn">Responder</Button></>
+      ) : <Button onClick={onClose} data-testid="ticket-view-done">Fechar</Button>}>
       <div className="space-y-3 max-h-[55vh] overflow-y-auto pr-1" data-testid="ticket-messages">
         {(d?.messages || []).map((m) => (
-          <div key={m.id} data-testid={`ticket-message-${m.id}`} className={cx("rounded-lg p-3 border text-sm", m.from_admin ? "border-blue-500/30 bg-blue-500/5 ml-8" : "border-white/10 bg-white/[0.02] mr-8")}>
+          <div key={m.id} data-testid={`ticket-message-${m.id}`} className={cx("rounded-lg p-3 border text-sm", m.from_admin ? "border-orange-500/30 bg-orange-500/5 ml-8" : "border-white/10 bg-white/[0.02] mr-8")}>
             <div className="flex justify-between text-[11px] text-slate-400 mb-1 font-mono"><span>{m.from_admin ? (admin ? m.author_name : "Support") : m.author_name}</span><span>{fmt.dateTime(m.created_at)}</span></div>
             <div className="whitespace-pre-wrap text-slate-200">{m.body}</div>
           </div>
         ))}
       </div>
-      {t && t.status !== "closed" && <Textarea className="mt-3" rows={4} placeholder="Write a reply" value={body} onChange={(e) => setBody(e.target.value)} data-testid="ticket-reply-input" />}
+      {t && t.status !== "closed" && <Textarea className="mt-3" rows={4} placeholder="Escreva uma resposta" value={body} onChange={(e) => setBody(e.target.value)} data-testid="ticket-reply-input" />}
       {t?.status === "closed" && <p className="mt-3 text-xs text-slate-500" data-testid="ticket-closed-note">This ticket is closed.{!admin && " Open a new one if you need more help."}</p>}
     </Modal>
   );
 }
 
 /* ---------------- Advanced blocks (admin) ---------------- */
-const BLOCK_KINDS = [["ip", "IP address / range"], ["country", "Country"], ["asn", "Network (ASN)"], ["ua", "App / user agent"]];
+const BLOCK_KINDS = [["ip", "IP address / range"], ["country", "País"], ["asn", "Network (ASN)"], ["ua", "App / user agent"]];
 const BLOCK_HINT = { ip: "One IP or CIDR per line, e.g. 203.0.113.7 or 198.51.100.0/24", country: "Two-letter country codes, one per line, e.g. RU", asn: "AS numbers, one per line, e.g. 16509 or AS16509", ua: "Text found in the user agent, one per line (not case-sensitive)" };
 
 export function Blocks() {
@@ -137,23 +137,23 @@ export function Blocks() {
   const shown = rows.filter((r) => r.kind === kind);
   const cols = [
     { key: "value", label: "Blocked", render: (r) => <span className="font-mono text-slate-100" data-testid={`block-value-${r.id}`}>{r.value}</span> },
-    { key: "note", label: "Note", render: (r) => <span className="text-slate-400">{r.note || "—"}</span> },
+    { key: "note", label: "Observação", render: (r) => <span className="text-slate-400">{r.note || "—"}</span> },
     { key: "created_at", label: "Added", render: when },
   ];
   return (
     <div className="space-y-4 rise" data-testid="blocks-page">
-      <PageHead title="Blocks" sub="Refuse streams, playlists and boxes by IP, country, network or app — applied on every streaming server within seconds" />
+      <PageHead title="Bloqueios" sub="Recuse streams, playlists e aparelhos por IP, país, rede ou app — aplicado em todos os servidores de streaming em segundos" />
       <Card className="p-2"><Tabs testid="blocks-kind-tab" value={kind} onChange={setKind} tabs={BLOCK_KINDS.map(([k, l]) => [k, `${l} (${rows.filter((r) => r.kind === k).length})`])} /></Card>
       <div className="grid lg:grid-cols-[360px_1fr] gap-4">
         <Card className="p-5 space-y-3 self-start" data-testid="blocks-add-card">
-          <Field label="Add" hint={BLOCK_HINT[kind]}><Textarea rows={5} value={v.values} onChange={(e) => setV({ ...v, values: e.target.value })} data-testid="blocks-values-input" /></Field>
-          <Field label="Note (optional)"><Input value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} data-testid="blocks-note-input" /></Field>
-          <Button variant="primary" icon={Plus} loading={busy} disabled={!v.values.trim()} onClick={add} data-testid="blocks-add-btn">Block</Button>
+          <Field label="Adicionar" hint={BLOCK_HINT[kind]}><Textarea rows={5} value={v.values} onChange={(e) => setV({ ...v, values: e.target.value })} data-testid="blocks-values-input" /></Field>
+          <Field label="Observação (opcional)"><Input value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} data-testid="blocks-note-input" /></Field>
+          <Button variant="primary" icon={Plus} loading={busy} disabled={!v.values.trim()} onClick={add} data-testid="blocks-add-btn">Bloquear</Button>
         </Card>
         <Card><DataTable testid="blocks-table" rows={shown} columns={cols} loading={loading}
-          rowActions={(r) => <IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => setDel(r)} data-testid={`block-delete-${r.id}`} />} /></Card>
+          rowActions={(r) => <IconBtn icon={Trash2} tone="danger" title="Remover" onClick={() => setDel(r)} data-testid={`block-delete-${r.id}`} />} /></Card>
       </div>
-      <Confirm open={!!del} title="Remove this block?" message={del?.value} onCancel={() => setDel(null)} onConfirm={remove} />
+      <Confirm open={!!del} title="Remover este bloqueio?" message={del?.value} onCancel={() => setDel(null)} onConfirm={remove} />
     </div>
   );
 }
@@ -167,22 +167,22 @@ export function ResaleAlerts() {
     try { await api(`/admin/alerts/${r.id}/handled`, { method: "POST" }); toast("Marked as handled"); load(); } catch (e) { toast(e.message, "err"); }
   };
   const cols = [
-    { key: "created_at", label: "Time", render: when },
-    { key: "username", label: "Line", render: (r) => <span className="font-mono text-blue-300" data-testid={`alert-line-${r.id}`}>{r.username}</span> },
-    { key: "owner_name", label: "Reseller", render: (r) => <span className="font-mono">{r.owner_name || "—"}</span> },
-    { key: "reason", label: "Why", render: (r) => <span className="text-amber-200" data-testid={`alert-reason-${r.id}`}>{r.reason}</span> },
-    { key: "ips", label: "IPs / countries", className: "max-w-[320px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-400" title={(r.ips || []).join(", ")}>{(r.ips || []).length} IPs · {(r.countries || []).join(", ") || "—"}</span> },
-    { key: "line_enabled", label: "Line status", render: (r) => <Status value={r.line_enabled === false ? "disabled" : r.line_enabled == null ? "expired" : "active"} label={r.line_enabled == null ? "deleted" : undefined} /> },
+    { key: "created_at", label: "Hora", render: when },
+    { key: "username", label: "Linha", render: (r) => <span className="font-mono text-orange-300" data-testid={`alert-line-${r.id}`}>{r.username}</span> },
+    { key: "owner_name", label: "Revendedor", render: (r) => <span className="font-mono">{r.owner_name || "—"}</span> },
+    { key: "reason", label: "Motivo", render: (r) => <span className="text-amber-200" data-testid={`alert-reason-${r.id}`}>{r.reason}</span> },
+    { key: "ips", label: "IPs / países", className: "max-w-[320px] truncate", render: (r) => <span className="font-mono text-[11px] text-slate-400" title={(r.ips || []).join(", ")}>{(r.ips || []).length} IPs · {(r.countries || []).join(", ") || "—"}</span> },
+    { key: "line_enabled", label: "Situação da linha", render: (r) => <Status value={r.line_enabled === false ? "disabled" : r.line_enabled == null ? "expired" : "active"} label={r.line_enabled == null ? "deleted" : undefined} /> },
   ];
   return (
     <div className="space-y-4 rise" data-testid="alerts-page">
-      <PageHead title="Resale alerts" sub="Lines used from too many places at once. Alerts only — nothing is blocked automatically.">
-        <IconBtn icon={RefreshCw} title="Refresh" onClick={load} data-testid="alerts-refresh-btn" />
+      <PageHead title="Alertas de revenda" sub="Linhas usadas de muitos lugares ao mesmo tempo. Só alertas — nada é bloqueado automaticamente.">
+        <IconBtn icon={RefreshCw} title="Atualizar" onClick={load} data-testid="alerts-refresh-btn" />
       </PageHead>
       <Card>
-        <div className="p-3 border-b border-white/10"><Tabs testid="alerts-status-tab" value={status} onChange={setStatus} tabs={[["open", "To review"], ["handled", "Handled"], ["all", "All"]]} /></div>
+        <div className="p-3 border-b border-white/10"><Tabs testid="alerts-status-tab" value={status} onChange={setStatus} tabs={[["open", "Para revisar"], ["handled", "Handled"], ["all", "Tudo"]]} /></div>
         <DataTable testid="alerts-table" rows={rows} columns={cols} loading={loading}
-          rowActions={(r) => !r.handled && <IconBtn icon={Check} title="Mark as handled" onClick={() => done(r)} data-testid={`alert-handled-${r.id}`} />} />
+          rowActions={(r) => !r.handled && <IconBtn icon={Check} title="Marcar como tratado" onClick={() => done(r)} data-testid={`alert-handled-${r.id}`} />} />
       </Card>
     </div>
   );
@@ -212,8 +212,8 @@ export function Devices({ admin }) {
   const rows = data.rows || [];
   // XUI MAG / Enigma2 filters: reseller and status of the line
   const filters = [
-    ...(admin || branch.length > 1 ? [{ key: "owner_id", label: "All resellers", options: () => (admin ? [{ value: "none", label: "Admin" }, ...(lk.resellers || []).map((r) => ({ value: r.id, label: r.name }))] : branch) }] : []),
-    { key: "status", label: "Any status", options: [["active", "Active"], ["disabled", "Disabled"], ["expired", "Expired"], ["trial", "Trial"], ["expiring", "Expiring soon"]].map(([value, label]) => ({ value, label })) },
+    ...(admin || branch.length > 1 ? [{ key: "owner_id", label: "Todos os revendedores", options: () => (admin ? [{ value: "none", label: "Admin" }, ...(lk.resellers || []).map((r) => ({ value: r.id, label: r.name }))] : branch) }] : []),
+    { key: "status", label: "Qualquer situação", options: [["active", "Ativo"], ["disabled", "Desativado"], ["expired", "Expirado"], ["trial", "Trial"], ["expiring", "Expiring soon"]].map(([value, label]) => ({ value, label })) },
   ];
   const [edit, setEdit] = useState(null);
   useEffect(() => { if (add) setEdit({ kind }); }, [add]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -223,31 +223,31 @@ export function Devices({ admin }) {
     setDel(null);
   };
   const cols = [
-    { key: "mac", label: "MAC address", render: (r) => <span className="font-mono text-slate-100" data-testid={`device-mac-${r.id}`}>{r.mac}</span> },
-    { key: "username", label: "Line", render: (r) => <span className="font-mono text-blue-300">{r.username}</span> },
-    ...(admin ? [{ key: "owner_name", label: "Reseller", render: (r) => <span className="font-mono">{r.owner_name || "—"}</span> }] : []),
+    { key: "mac", label: "Endereço MAC", render: (r) => <span className="font-mono text-slate-100" data-testid={`device-mac-${r.id}`}>{r.mac}</span> },
+    { key: "username", label: "Linha", render: (r) => <span className="font-mono text-orange-300">{r.username}</span> },
+    ...(admin ? [{ key: "owner_name", label: "Revendedor", render: (r) => <span className="font-mono">{r.owner_name || "—"}</span> }] : []),
     ...(kind === "mag" ? [{ key: "stb_type", label: "Model", render: (r) => <span className="text-slate-400">{r.stb_type || "—"}</span> }] : []),
-    { key: "expires_at", label: "Expires", render: (r) => <span className="font-mono text-slate-400" data-testid={`device-expires-${r.id}`}>{r.expires_at ? fmt.expiry(r.expires_at) : "Never"}</span> },
+    { key: "expires_at", label: "Expira em", render: (r) => <span className="font-mono text-slate-400" data-testid={`device-expires-${r.id}`}>{r.expires_at ? fmt.expiry(r.expires_at) : "Never"}</span> },
     { key: "last_seen", label: "Last seen", render: (r) => <span className="font-mono text-slate-400">{fmt.dateTime(r.last_seen)}</span> },
-    { key: "enabled", label: "Status", render: (r) => <Status value={r.enabled ? (r.expires_at && new Date(r.expires_at) < new Date() ? "expired" : "active") : "disabled"} testid={`device-status-${r.id}`} /> },
+    { key: "enabled", label: "Situação", render: (r) => <Status value={r.enabled ? (r.expires_at && new Date(r.expires_at) < new Date() ? "expired" : "active") : "disabled"} testid={`device-status-${r.id}`} /> },
   ];
   return (
     <div className="space-y-4 rise" data-testid="devices-page">
-      <PageHead title="MAG & Enigma2" sub="Boxes are linked to a line by their MAC address, like in XUI">
-        <Button variant="primary" icon={Plus} onClick={() => setEdit({ kind })} data-testid="device-add-btn">Add a box</Button>
+      <PageHead title="MAG & Enigma2" sub="Os aparelhos são vinculados a uma linha pelo endereço MAC, como no XUI">
+        <Button variant="primary" icon={Plus} onClick={() => setEdit({ kind })} data-testid="device-add-btn">Adicionar um aparelho</Button>
       </PageHead>
       <Card>
         <div className="flex flex-wrap items-center gap-2 p-3 border-b border-white/10">
           <Tabs testid="devices-kind-tab" value={kind} onChange={(k) => { setKind(k); setPage(1); }} tabs={[["mag", "MAG"], ["enigma2", "Enigma2"]]} />
-          <Input className="w-56" placeholder="MAC, line, model, IP…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} data-testid="devices-search-input" />
+          <Input className="w-56" placeholder="MAC, linha, modelo, IP…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} data-testid="devices-search-input" />
           {filters.map((f) => <FilterControl key={f.key} f={f} fv={fv} set={(x) => { setFv({ ...fv, ...x }); setPage(1); }} />)}
         </div>
         <DataTable testid="devices-table" rows={rows} columns={cols} loading={loading}
-          rowActions={(r) => <><IconBtn icon={Pencil} title="Edit" onClick={() => setEdit(r)} data-testid={`device-edit-${r.id}`} /><IconBtn icon={Trash2} tone="danger" title="Remove" onClick={() => setDel(r)} data-testid={`device-delete-${r.id}`} /></>} />
+          rowActions={(r) => <><IconBtn icon={Pencil} title="Editar" onClick={() => setEdit(r)} data-testid={`device-edit-${r.id}`} /><IconBtn icon={Trash2} tone="danger" title="Remover" onClick={() => setDel(r)} data-testid={`device-delete-${r.id}`} /></>} />
         <Pager total={data.total || 0} page={page} per={per} setPage={setPage} setPer={setPer} testid="devices" />
       </Card>
       {edit && <DeviceForm base={base} admin={admin} value={edit} onClose={() => setEdit(null)} onDone={() => { setEdit(null); load(); }} />}
-      <Confirm open={!!del} title="Remove this box?" message={`${del?.mac} — the line itself is kept.`} onCancel={() => setDel(null)} onConfirm={remove} />
+      <Confirm open={!!del} title="Remover este aparelho?" message={`${del?.mac} — the line itself is kept.`} onCancel={() => setDel(null)} onConfirm={remove} />
     </div>
   );
 }
@@ -268,21 +268,21 @@ function DeviceForm({ base, admin, value, onClose, onDone }) {
   };
   return (
     <Modal open onClose={onClose} title={isNew ? `Add ${v.kind === "mag" ? "a MAG" : "an Enigma2"} box` : "Edit box"} testid="device-form-modal"
-      footer={<><Button onClick={onClose} data-testid="device-form-cancel">Cancel</Button><Button variant="primary" loading={busy} onClick={save} data-testid="device-form-save">Save</Button></>}>
+      footer={<><Button onClick={onClose} data-testid="device-form-cancel">Cancelar</Button><Button variant="primary" loading={busy} onClick={save} data-testid="device-form-save">Salvar</Button></>}>
       <div className="space-y-3">
-        <Field label="MAC address" hint="e.g. 00:1A:79:12:34:56"><Input value={v.mac || ""} onChange={(e) => set("mac", e.target.value)} data-testid="device-form-mac" /></Field>
+        <Field label="Endereço MAC" hint="e.g. 00:1A:79:12:34:56"><Input value={v.mac || ""} onChange={(e) => set("mac", e.target.value)} data-testid="device-form-mac" /></Field>
         {isNew && <>
-          <Field label="Line">
+          <Field label="Linha">
             <Select value={v.mode} onChange={(e) => set("mode", e.target.value)} data-testid="device-form-mode"
-              options={[{ value: "package", label: "Create a new line from a package" }, { value: "line", label: "Use an existing line (ID)" }]} />
+              options={[{ value: "package", label: "Criar uma linha nova a partir de um pacote" }, { value: "line", label: "Usar uma linha existente (ID)" }]} />
           </Field>
           {v.mode === "package"
-            ? <Field label="Package"><Select value={v.package_id || ""} placeholder="Choose a package" onChange={(e) => set("package_id", e.target.value)} data-testid="device-form-package"
+            ? <Field label="Pacote"><Select value={v.package_id || ""} placeholder="Escolha um pacote" onChange={(e) => set("package_id", e.target.value)} data-testid="device-form-package"
                 options={(Array.isArray(pk) ? pk : []).map((p) => ({ value: p.id, label: p.credit_cost != null && !admin ? `${p.name} · ${p.credit_cost} credits` : p.name }))} /></Field>
-            : <Field label="Line ID"><Input type="number" value={v.line_id || ""} onChange={(e) => set("line_id", e.target.value)} data-testid="device-form-line-id" /></Field>}
+            : <Field label="ID da linha"><Input type="number" value={v.line_id || ""} onChange={(e) => set("line_id", e.target.value)} data-testid="device-form-line-id" /></Field>}
         </>}
-        {(v.kind === "mag") && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-blue-500" checked={!!v.lock_device} onChange={(e) => set("lock_device", e.target.checked)} data-testid="device-form-lock" />Lock to this box (serial number and device ID)</label>}
-        {!isNew && v.bound && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-blue-500" checked={!!v.reset} onChange={(e) => set("reset", e.target.checked)} data-testid="device-form-reset" />Forget the box identity (to replace a broken box)</label>}
+        {(v.kind === "mag") && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-orange-500" checked={!!v.lock_device} onChange={(e) => set("lock_device", e.target.checked)} data-testid="device-form-lock" />Travar a este aparelho (número de série e ID do dispositivo)</label>}
+        {!isNew && v.bound && <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-orange-500" checked={!!v.reset} onChange={(e) => set("reset", e.target.checked)} data-testid="device-form-reset" />Esquecer a identidade do aparelho (para trocar um aparelho defeituoso)</label>}
       </div>
     </Modal>
   );
@@ -303,7 +303,7 @@ export function RefundBtn({ line, base, onDone }) {
   };
   return (
     <>
-      <IconBtn icon={Undo2} title="Refund & delete" tone="danger" data-testid={`refund-line-${line.id}`} onClick={ask} />
+      <IconBtn icon={Undo2} title="Estornar e excluir" tone="danger" data-testid={`refund-line-${line.id}`} onClick={ask} />
       <Confirm open={!!q} busy={busy} title={`Refund & delete ${line.username}?`} onCancel={() => setQ(null)} onConfirm={go}
         message={q && <span data-testid="refund-quote">{fmt.credits(q.paid)} credits paid, {q.used} month(s) started → <b className="text-emerald-300">{fmt.credits(q.refund)} credits</b> go back to the reseller. The line is deleted. Refunds are possible within {q.days} days of the purchase.</span>} />
     </>
