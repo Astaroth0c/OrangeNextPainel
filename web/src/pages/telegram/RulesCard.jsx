@@ -4,13 +4,13 @@ import { Button, Card, Toggle, cx } from "../../ui";
 import { CardHead, NumIn } from "./bits";
 
 const RULES = [
-  { k: "offline", icon: ServerCrash, title: "Server offline", text: (n) => <>No report from the server for{n("after_s", 20, 3600)}seconds</> },
-  { k: "engine", icon: RotateCcw, title: "Engine restart or reboot", text: () => "Most channels reconnect at once, or the server reboots. A seamless engine switch is not reported." },
+  { k: "offline", icon: ServerCrash, title: "Servidor offline", text: (n) => <>No report from the server for{n("after_s", 20, 3600)}seconds</> },
+  { k: "engine", icon: RotateCcw, title: "Reinício da engine ou reboot", text: () => "Most channels reconnect at once, or the server reboots. A seamless engine switch is not reported." },
   { k: "cpu", icon: Cpu, title: "High CPU", live: "cpu", text: (n) => <>CPU at{n("pct", 50, 99)}% or more for{n("for_min", 0, 120)}min</> },
   { k: "ram", icon: MemoryStick, title: "High RAM", live: "ram", text: (n) => <>RAM used at{n("pct", 50, 99)}% or more for{n("for_min", 0, 120)}min</> },
   { k: "disk", icon: HardDrive, title: "Disk almost full", live: "disk", text: (n) => <>Disk used at{n("pct", 50, 99)}% or more</> },
-  { k: "channel_down", icon: Tv, title: "Channel down", text: () => "A monitored channel running on this server stays down (delay set in Channels)" },
-  { k: "channel_flap", icon: Radio, title: "Channel restarting often", text: () => "A monitored channel on this server cuts too often (limit set in Channels)" },
+  { k: "channel_down", icon: Tv, title: "Canal fora do ar", text: () => "A monitored channel running on this server stays down (delay set in Channels)" },
+  { k: "channel_flap", icon: Radio, title: "Canal reiniciando com frequência", text: () => "A monitored channel on this server cuts too often (limit set in Channels)" },
 ];
 const ROLE = { main: "Main", lb: "LB", proxy: "Proxy" };
 
@@ -28,14 +28,14 @@ export function RulesCard({ cfg, setCfg, servers }) {
   const toAll = () => setCfg({ ...cfg, defaults: rules, servers: {} });
   return (
     <Card data-testid="tg-rules-card">
-      <CardHead icon={Server} title="Server alerts" sub="Choose what to watch on each server: Main, load balancers and proxies">
-        {custom && <Button onClick={reset} data-testid="tg-rules-reset-btn">Use the default rules</Button>}
-        {sel !== "defaults" && <Button onClick={toAll} data-testid="tg-rules-all-btn">Apply to every server</Button>}
+      <CardHead icon={Server} title="Alertas do servidor" sub="Escolha o que observar em cada servidor: principal, balanceadores e proxies">
+        {custom && <Button onClick={reset} data-testid="tg-rules-reset-btn">Usar as regras padrão</Button>}
+        {sel !== "defaults" && <Button onClick={toAll} data-testid="tg-rules-all-btn">Aplicar a todos os servidores</Button>}
       </CardHead>
       <div className="grid md:grid-cols-[200px_1fr]">
         <ServerList servers={servers} cfg={cfg} sel={sel} setSel={setSel} />
         <div className="divide-y divide-white/5" data-testid="tg-rules-list">
-          {sel !== "defaults" && !custom && <p className="px-5 py-2.5 text-[11px] text-slate-500" data-testid="tg-rules-default-note">This server follows the default rules. Change anything below to give it its own.</p>}
+          {sel !== "defaults" && !custom && <p className="px-5 py-2.5 text-[11px] text-slate-500" data-testid="tg-rules-default-note">Este servidor segue as regras padrão. Mude algo abaixo para dar regras próprias a ele.</p>}
           {RULES.map((r) => <RuleRow key={r.k} def={r} rule={rules[r.k]} live={srv?.live?.[r.live]} put={(f, v) => put(r.k, f, v)} />)}
         </div>
       </div>

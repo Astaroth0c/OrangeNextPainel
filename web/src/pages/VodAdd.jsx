@@ -32,8 +32,8 @@ export function CategoryPick({ kind, value, set, lookups, reload, testid = "fiel
   const list = [...(lookups.categories || []).filter((c) => c.kind === kind), ...added.filter((a) => !(lookups.categories || []).some((c) => c.id === a.id))];
   return (
     <div className="space-y-1.5">
-      <Select value={value ?? ""} placeholder="No category" options={opts(list)} onChange={(e) => set(e.target.value === "" ? null : Number(e.target.value))} data-testid={testid} />
-      <NewInline label="New category" testid={testid} create={async (name) => { const c = await api("/admin/categories", { method: "POST", body: { kind, name } }); setAdded((a) => [...a, c]); set(c.id); reload?.(); }} />
+      <Select value={value ?? ""} placeholder="Sem categoria" options={opts(list)} onChange={(e) => set(e.target.value === "" ? null : Number(e.target.value))} data-testid={testid} />
+      <NewInline label="Nova categoria" testid={testid} create={async (name) => { const c = await api("/admin/categories", { method: "POST", body: { kind, name } }); setAdded((a) => [...a, c]); set(c.id); reload?.(); }} />
     </div>
   );
 }
@@ -50,9 +50,9 @@ export function BouquetsPick({ res, id, value, set, lookups, reload }) {
         {list.map((b) => { const on = cur.includes(b.id); return (
           <button type="button" key={b.id} onClick={() => set(on ? cur.filter((x) => x !== b.id) : [...cur, b.id])} data-testid={`field-bouquet_ids-opt-${b.id}`}
             className={cx("px-2 py-0.5 rounded text-[11px] border transition-colors", on ? "bg-orange-600/25 border-orange-500/50 text-orange-200" : "border-white/10 text-slate-400 hover:text-slate-200")}>{b.name}</button>); })}
-        {!list.length && <span className="text-[11px] text-slate-500">No bouquet yet</span>}
+        {!list.length && <span className="text-[11px] text-slate-500">Nenhum bouquet ainda</span>}
       </div>
-      <NewInline label="New bouquet" testid="field-bouquet_ids" create={async (name) => { const b = await api("/admin/bouquets", { method: "POST", body: { name } }); setAdded((a) => [...a, b]); set([...cur, b.id]); reload?.(); }} />
+      <NewInline label="Novo bouquet" testid="field-bouquet_ids" create={async (name) => { const b = await api("/admin/bouquets", { method: "POST", body: { name } }); setAdded((a) => [...a, b]); set([...cur, b.id]); reload?.(); }} />
     </div>
   );
 }
@@ -77,7 +77,7 @@ export function ContainerPick({ form, set, options }) {
   }, [form.container, form.source, form.server_id]);
   return (
     <div className="space-y-1">
-      <Select value={form.container || "auto"} options={[{ value: "auto", label: "Auto (read from the file / link)" }, ...options]} onChange={(e) => set("container", e.target.value)} data-testid="field-container" />
+      <Select value={form.container || "auto"} options={[{ value: "auto", label: "Automático (lido do arquivo / link)" }, ...options]} onChange={(e) => set("container", e.target.value)} data-testid="field-container" />
       {det && <p className="text-[11px] text-slate-400" data-testid="container-detected">{det.busy ? "Reading the file…" : <>Detected: <b className="font-mono uppercase text-emerald-300">{det.container}</b> ({HOW[det.how] || det.how})</>}</p>}
     </div>
   );
@@ -95,7 +95,7 @@ function CatMode({ label, kind, value, set, lookups, testid }) {
   return (
     <div className="space-y-1"><div className="text-[11px] text-slate-400">{label}</div>
       <Select value={String(value)} onChange={(e) => set(e.target.value === "group" || e.target.value === "none" ? e.target.value : Number(e.target.value))} data-testid={testid}
-        options={[{ value: "group", label: "From the list's groups (created if missing)" }, { value: "none", label: "No category" }, ...opts((lookups.categories || []).filter((c) => c.kind === kind))]} />
+        options={[{ value: "group", label: "Dos grupos da lista (criados se não existirem)" }, { value: "none", label: "Sem categoria" }, ...opts((lookups.categories || []).filter((c) => c.kind === kind))]} />
     </div>
   );
 }
@@ -136,28 +136,28 @@ export function M3uImport({ lookups, onDone, trigger }) {
     setBusy(false);
   };
   const cols = [
-    { key: "kind", label: "Type", render: (r) => <span className={r.kind === "movie" ? "text-sky-300" : "text-violet-300"}>{r.kind === "movie" ? "Movie" : "Episode"}</span> },
-    { key: "name", label: "Title", render: (r) => (r.kind === "movie" ? `${r.name}${r.year ? ` (${r.year})` : ""}` : `${r.series} · S${String(r.season).padStart(2, "0")}E${String(r.episode).padStart(2, "0")}`) },
-    { key: "group", label: "Group" },
+    { key: "kind", label: "Tipo", render: (r) => <span className={r.kind === "movie" ? "text-sky-300" : "text-violet-300"}>{r.kind === "movie" ? "Movie" : "Episode"}</span> },
+    { key: "name", label: "Título", render: (r) => (r.kind === "movie" ? `${r.name}${r.year ? ` (${r.year})` : ""}` : `${r.series} · S${String(r.season).padStart(2, "0")}E${String(r.episode).padStart(2, "0")}`) },
+    { key: "group", label: "Grupo" },
     { key: "exists", label: "", render: (r) => (r.exists ? <span className="text-amber-300 text-[11px]">already here</span> : "") },
   ];
   return (
     <>
-      <Button icon={Upload} onClick={() => { setOpen(true); reset(); }} data-testid="m3u-import-btn">Import M3U</Button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Import movies and series from an M3U list" wide testid="m3u-import-modal"
+      <Button icon={Upload} onClick={() => { setOpen(true); reset(); }} data-testid="m3u-import-btn">Importar M3U</Button>
+      <Modal open={open} onClose={() => setOpen(false)} title="Importar filmes e séries de uma lista M3U" wide testid="m3u-import-modal"
         footer={<>
-          <Button onClick={() => setOpen(false)} data-testid="m3u-close-btn">Close</Button>
-          {!pv && <Button variant="primary" loading={busy} onClick={preview} disabled={src === "url" ? !url.trim() : !text.trim()} data-testid="m3u-preview-btn">Read the list</Button>}
+          <Button onClick={() => setOpen(false)} data-testid="m3u-close-btn">Fechar</Button>
+          {!pv && <Button variant="primary" loading={busy} onClick={preview} disabled={src === "url" ? !url.trim() : !text.trim()} data-testid="m3u-preview-btn">Ler a lista</Button>}
           {pv && !done && <Button variant="primary" loading={busy} onClick={run} disabled={!sel.length} data-testid="m3u-run-btn">Import {sel.length} item(s)</Button>}
         </>}>
         {!pv && <div className="space-y-3">
           <Tabs testid="m3u-src" value={src} onChange={setSrc} tabs={[["url", "From a URL"], ["text", "Paste the list"]]} />
           {src === "url" ? <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="http://provider.example/get.php?username=…&type=m3u_plus" data-testid="m3u-url-input" />
             : <Textarea rows={10} value={text} onChange={(e) => setText(e.target.value)} placeholder="#EXTM3U&#10;#EXTINF:-1 tvg-logo=&quot;…&quot; group-title=&quot;Action&quot;,Movie (2020)&#10;https://…/movie.mp4" data-testid="m3u-text-input" />}
-          <p className="text-[11px] text-slate-500">Movies and episodes (names with S01E02) are detected; live channels are skipped. Nothing is added before you choose.</p>
+          <p className="text-[11px] text-slate-500">Filmes e episódios (nomes com S01E02) são detectados; canais ao vivo são ignorados. Nada é adicionado antes de você escolher.</p>
         </div>}
         {pv && done && <div className="space-y-2 text-xs" data-testid="m3u-result">
-          <p className="text-emerald-300 font-semibold">Import done</p>
+          <p className="text-emerald-300 font-semibold">Importação concluída</p>
           <p>{done.movies_added} movie(s) added{done.movies_skipped ? `, ${done.movies_skipped} already there` : ""} · {done.episodes_added} episode(s) added in {done.series_touched} series ({done.series_created} new){done.episodes_skipped ? `, ${done.episodes_skipped} already there` : ""}</p>
           {done.categories_created > 0 && <p>{done.categories_created} categor{done.categories_created > 1 ? "ies" : "y"} created from the groups</p>}
           {done.tmdb_queued > 0 && <p className="text-slate-400">TMDB info is being added in the background ({done.tmdb_queued} title(s), about 4 per second).</p>}
@@ -165,20 +165,20 @@ export function M3uImport({ lookups, onDone, trigger }) {
         {pv && !done && <div className="space-y-3">
           <p className="text-xs text-slate-300" data-testid="m3u-summary">{pv.movies} movie(s), {pv.episodes} episode(s) in {pv.series} series{pv.existing ? ` · ${pv.existing} already here (not ticked)` : ""}{pv.skipped_live ? ` · ${pv.skipped_live} live channel(s) skipped` : ""}</p>
           <div className="grid sm:grid-cols-2 gap-3">
-            <CatMode label="Movies go in" kind="movie" value={o.movie_category} set={(v) => setO({ ...o, movie_category: v })} lookups={lookups} testid="m3u-movie-category" />
-            <CatMode label="Series go in" kind="series" value={o.series_category} set={(v) => setO({ ...o, series_category: v })} lookups={lookups} testid="m3u-series-category" />
+            <CatMode label="Filmes vão para" kind="movie" value={o.movie_category} set={(v) => setO({ ...o, movie_category: v })} lookups={lookups} testid="m3u-movie-category" />
+            <CatMode label="Séries vão para" kind="series" value={o.series_category} set={(v) => setO({ ...o, series_category: v })} lookups={lookups} testid="m3u-series-category" />
           </div>
-          <div className="space-y-1"><div className="text-[11px] text-slate-400">Also add them to these bouquets</div>
+          <div className="space-y-1"><div className="text-[11px] text-slate-400">Adicioná-los também a estes bouquets</div>
             <div className="flex flex-wrap gap-1.5">{(lookups.bouquets || []).map((b) => { const on = o.bouquet_ids.includes(b.id); return (
               <button type="button" key={b.id} onClick={() => setO({ ...o, bouquet_ids: on ? o.bouquet_ids.filter((x) => x !== b.id) : [...o.bouquet_ids, b.id] })} data-testid={`m3u-bouquet-${b.id}`}
                 className={cx("px-2 py-0.5 rounded text-[11px] border", on ? "bg-orange-600/25 border-orange-500/50 text-orange-200" : "border-white/10 text-slate-400")}>{b.name}</button>); })}</div></div>
-          <div className="space-y-1"><div className="text-[11px] text-slate-400">Delivered by (none ticked: the main server)</div>
+          <div className="space-y-1"><div className="text-[11px] text-slate-400">Entregue por (nada marcado: o servidor principal)</div>
             <ServerChips servers={lookups.servers} value={o.server_ids} onChange={(x) => setO({ ...o, server_ids: x })} testid="m3u-servers" /></div>
-          <Toggle checked={o.tmdb} onChange={(v) => setO({ ...o, tmdb: v })} label="Add the TMDB info (poster, plot, cast, seasons...)" testid="m3u-tmdb-toggle" />
+          <Toggle checked={o.tmdb} onChange={(v) => setO({ ...o, tmdb: v })} label="Adicionar as informações do TMDB (pôster, sinopse, elenco, temporadas...)" testid="m3u-tmdb-toggle" />
           <div className="flex items-center gap-2">
-            <Tabs testid="m3u-kind" value={kind} onChange={(k) => { setKind(k); setPage(1); }} tabs={[["all", "All"], ["movie", "Movies"], ["episode", "Episodes"]]} />
-            <Button className="h-7" onClick={() => setSel([...new Set([...sel, ...shown.map((x) => x.id)])])} data-testid="m3u-select-all">Tick all shown</Button>
-            <Button className="h-7" onClick={() => setSel(sel.filter((id) => !shown.some((x) => x.id === id)))} data-testid="m3u-select-none">Untick all shown</Button>
+            <Tabs testid="m3u-kind" value={kind} onChange={(k) => { setKind(k); setPage(1); }} tabs={[["all", "Tudo"], ["movie", "Filmes"], ["episode", "Episódios"]]} />
+            <Button className="h-7" onClick={() => setSel([...new Set([...sel, ...shown.map((x) => x.id)])])} data-testid="m3u-select-all">Marcar todos os exibidos</Button>
+            <Button className="h-7" onClick={() => setSel(sel.filter((id) => !shown.some((x) => x.id === id)))} data-testid="m3u-select-none">Desmarcar todos os exibidos</Button>
             <span className="text-[11px] text-slate-400 font-mono" data-testid="m3u-selected">{sel.length} ticked</span>
           </div>
           <DataTable rows={shown.slice((page - 1) * per, page * per)} columns={cols} sel={sel} setSel={(next) => {
@@ -242,30 +242,30 @@ export function SeasonAdd({ series, lookups, reload }) {
   const dup = new Set(rows.filter((r) => r.on).map((r) => Number(r.episode)).filter((n, i, a) => a.indexOf(n) !== i));
   return (
     <>
-      <Button icon={ListPlus} onClick={() => setOpen(true)} data-testid="season-add-btn">Add a season</Button>
+      <Button icon={ListPlus} onClick={() => setOpen(true)} data-testid="season-add-btn">Adicionar uma temporada</Button>
       <Modal open={open} onClose={() => setOpen(false)} title={`${series.name}: add a whole season`} wide testid="season-add-modal"
-        footer={<><Button onClick={() => setOpen(false)}>Cancel</Button>
+        footer={<><Button onClick={() => setOpen(false)}>Cancelar</Button>
           <Button variant="primary" loading={busy} disabled={!rows.some((r) => r.on) || dup.size > 0} onClick={add} data-testid="season-add-run">Add {rows.filter((r) => r.on).length} episode(s)</Button></>}>
         <div className="space-y-3">
           <div className="flex flex-wrap items-end gap-3">
-            <div className="space-y-1"><div className="text-[11px] text-slate-400">Season</div><Input type="number" min="0" className="w-24" value={season} onChange={(e) => setSeason(e.target.value)} data-testid="season-number" /></div>
-            <Tabs testid="season-src" value={src} onChange={(s) => { setSrc(s); setRows([]); }} tabs={[["folder", "Server folder", FolderOpen], ["links", "Links"]]} />
+            <div className="space-y-1"><div className="text-[11px] text-slate-400">Temporada</div><Input type="number" min="0" className="w-24" value={season} onChange={(e) => setSeason(e.target.value)} data-testid="season-number" /></div>
+            <Tabs testid="season-src" value={src} onChange={(s) => { setSrc(s); setRows([]); }} tabs={[["folder", "Pasta do servidor", FolderOpen], ["links", "Links"]]} />
           </div>
           {src === "folder" ? <div className="flex flex-wrap items-center gap-2">
-            <div className="w-48"><Select value={server} placeholder="Server" options={opts(lookups.servers)} onChange={(e) => setServer(e.target.value)} data-testid="season-server" /></div>
-            <Input className="flex-1 min-w-[16rem]" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/home/series/Show/Season 1" data-testid="season-path" />
-            <Button icon={FolderOpen} onClick={() => setBrowse(true)} data-testid="season-browse-btn">Browse</Button>
-            <Button loading={busy} disabled={!server || !path} onClick={() => listFiles()} data-testid="season-list-btn">List the files</Button>
+            <div className="w-48"><Select value={server} placeholder="Servidor" options={opts(lookups.servers)} onChange={(e) => setServer(e.target.value)} data-testid="season-server" /></div>
+            <Input className="flex-1 min-w-[16rem]" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/home/series/Serie/Temporada 1" data-testid="season-path" />
+            <Button icon={FolderOpen} onClick={() => setBrowse(true)} data-testid="season-browse-btn">Procurar</Button>
+            <Button loading={busy} disabled={!server || !path} onClick={() => listFiles()} data-testid="season-list-btn">Listar os arquivos</Button>
           </div> : <div className="space-y-2">
-            <Textarea rows={6} value={links} onChange={(e) => setLinks(e.target.value)} placeholder="One link per line, in episode order" data-testid="season-links" />
-            <div className="space-y-1"><div className="text-[11px] text-slate-400">Delivered by (none ticked: the main server)</div>
+            <Textarea rows={6} value={links} onChange={(e) => setLinks(e.target.value)} placeholder="Um link por linha, na ordem dos episódios" data-testid="season-links" />
+            <div className="space-y-1"><div className="text-[11px] text-slate-400">Entregue por (nada marcado: o servidor principal)</div>
               <ServerChips servers={lookups.servers} value={servers} onChange={setServers} testid="season-servers" /></div>
-            <Button onClick={useLinks} data-testid="season-links-btn">Use these links</Button>
+            <Button onClick={useLinks} data-testid="season-links-btn">Usar estes links</Button>
           </div>}
           <FileBrowser open={browse} onClose={() => setBrowse(false)} mode="folder" servers={lookups.servers} server={server ? Number(server) : null} path={path}
             onPick={({ server_id, path: p }) => { setServer(String(server_id)); setPath(p); listFiles(server_id, p); }} />
           {rows.length > 0 && <div className="max-h-[45vh] overflow-auto rounded-md border border-white/10" data-testid="season-rows">
-            <table className="w-full text-xs"><thead><tr className="text-[10px] uppercase text-slate-500"><th className="p-2 w-8"></th><th className="p-2 w-20 text-left">Episode</th><th className="p-2 text-left">File / link</th><th className="p-2 text-left w-64">Title (empty = TMDB)</th></tr></thead>
+            <table className="w-full text-xs"><thead><tr className="text-[10px] uppercase text-slate-500"><th className="p-2 w-8"></th><th className="p-2 w-20 text-left">Episódio</th><th className="p-2 text-left">File / link</th><th className="p-2 text-left w-64">Título (vazio = TMDB)</th></tr></thead>
               <tbody>{rows.map((r) => (
                 <tr key={r.id} className={cx("border-t border-white/5", !r.on && "opacity-40")}>
                   <td className="p-2"><input type="checkbox" checked={r.on} onChange={(e) => upd(r.id, { on: e.target.checked })} data-testid={`season-row-on-${r.id}`} /></td>
@@ -275,10 +275,10 @@ export function SeasonAdd({ series, lookups, reload }) {
                 </tr>))}</tbody></table>
           </div>}
           {dup.size > 0 && <p className="text-[11px] text-rose-300">Two ticked files have the same episode number: {[...dup].join(", ")}</p>}
-          <Toggle checked={tmdb} onChange={setTmdb} label="Then add the TMDB info (titles, plots, images)" testid="season-tmdb-toggle" />
+          <Toggle checked={tmdb} onChange={setTmdb} label="Depois adicionar as informações do TMDB (títulos, sinopses, imagens)" testid="season-tmdb-toggle" />
           <div className="flex flex-wrap gap-4">
-            <Toggle checked={naming.name_series} onChange={(x) => setNaming({ ...naming, name_series: x })} label="Add the series name to the titles" testid="season-name-series" />
-            <Toggle checked={naming.name_number} onChange={(x) => setNaming({ ...naming, name_number: x })} label="Add the episode number (S01E05)" testid="season-name-number" />
+            <Toggle checked={naming.name_series} onChange={(x) => setNaming({ ...naming, name_series: x })} label="Adicionar o nome da série aos títulos" testid="season-name-series" />
+            <Toggle checked={naming.name_number} onChange={(x) => setNaming({ ...naming, name_number: x })} label="Adicionar o número do episódio (S01E05)" testid="season-name-number" />
           </div>
           {(naming.name_series || naming.name_number) && <p className="text-[11px] text-slate-500" data-testid="season-name-example">Example: {[naming.name_series && series.name, naming.name_number && `S${String(season).padStart(2, "0")}E01`].filter(Boolean).join(" - ")} - Episode title</p>}
         </div>

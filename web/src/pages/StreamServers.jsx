@@ -68,7 +68,7 @@ export function ServerTree({ value, set, lookups }) {
               <span className="text-xs font-medium sm:w-40 truncate">{name(id)}</span>
               <span className="text-[11px] text-slate-500 shrink-0">takes the stream from</span>
               <div className="sm:w-56">
-                <Select data-testid={`tree-parent-${id}`} value={parentOf(value, id) || ""} placeholder="The source directly"
+                <Select data-testid={`tree-parent-${id}`} value={parentOf(value, id) || ""} placeholder="A fonte diretamente"
                   onChange={(e) => setParent(id, e.target.value)}
                   options={sel.filter((x) => !blocked.has(x)).map((x) => ({ value: x, label: name(x) }))} />
               </div>
@@ -77,13 +77,13 @@ export function ServerTree({ value, set, lookups }) {
         })}
       </div>
       <div className="rounded-md bg-black/20 px-3 py-2 space-y-1" data-testid="tree-preview">
-        <div className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-300"><Radio className="w-3 h-3" />Source</div>
+        <div className="flex items-center gap-1.5 text-[11px] font-mono text-emerald-300"><Radio className="w-3 h-3" />Fonte</div>
         {roots.map((id) => branch(id, 1))}
       </div>
       {anyParent && (
         <div className="space-y-1">
-          <Toggle testid="field-tree_fallback" checked={!!value.tree_fallback} onChange={(x) => set("tree_fallback", x)} label="If the parent server fails, take the source directly" />
-          <p className="text-[10px] text-slate-500">Must be on for the fallback to work. Off: the channel stops on that server until its parent is back. When the parent works again, the server goes back to it by itself.</p>
+          <Toggle testid="field-tree_fallback" checked={!!value.tree_fallback} onChange={(x) => set("tree_fallback", x)} label="Se o servidor principal falhar, buscar a fonte diretamente" />
+          <p className="text-[10px] text-slate-500">Precisa estar ligado para o fallback funcionar. Desligado: o canal para naquele servidor até o principal voltar. Quando o principal volta, o servidor retorna a ele sozinho.</p>
         </div>
       )}
     </div>
@@ -101,23 +101,23 @@ export function TimeshiftField({ value, set, lookups }) {
   };
   return (
     <div className="space-y-3" data-testid="timeshift-field">
-      <Toggle testid="field-tv_archive" checked={on} onChange={enable} label="Record this channel for timeshift (catch-up)" />
+      <Toggle testid="field-tv_archive" checked={on} onChange={enable} label="Gravar este canal para timeshift (catch-up)" />
       {on && (
         <div className="grid sm:grid-cols-2 gap-3">
           <div className="space-y-1">
-            <span className="text-[11px] text-slate-400">Keep recordings for (days) *</span>
-            <Input data-testid="field-tv_archive_days" type="number" min="1" max="365" value={value.tv_archive_days || ""} placeholder="e.g. 3"
+            <span className="text-[11px] text-slate-400">Manter gravações por (dias) *</span>
+            <Input data-testid="field-tv_archive_days" type="number" min="1" max="365" value={value.tv_archive_days || ""} placeholder="ex.: 3"
               onChange={(e) => set("tv_archive_days", e.target.value === "" ? 0 : Number(e.target.value))} />
           </div>
           <div className="space-y-1">
-            <span className="text-[11px] text-slate-400">Recorded on</span>
-            <Select data-testid="field-archive_server_id" value={value.archive_server_id ?? ""} placeholder="Choose a server"
+            <span className="text-[11px] text-slate-400">Gravado em</span>
+            <Select data-testid="field-archive_server_id" value={value.archive_server_id ?? ""} placeholder="Escolha um servidor"
               onChange={(e) => set("archive_server_id", e.target.value ? Number(e.target.value) : null)}
               options={sel.map((id) => ({ value: id, label: servers.find((s) => s.id === id)?.name || `#${id}` }))} />
           </div>
           <p className="sm:col-span-2 flex gap-1.5 text-[10px] text-slate-500"><History className="w-3 h-3 shrink-0 mt-0.5" />
-            The channel stays live on that server to record. Older recordings are deleted automatically. About 1 GB per hour for a 2–3 Mb/s channel.
-            If the disk gets too full (Settings › Streaming › Timeshift), recording stops and you are warned.</p>
+            O canal fica ao vivo naquele servidor para gravar. Gravações mais antigas são apagadas automaticamente. Cerca de 1 GB por hora num canal de 2–3 Mb/s.
+            Se o disco encher demais (Configurações › Streaming › Timeshift), a gravação para e você é avisado.</p>
         </div>
       )}
     </div>

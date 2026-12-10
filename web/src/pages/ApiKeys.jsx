@@ -24,12 +24,12 @@ export function SecretKey({ value, onChange, testid }) {
     <div className="flex flex-wrap items-center gap-2" data-testid={testid}>
       {shown
         ? <Input value={value} onChange={(e) => onChange(e.target.value.trim())} className="flex-1 min-w-[280px]" data-testid={`${testid}-input`} />
-        : <span className="font-mono text-sm text-slate-300 flex-1 min-w-[280px] tracking-wider" data-testid={`${testid}-masked`}>{value ? `${"•".repeat(16)}${value.slice(-4)}` : <span className="text-slate-500 tracking-normal">No key yet</span>}</span>}
+        : <span className="font-mono text-sm text-slate-300 flex-1 min-w-[280px] tracking-wider" data-testid={`${testid}-masked`}>{value ? `${"•".repeat(16)}${value.slice(-4)}` : <span className="text-slate-500 tracking-normal">Nenhuma chave ainda</span>}</span>}
       <Button icon={shown ? EyeOff : Eye} onClick={() => setShown(!shown)} disabled={!value} data-testid={`${testid}-show-btn`}>{shown ? "Hide" : "Show"}</Button>
       {value && <CopyBtn text={value} what="API key" testid={`${testid}-copy-btn`} />}
       <Button icon={RefreshCw} onClick={() => (value ? setAsk(true) : regen())} data-testid={`${testid}-regen-btn`}>{value ? "Regenerate" : "Generate"}</Button>
-      <Confirm open={ask} danger title="Regenerate this key?" onCancel={() => setAsk(false)} onConfirm={regen}
-        message="A new random key replaces this one. Once saved, the current key stops working: give the new one to the site or scripts that use it." />
+      <Confirm open={ask} danger title="Regerar esta chave?" onCancel={() => setAsk(false)} onConfirm={regen}
+        message="Uma chave nova aleatória substitui esta. Depois de salvar, a chave atual para de funcionar: entregue a nova ao site ou aos scripts que a usam." />
     </div>
   );
 }
@@ -37,8 +37,8 @@ export function SecretKey({ value, onChange, testid }) {
 function IpList({ value, onChange, testid, hint }) {
   const [txt, setTxt] = useState((value || []).join("\n"));
   return (
-    <Field label="Allowed callers (IP addresses)" hint={hint}>
-      <Textarea rows={4} value={txt} placeholder="One IP per line, e.g. 203.0.113.10" data-testid={testid}
+    <Field label="Chamadores permitidos (endereços IP)" hint={hint}>
+      <Textarea rows={4} value={txt} placeholder="Um IP por linha, ex.: 203.0.113.10" data-testid={testid}
         onChange={(e) => { setTxt(e.target.value); onChange(e.target.value.split(/[\s,]+/).filter(Boolean)); }} />
     </Field>
   );
@@ -60,7 +60,7 @@ function Addrs({ rows, testid }) {
   const base = String(info.public_url || window.location.origin).replace(/\/+$/, "");
   return (
     <div className="rounded-md border border-slate-800 bg-black/20 p-3 space-y-1.5" data-testid={testid}>
-      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">API address</div>
+      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Endereço de API</div>
       {rows.map(([label, path, k]) => (
         <div key={k} className="flex flex-wrap items-center gap-2 text-xs">
           <span className="w-40 shrink-0 text-slate-400">{label}</span>
@@ -90,7 +90,7 @@ function ApiKeys({ d, setD, reload }) {
   return (
     <>
       <Card className="p-5 space-y-4" data-testid="api-keys-xc">
-        <H title="Trial API & Line API (XC VM compatible)">/trial_api and /line_api with <span className="font-mono">api_key=</span>. An administrator's key works on the admin lines; each reseller's key (below) on its own lines.</H>
+        <H title="API de Teste & API de Linha (compatível com XC VM)">/trial_api and /line_api with <span className="font-mono">api_key=</span>. An administrator's key works on the admin lines; each reseller's key (below) on its own lines.</H>
         <Addrs testid="api-xc-address" rows={[["Trial API", "/trial_api", "trial"], ["Line API", "/line_api", "line"]]} />
         {d.admins.map((a) => (
           <div key={a.id} className="rounded-md border border-slate-800 p-3 space-y-2" data-testid={`api-admin-${a.id}`}>
@@ -101,16 +101,16 @@ function ApiKeys({ d, setD, reload }) {
             <SecretKey value={a.api_key} onChange={(x) => adm(a.id, "api_key", x)} testid={`api-admin-${a.id}-key`} />
           </div>
         ))}
-        <IpList value={d.xc.ips} onChange={(x) => setD({ ...d, xc: { ...d.xc, ips: x } })} testid="api-xc-ips" hint="For the administrators' keys: the servers of the cluster and the panel itself are always allowed, other callers get IP_NOT_ALLOWED. A reseller's key works from any IP, or only from the IPs set for it (its My account, or below)." />
+        <IpList value={d.xc.ips} onChange={(x) => setD({ ...d, xc: { ...d.xc, ips: x } })} testid="api-xc-ips" hint="Para as chaves dos administradores: os servidores do cluster e o próprio painel são sempre permitidos; outros chamadores recebem IP_NOT_ALLOWED. A chave de um revendedor funciona de qualquer IP, ou só dos IPs definidos para ela (Minha conta dele, ou abaixo)." />
       </Card>
       <Card className="p-5 space-y-4" data-testid="api-keys-xaapi">
         <H title="XAccel stream API">XAccel Engine API v1 (<span className="font-mono">/api/v1/streams/…</span>) and its former routes (<span className="font-mono">/xaapi/stream/…</span>) with <span className="font-mono">Authorization: Token …</span>: scripts read the channels, change their sources (dynamic URL, ClearKey, proxy, headers), start, stop and restart them.</H>
         <Addrs testid="api-xaapi-address" rows={[["XAccel (former routes)", "/xaapi", "old"], ["XAccel Engine API v1", "/api/v1", "v1"]]} />
         <Field label="Token" as="div"><SecretKey value={d.xaapi.token} onChange={(x) => xa("token", x)} testid="api-xaapi-token" /></Field>
-        <IpList value={d.xaapi.ips} onChange={(x) => xa("ips", x)} testid="api-xaapi-ips" hint="Only these IPs may call it (none = nobody)." />
+        <IpList value={d.xaapi.ips} onChange={(x) => xa("ips", x)} testid="api-xaapi-ips" hint="Só estes IPs podem chamá-la (vazio = ninguém)." />
         <div className="flex flex-wrap items-end gap-6">
           <Toggle checked={d.xaapi.write_enabled} onChange={(x) => xa("write_enabled", x)} testid="api-xaapi-write-toggle" label={d.xaapi.write_enabled ? "Changes applied" : "Dry run (changes answered, not applied)"} />
-          <Field label="Wait after a change (ms)" className="w-52">
+          <Field label="Esperar após uma alteração (ms)" className="w-52">
             <Input type="number" min={0} max={60000} value={d.xaapi.apply_wait_ms} onChange={(e) => xa("apply_wait_ms", Number(e.target.value))} data-testid="api-xaapi-wait" />
           </Field>
         </div>
@@ -120,12 +120,12 @@ function ApiKeys({ d, setD, reload }) {
         <Addrs testid="api-o11-address" rows={[["O11 server address", "", "base"], ["Login", "/api/login", "login"]]} />
         <div className="grid gap-4 md:grid-cols-[16rem_1fr]">
           <Field label="Login"><Input value={d.o11.user} onChange={(e) => o1("user", e.target.value.trim())} data-testid="api-o11-user" /></Field>
-          <Field label="Password" as="div"><SecretKey value={d.o11.password} onChange={(x) => o1("password", x)} testid="api-o11-password" /></Field>
+          <Field label="Senha" as="div"><SecretKey value={d.o11.password} onChange={(x) => o1("password", x)} testid="api-o11-password" /></Field>
         </div>
-        <IpList value={d.o11.ips} onChange={(x) => o1("ips", x)} testid="api-o11-ips" hint="Only these IPs may call it (none = nobody). A new password ends the tokens already given." />
+        <IpList value={d.o11.ips} onChange={(x) => o1("ips", x)} testid="api-o11-ips" hint="Só estes IPs podem chamá-la (vazio = ninguém). Uma nova senha encerra os tokens já emitidos." />
       </Card>
       <div className="flex justify-end">
-        <Button variant="primary" icon={Save} loading={busy} onClick={save} data-testid="api-keys-save-btn">Save API keys</Button>
+        <Button variant="primary" icon={Save} loading={busy} onClick={save} data-testid="api-keys-save-btn">Salvar chaves de API</Button>
       </div>
     </>
   );
@@ -156,7 +156,7 @@ function ApiSwitches({ d, reload }) {
   const cur = SWITCHES.find((s) => s[0] === ask);
   return (
     <Card className="p-5 space-y-4" data-testid="api-switches">
-      <H title="APIs on / off">Off refuses every call of that API right away. Its keys, token and addresses are kept for when you turn it on again.</H>
+      <H title="APIs ligadas / desligadas">Desligada recusa na hora toda chamada daquela API. As chaves, o token e os endereços ficam guardados para quando você ligá-la de novo.</H>
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
         {SWITCHES.map(([k, label, sub]) => (
           <div key={k} className="rounded-md border border-slate-800 p-3 flex items-start justify-between gap-3" data-testid={`api-switch-${k}`}>
@@ -187,10 +187,10 @@ function ResellerKey({ id, init, children }) {
     <div className="space-y-2" data-testid={`reseller-api-key-${id}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-3">{children}<On checked={k.api_enabled} onChange={(x) => setK({ ...k, api_enabled: x })} testid={`reseller-api-toggle-${id}`} /></span>
-        {changed && <Button variant="primary" icon={Save} loading={busy} onClick={save} data-testid={`reseller-api-save-btn-${id}`}>Save key</Button>}
+        {changed && <Button variant="primary" icon={Save} loading={busy} onClick={save} data-testid={`reseller-api-save-btn-${id}`}>Salvar chave</Button>}
       </div>
       <SecretKey value={k.api_key} onChange={(x) => setK({ ...k, api_key: x })} testid={`reseller-api-key-field-${id}`} />
-      <Input value={k.api_ips || ""} onChange={(e) => setK({ ...k, api_ips: e.target.value })} placeholder="Allowed IPs: any (the reseller can limit them in its My account)"
+      <Input value={k.api_ips || ""} onChange={(e) => setK({ ...k, api_ips: e.target.value })} placeholder="IPs permitidos: qualquer (o revendedor pode limitar em Minha conta)"
         className="text-xs" data-testid={`reseller-api-ips-${id}`} />
     </div>
   );
@@ -210,14 +210,14 @@ function ResellerBase({ d, reload }) {
   };
   return (
     <div className="rounded-md border border-slate-800 bg-black/20 p-3 space-y-2" data-testid="api-reseller-base">
-      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Address shown to resellers</div>
+      <div className="text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-500">Endereço mostrado aos revendedores</div>
       <div className="flex flex-wrap items-center gap-2">
         <Select className="flex-1 min-w-[260px]" value={v} onChange={(e) => setV(e.target.value)} data-testid="api-reseller-base-select"
-          placeholder="Automatic: the address the reseller signs in with"
+          placeholder="Automático: o endereço em que o revendedor entra"
           options={opts.map((o) => ({ value: o.base, label: `${o.base}${o.cloudflare ? " · Cloudflare" : ""}` }))} />
-        <Button variant="primary" icon={Save} loading={busy} disabled={v === (d.xc.reseller_base || "")} onClick={save} data-testid="api-reseller-base-save-btn">Save</Button>
+        <Button variant="primary" icon={Save} loading={busy} disabled={v === (d.xc.reseller_base || "")} onClick={save} data-testid="api-reseller-base-save-btn">Salvar</Button>
       </div>
-      <p className="text-[11px] text-slate-400">Every reseller sees this address for the Trial / Line API in its My account. The panel's other addresses keep answering the API. The choices are the main server's domains (Servers &gt; Edit &gt; Domains).</p>
+      <p className="text-[11px] text-slate-400">Cada revendedor vê este endereço para a API de Teste / Linha em Minha conta. Os outros endereços do painel continuam respondendo à API. As opções são os domínios do servidor principal (Servidores &gt; Editar &gt; Domínios).</p>
       <p className={cx("text-[11px] flex items-start gap-1.5", cf ? "text-rose-300" : "text-amber-300/90")} data-testid="api-reseller-base-cloudflare">
         <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" />
         {cf ? "This domain goes through Cloudflare: the API calls of the resellers' websites, shops and bots may be blocked or challenged. Prefer a domain that points straight to the server." : "A domain behind Cloudflare (orange cloud) may not work for the API: Cloudflare can block or challenge the calls of websites, shops and bots. Prefer a domain that points straight to the server (grey cloud)."}
@@ -229,9 +229,9 @@ function ResellerBase({ d, reload }) {
 function ResellerKeys({ rows, d, reload }) {
   return (
     <Card className="p-5 space-y-4" data-testid="api-keys-resellers">
-      <H title="Reseller API keys">Each reseller's key for the Trial / Line API, created with the reseller and shown in its My account (where it can make a new one). It works from any IP, unless allowed IPs are set. Turn a reseller's API off to refuse its key.</H>
+      <H title="Chaves de API de revendedores">A chave de cada revendedor para a API de Teste / Linha, criada junto com o revendedor e mostrada em Minha conta (onde ele pode criar outra). Funciona de qualquer IP, a menos que IPs permitidos sejam definidos. Desligue a API de um revendedor para recusar a chave dele.</H>
       <ResellerBase d={d} reload={reload} />
-      {rows.length === 0 && <p className="text-xs text-slate-500" data-testid="api-resellers-empty">No reseller yet.</p>}
+      {rows.length === 0 && <p className="text-xs text-slate-500" data-testid="api-resellers-empty">Nenhum revendedor ainda.</p>}
       {rows.map((r) => (
         <div key={r.id} className="rounded-md border border-slate-800 p-3">
           <ResellerKey id={r.id} init={r}>
@@ -250,24 +250,24 @@ function ApiCodes() {
   const [rk, setRk] = useState(0);
   const url = (c) => `${info.public_url}/${c}/trial_api`;
   return (
-    <ResourcePage testid="api-codes" title="API addresses" sub="Like XC VM's Admin API / Reseller API codes: /CODE/trial_api and /CODE/line_api answer for the keys of their kind. They never open the panel. Turned off, never deleted."
+    <ResourcePage testid="api-codes" title="Endereços de API" sub="Like XC VM's Admin API / Reseller API codes: /CODE/trial_api and /CODE/line_api answer for the keys of their kind. They never open the panel. Turned off, never deleted."
       endpoint="/admin/api_codes" reloadKey={rk} canDelete={false} bulk={[]} createLabel="Add API address" compact
       defaults={{ code: genCode(), kind: "admin", whitelist: "", enabled: true, notes: "" }}
       fields={[
         { key: "code", label: "Code", type: "custom", render: (v, set) => <CodeInput v={v} set={set} /> },
-        { key: "kind", label: "Keys accepted", type: "select", stringValue: true, noEmpty: true, options: [{ value: "admin", label: "Administrator keys (Admin API)" }, { value: "reseller", label: "Reseller keys (Reseller API)" }] },
-        { key: "whitelist", label: "Allowed IPs", type: "custom", render: (v, set) => v.kind === "reseller"
-          ? <p className="text-xs text-slate-400" data-testid="api-code-reseller-ips-note">Every reseller uses this address: the allowed IPs are on each reseller's own key (My account, or Resellers &gt; Edit &gt; API key).</p>
-          : <Textarea data-testid="field-whitelist" value={v.whitelist || ""} onChange={(e) => set("whitelist", e.target.value)} placeholder="Empty = the API's allowed callers. One IP or range per line" /> },
-        { key: "enabled", label: "Enabled", type: "toggle", toggleLabel: "Address works" },
-        { key: "notes", label: "Notes", type: "textarea" },
+        { key: "kind", label: "Keys accepted", type: "select", stringValue: true, noEmpty: true, options: [{ value: "admin", label: "Administrator keys (Admin API)" }, { value: "reseller", label: "Chaves de revendedor (API de Revendedor)" }] },
+        { key: "whitelist", label: "IPs permitidos", type: "custom", render: (v, set) => v.kind === "reseller"
+          ? <p className="text-xs text-slate-400" data-testid="api-code-reseller-ips-note">Todos os revendedores usam este endereço: os IPs permitidos ficam na chave de cada revendedor (Minha conta, ou Revendedores &gt; Editar &gt; Chave de API).</p>
+          : <Textarea data-testid="field-whitelist" value={v.whitelist || ""} onChange={(e) => set("whitelist", e.target.value)} placeholder="Vazio = os chamadores permitidos da API. Um IP ou intervalo por linha" /> },
+        { key: "enabled", label: "Ativado", type: "toggle", toggleLabel: "Address works" },
+        { key: "notes", label: "Observações", type: "textarea" },
       ]}
       columns={[
-        { key: "code", label: "Address", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-orange-300" data-testid={`api-code-url-${r.id}`}>{url(r.code)}</span><CopyBtn text={url(r.code)} what="Address" testid={`copy-api-code-${r.id}`} /></span> },
+        { key: "code", label: "Endereço", render: (r) => <span className="inline-flex items-center gap-1"><span className="font-mono text-orange-300" data-testid={`api-code-url-${r.id}`}>{url(r.code)}</span><CopyBtn text={url(r.code)} what="Address" testid={`copy-api-code-${r.id}`} /></span> },
         { key: "kind", label: "Keys", render: (r) => <span data-testid={`api-code-kind-${r.id}`}>{r.kind === "admin" ? "Administrators" : "Resellers"}</span> },
         { key: "whitelist", label: "IPs", render: (r) => <span className="font-mono text-slate-400">{r.kind === "reseller" ? "Per reseller key" : r.whitelist ? r.whitelist.split(/[\s,;]+/).filter(Boolean).length : "API callers"}</span> },
-        { key: "notes", label: "Notes", render: (r) => <span className="text-slate-400">{r.notes}</span> },
-        { key: "enabled", label: "State", render: (r) => <CodeSwitch r={r} endpoint="/admin/api_codes" done={() => setRk((x) => x + 1)} what="Its address stops answering the API." /> },
+        { key: "notes", label: "Observações", render: (r) => <span className="text-slate-400">{r.notes}</span> },
+        { key: "enabled", label: "Estado", render: (r) => <CodeSwitch r={r} endpoint="/admin/api_codes" done={() => setRk((x) => x + 1)} what="Its address stops answering the API." /> },
       ]}
     />
   );
@@ -297,6 +297,6 @@ export function ApiPage() {
 export function ResellerApiKey({ id }) {
   const [k, setK] = useState(null);
   useEffect(() => { if (id) api(`/admin/resellers/${id}/api_key`).then(setK).catch(() => {}); }, [id]);
-  if (!id) return <p className="text-xs text-slate-400 flex items-center gap-2" data-testid="reseller-api-key-new"><KeyRound className="w-3.5 h-3.5" />A random API key is created with the reseller.</p>;
+  if (!id) return <p className="text-xs text-slate-400 flex items-center gap-2" data-testid="reseller-api-key-new"><KeyRound className="w-3.5 h-3.5" />Uma chave de API aleatória é criada junto com o revendedor.</p>;
   return k ? <ResellerKey id={id} init={k} /> : null;
 }

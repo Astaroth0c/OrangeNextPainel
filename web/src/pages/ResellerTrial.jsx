@@ -9,7 +9,7 @@ export function TrialButton({ onCreated }) {
   const [open, setOpen] = useState(false);
   return (
     <>
-      <Button icon={FlaskConical} onClick={() => setOpen(true)} data-testid="reseller-trial-btn">Generate trial</Button>
+      <Button icon={FlaskConical} onClick={() => setOpen(true)} data-testid="reseller-trial-btn">Gerar teste</Button>
       {open && <TrialModal onClose={() => setOpen(false)} onCreated={(l) => { setOpen(false); onCreated(l); }} />}
     </>
   );
@@ -51,26 +51,26 @@ function TrialModal({ onClose, onCreated }) {
   };
   const p = (pk || []).find((x) => String(x.id) === f.package_id);
   return (
-    <Modal open onClose={onClose} title="Generate trial" testid="trial-modal"
-      footer={<><Button onClick={onClose} data-testid="trial-cancel-btn">Cancel</Button>
-        <Button variant="primary" icon={FlaskConical} loading={busy} disabled={!!why || !p} onClick={go} data-testid="trial-generate-btn">Generate trial</Button></>}>
+    <Modal open onClose={onClose} title="Gerar teste" testid="trial-modal"
+      footer={<><Button onClick={onClose} data-testid="trial-cancel-btn">Cancelar</Button>
+        <Button variant="primary" icon={FlaskConical} loading={busy} disabled={!!why || !p} onClick={go} data-testid="trial-generate-btn">Gerar teste</Button></>}>
       {me && <p className="text-xs text-slate-400" data-testid="trial-usage">{used} of {g.trials_allowed ?? 0} trials used this {g.trials_period || "day"} · free, no credits</p>}
       {why && <p className="rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-amber-200" data-testid="trial-blocked">{why}</p>}
       {pk && pk.length > 0 && (
         <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (!why && p && !busy) go(); }}>
           {pk.length === 1 ? (
             <div className="rounded-md border border-white/10 bg-white/[0.03] px-3 py-2" data-testid="trial-package-summary">
-              <p className="text-[11px] uppercase tracking-wider text-slate-500">Trial package</p>
+              <p className="text-[11px] uppercase tracking-wider text-slate-500">Pacote de teste</p>
               <p className="text-sm text-slate-100">{label(pk[0])}</p>
             </div>
           ) : (
-            <Field label="Trial package">
+            <Field label="Pacote de teste">
               <Select data-testid="trial-package-select" value={f.package_id} onChange={(e) => setF({ ...f, package_id: e.target.value })}
                 options={pk.map((x) => ({ value: String(x.id), label: label(x) }))} />
             </Field>
           )}
-          <Field label="Note (optional)" hint="Username and password are made for you.">
-            <Input data-testid="trial-note-input" autoFocus value={f.notes} maxLength={500} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Customer email or name" />
+          <Field label="Observação (opcional)" hint="Usuário e senha são criados para você.">
+            <Input data-testid="trial-note-input" autoFocus value={f.notes} maxLength={500} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="E-mail ou nome do cliente" />
           </Field>
         </form>
       )}

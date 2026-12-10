@@ -105,8 +105,8 @@ export function Reach({ r, testid }) {
     <div className="space-y-1.5 text-xs" data-testid={testid}>
       <div className="flex flex-wrap gap-x-5 gap-y-1 font-mono">
         <span className="text-slate-300">Viewers: <b data-testid={`${testid}-viewers`}>{r.viewers}</b></span>
-        <span className="text-orange-200">Card on live: <b data-testid={`${testid}-live`}>{r.live}</b></span>
-        <span className="text-amber-200">MAG message: <b data-testid={`${testid}-mag`}>{r.mag}</b></span>
+        <span className="text-orange-200">Cartão no ao vivo: <b data-testid={`${testid}-live`}>{r.live}</b></span>
+        <span className="text-amber-200">Mensagem no MAG: <b data-testid={`${testid}-mag`}>{r.mag}</b></span>
         {r.engine && <span className="text-emerald-300">Shown: <b data-testid={`${testid}-shown`}>{eng.shown || 0}</b> · back to live: <b data-testid={`${testid}-ended`}>{eng.ended || 0}</b></span>}
       </div>
       {r.restreamer_lines > 0 && <p className="text-amber-300/80" data-testid={`${testid}-restreamers`}>{r.restreamer_lines} restreamer line{r.restreamer_lines === 1 ? "" : "s"}: the customers watching through {r.restreamer_lines === 1 ? "it" : "them"} see the card too.</p>}
@@ -122,16 +122,16 @@ function Compose({ card, set }) {
     <Card className="p-4 space-y-4">
       <div className="grid lg:grid-cols-2 gap-5">
         <div className="space-y-3">
-          <Field label="Title"><Input value={card.title} maxLength={80} onChange={(e) => set({ title: e.target.value })} className="w-full" placeholder="e.g. Maintenance tonight" data-testid="card-title-input" /></Field>
-          <Field label="Message"><Textarea rows={5} value={card.body} maxLength={400} onChange={(e) => set({ body: e.target.value })} className="w-full" placeholder="What the viewers read on their screen" data-testid="card-body-input" /></Field>
+          <Field label="Título"><Input value={card.title} maxLength={80} onChange={(e) => set({ title: e.target.value })} className="w-full" placeholder="ex.: Manutenção hoje à noite" data-testid="card-title-input" /></Field>
+          <Field label="Mensagem"><Textarea rows={5} value={card.body} maxLength={400} onChange={(e) => set({ body: e.target.value })} className="w-full" placeholder="O que os espectadores leem na tela" data-testid="card-body-input" /></Field>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Style"><Select value={card.style} onChange={(e) => set({ style: e.target.value })} options={Object.entries(STYLES).map(([k, l]) => ({ value: k, label: l }))} className="w-full" data-testid="card-style-select" /></Field>
-            <Field label="On screen (seconds)" hint="5 to 60"><Input type="number" min={5} max={60} value={card.secs} onChange={(e) => set({ secs: e.target.value })} className="w-full" data-testid="card-secs-input" /></Field>
+            <Field label="Estilo"><Select value={card.style} onChange={(e) => set({ style: e.target.value })} options={Object.entries(STYLES).map(([k, l]) => ({ value: k, label: l }))} className="w-full" data-testid="card-style-select" /></Field>
+            <Field label="Na tela (segundos)" hint="5 a 60"><Input type="number" min={5} max={60} value={card.secs} onChange={(e) => set({ secs: e.target.value })} className="w-full" data-testid="card-secs-input" /></Field>
           </div>
         </div>
         <div className="space-y-2">
           <CardPreview value={card} />
-          <p className="text-[11px] text-slate-500">Live channels: this picture instead of the channel's for the time chosen (the sound goes on), then the channel live. Films and series on a MAG box: the title and message as a box message.</p>
+          <p className="text-[11px] text-slate-500">Canais ao vivo: esta imagem no lugar do canal pelo tempo escolhido (o som continua), depois o canal volta ao vivo. Filmes e séries num aparelho MAG: o título e a mensagem como aviso do aparelho.</p>
         </div>
       </div>
     </Card>
@@ -150,22 +150,22 @@ function Audience({ t, set, lookups }) {
     <Card className="p-4 space-y-4">
       <div className="grid lg:grid-cols-2 gap-5">
         <div className="space-y-3">
-          <Field label="Who" as="div">
+          <Field label="Quem" as="div">
             <Select value={t.who} onChange={(e) => set({ who: e.target.value })} className="w-full" data-testid="card-who-select"
-              options={[{ value: "lines", label: "Chosen lines" }, { value: "resellers", label: "Clients of chosen resellers (and their sub-resellers)" }, { value: "all", label: "Everyone watching" }]} />
+              options={[{ value: "lines", label: "Linhas escolhidas" }, { value: "resellers", label: "Clientes dos revendedores escolhidos (e dos sub-revendedores deles)" }, { value: "all", label: "Todos assistindo" }]} />
           </Field>
-          {t.who === "lines" && <Picker placeholder="Search a line (username)" search={searchLines} picked={t.lines} onChange={(lines) => set({ lines })} testid="card-lines-picker" />}
-          {t.who === "resellers" && <ListPick placeholder="Add a reseller" options={(lookups.resellers || []).map((r) => ({ value: r.id, label: r.name }))} picked={t.resellers} onChange={(resellers) => set({ resellers })} testid="card-resellers-picker" />}
+          {t.who === "lines" && <Picker placeholder="Buscar uma linha (usuário)" search={searchLines} picked={t.lines} onChange={(lines) => set({ lines })} testid="card-lines-picker" />}
+          {t.who === "resellers" && <ListPick placeholder="Adicionar um revendedor" options={(lookups.resellers || []).map((r) => ({ value: r.id, label: r.name }))} picked={t.resellers} onChange={(resellers) => set({ resellers })} testid="card-resellers-picker" />}
         </div>
         <div className="space-y-3">
-          <Field label="Watching" as="div">
+          <Field label="Assistindo" as="div">
             <div className="flex flex-wrap gap-4 pt-1">
-              <Toggle checked={t.live} onChange={(live) => set({ live })} label="Live channels" testid="card-kind-live" />
-              <Toggle checked={t.movie} onChange={(v) => set({ movie: v, series: v })} label="MAG boxes on films / series: message" testid="card-kind-vod-mag" />
+              <Toggle checked={t.live} onChange={(live) => set({ live })} label="Canais ao vivo" testid="card-kind-live" />
+              <Toggle checked={t.movie} onChange={(v) => set({ movie: v, series: v })} label="Aparelhos MAG em filmes / séries: mensagem" testid="card-kind-vod-mag" />
             </div>
           </Field>
-          {t.live && <Field label="Only these channels (none: all)" as="div"><Picker placeholder={chans ? "Search a channel" : "Loading channels…"} search={searchChans} picked={t.channels} onChange={(channels) => set({ channels })} testid="card-channels-picker" /></Field>}
-          <Field label="Only these categories (none: all)" as="div"><ListPick placeholder="Add a category" options={cats} picked={t.categories} onChange={(categories) => set({ categories })} testid="card-categories-picker" /></Field>
+          {t.live && <Field label="Só estes canais (vazio: todos)" as="div"><Picker placeholder={chans ? "Search a channel" : "Loading channels…"} search={searchChans} picked={t.channels} onChange={(channels) => set({ channels })} testid="card-channels-picker" /></Field>}
+          <Field label="Só estas categorias (vazio: todas)" as="div"><ListPick placeholder="Adicionar uma categoria" options={cats} picked={t.categories} onChange={(categories) => set({ categories })} testid="card-categories-picker" /></Field>
         </div>
       </div>
     </Card>
@@ -184,7 +184,7 @@ function Thumb({ id }) {
   return (
     <>
       <Button variant="ghost" icon={Eye} onClick={load} data-testid={`card-history-view-${id}`}>Picture</Button>
-      <Modal open={open} onClose={() => setOpen(false)} title="Card" wide testid={`card-history-modal-${id}`}>
+      <Modal open={open} onClose={() => setOpen(false)} title="Cartão" wide testid={`card-history-modal-${id}`}>
         {url && <img src={url} alt="Announcement card" className="w-full rounded-md border border-white/10" data-testid={`card-history-image-${id}`} />}
       </Modal>
     </>
@@ -203,7 +203,7 @@ function HistoryRow({ c }) {
       </div>
       <div className="flex-1 min-w-0"><Reach r={st || res} testid={`card-history-reach-${c.id}`} /></div>
       <div className="flex gap-1.5">
-        <Button icon={RefreshCw} loading={busy} onClick={refresh} data-testid={`card-history-refresh-${c.id}`}>Status</Button>
+        <Button icon={RefreshCw} loading={busy} onClick={refresh} data-testid={`card-history-refresh-${c.id}`}>Situação</Button>
         <Thumb id={c.id} />
       </div>
     </div>
@@ -227,17 +227,17 @@ function Exclusions({ onSaved }) {
   return (
     <Card className="p-4 space-y-3" data-testid="card-exclusions">
       <div>
-        <h2 className="font-mono text-sm font-semibold">Exclusions</h2>
+        <h2 className="font-mono text-sm font-semibold">Exclusões</h2>
         <p className="text-[11px] text-slate-500 mt-0.5">For "Everyone" and "Clients of resellers". Lines chosen by name always get the card on every connection.</p>
       </div>
       <div className="grid lg:grid-cols-2 gap-5">
-        <Field label="Never for these apps (user agent)" hint="One per line, a part of the user agent is enough, any case (e.g. Kodi, Lavf, Enigma2)">
+        <Field label="Nunca para estes apps (user agent)" hint="Um por linha, parte do user agent basta, maiúsculas ou minúsculas (ex.: Kodi, Lavf, Enigma2)">
           <Textarea rows={4} value={txt} onChange={(e) => setTxt(e.target.value)} className="w-full" placeholder="Kodi" data-testid="card-exclude-ua-input" />
         </Field>
         <div className="space-y-3">
           <Toggle checked={o.skip_restreamers} onChange={(v) => setO({ ...o, skip_restreamers: v })} testid="card-skip-restreamers-toggle"
             label={o.skip_restreamers ? "Restreamer lines left out (their viewers are someone else's customers)" : "Restreamer lines get the card too"} />
-          <div><Button variant="primary" loading={busy} onClick={save} data-testid="card-exclusions-save-btn">Save exclusions</Button></div>
+          <div><Button variant="primary" loading={busy} onClick={save} data-testid="card-exclusions-save-btn">Salvar exclusões</Button></div>
         </div>
       </div>
     </Card>
@@ -282,7 +282,7 @@ export default function Cards() {
   const [ro, setRo] = useState(null);
   useEffect(() => { api("/admin/cards/renewal/options").then(setRo).catch(() => {}); }, []);
   const pending = ro?.pending || 0;
-  const head = <PageHead title={<>Announcement Cards<Beta testid="cards-beta" /></>} sub="A message on the screen of the viewers you choose, for a few seconds, then their channel again live" />;
+  const head = <PageHead title={<>Cartões de Aviso<Beta testid="cards-beta" /></>} sub="Uma mensagem na tela dos espectadores escolhidos, por alguns segundos, e o canal volta ao vivo" />;
   const tabs = <Card className="p-2"><Tabs testid="cards-tab" value={tab} onChange={(k) => setSp(k === "renewal" ? { tab: k } : {})}
     tabs={[["send", "Announcements", Megaphone], ["renewal", ro && !ro.on ? "Renewal cards (off)" : pending ? `Renewal cards (${pending} to approve)` : "Renewal cards", CalendarClock]]} /></Card>;
   if (tab === "renewal") {
@@ -302,17 +302,17 @@ export default function Cards() {
       <Audience t={t} set={(p) => setT((x) => ({ ...x, ...p }))} lookups={lookups} />
       <Exclusions onSaved={() => setReach(null)} />
       <Card className="p-4 flex flex-col md:flex-row md:items-center gap-3">
-        <div className="flex-1 min-w-0">{reach ? <Reach r={reach} testid="card-reach" /> : <p className="text-xs text-slate-500">Check who is watching now before sending: only current viewers get the card.</p>}</div>
+        <div className="flex-1 min-w-0">{reach ? <Reach r={reach} testid="card-reach" /> : <p className="text-xs text-slate-500">Confira quem está assistindo antes de enviar: só os espectadores atuais recebem o cartão.</p>}</div>
         <div className="flex gap-2">
-          <Button icon={Users} loading={checking} onClick={check} disabled={!(t.live || t.movie || t.series)} data-testid="card-check-btn">Who gets it now</Button>
-          <Button variant="primary" icon={Send} loading={sending} onClick={() => setAsk(true)} disabled={!ready} data-testid="card-send-btn">Send card</Button>
+          <Button icon={Users} loading={checking} onClick={check} disabled={!(t.live || t.movie || t.series)} data-testid="card-check-btn">Quem recebe agora</Button>
+          <Button variant="primary" icon={Send} loading={sending} onClick={() => setAsk(true)} disabled={!ready} data-testid="card-send-btn">Enviar cartão</Button>
         </div>
       </Card>
-      <Confirm open={ask} title="Send this card now?" onCancel={() => setAsk(false)} onConfirm={send}
+      <Confirm open={ask} title="Enviar este cartão agora?" onCancel={() => setAsk(false)} onConfirm={send}
         message={`The viewers chosen see the card for ${Number(card.secs) || 15} seconds on live channels; MAG boxes on a film or a series get the message.`} />
       <Card data-testid="card-history">
-        <div className="flex items-center gap-2 px-4 py-3"><Megaphone className="w-4 h-4 text-orange-300" /><h2 className="font-mono text-sm font-semibold">Sent cards</h2><span className="text-[11px] text-slate-500" data-testid="card-history-hint">the last 5; the pictures leave the servers once shown</span></div>
-        {hist.length === 0 ? <p className={cx("px-4 pb-4 text-xs text-slate-500")} data-testid="card-history-empty">No card sent yet.</p> : hist.map((c) => <HistoryRow key={c.id} c={c} />)}
+        <div className="flex items-center gap-2 px-4 py-3"><Megaphone className="w-4 h-4 text-orange-300" /><h2 className="font-mono text-sm font-semibold">Cartões enviados</h2><span className="text-[11px] text-slate-500" data-testid="card-history-hint">the last 5; the pictures leave the servers once shown</span></div>
+        {hist.length === 0 ? <p className={cx("px-4 pb-4 text-xs text-slate-500")} data-testid="card-history-empty">Nenhum cartão enviado ainda.</p> : hist.map((c) => <HistoryRow key={c.id} c={c} />)}
       </Card>
     </div>
   );

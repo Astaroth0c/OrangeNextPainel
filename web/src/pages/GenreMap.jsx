@@ -15,7 +15,7 @@ function AutoCategories({ kind, rows, onDone }) {
   const free = rows.filter((r) => !r.category_id);
   const found = free.filter((r) => r.suggest_id).length;
   const toMake = free.filter((r) => !r.suggest_id);
-  if (!free.length) return <div className="flex items-center gap-1.5 text-[11px] text-emerald-300" data-testid="genre-map-complete"><Check className="w-3.5 h-3.5" />Every genre has a category</div>;
+  if (!free.length) return <div className="flex items-center gap-1.5 text-[11px] text-emerald-300" data-testid="genre-map-complete"><Check className="w-3.5 h-3.5" />Cada gênero vira uma categoria</div>;
   const run = async (create) => {
     setBusy(create ? "create" : "link");
     try {
@@ -32,7 +32,7 @@ function AutoCategories({ kind, rows, onDone }) {
       {toMake.length > 0 && (
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-2">
-            <div className="w-full sm:w-44"><Input placeholder="Prefix (optional)" value={prefix} onChange={(e) => setPrefix(e.target.value)} data-testid="genre-map-prefix" /></div>
+            <div className="w-full sm:w-44"><Input placeholder="Prefixo (opcional)" value={prefix} onChange={(e) => setPrefix(e.target.value)} data-testid="genre-map-prefix" /></div>
             <div className="w-32"><Select value={lang} onChange={(e) => setLang(e.target.value)} options={LANG_OPTS} data-testid="genre-map-lang" /></div>
             <Button variant="primary" icon={FolderPlus} loading={busy === "create"} onClick={() => run(true)} data-testid="genre-map-create-btn">
               Create {toMake.length} categor{toMake.length > 1 ? "ies" : "y"}{found > 0 ? " + link the others" : ""}
@@ -56,7 +56,7 @@ function GenreRow({ r, cats, bouquets, save }) {
           {r.names.length > 1 && <div className="text-[10px] text-slate-500 truncate">{r.names.slice(1).join(" · ")}</div>}
         </div>
         <div className="w-36 sm:w-48 shrink-0">
-          <Select value={r.category_id ?? ""} placeholder="No category" options={cats.map((c) => ({ value: c.id, label: c.name }))}
+          <Select value={r.category_id ?? ""} placeholder="Sem categoria" options={cats.map((c) => ({ value: c.id, label: c.name }))}
             onChange={(e) => save(r, { category_id: e.target.value ? Number(e.target.value) : null })} data-testid={`genre-cat-${r.genre_id}`} />
         </div>
         <button type="button" onClick={() => setOpen(!open)} data-testid={`genre-bq-toggle-${r.genre_id}`}
@@ -66,7 +66,7 @@ function GenreRow({ r, cats, bouquets, save }) {
       </div>
       {open && (
         <div className="flex flex-wrap gap-1.5 pt-1.5" data-testid={`genre-bq-${r.genre_id}`}>
-          {bouquets.length === 0 && <span className="text-[10px] text-slate-500">No bouquet yet</span>}
+          {bouquets.length === 0 && <span className="text-[10px] text-slate-500">Nenhum bouquet ainda</span>}
           {bouquets.map((b) => {
             const on = bq.includes(b.id);
             return (
@@ -100,7 +100,7 @@ export function GenreMap({ form, set, lookups, reloadLookups }) {
     try { setRows(await api("/admin/genre_map", { method: "PUT", body: { kind, genre_id: r.genre_id, category_id: r.category_id, bouquet_ids: r.bouquet_ids, ...patch } })); }
     catch (e) { toast(e.message, "err"); }
   };
-  if (!rows) return <div className="text-[11px] text-slate-500" data-testid="genre-map-loading">Loading genres…</div>;
+  if (!rows) return <div className="text-[11px] text-slate-500" data-testid="genre-map-loading">Carregando gêneros…</div>;
   return (
     <div className="space-y-2" data-testid="genre-map">
       <p className="text-[11px] text-slate-500">

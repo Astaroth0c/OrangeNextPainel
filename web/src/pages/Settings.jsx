@@ -16,18 +16,18 @@ const S = (key, label, options, hint) => ({ key, label, hint, type: "select", st
 const SECTIONS = {
   general: ["General", SlidersHorizontal, [
     ["Identity", [
-      { key: "service_name", label: "Service name" },
-      { key: "timezone", label: "Timezone", hint: "e.g. America/Toronto — shown to apps and used for the guide" },
+      { key: "service_name", label: "Nome do serviço" },
+      { key: "timezone", label: "Timezone", hint: "ex.: America/Sao_Paulo — mostrado aos apps e usado no guia" },
     ]],
     ["Announcements", [
-      { key: "message_of_day", label: "Message for resellers", type: "textarea", hint: "Shown at the top of every reseller dashboard. Leave empty to hide." },
-      { key: "api_message", label: "Message in apps", hint: "Sent to Xtream apps in the account info (player API). Empty = the service name." },
+      { key: "message_of_day", label: "Mensagem para revendedores", type: "textarea", hint: "Exibida no topo do painel de cada revendedor. Vazio = ocultar." },
+      { key: "api_message", label: "Mensagem nos apps", hint: "Enviada aos apps Xtream nas informações da conta (player API). Vazio = o nome do serviço." },
     ]],
     ["Maintenance", [
       T("maintenance_mode", "Maintenance mode", "Resellers cannot log in or use the panel. Admins are not affected, viewers already watching keep watching."),
-      { key: "maintenance_until", label: "Ends at", type: "datetime", hint: "Maintenance stops by itself at this time. Empty = until you turn it off." },
+      { key: "maintenance_until", label: "Termina às", type: "datetime", hint: "A manutenção para sozinha neste horário. Vazio = até você desligar." },
       T("maintenance_apps", "Apps too", "Player API, playlists, guide, Enigma2 and the MAG portal answer the message below while maintenance is on"),
-      { key: "maintenance_message", label: "Message shown" },
+      { key: "maintenance_message", label: "Mensagem exibida" },
     ]],
   ]],
   playlists: ["Playlists & API", Link2, [
@@ -35,15 +35,15 @@ const SECTIONS = {
       T("keep_protocol", "Keep protocol", "Apps connected over HTTPS get HTTPS links, apps on HTTP get HTTP links. Off: always HTTP."),
     ]],
     ["Xtream API & playlists", [
-      { key: "api_container", label: "Default live output", type: "select", stringValue: true, placeholder: undefined, options: [{ value: "ts", label: "MPEG-TS (.ts)" }, { value: "m3u8", label: "HLS (.m3u8)" }], hint: "Used by get.php when the app does not ask for a format" },
-      { key: "channel_order", label: "Channel order in apps", type: "select", stringValue: true, noEmpty: true, options: [{ value: "manual", label: "Category order, then channel order" }, { value: "bouquet", label: "Bouquet order (line's bouquets, then order inside each bouquet)" }], hint: "Like XUI: bouquet order follows the order set on each line/package and in Bouquets > Channel order" },
+      { key: "api_container", label: "Saída ao vivo padrão", type: "select", stringValue: true, placeholder: undefined, options: [{ value: "ts", label: "MPEG-TS (.ts)" }, { value: "m3u8", label: "HLS (.m3u8)" }], hint: "Usado pelo get.php quando o app não pede um formato" },
+      { key: "channel_order", label: "Ordem dos canais nos apps", type: "select", stringValue: true, noEmpty: true, options: [{ value: "manual", label: "Ordem das categorias, depois dos canais" }, { value: "bouquet", label: "Ordem dos bouquets (bouquets da linha, depois a ordem dentro de cada bouquet)" }], hint: "Como no XUI: a ordem dos bouquets segue a definida em cada linha/pacote e em Bouquets > Ordem dos canais" },
       T("disable_player_api", "Disable player API", "Blocks Xtream apps (TiviMate, Smarters…). Streams keep working."),
       T("disable_playlist", "Disable M3U download", "Blocks get.php playlists"),
       T("disable_xmltv", "Disable XMLTV guide", "Blocks xmltv.php"),
       T("disable_playlist_ministra", "No M3U download for MAG lines", "Lines used by a MAG box cannot download get.php playlists"),
     ]],
     ["Movies and series (VOD)", [
-      { key: "logo_dirs", label: "Logo folders on this server", type: "textarea", hint: "Like XC VM / XUI: a channel logo or a poster can be a file of these folders (one per line), given by its full path (/var/lib/nexpanel/logos/tf1.png), its name (tf1.png, sport/tf1.png) or as imported from XC VM / XUI (s:1:/images/tf1.png). Apps get it from this server at /images/<name>. PNG, JPEG, GIF or WebP, 8 MB at most; nothing else of the disk is served." },
+      { key: "logo_dirs", label: "Pastas de logos neste servidor", type: "textarea", hint: "Como no XC VM / XUI: o logo de um canal ou um pôster pode ser um arquivo destas pastas (uma por linha), indicado pelo caminho completo (/var/lib/nexpanel/logos/tf1.png), pelo nome (tf1.png, esporte/tf1.png) ou como importado do XC VM / XUI (s:1:/images/tf1.png). Os apps recebem deste servidor em /images/<nome>. PNG, JPEG, GIF ou WebP, no máximo 8 MB; nada mais do disco é servido." },
       T("movie_year_append", "Add the year to movie and series names", "\"Dune\" becomes \"Dune (2021)\" in apps, playlists, MAG and Enigma2"),
       T("vod_sort_year", "Movies and series by year", "Newest year first (2026, 2025…), then by title. Comes before \"Newest movies first\""),
       T("vod_sort_newest", "Newest movies first", "Last added first. Off: alphabetical order"),
@@ -56,7 +56,7 @@ const SECTIONS = {
     ["Catalogue cache", [
       T("cache_enabled", "Catalogue cache", "Channel/movie/series lists, playlists and guide are kept ready and refreshed instantly after every change. Works with or without Redis (in Redis when it is on, otherwise in the panel's own memory). Off: every app request reads the database."),
       N("cache_ttl_s", "Cache lifetime (seconds)", "Safety refresh; changes made in the panel apply immediately anyway"),
-      { key: "cache_flush", label: "Clear cache", type: "custom", render: () => <FlushCache /> },
+      { key: "cache_flush", label: "Limpar cache", type: "custom", render: () => <FlushCache /> },
     ]],
   ]],
   streaming: ["Streaming", Radio, [
@@ -92,20 +92,20 @@ const SECTIONS = {
       N("stall_timeout_s", "Source stall timeout (seconds)", "No data for this long = source considered down"),
       N("dash_buffer_s", "DASH buffer (seconds)", "DASH / ClearKey channels download this many seconds ahead and play the same number of seconds behind live: a slow source, a missing segment or an ad break shorter than the buffer never reaches the viewers. More = steadier but further behind live, and about 1 MB of RAM per second for each 1080p channel. 6 to 120, used by the Custom profile"),
       S("latency_profile", "Live delay profile", [["custom", "Custom (the DASH buffer and prebuffer set here)"], ["stability", "Stability: 60 s buffer and delay, 10 s prebuffer"], ["balanced", "Balanced: 36 s buffer and delay, 8 s prebuffer"], ["low", "Low latency: 20 s buffer and delay, 6 s prebuffer"], ["auto", "Auto: per channel, 20 to 60 s from its buffer health"]], "A profile replaces the DASH buffer and the client prebuffer; each one plays as far behind live as it downloads ahead. Auto picks a channel's level when it starts or reconnects: further back after trouble, closer after 30 min without warning"),
-      S("dash_buffer_health", "DASH buffer health", [["observe", "Measure and show only"], ["on", "Measure and act (pause a full read-ahead, rush the next segments when low)"], ["off", "Off"]], "Per channel: media ready ahead, segments in flight or missing, fill rate, state (Healthy, Good, Warning, Critical, Source down) in the stream stats"),
+      S("dash_buffer_health", "DASH buffer health", [["observe", "Measure and show only"], ["on", "Measure and act (pause a full read-ahead, rush the next segments when low)"], ["off", "Desligado"]], "Per channel: media ready ahead, segments in flight or missing, fill rate, state (Healthy, Good, Warning, Critical, Source down) in the stream stats"),
       N("stream_mem_limit_mb", "Channels RAM limit (MB)", "0 = no limit (measured only). Above 90 %, channels nobody watches download less ahead; above 100 %, every channel does"),
       T("mem_adaptive", "Adaptive channel memory", "A running channel without viewers for 2 min keeps a small buffer and downloads less ahead (the first viewer gets the full buffer back at once); a watched high-bitrate channel gets a buffer sized to its bitrate"),
       N("reconnect_attempts", "Retries per source before the next source", "Like XUI: attempts on one source before switching to the next one"),
       N("reconnect_delay_s", "Delay between retries (seconds)", "Wait between two attempts while the sources are being tried"),
       N("down_retry_s", "Retry a down channel every (seconds)", "Once every source failed, the channel tries again at this pace. 0 = same as the delay between retries. A viewer arriving always triggers a new attempt at once."),
       T("dash_hedge_clearkey", "Duplicate downloads on ClearKey channels", "A segment at risk of coming too late (it plays soon and its download will not make it, or nothing comes) is asked once more on another connection; the first answer wins. A slow segment downloaded ahead with time to spare is never asked twice. With proxy switching on, the duplicate goes through another proxy of the same group. At most half more traffic per channel, one duplicate at a time. Off: one request per segment, asked again only if it fails."),
-      T("dash_proxy_failover", "Proxy failover (failures only)", "On: when a channel's proxy fails (it cannot be reached, or answers Bad Gateway because it cannot reach the source) the channel goes by another proxy of its group (Proxies > Channel sources > Proxy groups) and the failing proxy is set aside 5 min, like dash.js and Shaka with several CDNs. A slow proxy keeps its channels; a proxy in no group has no backup. Off: a failing proxy keeps its channels down until it works again"),
-      T("dash_proxy_switch", "Proxy switching inside a proxy group", "On: a segment late or failing on a channel's proxy is asked through another proxy of its group (Proxies > Proxy groups), and a proxy that keeps answering late is set aside 5 min. Off: each channel stays on its own proxy, retries and duplicates included"),
+      T("dash_proxy_failover", "Proxy failover (failures only)", "On: when a channel's proxy fails (it cannot be reached, or answers Bad Gateway because it cannot reach the source) the channel goes by another proxy of its group (Proxies > Channel sources > Grupos de proxies) and the failing proxy is set aside 5 min, like dash.js and Shaka with several CDNs. A slow proxy keeps its channels; a proxy in no group has no backup. Off: a failing proxy keeps its channels down until it works again"),
+      T("dash_proxy_switch", "Proxy switching inside a proxy group", "On: a segment late or failing on a channel's proxy is asked through another proxy of its group (Proxies > Grupos de proxies), and a proxy that keeps answering late is set aside 5 min. Off: each channel stays on its own proxy, retries and duplicates included"),
       T("fast_reconnect", "Instant reconnect after a drop", "A source that played and dropped is asked again at once (viewers keep their connection). Off: the normal delay applies."),
       T("priority_backup", "Return to source 1", "While a backup source plays, source 1 is checked regularly and used again once it works"),
       N("primary_check_s", "Check source 1 every (seconds)", "How often source 1 is tested while a backup plays (10 minimum)"),
       T("backup_stay_watched", "Stay on the backup while viewers watch", "With Return to source 1: a source 1 that works again is used only once nobody watches the channel (no switch under the viewers). A channel nobody watches goes back to source 1 at once. Off: back to source 1 as soon as it works"),
-      { key: "default_user_agent", label: "Default source user agent" },
+      { key: "default_user_agent", label: "User agent padrão das fontes" },
     ]],
     ["Transcode in Go (beta)", [
       N("logo_max_cores", "CPU cores per channel", "A transcoded channel (stream editor > Transcode) is decoded and encoded again in pure Go on the server playing it, in its own low-priority process limited to this many cores. 1 to 16 (6 for an HD channel)"),
@@ -131,7 +131,7 @@ const SECTIONS = {
       T("restrict_playlists", "Restrictions on playlists & API", "The line's IP, user agent and ISP locks, the allowed countries and the server / VPN blocking also apply to playlists, the guide and the player API"),
     ]],
     ["Countries & networks", [
-      { key: "allow_countries", label: "Allowed countries", hint: "Country codes separated by commas (e.g. CA, US, FR). Viewers from other countries are refused. Empty = every country. Restreamer lines are not affected." },
+      { key: "allow_countries", label: "Países permitidos", hint: "Códigos de país separados por vírgula (ex.: CA, US, FR). Espectadores de outros países são recusados. Vazio = todos os países. Linhas de restreamer não são afetadas." },
       T("block_streaming_servers", "Block hosting servers", "Refuse viewers connecting from data centres (AWS, Google Cloud, OVH, Hetzner…). Restreamer lines are not affected."),
       T("block_proxies", "Block VPNs", "Refuse viewers connecting through well-known VPN networks. Restreamer lines are not affected. More networks: System > Blocks (ASN)."),
     ]],
@@ -141,7 +141,7 @@ const SECTIONS = {
       N("ban_minutes", "Block duration (minutes)"),
       N("flood_limit", "Max requests per IP", "On stream and API URLs (not HLS segments). 0 = off."),
       N("flood_seconds", "…per (seconds)"),
-      { key: "flood_ips_exclude", label: "Never block these IPs", type: "textarea", hint: "One IP or CIDR per line" },
+      { key: "flood_ips_exclude", label: "Nunca bloquear estes IPs", type: "textarea", hint: "Um IP ou CIDR por linha" },
       N("max_simultaneous_downloads", "Max simultaneous downloads", "Playlists and guide downloaded at the same time per line; the next ones get 429 Too Many Requests. Restreamers are not limited. 0 = off."),
     ]],
     ["Brute force", [
@@ -156,7 +156,7 @@ const SECTIONS = {
       N("resale_max_countries", "Countries allowed", "Different countries within the window before an alert"),
     ]],
     ["Admin panel access", [
-      { key: "allowed_ips_admin", label: "Allowed admin IPs", type: "textarea", hint: "One IP or CIDR per line. Empty = any IP. Make sure your own IP is in the list before saving." },
+      { key: "allowed_ips_admin", label: "IPs de admin permitidos", type: "textarea", hint: "Um IP ou CIDR por linha. Vazio = qualquer IP. Garanta que o seu próprio IP está na lista antes de salvar." },
       N("login_flood", "Maximum login attempts", "Wrong passwords on the panel login before the IP waits 15 minutes. 0 = unlimited."),
       T("ip_logout", "Log out on IP change", "An admin or reseller session stops working when its IP address changes"),
     ]],
@@ -164,7 +164,7 @@ const SECTIONS = {
   lines: ["Lines & Resellers", Users, [
     ["New lines", [
       N("new_line_max_connections", "Default max connections"),
-      { key: "new_line_formats", label: "Default allowed formats", type: "multiselect", options: FORMATS },
+      { key: "new_line_formats", label: "Formatos permitidos padrão", type: "multiselect", options: FORMATS },
     ]],
     ["Trials", [
       T("disable_trial", "Disable trials", "Resellers cannot create trial lines"),
@@ -179,13 +179,13 @@ const SECTIONS = {
       T("reseller_ssl_domain", "HTTPS for reseller domains", "Playlist links of resellers with their own domain use HTTPS (the server needs a certificate for that domain). Off: HTTP."),
     ]],
     ["Expiry reminders", [
-      { key: "reminders_days", label: "Remind … days before the end", hint: "Comma-separated, e.g. 7,3,1. Each line gets one reminder at the smallest of these days its time left fits in. Trials are skipped." },
+      { key: "reminders_days", label: "Lembrar … dias antes do fim", hint: "Separados por vírgula, ex.: 7,3,1. Cada linha recebe um lembrete no menor destes dias em que o tempo restante couber. Testes são ignorados." },
       N("reminders_hour", "Sent every day at (hour, 0-23)", "Panel timezone"),
       T("reminders_mag", "Message on the MAG box", "Shown on the line's MAG box until the viewer confirms it"),
       T("reminders_telegram", "Telegram summary to the admins", "One message listing the lines, sent to the chats of System > Telegram Bot"),
       { key: "reminders_webhook", label: "Webhook URL", hint: "Receives a POST with {\"event\": \"lines.expiring\", \"lines\": [...]}. Empty = off." },
-      { key: "reminders_message", label: "Message", type: "textarea", hint: "{date}, {days} and {username} are replaced" },
-      { key: "reminders_run", label: "Send now", type: "custom", render: () => <SendReminders /> },
+      { key: "reminders_message", label: "Mensagem", type: "textarea", hint: "{date}, {days} and {username} are replaced" },
+      { key: "reminders_run", label: "Enviar agora", type: "custom", render: () => <SendReminders /> },
     ]],
   ]],
   restreamers: ["Restreamers", Repeat2, [
@@ -207,7 +207,7 @@ const SECTIONS = {
       T("restream_deny", "Refuse hidden restreamers", "Their connections are closed and refused for 24 h. Restreamer lines are never checked."),
       T("detect_restream_disable_line", "Disable the line", "The line is disabled when it is caught"),
       T("detect_restream_block_ip", "Block the IP", "The IP is added to System > Blocks"),
-      { key: "detect_restream_ports", label: "Ports checked", hint: "Comma-separated. The IP is asked for the Xtream API on each port (2.5 s max)." },
+      { key: "detect_restream_ports", label: "Ports checked", hint: "Separados por vírgula. O IP é consultado pela API Xtream em cada porta (máx. 2,5 s)." },
     ]],
   ]],
   integrations: ["Integrations", Plug, [
@@ -215,8 +215,8 @@ const SECTIONS = {
       T("cloudflare", "Panel is behind Cloudflare", "Use the real viewer IP sent by Cloudflare (CF-Connecting-IP). Only trusted when the request really comes from Cloudflare."),
     ]],
     ["TMDB (movie & series info)", [
-      { key: "tmdb_api_key", label: "TMDB API key", hint: "API key (v3) or read access token from themoviedb.org > Settings > API. Enables the TMDB search in Movies and Series." },
-      { key: "tmdb_language", label: "Language", hint: "e.g. en-US, fr-CA" },
+      { key: "tmdb_api_key", label: "Chave de API do TMDB", hint: "Chave de API (v3) ou token de leitura do themoviedb.org > Configurações > API. Habilita a busca TMDB em Filmes e Séries." },
+      { key: "tmdb_language", label: "Idioma", hint: "e.g. en-US, fr-CA" },
     ]],
     ["TV guide", [
       N("epg_update_hour", "Daily guide update hour (0-23)"),
@@ -228,7 +228,7 @@ const SECTIONS = {
   devices: ["MAG & Enigma2", Tv2, [
     ["MAG / Ministra portal", [
       T("disable_ministra", "Disable the MAG portal", "MAG boxes can no longer log in"),
-      { key: "mag_message", label: "Message on MAG boxes", type: "textarea", hint: "Shown in My account > Information on the box. Leave empty to hide." },
+      { key: "mag_message", label: "Mensagem nos aparelhos MAG", type: "textarea", hint: "Exibida em Minha conta > Informações do aparelho. Vazio = ocultar." },
       T("show_all_category_mag", "Show the \"All\" category", "First category of channels, movies and series on the box"),
       S("mag_container", "Live channels format", [["ts", "MPEG-TS (.ts)"], ["m3u8", "HLS (.m3u8)"]]),
       T("show_tv_channel_logo", "Channel logos"),
@@ -237,9 +237,9 @@ const SECTIONS = {
       T("always_enabled_subtitles", "Subtitles always on"),
       S("tv_channel_default_aspect", "Default aspect ratio", [["fit", "Fit"], ["big", "Zoom"], ["opt", "Optimal"], ["exp", "Expand"], ["cmb", "Combined"]]),
       N("playback_limit", "Stop after (hours of continuous playback)", "The box shows a warning and stops. 0 = never."),
-      { key: "allowed_stb_types", label: "Allowed box models", hint: "Comma-separated, e.g. MAG250, MAG254, MAG322. Other models cannot log in. Empty = every model." },
-      { key: "allowed_stb_types_for_local_recording", label: "Models allowed to record locally", hint: "Comma-separated. Empty = none." },
-      { key: "test_download_url", label: "Speed test URL", hint: "File downloaded by the box's speed test" },
+      { key: "allowed_stb_types", label: "Modelos de aparelho permitidos", hint: "Comma-separated, e.g. MAG250, MAG254, MAG322. Other models cannot log in. Empty = every model." },
+      { key: "allowed_stb_types_for_local_recording", label: "Modelos autorizados a gravar localmente", hint: "Separados por vírgula. Vazio = nenhum." },
+      { key: "test_download_url", label: "URL do teste de velocidade", hint: "Arquivo baixado pelo teste de velocidade do aparelho" },
       T("mag_disable_ssl", "HTTP links only", "Boxes always get HTTP stream links, even when the portal is opened in HTTPS (old boxes)"),
     ]],
     ["Enigma2", [
@@ -265,7 +265,7 @@ const SECTIONS = {
 function FlushCache() {
   const toast = useToast();
   const flush = async () => { try { await api("/admin/cache/flush", { method: "POST" }); toast("Cache cleared"); } catch (e) { toast(e.message, "err"); } };
-  return <Button onClick={flush} icon={RefreshCw} data-testid="cache-flush-btn">Clear cache now</Button>;
+  return <Button onClick={flush} icon={RefreshCw} data-testid="cache-flush-btn">Limpar cache agora</Button>;
 }
 
 const fieldOf = (key) => {
@@ -282,7 +282,7 @@ function SendReminders() {
     try { const r = await api("/admin/reminders/run", { method: "POST" }); toast(r.error ? r.error : r.sent ? `${r.sent} reminder(s) sent` : "No line is due for a reminder (save your settings first)"); } catch (e) { toast(e.message, "err"); }
     setBusy(false);
   };
-  return <Button onClick={run} loading={busy} icon={RefreshCw} data-testid="reminders-run-btn">Send due reminders now</Button>;
+  return <Button onClick={run} loading={busy} icon={RefreshCw} data-testid="reminders-run-btn">Enviar lembretes pendentes agora</Button>;
 }
 
 function PasswordCard() {
@@ -297,13 +297,13 @@ function PasswordCard() {
   };
   return (
     <Card className="p-5 space-y-4" data-testid="password-card">
-      <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><KeyRound className="w-4 h-4 text-amber-300" />Change my password</h2>
+      <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><KeyRound className="w-4 h-4 text-amber-300" />Alterar minha senha</h2>
       <div className="grid sm:grid-cols-3 gap-3">
-        <Field label="Current password"><Input type="password" data-testid="pw-current-input" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
-        <Field label="New password"><Input type="password" data-testid="pw-new-input" value={f.new} onChange={(e) => setF({ ...f, new: e.target.value })} /></Field>
-        <Field label="Confirm"><Input type="password" data-testid="pw-confirm-input" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></Field>
+        <Field label="Senha atual"><Input type="password" data-testid="pw-current-input" value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} /></Field>
+        <Field label="Nova senha"><Input type="password" data-testid="pw-new-input" value={f.new} onChange={(e) => setF({ ...f, new: e.target.value })} /></Field>
+        <Field label="Confirmar"><Input type="password" data-testid="pw-confirm-input" value={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.value })} /></Field>
       </div>
-      <div className="flex justify-end"><Button variant="primary" loading={busy} onClick={save} data-testid="pw-save-btn">Update password</Button></div>
+      <div className="flex justify-end"><Button variant="primary" loading={busy} onClick={save} data-testid="pw-save-btn">Atualizar senha</Button></div>
     </Card>
   );
 }
@@ -319,10 +319,10 @@ function BlockedIps() {
   return (
     <Card className="p-5 space-y-3" data-testid="blocked-ips-card">
       <div className="flex items-center justify-between">
-        <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><Ban className="w-4 h-4 text-rose-300" />Blocked IPs</h2>
-        <IconBtn icon={RefreshCw} title="Refresh" onClick={load} data-testid="blocked-ips-refresh-btn" />
+        <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><Ban className="w-4 h-4 text-rose-300" />IPs bloqueados</h2>
+        <IconBtn icon={RefreshCw} title="Atualizar" onClick={load} data-testid="blocked-ips-refresh-btn" />
       </div>
-      {rows.length === 0 ? <p className="text-[11px] text-slate-500" data-testid="blocked-ips-empty">No IP is blocked right now.</p> : (
+      {rows.length === 0 ? <p className="text-[11px] text-slate-500" data-testid="blocked-ips-empty">Nenhum IP está bloqueado agora.</p> : (
         <div className="divide-y divide-white/5">
           {rows.map((r) => (
             <div key={r.ip} className="flex items-center justify-between py-1.5" data-testid={`blocked-ip-${r.ip}`}>
@@ -330,7 +330,7 @@ function BlockedIps() {
               <span className="flex items-center gap-3">{r.ttl < 0
                 ? <span className="font-mono text-[11px] text-rose-300" data-testid={`blocked-left-${r.ip}`}>permanent</span>
                 : <span className="font-mono text-[11px] text-slate-500" data-testid={`blocked-left-${r.ip}`}>{fmt.dur(r.ttl)} left</span>}
-                <IconBtn icon={Trash2} tone="danger" title="Unblock" onClick={() => unban(r.ip)} data-testid={`unban-${r.ip}`} /></span>
+                <IconBtn icon={Trash2} tone="danger" title="Desbloquear" onClick={() => unban(r.ip)} data-testid={`unban-${r.ip}`} /></span>
             </div>
           ))}
         </div>
@@ -348,16 +348,16 @@ function ConnCard({ v, setV }) {
   const set = (k, x) => setV({ ...v, conn_card: { ...c, [k]: x } });
   return (
     <div className="w-full space-y-3 pl-12" data-testid="conn-card">
-      <Toggle checked={!!c.on} onChange={(x) => set("on", x)} label="Show a card instead of the video" testid="conn-card-toggle" />
+      <Toggle checked={!!c.on} onChange={(x) => set("on", x)} label="Mostrar um cartão no lugar do vídeo" testid="conn-card-toggle" />
       {c.on && (
         <div className="grid lg:grid-cols-2 gap-4">
           <div className="space-y-3">
-            <Field label="Title"><Input value={c.title || ""} maxLength={120} onChange={(e) => set("title", e.target.value)} data-testid="conn-card-title" /></Field>
-            <Field label="Message" hint="The same card for every line, made once (like the video)">
+            <Field label="Título"><Input value={c.title || ""} maxLength={120} onChange={(e) => set("title", e.target.value)} data-testid="conn-card-title" /></Field>
+            <Field label="Mensagem" hint="O mesmo cartão para todas as linhas, criado uma vez (como o vídeo)">
               <Textarea rows={4} value={c.body || ""} maxLength={600} onChange={(e) => set("body", e.target.value)} data-testid="conn-card-body" />
             </Field>
-            <Field label="Style"><Select value={c.style || "alert"} onChange={(e) => set("style", e.target.value)} options={Object.entries(STYLES).map(([value, label]) => ({ value, label }))} data-testid="conn-card-style" /></Field>
-            <p className="text-[11px] text-slate-500">Shown like the video: to the place refused by "One IP per line at a time" or when the line has no connection left (MPEG-TS, HLS, movies). With load balancers, they show it, never the main server. Save settings to apply.</p>
+            <Field label="Estilo"><Select value={c.style || "alert"} onChange={(e) => set("style", e.target.value)} options={Object.entries(STYLES).map(([value, label]) => ({ value, label }))} data-testid="conn-card-style" /></Field>
+            <p className="text-[11px] text-slate-500">Exibido como o vídeo: a quem é recusado por "Um IP por linha por vez" ou quando a linha não tem mais conexão (MPEG-TS, HLS, filmes). Com balanceadores, são eles que o exibem, nunca o servidor principal. Salve as configurações para aplicar.</p>
           </div>
           <CardPreview value={{ title: c.title || "", body: c.body || "", style: c.style || "alert" }} />
         </div>
@@ -395,8 +395,8 @@ function StatusVideos({ v, setV }) {
   return (
     <Card className="p-5 space-y-4" data-testid="status-videos-card">
       <div>
-        <h2 className="font-mono text-sm font-semibold">Status videos</h2>
-        <p className="text-xs text-slate-400 mt-1">Played instead of an error. Replace with your own MPEG-TS (.ts) file, max 50 MB, 10–30 seconds recommended. Save settings after changing a switch.</p>
+        <h2 className="font-mono text-sm font-semibold">Vídeos de status</h2>
+        <p className="text-xs text-slate-400 mt-1">Tocado no lugar de um erro. Substitua pelo seu arquivo MPEG-TS (.ts), máx. 50 MB, 10–30 segundos recomendados. Salve as configurações depois de mudar um interruptor.</p>
       </div>
       {VIDEO_KINDS.map(([k, label, hint]) => {
         const it = list.find((x) => x.kind === k) || {};
@@ -410,7 +410,7 @@ function StatusVideos({ v, setV }) {
                 <Upload className="w-3.5 h-3.5" />{busy === k ? "Uploading…" : "Replace"}
                 <input type="file" accept=".ts,video/mp2t" className="hidden" disabled={!!busy} onChange={(e) => { upload(k, e.target.files[0]); e.target.value = ""; }} data-testid={`status-video-file-${k}`} />
               </label>
-              {it.custom && <IconBtn icon={RotateCcw} title="Use the NexPanel video" onClick={() => reset(k)} data-testid={`status-video-reset-${k}`} />}
+              {it.custom && <IconBtn icon={RotateCcw} title="Usar o vídeo do NexPanel" onClick={() => reset(k)} data-testid={`status-video-reset-${k}`} />}
             </div>
             {k === "connections" && <ConnCard v={v} setV={setV} />}
           </div>
@@ -440,8 +440,8 @@ export default function SettingsPage() {
   const [, , groups] = SECTIONS[tab];
   return (
     <div className="space-y-4 rise" data-testid="settings-page">
-      <PageHead title="Settings" sub={`Applied immediately to the panel and every streaming server · v${info.version || ""}`}>
-        <Button variant="primary" icon={Save} loading={busy} onClick={save} disabled={!v} data-testid="settings-save-btn">Save settings</Button>
+      <PageHead title="Configurações" sub={`Applied immediately to the panel and every streaming server · v${info.version || ""}`}>
+        <Button variant="primary" icon={Save} loading={busy} onClick={save} disabled={!v} data-testid="settings-save-btn">Salvar configurações</Button>
       </PageHead>
       <Card className="p-2"><Tabs testid="settings-tab" value={tab} onChange={(k) => setSp({ tab: k })} tabs={Object.entries(SECTIONS).map(([k, [l, I]]) => [k, l, I])} /></Card>
       {v && groups.map(([g, fields]) => (

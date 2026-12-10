@@ -3,7 +3,7 @@ import { ArrowDownAZ, Check, ChevronDown, ChevronRight, ChevronUp, Clapperboard,
 import { api } from "../api";
 import { Button, Input, Modal, cx, useToast } from "../ui";
 
-export const BQ_KINDS = [["live", "Live TV", Tv], ["movie", "Movies", Film], ["series", "Series", Clapperboard]];
+export const BQ_KINDS = [["live", "Live TV", Tv], ["movie", "Filmes", Film], ["series", "Séries", Clapperboard]];
 export const BQ_IDS = { live: "live_ids", movie: "movie_ids", series: "series_ids" };
 export const BQ_CATS = { live: "live_cats", movie: "movie_cats", series: "series_cats" };
 const STEP = 150;
@@ -51,7 +51,7 @@ export function BouquetContent({ value, set }) {
     <div className="space-y-3" data-testid="bouquet-editor">
       <KindTabs kind={kind} setKind={setKind} value={value} items={items} />
       <div className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-side border border-white/10 lg:hidden">
-        <PaneBtn on={pane === "add"} onClick={() => setPane("add")} testid="bouquet-pane-add" icon={Plus}>Add content</PaneBtn>
+        <PaneBtn on={pane === "add"} onClick={() => setPane("add")} testid="bouquet-pane-add" icon={Plus}>Adicionar conteúdo</PaneBtn>
         <PaneBtn on={pane === "in"} onClick={() => setPane("in")} testid="bouquet-pane-in" icon={ListPlus}>In bouquet · {list ? shownCount : "…"}</PaneBtn>
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
@@ -111,7 +111,7 @@ function SearchBox({ q, setQ, placeholder, testid }) {
   );
 }
 
-const Loading = () => <div className="flex-1 flex items-center justify-center text-xs text-slate-500 gap-2"><Loader2 className="w-4 h-4 animate-spin" />Loading…</div>;
+const Loading = () => <div className="flex-1 flex items-center justify-center text-xs text-slate-500 gap-2"><Loader2 className="w-4 h-4 animate-spin" />Carregando…</div>;
 
 function Browse({ kind, list, inSet, cats, ops }) {
   const [q, setQ] = useState("");
@@ -121,17 +121,17 @@ function Browse({ kind, list, inSet, cats, ops }) {
   const all = list && list.length > 0 && list.every((i) => inSet.has(i.id));
   const addAll = () => { ops.add(list.map((i) => i.id)); ops.followAll(groups.map((g) => g.id)); };
   return (
-    <Pane testid="bouquet-browse" title="Add content"
+    <Pane testid="bouquet-browse" title="Adicionar conteúdo"
       right={list && list.length > 0 && !all && <Button icon={Plus} onClick={addAll} data-testid="bouquet-add-everything-btn">Add all {list.length}</Button>}>
-      <SearchBox q={q} setQ={setQ} placeholder="Search by name…" testid="bouquet-search-input" />
+      <SearchBox q={q} setQ={setQ} placeholder="Buscar pelo nome…" testid="bouquet-search-input" />
       {!list ? <Loading /> : (
         <div className="flex-1 overflow-y-auto overscroll-contain">
-          {list.length === 0 && <p className="text-xs text-slate-500 p-4">No content of this type yet.</p>}
+          {list.length === 0 && <p className="text-xs text-slate-500 p-4">Nenhum conteúdo deste tipo ainda.</p>}
           {hits ? <Items kind={kind} items={hits} inSet={inSet} ops={ops} showCat empty={`Nothing matches "${q}".`} />
             : groups.map((g) => <CatRow key={g.key} g={g} kind={kind} inSet={inSet} followed={cats.includes(g.id)} open={open === g.key} toggle={() => setOpen(open === g.key ? null : g.key)} ops={ops} />)}
         </div>
       )}
-      <p className="px-3 py-2 border-t border-white/10 text-[11px] text-slate-500 flex items-center gap-1.5"><RefreshCw className="w-3 h-3 text-emerald-400 shrink-0" />A whole category added = its new content is added automatically</p>
+      <p className="px-3 py-2 border-t border-white/10 text-[11px] text-slate-500 flex items-center gap-1.5"><RefreshCw className="w-3 h-3 text-emerald-400 shrink-0" />Uma categoria inteira adicionada = o conteúdo novo dela entra automaticamente</p>
     </Pane>
   );
 }
@@ -147,10 +147,10 @@ function CatRow({ g, kind, inSet, followed, open, toggle, ops }) {
         <button type="button" onClick={toggle} className="flex-1 min-w-0 flex items-center gap-2 text-left h-11 sm:h-10 px-1" data-testid={`bouquet-cat-open-${t}`}>
           <ChevronRight className={cx("w-4 h-4 shrink-0 text-slate-500 transition-transform", open && "rotate-90")} />
           <span className="truncate text-[13px] text-slate-200">{g.name}</span>
-          {followed && <span title="New content of this category is added automatically" className="shrink-0 inline-flex items-center gap-1 text-[10px] text-emerald-300" data-testid={`bouquet-cat-auto-${t}`}><RefreshCw className="w-3 h-3" />auto</span>}
+          {followed && <span title="O conteúdo novo desta categoria entra automaticamente" className="shrink-0 inline-flex items-center gap-1 text-[10px] text-emerald-300" data-testid={`bouquet-cat-auto-${t}`}><RefreshCw className="w-3 h-3" />auto</span>}
           <span className={cx("ml-auto shrink-0 font-mono text-[11px]", all ? "text-emerald-300" : have ? "text-amber-300" : "text-slate-500")} data-testid={`bouquet-cat-count-${t}`}>{have}/{ids.length}</span>
         </button>
-        {all ? <Button icon={X} variant="danger" className="w-24" onClick={() => { ops.remove(ids); ops.follow(g.id, false); }} data-testid={`bouquet-cat-remove-${t}`}>Remove</Button>
+        {all ? <Button icon={X} variant="danger" className="w-24" onClick={() => { ops.remove(ids); ops.follow(g.id, false); }} data-testid={`bouquet-cat-remove-${t}`}>Remover</Button>
           : <Button icon={Plus} variant="primary" className="w-24" onClick={() => { ops.add(ids); ops.follow(g.id, true); }} data-testid={`bouquet-cat-add-${t}`}>{have ? `Add ${ids.length - have}` : "Add all"}</Button>}
       </div>
       {open && <div className="pb-1 bg-black/20"><Items kind={kind} items={g.items} inSet={inSet} ops={ops} /></div>}
@@ -195,24 +195,24 @@ function InBouquet({ kind, list, ids, by, cats, ops }) {
   return (
     <Pane testid="bouquet-order-list" title={`In this bouquet · ${list ? all.length : "…"}`}
       right={all.length > 1 && <>
-        <Button icon={FolderTree} onClick={() => sortBy([(i) => i.category || "\uffff", (i) => i.name])} data-testid="bouquet-sort-category-btn" title="Sort by category"><span className="hidden sm:inline">Category</span></Button>
-        <Button icon={ArrowDownAZ} onClick={() => sortBy([(i) => i.name])} data-testid="bouquet-sort-name-btn" title="Sort A–Z"><span className="hidden sm:inline">A–Z</span></Button>
-        <Button icon={Trash2} variant="danger" onClick={() => { if (!sure) return setSure(true); ops.setIds([]); cats.forEach((c) => ops.follow(c, false)); setSure(false); }} onBlur={() => setSure(false)} data-testid="bouquet-clear-btn">{sure ? "Sure?" : <span className="hidden sm:inline">Clear</span>}</Button>
+        <Button icon={FolderTree} onClick={() => sortBy([(i) => i.category || "\uffff", (i) => i.name])} data-testid="bouquet-sort-category-btn" title="Ordenar por categoria"><span className="hidden sm:inline">Categoria</span></Button>
+        <Button icon={ArrowDownAZ} onClick={() => sortBy([(i) => i.name])} data-testid="bouquet-sort-name-btn" title="Ordenar A–Z"><span className="hidden sm:inline">A–Z</span></Button>
+        <Button icon={Trash2} variant="danger" onClick={() => { if (!sure) return setSure(true); ops.setIds([]); cats.forEach((c) => ops.follow(c, false)); setSure(false); }} onBlur={() => setSure(false)} data-testid="bouquet-clear-btn">{sure ? "Sure?" : <span className="hidden sm:inline">Limpar</span>}</Button>
       </>}>
       {cats.length > 0 && (
         <div className="px-3 py-2 border-b border-white/10 flex flex-wrap items-center gap-1.5" data-testid="bouquet-followed">
-          <span className="text-[10px] uppercase tracking-wider text-emerald-300 inline-flex items-center gap-1"><RefreshCw className="w-3 h-3" />Auto-add</span>
+          <span className="text-[10px] uppercase tracking-wider text-emerald-300 inline-flex items-center gap-1"><RefreshCw className="w-3 h-3" />Auto-adicionar</span>
           {cats.map((c) => (
             <span key={c} className="inline-flex items-center gap-1 pl-2 pr-1 h-6 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-[11px] text-emerald-200" data-testid={`bouquet-followed-${c}`}>
-              {catName(c)}<button type="button" title="Stop adding new content of this category" onClick={() => ops.follow(c, false)} className="p-0.5 hover:text-white" data-testid={`bouquet-unfollow-${c}`}><X className="w-3 h-3" /></button>
+              {catName(c)}<button type="button" title="Parar de adicionar conteúdo novo desta categoria" onClick={() => ops.follow(c, false)} className="p-0.5 hover:text-white" data-testid={`bouquet-unfollow-${c}`}><X className="w-3 h-3" /></button>
             </span>
           ))}
         </div>
       )}
-      {all.length > 8 && <SearchBox q={q} setQ={setQ} placeholder="Find in this bouquet…" testid="bouquet-in-search-input" />}
+      {all.length > 8 && <SearchBox q={q} setQ={setQ} placeholder="Buscar neste bouquet…" testid="bouquet-in-search-input" />}
       {!list ? <Loading /> : (
         <div className="flex-1 overflow-y-auto overscroll-contain">
-          {all.length === 0 && <p className="text-xs text-slate-500 p-4" data-testid="bouquet-empty">Nothing yet. Add whole categories or single items from "Add content".</p>}
+          {all.length === 0 && <p className="text-xs text-slate-500 p-4" data-testid="bouquet-empty">Nada ainda. Adicione categorias inteiras ou itens avulsos em "Adicionar conteúdo".</p>}
           {shown.slice(0, n).map((id) => {
             const i = all.indexOf(id);
             return (
@@ -226,14 +226,14 @@ function InBouquet({ kind, list, ids, by, cats, ops }) {
                   <button type="button" disabled={i === 0} onClick={() => move(i, i - 1)} className="h-8 w-8 inline-flex items-center justify-center rounded text-slate-400 hover:bg-white/10 disabled:opacity-25" data-testid={`bouquet-order-up-${id}`}><ChevronUp className="w-4 h-4" /></button>
                   <button type="button" disabled={i === all.length - 1} onClick={() => move(i, i + 1)} className="h-8 w-8 inline-flex items-center justify-center rounded text-slate-400 hover:bg-white/10 disabled:opacity-25" data-testid={`bouquet-order-down-${id}`}><ChevronDown className="w-4 h-4" /></button>
                 </>}
-                <button type="button" title="Remove" onClick={() => ops.remove([id])} className="h-8 w-8 inline-flex items-center justify-center rounded text-slate-500 hover:text-rose-300 hover:bg-rose-500/15" data-testid={`bouquet-remove-${id}`}><X className="w-4 h-4" /></button>
+                <button type="button" title="Remover" onClick={() => ops.remove([id])} className="h-8 w-8 inline-flex items-center justify-center rounded text-slate-500 hover:text-rose-300 hover:bg-rose-500/15" data-testid={`bouquet-remove-${id}`}><X className="w-4 h-4" /></button>
               </div>
             );
           })}
           {shown.length > n && <button type="button" onClick={() => setN(n + STEP * 4)} className="w-full h-10 text-xs text-orange-300 hover:bg-white/5" data-testid="bouquet-order-more-btn">Show more ({shown.length - n} left)</button>}
         </div>
       )}
-      {all.length > 1 && <p className="px-3 py-2 border-t border-white/10 text-[11px] text-slate-500">Drag or use the arrows to reorder. Apps follow it when Settings › Channel order is "Bouquet order".</p>}
+      {all.length > 1 && <p className="px-3 py-2 border-t border-white/10 text-[11px] text-slate-500">Arraste ou use as setas para reordenar. Os apps seguem quando Configurações › Ordem dos canais estiver em "Ordem dos bouquets".</p>}
     </Pane>
   );
 }
@@ -257,10 +257,10 @@ export function AddToBouquet({ kind, ids, done, bouquets }) {
   const flip = (id) => setPick((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   return (
     <>
-      <Button icon={ListPlus} onClick={() => setOpen(true)} data-testid="bulk-bouquet-btn">Add to bouquet</Button>
+      <Button icon={ListPlus} onClick={() => setOpen(true)} data-testid="bulk-bouquet-btn">Adicionar ao bouquet</Button>
       <Modal open={open} onClose={() => setOpen(false)} title={`${ids.length} selected · choose bouquets`} testid="bulk-bouquet-modal"
         footer={<>
-          <Button variant="danger" icon={X} disabled={!pick.length} loading={busy === "remove"} onClick={() => run("remove")} data-testid="bulk-bouquet-remove-btn">Remove from them</Button>
+          <Button variant="danger" icon={X} disabled={!pick.length} loading={busy === "remove"} onClick={() => run("remove")} data-testid="bulk-bouquet-remove-btn">Remover deles</Button>
           <Button variant="primary" icon={Plus} disabled={!pick.length} loading={busy === "add"} onClick={() => run("add")} data-testid="bulk-bouquet-add-btn">{pick.length ? `Add to ${pick.length} bouquet${pick.length > 1 ? "s" : ""}` : "Pick a bouquet"}</Button>
         </>}>
         <div className="grid sm:grid-cols-2 gap-1.5">

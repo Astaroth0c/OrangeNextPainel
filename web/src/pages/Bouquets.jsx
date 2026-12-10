@@ -8,7 +8,7 @@ const EMPTY = { live_ids: [], movie_ids: [], series_ids: [], live_cats: [], movi
 
 const count = (r, k, n) => (
   <span className="inline-flex items-center gap-1 font-mono text-orange-300" data-testid={`bouquet-${k}-count-${r.id}`}>
-    {r[n]}{(r[BQ_CATS[k]] || []).length > 0 && <RefreshCw className="w-3 h-3 text-emerald-400" title="New content of followed categories is added automatically" />}
+    {r[n]}{(r[BQ_CATS[k]] || []).length > 0 && <RefreshCw className="w-3 h-3 text-emerald-400" title="O conteúdo novo das categorias seguidas entra automaticamente" />}
   </span>
 );
 
@@ -25,18 +25,18 @@ async function duplicate(r, ctx) {
 
 export default function Bouquets() {
   return (
-    <ResourcePage testid="bouquets-page" title="Bouquets" sub="Groups of channels, movies and series given to lines through packages" endpoint="/admin/bouquets"
+    <ResourcePage testid="bouquets-page" title="Bouquets" sub="Grupos de canais, filmes e séries entregues às linhas pelos pacotes" endpoint="/admin/bouquets"
       createLabel="Add bouquet" modalWide modalFull bulk={["delete"]} defaults={EMPTY} toForm={(r) => ({ ...EMPTY, ...r })}
-      rowActions={(r, ctx) => <IconBtn icon={Copy} title="Duplicate" onClick={() => duplicate(r, ctx)} data-testid={`bouquet-duplicate-${r.id}`} />}
+      rowActions={(r, ctx) => <IconBtn icon={Copy} title="Duplicar" onClick={() => duplicate(r, ctx)} data-testid={`bouquet-duplicate-${r.id}`} />}
       fields={[
-        { key: "name", label: "Name", required: true, full: true },
-        { key: "content", label: "Content", type: "custom", full: true, render: (v, set) => <BouquetContent value={v} set={set} /> },
+        { key: "name", label: "Nome", required: true, full: true },
+        { key: "content", label: "Conteúdo", type: "custom", full: true, render: (v, set) => <BouquetContent value={v} set={set} /> },
       ]}
       columns={[
-        { key: "name", label: "Name", sort: true, render: (r) => <span className="font-medium">{r.name}</span> },
+        { key: "name", label: "Nome", sort: true, render: (r) => <span className="font-medium">{r.name}</span> },
         { key: "live_count", label: "Live", render: (r) => count(r, "live", "live_count") },
-        { key: "movie_count", label: "Movies", render: (r) => count(r, "movie", "movie_count") },
-        { key: "series_count", label: "Series", render: (r) => count(r, "series", "series_count") },
+        { key: "movie_count", label: "Filmes", render: (r) => count(r, "movie", "movie_count") },
+        { key: "series_count", label: "Séries", render: (r) => count(r, "series", "series_count") },
       ]}
     />
   );

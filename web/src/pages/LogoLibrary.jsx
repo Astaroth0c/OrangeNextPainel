@@ -52,11 +52,11 @@ export function LogoLibrary({ value, onPick }) {
               className="absolute right-1 top-1 bg-black/50 disabled:opacity-30" onClick={() => del(l)} data-testid={`logo-delete-${l.id}`} />
           </div>
         ))}
-        {list && !list.length ? <p className="text-[11px] text-slate-500 py-2" data-testid="logo-library-empty">No logo yet: upload one.</p> : null}
+        {list && !list.length ? <p className="text-[11px] text-slate-500 py-2" data-testid="logo-library-empty">Nenhum logo ainda: envie um.</p> : null}
       </div>
       <input ref={file} type="file" accept="image/png,image/jpeg,image/gif" className="hidden" onChange={(e) => upload(e.target.files?.[0])} data-testid="logo-upload-input" />
-      <Button type="button" onClick={() => file.current?.click()} loading={busy} data-testid="logo-upload-btn"><Upload className="w-3.5 h-3.5" /> Upload a logo</Button>
-      <p className="text-[10px] text-slate-500">PNG with transparency works best · 4 MB at most</p>
+      <Button type="button" onClick={() => file.current?.click()} loading={busy} data-testid="logo-upload-btn"><Upload className="w-3.5 h-3.5" /> Enviar um logo</Button>
+      <p className="text-[10px] text-slate-500">PNG com transparência fica melhor · no máximo 4 MB</p>
     </div>
   );
 }

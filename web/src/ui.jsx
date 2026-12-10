@@ -217,7 +217,7 @@ export function useCopy() {
 
 export function CopyBtn({ text, what, testid }) {
   const copy = useCopy();
-  return <IconBtn icon={Copy} title="Copy" data-testid={testid} onClick={(e) => { e.stopPropagation(); copy(text, what); }} />;
+  return <IconBtn icon={Copy} title="Copiar" data-testid={testid} onClick={(e) => { e.stopPropagation(); copy(text, what); }} />;
 }
 
 export function Confirm({ open, title, message, onCancel, onConfirm, danger = true, busy }) {

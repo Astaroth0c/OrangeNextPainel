@@ -4,7 +4,7 @@ import { LayoutDashboard, Users, ScrollText, Menu, LogOut, X, Wifi, UserCircle, 
 import { api } from "./api";
 import { ADMIN_PAGES, can, pageOk } from "./perms";
 import { useAuth } from "./App";
-import { cx } from "./ui";
+import { cx, Tip } from "./ui";
 import { fmt } from "./api";
 import { TicketBell } from "./TicketBell";
 import { ReloadBar, UpdateBanner } from "./UpdateBanner";
@@ -18,7 +18,7 @@ function adminMenu(user) {
   ADMIN_PAGES.filter((p) => !p.top && !p.hidden && pageOk(user, p)).forEach((p) => {
     let g = out.find((x) => x[0] === p.group);
     if (!g) out.push((g = [p.group, []]));
-    g[1].push([p.path, p.label, p.icon, (p.sub || []).filter((s) => !s[2] || can(user, s[2]))]);
+    g[1].push([p.path, p.label, p.icon, (p.sub || []).filter((s) => !s[2] || can(user, s[2])), p.tip]);
   });
   out.push(["Conta", [["/account", "Minha Conta", UserCircle]]]);
   return out;
@@ -51,7 +51,7 @@ function currentSub(sub, loc) {
 }
 
 // XC VM style menu: the page, and under it Add / Manage / Import / Mass edit
-function NavMenu({ to, label, Icon, sub, onNav }) {
+function NavMenu({ to, label, Icon, sub, tip, onNav }) {
   const loc = useLocation();
   const here = loc.pathname === to || sub.some(([, u]) => u.split("?")[0] === loc.pathname);
   const [open, setOpen] = useState(here);
@@ -63,7 +63,7 @@ function NavMenu({ to, label, Icon, sub, onNav }) {
     <div>
       <div className="flex items-center">
         <NavLink to={to} onClick={onNav} data-testid={`nav-${navId(label)}`} className={cx(NAV_ROW, "flex-1 min-w-0", here ? NAV_ON : NAV_OFF)}>
-          <Icon className="w-4 h-4" />{label}
+          <Icon className="w-4 h-4 shrink-0" /><span className="truncate">{label}</span><Tip text={tip} className="ml-auto shrink-0" />
         </NavLink>
         <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} title={open ? "Ocultar" : "Mostrar as opções"} data-testid={`nav-toggle-${id}`}
           className="h-8 w-7 shrink-0 inline-flex items-center justify-center rounded-md text-slate-500 hover:text-slate-200 hover:bg-white/5">
@@ -108,7 +108,7 @@ function useMenu(user) {
 const isIcon = (I) => typeof I === "function" || (I && typeof I === "object");
 const menuShape = (gs) => gs.filter((g) => Array.isArray(g) && typeof g[0] === "string" && Array.isArray(g[1]))
   .map(([n, items]) => [n, items.filter((i) => Array.isArray(i) && typeof i[0] === "string")
-    .map(([p, l, I, sub]) => [p, String(l ?? p), isIcon(I) ? I : Puzzle, Array.isArray(sub) ? sub.filter((x) => Array.isArray(x) && typeof x[1] === "string") : []])])
+    .map(([p, l, I, sub, tip]) => [p, String(l ?? p), isIcon(I) ? I : Puzzle, Array.isArray(sub) ? sub.filter((x) => Array.isArray(x) && typeof x[1] === "string") : [], typeof tip === "string" ? tip : undefined])])
   .filter(([, items]) => items.length);
 
 function Nav({ onNav }) {
@@ -119,10 +119,10 @@ function Nav({ onNav }) {
       {groups.map(([g, items]) => (
         <div key={g}>
           <div className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-slate-600">{g}</div>
-          {items.map(([to, label, Icon, sub]) => (sub?.length ? <NavMenu key={to} to={to} label={label} Icon={Icon} sub={sub} onNav={onNav} /> : (
+          {items.map(([to, label, Icon, sub, tip]) => (sub?.length ? <NavMenu key={to} to={to} label={label} Icon={Icon} sub={sub} tip={tip} onNav={onNav} /> : (
             <NavLink key={to} to={to} end={to === "/"} onClick={onNav} data-testid={`nav-${navId(label)}`}
               className={({ isActive }) => cx(NAV_ROW, isActive ? NAV_ON : NAV_OFF)}>
-              <Icon className="w-4 h-4" />{label}
+              <Icon className="w-4 h-4 shrink-0" /><span className="truncate">{label}</span><Tip text={tip} className="ml-auto shrink-0" />
             </NavLink>
           )))}
         </div>

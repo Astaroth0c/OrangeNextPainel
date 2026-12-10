@@ -11,7 +11,7 @@ export function LibsBadge({ m, onOpen }) {
   const l = m.libraries || {};
   if (!(l.steps || []).length) return null;
   return (
-    <button type="button" onClick={() => onOpen(m)} title="Libraries installed with the module" data-testid={`module-libs-${m.id}`} data-ok={l.ok ? "1" : "0"}
+    <button type="button" onClick={() => onOpen(m)} title="Bibliotecas instaladas com o módulo" data-testid={`module-libs-${m.id}`} data-ok={l.ok ? "1" : "0"}
       className={cx("inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded transition-colors", l.ok ? "bg-white/5 text-slate-300 hover:bg-white/10" : "bg-rose-500/15 text-rose-300 hover:bg-rose-500/25")}>
       <Package className="w-3 h-3" />{l.ok ? "Libraries" : "Libraries failed"}</button>
   );
@@ -50,8 +50,8 @@ export function LibrariesModal({ m, full, onClose, onDone }) {
   };
   return (
     <Modal open onClose={job && !st?.done ? () => {} : onClose} title={`Libraries · ${m.name}`} testid="module-libs-modal"
-      footer={<><JobStatus st={st} /><span className="flex-1" /><Button onClick={onClose} disabled={!!job && !st?.done} data-testid="module-libs-close">Close</Button>
-        {full && <Button variant="primary" loading={busy} disabled={!!job || !pw} onClick={go} data-testid="module-libs-retry">Install again</Button>}</>}>
+      footer={<><JobStatus st={st} /><span className="flex-1" /><Button onClick={onClose} disabled={!!job && !st?.done} data-testid="module-libs-close">Fechar</Button>
+        {full && <Button variant="primary" loading={busy} disabled={!!job || !pw} onClick={go} data-testid="module-libs-retry">Instalar novamente</Button>}</>}>
       <p className="text-[11px] text-slate-500" data-testid="module-libs-when">{l.at ? `Installed on ${fmt.dateTime(l.at)}. ` : ""}Each line of the install is in the program log.</p>
       <div className="space-y-1.5" data-testid="module-libs-steps">{(l.steps || []).map((s, i) => <StepRow key={i} s={s} />)}</div>
       {full && <Unlock pw={pw} setPw={setPw} />}

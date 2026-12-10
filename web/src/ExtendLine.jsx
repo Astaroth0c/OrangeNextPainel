@@ -17,7 +17,7 @@ function PackageCard({ p, on, line, cost, pick }) {
       </div>
       <div className="text-[11px] font-mono text-slate-400 mt-0.5">{p.duration_days} days · {conn(p.max_connections)}{cost ? ` · ${fmt.credits(p.credit_cost)} cr` : ""}</div>
       <div className="flex flex-wrap gap-1 mt-1.5">
-        {line.package_id === p.id && <span className="px-1.5 py-px rounded text-[10px] bg-emerald-500/15 text-emerald-300">Current package</span>}
+        {line.package_id === p.id && <span className="px-1.5 py-px rounded text-[10px] bg-emerald-500/15 text-emerald-300">Pacote atual</span>}
         {change && <span className="px-1.5 py-px rounded text-[10px] bg-amber-500/15 text-amber-300">{line.max_connections} → {p.max_connections} conn.</span>}
       </div>
     </button>
@@ -30,19 +30,19 @@ function Result({ q, cost }) {
   return (
     <div className="space-y-2" data-testid="extend-result">
       <div className="rounded-md border border-white/10 bg-side p-3 grid grid-cols-[1fr_auto_1fr] items-center gap-3">
-        <div><div className="text-[10px] uppercase tracking-wider text-slate-500">Now</div>
+        <div><div className="text-[10px] uppercase tracking-wider text-slate-500">Agora</div>
           <div className="font-mono text-xs text-slate-200" data-testid="extend-current">{q.current_expires_at ? fmt.expiry(q.current_expires_at) : "Never"}</div>
           <div className="text-[11px] text-slate-500">{conn(q.conn_from)} · {left(q)}</div></div>
         <ArrowRight className="w-4 h-4 text-slate-500" />
-        <div><div className="text-[10px] uppercase tracking-wider text-slate-500">After renewal</div>
+        <div><div className="text-[10px] uppercase tracking-wider text-slate-500">Após a renovação</div>
           <div className="font-mono text-xs text-emerald-300" data-testid="extend-new-expiry">{fmt.expiry(q.new_expires_at)}</div>
           <div className="text-[11px] text-slate-500">{conn(q.conn_to)} · +{q.days} days</div></div>
       </div>
       {!q.current_expires_at && (
         <div className="rounded-md border border-amber-500/40 bg-amber-500/10 p-3 flex gap-2 text-xs text-amber-100" data-testid="extend-never-warning">
           <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-300" />
-          <div><div className="font-semibold">This line never expires today</div>
-            <div>After this renewal it gets a fixed expiry date: <b>{fmt.expiry(q.new_expires_at)}</b>. To keep it without an end date, cancel and leave it as it is.</div></div>
+          <div><div className="font-semibold">Esta linha nunca expira hoje</div>
+            <div>Depois desta renovação ela recebe uma data de validade fixa: <b>{fmt.expiry(q.new_expires_at)}</b>. To keep it without an end date, cancel and leave it as it is.</div></div>
         </div>
       )}
       {q.carried && q.days_left > 0 && (
@@ -54,7 +54,7 @@ function Result({ q, cost }) {
           <div>
             <div className="font-semibold">Connections change from {q.conn_from} to {q.conn_to}</div>
             {lost ? <div>The <b>{q.days_left} days left</b> on the current plan are <b>not carried over</b>: the new period starts today and ends on {fmt.expiry(q.new_expires_at)}.</div>
-              : <div>The new period starts today.</div>}
+              : <div>O novo período começa hoje.</div>}
           </div>
         </div>
       )}
@@ -64,7 +64,7 @@ function Result({ q, cost }) {
           <span className={cx("font-mono", q.credits_after < 0 ? "text-rose-300" : "text-slate-300")}>Balance {fmt.credits(q.credits)} → {fmt.credits(q.credits_after)}</span>
         </div>
       )}
-      {cost && q.credits_after < 0 && <p className="text-[11px] text-rose-300" data-testid="extend-no-credits">Not enough credits for this package.</p>}
+      {cost && q.credits_after < 0 && <p className="text-[11px] text-rose-300" data-testid="extend-no-credits">Créditos insuficientes para este pacote.</p>}
     </div>
   );
 }
@@ -90,19 +90,19 @@ export function ExtendModal({ line, base, packages, cost, onClose, onDone, toast
   const blocked = !q || q.error || (cost && q.credits_after < 0);
   return (
     <Modal open={!!line} onClose={onClose} title={`Renew · ${line?.username}`} testid="extend-modal"
-      footer={<><Button onClick={onClose} data-testid="extend-cancel-btn">Cancel</Button>
+      footer={<><Button onClick={onClose} data-testid="extend-cancel-btn">Cancelar</Button>
         <Button variant="primary" loading={busy} disabled={!!blocked} onClick={go} data-testid="extend-confirm-btn">{lost ? `Renew (${q.days_left} days lost)` : "Renew"}</Button></>}>
       <div className="space-y-1.5">
-        <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">Which package do you want to apply?</div>
-        {list.length === 0 ? <p className="text-xs text-slate-500" data-testid="extend-no-package">No package can be used to renew yet.</p> : (
+        <div className="text-[11px] font-medium uppercase tracking-wider text-slate-400">Qual pacote você quer aplicar?</div>
+        {list.length === 0 ? <p className="text-xs text-slate-500" data-testid="extend-no-package">Nenhum pacote pode ser usado para renovar ainda.</p> : (
           <div className="grid sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto pr-1" data-testid="extend-packages">
             {list.map((p) => <PackageCard key={p.id} p={p} on={pid === p.id} line={line || {}} cost={cost} pick={() => setPid(p.id)} />)}
           </div>
         )}
       </div>
-      {pid && (q ? <Result q={q} cost={cost} /> : <p className="text-xs text-slate-500">Calculating…</p>)}
-      {!pid && list.length > 0 && <p className="text-[11px] text-slate-500">Days left are kept when the package has the same number of connections as the line.</p>}
-      {list.length > 0 && <p className="text-[11px] text-slate-500" data-testid="extend-bouquets-info">Bouquets: the line keeps the ones it has that are in the new package (none of them: it gets the package's).</p>}
+      {pid && (q ? <Result q={q} cost={cost} /> : <p className="text-xs text-slate-500">Calculando…</p>)}
+      {!pid && list.length > 0 && <p className="text-[11px] text-slate-500">Os dias restantes são mantidos quando o pacote tem o mesmo número de conexões da linha.</p>}
+      {list.length > 0 && <p className="text-[11px] text-slate-500" data-testid="extend-bouquets-info">Bouquets: a linha mantém os que já tem e que estão no novo pacote (se nenhum, recebe os do pacote).</p>}
     </Modal>
   );
 }

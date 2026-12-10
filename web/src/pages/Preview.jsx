@@ -39,13 +39,13 @@ function PreviewModal({ kind, id, name, onClose }) {
   const copy = () => copyText(p.url, "Link copied");
   return (
     <Modal open onClose={onClose} wide testid="preview-modal" title={`Preview · ${p?.name || name || ""}`}
-      footer={<>{p && <Button icon={Copy} onClick={copy} data-testid="preview-copy-link">Copy link (VLC)</Button>}<Button onClick={onClose} data-testid="preview-close">Close</Button></>}>
+      footer={<>{p && <Button icon={Copy} onClick={copy} data-testid="preview-copy-link">Copiar link (VLC)</Button>}<Button onClick={onClose} data-testid="preview-close">Fechar</Button></>}>
       {p && <Player src={p.url} format={p.format} onError={setErr} />}
-      {!p && !err && <div className="aspect-video grid place-items-center text-slate-500 text-sm">Loading…</div>}
+      {!p && !err && <div className="aspect-video grid place-items-center text-slate-500 text-sm">Carregando…</div>}
       {err && <div className="mt-3 text-sm text-amber-300" data-testid="preview-error">{err}</div>}
-      {p && <input readOnly value={p.url} onFocus={(e) => e.target.select()} aria-label="Preview link"
+      {p && <input readOnly value={p.url} onFocus={(e) => e.target.select()} aria-label="Link de pré-visualização"
         className="w-full mt-1 bg-black/30 border border-white/10 rounded-md px-2.5 py-1.5 font-mono text-[11px] text-slate-300" data-testid="preview-link-input" />}
-      <div className="mt-2 text-[11px] text-slate-500">Plays through the panel's streaming address; the link is valid 2 hours and does not count as a line connection.</div>
+      <div className="mt-2 text-[11px] text-slate-500">Toca pelo endereço de streaming do painel; o link vale 2 horas e não conta como conexão da linha.</div>
     </Modal>
   );
 }
@@ -53,7 +53,7 @@ function PreviewModal({ kind, id, name, onClose }) {
 export function PreviewBtn({ kind, r }) {
   const [open, setOpen] = useState(false);
   return <>
-    <IconBtn icon={MonitorPlay} title="Quick preview" data-testid={`preview-${kind}-${r.id}`} onClick={() => setOpen(true)} />
+    <IconBtn icon={MonitorPlay} title="Pré-visualização rápida" data-testid={`preview-${kind}-${r.id}`} onClick={() => setOpen(true)} />
     {open && <PreviewModal kind={kind} id={r.id} name={r.name || r.title} onClose={() => setOpen(false)} />}
   </>;
 }

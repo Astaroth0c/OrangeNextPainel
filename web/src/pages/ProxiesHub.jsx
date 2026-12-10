@@ -10,16 +10,16 @@ import { ChannelSourceProxies } from "./Business";
 import AntiBlock from "./AntiBlock";
 
 const TYPES = [
-  { k: "socks5", label: "SOCKS5 proxy", icon: Network, perm: "proxies", text: "An existing SOCKS5 proxy (host, port, login). Your servers use it to fetch channel sources, and a VPS proxy can go out through it (anti-block)." },
-  { k: "http", label: "HTTP proxy", icon: Globe, perm: "proxies", text: "An existing HTTP proxy (host, port, login). Your servers use it to fetch channel sources, and a VPS proxy can go out through it (anti-block)." },
-  { k: "vps", label: "Install on a VPS", icon: Server, perm: "servers", text: "The panel installs a proxy on your VPS over SSH, to hide your servers (Enable proxy). For anti-block, use Anti-block relay below." },
-  { k: "region", label: "Anti-block region", icon: Globe2, perm: "proxies", text: "Countries (e.g. GB) whose viewers go through chosen proxies, with an on/off switch for match days." },
+  { k: "socks5", label: "Proxy SOCKS5", icon: Network, perm: "proxies", text: "An existing SOCKS5 proxy (host, port, login). Your servers use it to fetch channel sources, and a VPS proxy can go out through it (anti-block)." },
+  { k: "http", label: "Proxy HTTP", icon: Globe, perm: "proxies", text: "An existing HTTP proxy (host, port, login). Your servers use it to fetch channel sources, and a VPS proxy can go out through it (anti-block)." },
+  { k: "vps", label: "Instalar num VPS", icon: Server, perm: "servers", text: "The panel installs a proxy on your VPS over SSH, to hide your servers (Enable proxy). For anti-block, use Anti-block relay below." },
+  { k: "region", label: "Região anti-bloqueio", icon: Globe2, perm: "proxies", text: "Countries (e.g. GB) whose viewers go through chosen proxies, with an on/off switch for match days." },
   { k: "relay", label: "Anti-block relay (VPS / HTTPS / SOCKS5)", icon: Link2, perm: "proxies", text: "Viewers of a region connect to it and stay on it; it fetches what they watch from the right server. No server to choose. A VPS already installed can be chosen." },
 ];
 
 function TypePicker({ open, onClose, onPick, user }) {
   return (
-    <Modal open={open} onClose={onClose} title="Add proxy" testid="proxy-type-modal">
+    <Modal open={open} onClose={onClose} title="Adicionar proxy" testid="proxy-type-modal">
       <div className="space-y-2">
         {TYPES.filter((t) => can(user, t.perm)).map(({ k, label, icon: Icon, text }) => (
           <button key={k} type="button" onClick={() => onPick(k)} data-testid={`proxy-type-${k}`}
@@ -56,8 +56,8 @@ export default function ProxiesHub() {
   };
   return (
     <div className="space-y-4 rise" data-testid="proxies-hub">
-      <PageHead title="Proxies" sub="VPS proxies and HTTP(S) relays carry viewers (server protection, anti-block regions). SOCKS5 and HTTP proxies fetch channel sources.">
-        <Button variant="primary" icon={Plus} onClick={() => setPick(true)} data-testid="add-proxy-btn">Add proxy</Button>
+      <PageHead title="Proxies" sub="Proxies VPS e relays HTTP(S) carregam espectadores (proteção do servidor, regiões anti-bloqueio). Proxies SOCKS5 e HTTP buscam as fontes dos canais.">
+        <Button variant="primary" icon={Plus} onClick={() => setPick(true)} data-testid="add-proxy-btn">Adicionar proxy</Button>
       </PageHead>
       {tabs.length > 1 && <Tabs testid="proxies-tab" value={tab} onChange={setTab} tabs={tabs} />}
       {tab === "servers" ? <Servers view="proxies" addTick={vpsTick} /> : tab === "regions" ? <AntiBlock addTick={regTick} onAddVps={() => choose("vps_relay")} /> : <ChannelSourceProxies openNew={srcNew} />}

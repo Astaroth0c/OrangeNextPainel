@@ -5,21 +5,21 @@ import { Button, Card, Field, Input, PageHead, Status, cx, usePoll, useToast } f
 import { uploadBackup } from "./importUpload";
 
 const KINDS = [
-  ["categories", "Categories", ["categories"]],
+  ["categories", "Categorias", ["categories"]],
   ["live", "Live channels & radios", ["live", "radio"]],
-  ["movies", "Movies", ["movies"]],
+  ["movies", "Filmes", ["movies"]],
   ["created", "Created channels", ["created"]],
-  ["series", "Series", ["series"]],
-  ["episodes", "Episodes", ["episodes"]],
+  ["series", "Séries", ["series"]],
+  ["episodes", "Episódios", ["episodes"]],
   ["bouquets", "Bouquets", ["bouquets"]],
   ["watch", "Watch folders (and genre categories)", ["watch"]],
-  ["packages", "Packages", ["packages"]],
+  ["packages", "Pacotes", ["packages"]],
   ["groups", "Reseller groups", ["groups"]],
   ["resellers", "Resellers & sub-resellers", ["resellers"]],
-  ["lines", "Lines", ["lines"]],
+  ["lines", "Linhas", ["lines"]],
   ["proxies", "Source proxies", ["proxies"]],
   ["epg", "EPG sources", ["epg"]],
-  ["providers", "Providers", ["providers"]],
+  ["providers", "Provedores", ["providers"]],
 ];
 const total = (info, keys) => keys.reduce((n, k) => n + (Number(info?.[k]) || 0), 0);
 
@@ -29,22 +29,22 @@ function SourceForm({ f, set }) {
   return (
     <div className="space-y-3" data-testid="import-source-form">
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <Field label="Server address"><Input value={f.host} onChange={v("host")} placeholder="203.0.113.10" data-testid="import-host" /></Field>
-        <Field label="SSH port"><Input value={f.port} onChange={v("port")} inputMode="numeric" data-testid="import-port" /></Field>
-        <Field label="SSH user" hint="root, or a user with sudo"><Input value={f.user} onChange={v("user")} placeholder="root" data-testid="import-user" /></Field>
-        <Field label="SSH password" hint="Used for this import only, never saved"><Input type="password" value={f.password} onChange={v("password")} autoComplete="new-password" data-testid="import-password" /></Field>
+        <Field label="Endereço do servidor"><Input value={f.host} onChange={v("host")} placeholder="203.0.113.10" data-testid="import-host" /></Field>
+        <Field label="Porta SSH"><Input value={f.port} onChange={v("port")} inputMode="numeric" data-testid="import-port" /></Field>
+        <Field label="Usuário SSH" hint="root, ou um usuário com sudo"><Input value={f.user} onChange={v("user")} placeholder="root" data-testid="import-user" /></Field>
+        <Field label="Senha SSH" hint="Usado apenas nesta importação, nunca é salvo"><Input type="password" value={f.password} onChange={v("password")} autoComplete="new-password" data-testid="import-password" /></Field>
       </div>
       <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-        <span data-testid="import-auto-note">The panel database is found and opened automatically: no database password needed.</span>
+        <span data-testid="import-auto-note">O banco de dados do painel é encontrado e aberto automaticamente: não é preciso senha de banco.</span>
         <button type="button" onClick={() => setAdv(!adv)} className="flex items-center gap-1 text-orange-300 hover:text-orange-200 transition-colors" data-testid="import-advanced-toggle">
           <ChevronDown className={cx("w-3.5 h-3.5 transition-transform", adv && "rotate-180")} />Advanced
         </button>
       </div>
       {adv && (
         <div className="grid sm:grid-cols-3 gap-3" data-testid="import-advanced">
-          <Field label="Database name" hint="Empty: found automatically"><Input value={f.db} onChange={v("db")} placeholder="Automatic" data-testid="import-db" /></Field>
-          <Field label="Database user" hint="Only if the automatic access fails"><Input value={f.db_user} onChange={v("db_user")} placeholder="Automatic" data-testid="import-db-user" /></Field>
-          <Field label="Database password"><Input type="password" value={f.db_password} onChange={v("db_password")} autoComplete="new-password" data-testid="import-db-password" /></Field>
+          <Field label="Nome do banco" hint="Vazio: encontrado automaticamente"><Input value={f.db} onChange={v("db")} placeholder="Automático" data-testid="import-db" /></Field>
+          <Field label="Usuário do banco" hint="Somente se o acesso automático falhar"><Input value={f.db_user} onChange={v("db_user")} placeholder="Automático" data-testid="import-db-user" /></Field>
+          <Field label="Senha do banco"><Input type="password" value={f.db_password} onChange={v("db_password")} autoComplete="new-password" data-testid="import-db-password" /></Field>
         </div>
       )}
     </div>
@@ -61,7 +61,7 @@ function Analysis({ info, kinds, setKinds }) {
   const boxes = (info.mag > 0 || info.enigma2 > 0) && `With the lines: ${info.mag || 0} MAG and ${info.enigma2 || 0} Enigma2 device(s), in MAG / Enigma2 devices (on their line).`;
   return (
     <div className="space-y-3" data-testid="import-analysis">
-      <div className="text-[11px] text-slate-500" data-testid="import-version">Database found: <span className="font-mono text-slate-300" data-testid="import-db-found">{info.db}</span>{info.access ? <> · access <span className="font-mono text-slate-300">{info.access}</span></> : null} · <span className="font-mono text-slate-300">{info.version}</span>{info.clearkey ? ` · ${info.clearkey} ClearKey channel(s): keys move into each channel's ClearKey field` : ""}</div>
+      <div className="text-[11px] text-slate-500" data-testid="import-version">Banco de dados encontrado: <span className="font-mono text-slate-300" data-testid="import-db-found">{info.db}</span>{info.access ? <> · access <span className="font-mono text-slate-300">{info.access}</span></> : null} · <span className="font-mono text-slate-300">{info.version}</span>{info.clearkey ? ` · ${info.clearkey} ClearKey channel(s): keys move into each channel's ClearKey field` : ""}</div>
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
         {KINDS.filter(([k]) => (info.kinds || []).includes(k)).map(([k, label, keys]) => (
           <label key={k} className={cx("flex items-center justify-between gap-2 rounded-md border px-2.5 py-2 cursor-pointer transition-colors", kinds.includes(k) ? "border-orange-500/40 bg-orange-600/10" : "border-white/10 hover:border-white/20")}>
@@ -101,20 +101,20 @@ function ModeChoice({ local, mode, setMode, word, setWord }) {
     <div className="space-y-2" data-testid="import-mode">
       <div className="text-[11px] text-slate-400" data-testid="import-local">This panel already holds {list}.</div>
       <div className="grid sm:grid-cols-2 gap-2">
-        <ModeCard on={mode === "merge"} onClick={() => setMode("merge")} testid="import-mode-merge" title="Import only the differences (recommended)"
+        <ModeCard on={mode === "merge"} onClick={() => setMode("merge")} testid="import-mode-merge" title="Importar apenas as diferenças (recomendado)"
           text="Adds everything new and updates what changed since a previous import. Nothing already on this panel is deleted." />
-        <ModeCard on={mode === "replace"} danger onClick={() => setMode("replace")} testid="import-mode-replace" title="Replace the current database"
+        <ModeCard on={mode === "replace"} danger onClick={() => setMode("replace")} testid="import-mode-replace" title="Substituir o banco de dados atual"
           text="Deletes the current content and customers of this panel, then imports the selection." />
       </div>
       {mode === "replace" && (
         <div className="rounded-md border border-rose-500/50 bg-rose-500/10 p-3 space-y-2" data-testid="import-replace-warning">
           <div className="flex gap-2 text-xs font-semibold text-rose-200"><AlertTriangle className="w-4 h-4 shrink-0" />Warning: this permanently deletes {list} from this panel.</div>
           <ul className="list-disc pl-6 text-[11px] text-rose-100/85 space-y-0.5">
-            <li>Connected customers are disconnected and every channel is stopped, then the selection is imported.</li>
-            <li>Your administrator accounts, the groups created on this panel, servers and settings stay.</li>
-            <li>A full backup of the panel is saved just before (Backups page): restore it to go back. If the backup fails, nothing is deleted.</li>
+            <li>Os clientes conectados são desconectados e todos os canais são parados; então a seleção é importada.</li>
+            <li>Suas contas de administrador, os grupos criados neste painel, servidores e configurações permanecem.</li>
+            <li>Um backup completo do painel é salvo antes (página Backups): restaure-o para voltar atrás. Se o backup falhar, nada é apagado.</li>
           </ul>
-          <Field label="Type REPLACE to confirm"><Input value={word} onChange={(e) => setWord(e.target.value)} placeholder="REPLACE" autoComplete="off" data-testid="import-replace-confirm-input" /></Field>
+          <Field label="Digite REPLACE para confirmar"><Input value={word} onChange={(e) => setWord(e.target.value)} placeholder="REPLACE" autoComplete="off" data-testid="import-replace-confirm-input" /></Field>
         </div>
       )}
     </div>
@@ -137,7 +137,7 @@ function JobView({ id, onDone }) {
       <div className="flex flex-wrap items-center gap-3">
         <Status value={j.status === "done" ? "done" : j.status === "failed" ? "failed" : "recording"} label={j.status === "running" ? "Running" : undefined} testid="import-job-status" />
         <span className="text-xs text-slate-400">Import #{j.id} · {j.source}</span>
-        {j.mode === "replace" && <span className="px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-300" data-testid="import-job-mode">Replace</span>}
+        {j.mode === "replace" && <span className="px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-300" data-testid="import-job-mode">Substituir</span>}
         {j.status === "running" && j.stage && <span className="text-xs text-orange-300" data-testid="import-job-stage">{STAGE[j.stage] || `Importing ${j.stage}…`}</span>}
       </div>
       <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-1.5">
@@ -201,13 +201,13 @@ function BackupPanel({ bk, reload }) {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-end gap-3">
-        <Field label="Backup file" hint="XC_VM / XUI panel backup: .sql or .sql.gz (a NexPanel backup goes to Backups > Upload a backup)">
+        <Field label="Arquivo de backup" hint="Backup de painel XC_VM / XUI: .sql ou .sql.gz (um backup NexPanel vai em Backups > Enviar um backup)">
           <input type="file" accept=".sql,.gz,.dump" onChange={(e) => setFile(e.target.files?.[0] || null)} data-testid="import-backup-file"
             className="block text-xs text-slate-300 file:mr-3 file:rounded-md file:border-0 file:bg-white/10 file:px-3 file:py-1.5 file:text-xs file:text-slate-200 hover:file:bg-white/15" />
         </Field>
-        <Button icon={FileUp} disabled={!file} onClick={send} data-testid="import-backup-upload-btn">Send and open</Button>
+        <Button icon={FileUp} disabled={!file} onClick={send} data-testid="import-backup-upload-btn">Enviar e abrir</Button>
       </div>
-      <div className="text-[11px] text-slate-500">The file is compressed in your browser, then opened on the panel server in a private database (logs and statistics of the old panel are skipped).</div>
+      <div className="text-[11px] text-slate-500">O arquivo é comprimido no seu navegador e depois aberto no servidor do painel em um banco privado (registros e estatísticas do painel antigo são ignorados).</div>
       {st === "failed" && <div className="flex gap-2 text-[11px] text-rose-300" data-testid="import-backup-error"><AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />{bk.error}</div>}
     </div>
   );
@@ -254,23 +254,23 @@ export default function Import() {
   };
   return (
     <div className="space-y-5" data-testid="import-page">
-      <PageHead title="Import a panel" sub="Copy the content, packages, resellers and lines of an XC_VM or XUI.one panel into NexPanel, from the server itself or from one of its backups. The old panel is only read." />
+      <PageHead title="Importar um painel" sub="Copia o conteúdo, pacotes, revendedores e linhas de um painel XC_VM ou XUI.one para o NexPanel, pelo próprio servidor ou por um de seus backups. O painel antigo é apenas lido." />
       <Card className="p-4 space-y-4">
         <SourceTabs tab={tab} setTab={setTab} />
         {tab === "server" ? (
           <>
             <SourceForm f={f} set={setF} />
             <div className="flex flex-wrap gap-2 items-center">
-              <Button icon={Search} loading={busy === "analyze"} disabled={!f.host} onClick={analyze} data-testid="import-analyze-btn">Analyze the database</Button>
-              <span className="flex items-center gap-1.5 text-[11px] text-slate-500"><ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />Read only: nothing is changed on the old server</span>
+              <Button icon={Search} loading={busy === "analyze"} disabled={!f.host} onClick={analyze} data-testid="import-analyze-btn">Analisar o banco de dados</Button>
+              <span className="flex items-center gap-1.5 text-[11px] text-slate-500"><ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />Somente leitura: nada é alterado no servidor antigo</span>
             </div>
           </>
         ) : <BackupPanel bk={bk} reload={loadBk} />}
         {shown && <Analysis info={shown} kinds={kinds} setKinds={setKinds} />}
         {shown && (
           <div className="rounded-md border border-orange-500/20 bg-orange-500/5 p-3 text-[11px] text-slate-300 space-y-1" data-testid="import-rules">
-            <div>Nothing starts: channels are imported on demand with timeshift off (the old number of days is kept), EPG sources and providers are imported disabled.</div>
-            <div>Resellers keep their password and credits. Running the import again updates what was imported before, without duplicates.</div>
+            <div>Nada inicia: os canais são importados sob demanda com o timeshift desligado (o número antigo de dias é mantido), fontes de EPG e provedores são importados desligados.</div>
+            <div>Os revendedores mantêm senha e créditos. Rodar a importação novamente atualiza o que já foi importado, sem duplicar.</div>
           </div>
         )}
         {shown && hasData && <ModeChoice local={local} mode={mode} setMode={setMode} word={word} setWord={setWord} />}
@@ -286,7 +286,7 @@ export default function Import() {
             {jobs.map((x) => (
               <button key={x.id} type="button" onClick={() => setJob(x.id)} data-testid={`import-history-${x.id}`} className="w-full flex flex-wrap items-center gap-3 py-1.5 text-left text-xs hover:bg-white/5 transition-colors">
                 <span className="font-mono text-slate-500">#{x.id}</span><span className="truncate">{x.source}</span>
-                {x.mode === "replace" && <span className="px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-300">Replace</span>}
+                {x.mode === "replace" && <span className="px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] text-rose-300">Substituir</span>}
                 <Status value={x.status === "running" ? "recording" : x.status} label={x.status === "running" ? "Running" : undefined} />
                 <span className="text-slate-500 font-mono text-[11px]">{fmt.dateTime(x.created_at)}</span>
               </button>

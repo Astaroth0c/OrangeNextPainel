@@ -79,7 +79,7 @@ export function DatePick({ value, onChange, testid, quick, clearLabel, placehold
               <input type="time" value={cur ? `${pad(cur.getHours())}:${pad(cur.getMinutes())}` : ""} disabled={!cur} onChange={(e) => e.target.value && setTime(e.target.value)} data-testid={`${testid}-time`}
                 className="h-8 w-24 rounded bg-surface border border-white/10 text-xs font-mono px-2 disabled:opacity-40" />
               {clearLabel && cur && <button type="button" onClick={() => onChange(null)} data-testid={`${testid}-clear`} className="inline-flex items-center gap-1 text-[11px] text-amber-300 hover:text-amber-200"><X className="w-3 h-3" />{clearLabel}</button>}
-              <button type="button" onClick={() => setPos(null)} data-testid={`${testid}-done`} className="ml-auto h-8 px-3 rounded bg-orange-600 hover:bg-orange-500 text-xs font-semibold text-white transition-colors">Done</button>
+              <button type="button" onClick={() => setPos(null)} data-testid={`${testid}-done`} className="ml-auto h-8 px-3 rounded bg-orange-600 hover:bg-orange-500 text-xs font-semibold text-white transition-colors">Concluído</button>
             </div>
           </div>
         </div>, document.body)}

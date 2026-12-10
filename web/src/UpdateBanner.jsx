@@ -36,7 +36,7 @@ export function UpdateBanner() {
       data-testid="update-banner" data-state={running ? "running" : behind ? "servers" : small ? "snoozed" : "available"}>
       <Icon className={cx("w-4 h-4 text-orange-300 shrink-0", running && "animate-spin")} />
       <span className="flex-1 min-w-[180px]" data-testid="update-banner-text">
-        {running ? <>Update to NexPanel <b>{d.job.version}</b> in progress: servers are updated one at a time.</>
+        {running ? <>Atualizar o NexPanel <b>{d.job.version}</b> in progress: servers are updated one at a time.</>
           : behind ? <><b>{d.servers_behind}</b> server(s) still run an older version than the panel ({d.current}).</>
             : <>NexPanel <b>{d.latest.version}</b> is available (installed: {d.current}).</>}
       </span>
@@ -44,7 +44,7 @@ export function UpdateBanner() {
         <Button variant={small ? undefined : "primary"} className={small ? "h-6 px-2" : undefined} icon={running ? null : CircleArrowUp} onClick={() => nav("/updates")} data-testid="update-banner-open-btn">
           {running ? "Follow the update" : behind ? "Update the servers" : small ? "Update" : "See what's new and update"}
         </Button>
-        {!running && !behind && !small && <Button icon={Clock} loading={busy} onClick={later} data-testid="update-banner-later-btn">Later</Button>}
+        {!running && !behind && !small && <Button icon={Clock} loading={busy} onClick={later} data-testid="update-banner-later-btn">Depois</Button>}
       </div>
     </div>
   );
@@ -56,8 +56,8 @@ export function ReloadBar({ info }) {
   return (
     <div className="shrink-0 border-b border-emerald-500/30 bg-emerald-500/10 px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-emerald-100" data-testid="reload-bar">
       <RefreshCw className="w-4 h-4 text-emerald-300 shrink-0" />
-      <span className="flex-1 min-w-[180px]" data-testid="reload-bar-text">NexPanel was updated to <b>v{info.version}</b>: reload the page to use the new version (this page still runs v{info.ui_version}).</span>
-      <Button variant="primary" icon={RefreshCw} onClick={() => window.location.reload()} data-testid="reload-bar-btn">Reload</Button>
+      <span className="flex-1 min-w-[180px]" data-testid="reload-bar-text">O NexPanel foi atualizado para <b>v{info.version}</b>: reload the page to use the new version (this page still runs v{info.ui_version}).</span>
+      <Button variant="primary" icon={RefreshCw} onClick={() => window.location.reload()} data-testid="reload-bar-btn">Recarregar</Button>
     </div>
   );
 }

@@ -47,19 +47,19 @@ export function FileBrowser({ open, onClose, mode = "video", servers, server: s0
   const files = (ls?.files || []).filter((x) => (mode === "sub" ? x.kind === "sub" : x.kind === "video") && (!f || x.name.toLowerCase().includes(f)));
   return (
     <Modal open={open} onClose={onClose} top wide title={many ? "Choose folders on the servers" : mode === "folder" ? "Choose a folder on a server" : mode === "sub" ? "Choose a subtitle file" : "Choose a video file on a server"} testid="file-browser"
-      footer={<><Button onClick={onClose} data-testid="file-browser-cancel">Cancel</Button>
+      footer={<><Button onClick={onClose} data-testid="file-browser-cancel">Cancelar</Button>
         {many && <Button variant="primary" icon={FolderPlus} disabled={!picked.length} onClick={() => { onPickMany(picked); onClose(); }} data-testid="file-browser-add-folders">{picked.length ? `Add ${picked.length} folder${picked.length > 1 ? "s" : ""}` : "Add folders"}</Button>}
         {mode === "video" && onFolder && <Button icon={FolderInput} disabled={!ls || ls.path === "/"} onClick={() => { onFolder({ server_id: Number(server), path }); onClose(); }} data-testid="file-browser-import-folder">{folderLabel}</Button>}
-        {mode === "folder" && <Button variant="primary" disabled={!ls} onClick={() => { onPick({ server_id: Number(server), path }); onClose(); }} data-testid="file-browser-use-folder">Use this folder</Button>}</>}>
+        {mode === "folder" && <Button variant="primary" disabled={!ls} onClick={() => { onPick({ server_id: Number(server), path }); onClose(); }} data-testid="file-browser-use-folder">Usar esta pasta</Button>}</>}>
       <div className="space-y-2">
         <div className="flex flex-wrap gap-2">
           <div className="w-44"><Select value={server} options={(servers || []).map((x) => ({ value: x.id, label: x.role === "main" ? `${x.name} (main)` : x.name }))} onChange={(e) => { setServer(e.target.value); go(e.target.value, "/"); }} data-testid="file-browser-server" /></div>
           <Input className="flex-1 min-w-[14rem]" value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), go(server, typed))} data-testid="file-browser-path" />
-          <Button loading={busy} onClick={() => go(server, typed)} data-testid="file-browser-go">Open</Button>
+          <Button loading={busy} onClick={() => go(server, typed)} data-testid="file-browser-go">Abrir</Button>
           {many && <Button icon={isPicked(path) ? CheckSquare : Square} disabled={!ls || path === "/"} onClick={() => toggle(path)} data-testid="file-browser-select-current">{isPicked(path) ? "Selected" : "Select this folder"}</Button>}
         </div>
         <div className="relative"><Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
-          <Input className="pl-8" placeholder="Filter this folder" value={q} onChange={(e) => setQ(e.target.value)} data-testid="file-browser-filter" /></div>
+          <Input className="pl-8" placeholder="Filtrar esta pasta" value={q} onChange={(e) => setQ(e.target.value)} data-testid="file-browser-filter" /></div>
         <div className="max-h-[50vh] overflow-y-auto rounded-md border border-white/10 divide-y divide-white/5 text-xs" data-testid="file-browser-list">
           {ls?.parent ? <button type="button" onClick={() => go(server, ls.parent)} className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-white/5" data-testid="file-browser-up"><ArrowUp className="w-3.5 h-3.5 text-slate-400" />..</button> : null}
           {dirs.map((d) => (
@@ -89,10 +89,10 @@ export function FileBrowser({ open, onClose, mode = "video", servers, server: s0
               <div key={`${x.server_id}${x.path}`} className="flex items-center gap-2 text-[11px]" data-testid={`file-browser-picked-${i}`}>
                 <span className="text-slate-500 w-5 text-right">{i + 1}.</span><Folder className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 <span className="font-mono truncate flex-1">{x.path}</span><span className="text-[10px] text-slate-500 shrink-0">{srvName(x.server_id)}</span>
-                <button type="button" onClick={() => setPicked((l) => l.filter((_, j) => j !== i))} className="text-slate-500 hover:text-rose-300 transition-colors" title="Remove" data-testid={`file-browser-unpick-${i}`}><X className="w-3.5 h-3.5" /></button>
+                <button type="button" onClick={() => setPicked((l) => l.filter((_, j) => j !== i))} className="text-slate-500 hover:text-rose-300 transition-colors" title="Remover" data-testid={`file-browser-unpick-${i}`}><X className="w-3.5 h-3.5" /></button>
               </div>))}
           </div>)}
-        {ls?.truncated && <p className="text-[11px] text-amber-300">Only the first 5000 entries are shown: use the filter.</p>}
+        {ls?.truncated && <p className="text-[11px] text-amber-300">Só as primeiras 5000 entradas aparecem: use o filtro.</p>}
       </div>
     </Modal>
   );
@@ -121,13 +121,13 @@ export function ProviderPick({ open, onClose, kind, providers, onPick, initial =
   return (
     <Modal open={open} onClose={onClose} top wide title={`Pick a ${kind === "series" ? "series" : "movie"} from a provider`} testid="provider-pick">
       <div className="space-y-2">
-        {!(providers || []).length ? <p className="text-xs text-slate-400">No provider yet (Providers page).</p> : <>
+        {!(providers || []).length ? <p className="text-xs text-slate-400">Nenhum provedor ainda (página Provedores).</p> : <>
           <div className="flex flex-wrap gap-2">
-            <div className="w-48"><Select value={pid} options={[{ value: "0", label: "All providers" }, ...opts(providers)]} onChange={(e) => setPid(e.target.value)} data-testid="provider-pick-provider" /></div>
-            <Input className="flex-1 min-w-[14rem]" placeholder="Title to search" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), search())} data-testid="provider-pick-q" />
-            <Button icon={Search} loading={busy === "search"} disabled={q.trim().length < 2} onClick={search} data-testid="provider-pick-search">Search</Button>
+            <div className="w-48"><Select value={pid} options={[{ value: "0", label: "Todos os provedores" }, ...opts(providers)]} onChange={(e) => setPid(e.target.value)} data-testid="provider-pick-provider" /></div>
+            <Input className="flex-1 min-w-[14rem]" placeholder="Título a buscar" value={q} onChange={(e) => setQ(e.target.value)} onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), search())} data-testid="provider-pick-q" />
+            <Button icon={Search} loading={busy === "search"} disabled={q.trim().length < 2} onClick={search} data-testid="provider-pick-search">Buscar</Button>
           </div>
-          <p className="text-[11px] text-slate-500">The provider's list is read once, then kept 10 minutes: the first search can take a few seconds.</p>
+          <p className="text-[11px] text-slate-500">A lista do provedor é lida uma vez e guardada por 10 minutos: a primeira busca pode levar alguns segundos.</p>
           {res && <div className="max-h-[50vh] overflow-y-auto rounded-md border border-white/10 divide-y divide-white/5" data-testid="provider-pick-results">
             {res.map((r) => (
               <button type="button" key={`${r.provider_id}-${r.ref}`} onClick={() => pick(r)} disabled={!!busy} data-testid={`provider-pick-result-${r.ref}`}
@@ -135,9 +135,9 @@ export function ProviderPick({ open, onClose, kind, providers, onPick, initial =
                 {r.poster ? <img src={imgSrc(r.poster)} alt="" className="w-8 h-12 object-cover rounded" /> : <div className="w-8 h-12 rounded bg-slate-800" />}
                 <div className="min-w-0 flex-1"><div className="text-xs truncate">{r.name} {r.year ? <span className="text-slate-500">({r.year})</span> : null}</div>
                   <div className="text-[10px] text-slate-500">{r.provider_name}{r.container ? ` · ${r.container}` : ""}</div></div>
-                {busy === `${r.provider_id}-${r.ref}` && <span className="text-[10px] text-slate-400">Loading…</span>}
+                {busy === `${r.provider_id}-${r.ref}` && <span className="text-[10px] text-slate-400">Carregando…</span>}
               </button>))}
-            {!res.length && <div className="p-3 text-[11px] text-slate-500">Nothing found</div>}
+            {!res.length && <div className="p-3 text-[11px] text-slate-500">Nada encontrado</div>}
           </div>}
         </>}
       </div>
@@ -158,8 +158,8 @@ export function SourceField({ v, set, lookups, kind = "movie", series, onFolderD
     <div className="space-y-1.5">
       <div className="flex gap-2">
         <Input className="flex-1" value={v.source || ""} onChange={(e) => set("source", e.target.value)} placeholder="https://cdn.example.com/movie.mp4  or  /home/vod/movie.mkv" data-testid="field-source" />
-        <Button icon={FolderOpen} onClick={() => setBrowse(true)} data-testid="source-browse-btn" title="Browse the folders of a server">Server</Button>
-        <Button icon={Download} onClick={() => setProv(true)} data-testid="source-provider-btn" title="Pick from a provider">Provider</Button>
+        <Button icon={FolderOpen} onClick={() => setBrowse(true)} data-testid="source-browse-btn" title="Navegar pelas pastas de um servidor">Servidor</Button>
+        <Button icon={Download} onClick={() => setProv(true)} data-testid="source-provider-btn" title="Escolher de um provedor">Provedor</Button>
       </div>
       <p className="text-[11px] text-slate-500" data-testid="source-servers">Servers: {treeIds(v).map((id) => (lookups.servers || []).find((s) => s.id === id)?.name || `#${id}`).join(", ") || "main server"} (Servers tab)</p>
       <FileBrowser open={browse} onClose={() => setBrowse(false)} servers={lookups.servers} server={v.server_id} path={isFile(v.source) ? v.source : ""}
@@ -178,7 +178,7 @@ export function SourceField({ v, set, lookups, kind = "movie", series, onFolderD
           {(eps?.episodes || []).map((e) => (
             <button type="button" key={e.source} onClick={() => useEpisode(e)} data-testid={`provider-episode-${e.season}-${e.episode}`} className="w-full flex items-center gap-3 p-2 text-left text-xs hover:bg-white/5">
               <span className="font-mono text-orange-300 w-16">S{String(e.season).padStart(2, "0")}E{String(e.episode).padStart(2, "0")}</span><span className="truncate">{e.title}</span></button>))}
-          {eps && !eps.episodes?.length && <div className="p-3 text-[11px] text-slate-500">This series has no episode at the provider</div>}
+          {eps && !eps.episodes?.length && <div className="p-3 text-[11px] text-slate-500">Esta série não tem episódios no provedor</div>}
         </div>
       </Modal>
     </div>
@@ -188,7 +188,7 @@ export function SourceField({ v, set, lookups, kind = "movie", series, onFolderD
 export function SubBrowse({ servers, server, onPick }) {
   const [open, setOpen] = useState(false);
   return (<>
-    <Button icon={FolderOpen} className="h-7" onClick={() => setOpen(true)} data-testid="subtitle-browse-btn">Subtitle file on a server</Button>
+    <Button icon={FolderOpen} className="h-7" onClick={() => setOpen(true)} data-testid="subtitle-browse-btn">Arquivo de legenda num servidor</Button>
     <FileBrowser open={open} onClose={() => setOpen(false)} mode="sub" servers={servers} server={server} onPick={({ path }) => onPick(path)} />
   </>);
 }
@@ -213,7 +213,7 @@ export function CategoriesPick({ kind, v, set, lookups, reload }) {
   return (
     <div className="space-y-1.5" data-testid="field-categories">
       <div className="relative">
-        <Input value={q} placeholder="Type to add a category, or a new name to create it" onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 200)}
+        <Input value={q} placeholder="Digite para adicionar uma categoria, ou um nome novo para criá-la" onChange={(e) => { setQ(e.target.value); setOpen(true); }} onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 200)}
           onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); if (sugg.length && f) { put([...cur, sugg[0].id]); setQ(""); } else if (f && !exact) create(); } }} data-testid="field-categories-input" />
         {open && (sugg.length > 0 || (f && !exact)) && (
           <div className="absolute z-40 mt-1 w-full max-h-56 overflow-y-auto rounded-lg border border-white/10 bg-slate-900 shadow-xl" data-testid="field-categories-menu">
@@ -228,7 +228,7 @@ export function CategoriesPick({ kind, v, set, lookups, reload }) {
             {i > 0 && <button type="button" className="text-[9px] uppercase text-slate-400 hover:text-orange-200" onClick={() => put([id, ...cur.filter((x) => x !== id)])} data-testid={`field-categories-main-${id}`}>make main</button>}
             <button type="button" onClick={() => put(cur.filter((x) => x !== id))} data-testid={`field-categories-remove-${id}`}><X className="w-3 h-3" /></button>
           </span>))}
-        {!cur.length && <span className="text-[11px] text-slate-500">No category</span>}
+        {!cur.length && <span className="text-[11px] text-slate-500">Sem categoria</span>}
       </div>
     </div>
   );
@@ -292,7 +292,7 @@ export function FolderImport({ kind, lookups, onDone, trigger }) {
   const [open, setOpen] = useState(false);
   useEffect(() => { if (trigger) setOpen(true); }, [trigger]);
   return (<>
-    <Button icon={FolderInput} onClick={() => setOpen(true)} data-testid="folder-import-btn">Import a folder</Button>
+    <Button icon={FolderInput} onClick={() => setOpen(true)} data-testid="folder-import-btn">Importar uma pasta</Button>
     <FolderImportModal open={open} onClose={() => setOpen(false)} kind={kind} lookups={lookups} onDone={onDone} />
   </>);
 }
@@ -302,7 +302,7 @@ export function SeriesFolder({ v, lookups, onDone }) {
   const [browse, setBrowse] = useState(false);
   const [folder, setFolder] = useState(null);
   return (<>
-    <Button icon={FolderOpen} onClick={() => setBrowse(true)} data-testid="series-folder-btn">Server folder</Button>
+    <Button icon={FolderOpen} onClick={() => setBrowse(true)} data-testid="series-folder-btn">Pasta do servidor</Button>
     <FileBrowser open={browse} onClose={() => setBrowse(false)} mode="folder" servers={lookups.servers} onPick={setFolder} />
     <FolderImportModal open={!!folder} onClose={() => setFolder(null)} kind="series" lookups={lookups} onDone={onDone}
       preset={{ ...folder, category_id: v.category_id, bouquet_ids: v.bouquet_ids || [], language: v.tmdb_language || "" }} />
@@ -312,7 +312,7 @@ export function SeriesFolder({ v, lookups, onDone }) {
 const FRESH = { server_id: null, path: "", recursive: false, category_id: null, bouquet_ids: [], disable_tmdb: false, skip_no_match: true, language: "" };
 
 function FolderPreview({ p, kind, recursive }) {
-  if (!p) return <p className="text-[11px] text-slate-500" data-testid="folder-import-preview">Counting the files…</p>;
+  if (!p) return <p className="text-[11px] text-slate-500" data-testid="folder-import-preview">Contando os arquivos…</p>;
   const what = kind === "series" ? "episode file(s)" : "movie(s)";
   const known = p.direct_exists + (recursive ? p.sub_exists : 0);
   return (
@@ -357,30 +357,30 @@ export function FolderImportModal({ open, onClose, kind, lookups, onDone, preset
   return (
     <>
       <Modal open={open} onClose={onClose} top wide title={`Import ${kind === "series" ? "series" : "movies"} from a server folder`} testid="folder-import-modal"
-        footer={<><Button onClick={onClose} data-testid="folder-import-close">Close</Button>
-          {!job && <Button variant="primary" loading={busy} disabled={!o.server_id || !o.path || !o.category_id || fresh === 0} onClick={start} data-testid="folder-import-run">Import</Button>}</>}>
+        footer={<><Button onClick={onClose} data-testid="folder-import-close">Fechar</Button>
+          {!job && <Button variant="primary" loading={busy} disabled={!o.server_id || !o.path || !o.category_id || fresh === 0} onClick={start} data-testid="folder-import-run">Importar</Button>}</>}>
         {!job ? <div className="space-y-3">
           <div className="flex gap-2">
-            <Input className="flex-1" readOnly value={o.path ? `${(lookups.servers || []).find((s) => s.id === o.server_id)?.name || ""}: ${o.path}` : ""} placeholder="No folder chosen" data-testid="folder-import-path" />
-            <Button icon={FolderOpen} onClick={() => setBrowse(true)} data-testid="folder-import-browse">Choose the folder</Button>
+            <Input className="flex-1" readOnly value={o.path ? `${(lookups.servers || []).find((s) => s.id === o.server_id)?.name || ""}: ${o.path}` : ""} placeholder="Nenhuma pasta escolhida" data-testid="folder-import-path" />
+            <Button icon={FolderOpen} onClick={() => setBrowse(true)} data-testid="folder-import-browse">Escolher a pasta</Button>
           </div>
           <Toggle checked={o.recursive} onChange={(x) => setO({ ...o, recursive: x })} testid="folder-import-recursive"
             label={kind === "series" ? "Also add the sub folders (seasons, and one series per sub folder)" : "Also add the movies in the sub folders"} />
           {o.server_id && o.path ? <FolderPreview p={prev} kind={kind} recursive={o.recursive} /> : null}
           {fresh === 0 && <p className="text-[11px] text-amber-300" data-testid="folder-import-nothing">{prev.sub && !o.recursive ? "Nothing new directly in this folder: turn on the sub folders option." : "Nothing new to add from this folder."}</p>}
           <div className="grid sm:grid-cols-2 gap-3">
-            <div className="space-y-1"><div className="text-[11px] text-slate-400">Category</div>
-              <Select value={o.category_id ?? ""} placeholder="Choose the category" options={opts((lookups.categories || []).filter((c) => c.kind === kind))} onChange={(e) => setO({ ...o, category_id: e.target.value ? Number(e.target.value) : null })} data-testid="folder-import-category" /></div>
-            <div className="space-y-1"><div className="text-[11px] text-slate-400">TMDB language</div>
-              <Select value={o.language} placeholder="Panel setting" options={TMDB_LANGS} onChange={(e) => setO({ ...o, language: e.target.value })} data-testid="folder-import-language" /></div>
+            <div className="space-y-1"><div className="text-[11px] text-slate-400">Categoria</div>
+              <Select value={o.category_id ?? ""} placeholder="Escolher a categoria" options={opts((lookups.categories || []).filter((c) => c.kind === kind))} onChange={(e) => setO({ ...o, category_id: e.target.value ? Number(e.target.value) : null })} data-testid="folder-import-category" /></div>
+            <div className="space-y-1"><div className="text-[11px] text-slate-400">Idioma do TMDB</div>
+              <Select value={o.language} placeholder="Configuração do painel" options={TMDB_LANGS} onChange={(e) => setO({ ...o, language: e.target.value })} data-testid="folder-import-language" /></div>
           </div>
           <div className="space-y-1"><div className="text-[11px] text-slate-400">Bouquets</div>
             <div className="flex flex-wrap gap-1.5">{(lookups.bouquets || []).map((b) => { const on = o.bouquet_ids.includes(b.id); return <Chip key={b.id} on={on} testid={`folder-import-bouquet-${b.id}`} onClick={() => setO({ ...o, bouquet_ids: on ? o.bouquet_ids.filter((x) => x !== b.id) : [...o.bouquet_ids, b.id] })}>{b.name}</Chip>; })}</div></div>
-          <Toggle checked={o.disable_tmdb} onChange={(x) => setO({ ...o, disable_tmdb: x })} label="Don't use TMDB (titles from the file names)" testid="folder-import-no-tmdb" />
-          {!o.disable_tmdb && <Toggle checked={o.skip_no_match} onChange={(x) => setO({ ...o, skip_no_match: x })} label="Skip the files not found on TMDB (off: added with the file name)" testid="folder-import-skip" />}
-          <p className="text-[11px] text-slate-500">Files already in the panel are skipped. TMDB / TVDB ids in the names ([tmdbid-603]) are used like in watch folders.</p>
+          <Toggle checked={o.disable_tmdb} onChange={(x) => setO({ ...o, disable_tmdb: x })} label="Não usar TMDB (títulos dos nomes dos arquivos)" testid="folder-import-no-tmdb" />
+          {!o.disable_tmdb && <Toggle checked={o.skip_no_match} onChange={(x) => setO({ ...o, skip_no_match: x })} label="Pular os arquivos não encontrados no TMDB (desligado: adicionados com o nome do arquivo)" testid="folder-import-skip" />}
+          <p className="text-[11px] text-slate-500">Arquivos já no painel são ignorados. IDs TMDB / TVDB nos nomes ([tmdbid-603]) são usados como nas pastas monitoradas.</p>
         </div> : <div className="space-y-2 text-xs" data-testid="folder-import-status">
-          <p className={finished ? "text-emerald-300 font-semibold" : "text-slate-300"}>{finished ? <><CheckCircle2 className="w-4 h-4 inline -mt-0.5" /> Import done</> : "Importing…"}</p>
+          <p className={finished ? "text-emerald-300 font-semibold" : "text-slate-300"}>{finished ? <><CheckCircle2 className="w-4 h-4 inline -mt-0.5" /> Importação concluída</> : "Importing…"}</p>
           {f && <p data-testid="folder-import-count">{f.item_count} {kind === "series" ? "episode(s)" : "movie(s)"} added{f.problem_count ? ` · ${f.problem_count} file(s) not imported (Watch folders > Results)` : ""}</p>}
           {f?.last_status && <p className="text-slate-400 font-mono text-[11px]" data-testid="folder-import-last">{f.last_status}</p>}
         </div>}
@@ -396,7 +396,7 @@ export function EpisodeTmdb({ v, set, series }) {
   const toast = useToast();
   const [list, setList] = useState(null);
   const [busy, setBusy] = useState(false);
-  if (!series?.tmdb_id) return <p className="text-[11px] text-slate-500" data-testid="episode-tmdb-none">Link the series to TMDB first (Edit the series &gt; Fill from TMDB).</p>;
+  if (!series?.tmdb_id) return <p className="text-[11px] text-slate-500" data-testid="episode-tmdb-none">Vincule a série ao TMDB antes (Editar a série &gt; Preencher do TMDB).</p>;
   const load = async () => {
     setBusy(true);
     try { setList(await api("/admin/tmdb/season", { query: { id: series.tmdb_id, season: v.season || 1, lang: series.tmdb_language || "" } })); } catch (e) { toast(e.message, "err"); }

@@ -8,8 +8,8 @@ const LIMIT = "The check spots the obvious risks; it cannot prove that a module 
 
 const LEVEL = {
   critical: { icon: AlertOctagon, text: "text-rose-300", box: "border-rose-500/40 bg-rose-500/10", label: "Serious risk" },
-  warning: { icon: AlertTriangle, text: "text-amber-300", box: "border-amber-500/40 bg-amber-500/10", label: "To check" },
-  info: { icon: Info, text: "text-slate-400", box: "border-white/10 bg-white/[0.02]", label: "Info" },
+  warning: { icon: AlertTriangle, text: "text-amber-300", box: "border-amber-500/40 bg-amber-500/10", label: "Para conferir" },
+  info: { icon: Info, text: "text-slate-400", box: "border-white/10 bg-white/[0.02]", label: "Informação" },
 };
 
 const STEPS = { queued: "Waiting", backup: "Copying the database", files: "Placing the files", database: "Updating the database",
@@ -21,7 +21,7 @@ export function Creator({ name, url, testid }) {
   if (!name) return null;
   const n = <span className="text-slate-300">{name}</span>;
   return (
-    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500" data-testid={testid} title="Creator, as written in the module">
+    <span className="inline-flex items-center gap-1 text-[11px] text-slate-500" data-testid={testid} title="Criador, como escrito no módulo">
       <User className="w-3 h-3" />by {url ? <a href={url} target="_blank" rel="noreferrer" className="hover:underline">{n}</a> : n}
     </span>
   );
@@ -33,7 +33,7 @@ export function ScanBadge({ m, onOpen }) {
   const [I, cls, t] = s.level === "critical" ? [ShieldAlert, "bg-rose-500/15 text-rose-300", `${s.critical} serious risk${s.critical > 1 ? "s" : ""}`]
     : s.level === "warning" ? [ShieldQuestion, "bg-amber-500/15 text-amber-300", `${s.warnings} to check`] : [ShieldCheck, "bg-emerald-500/15 text-emerald-300", "Checked"];
   return (
-    <button type="button" onClick={() => onOpen(m)} title="Safety check made at install" data-testid={`module-scan-${m.id}`}
+    <button type="button" onClick={() => onOpen(m)} title="Verificação de segurança feita na instalação" data-testid={`module-scan-${m.id}`}
       className={cx("inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded", cls)}><I className="w-3 h-3" />{t}</button>
   );
 }
@@ -85,11 +85,11 @@ function Libraries({ l }) {
   if (!l || (!l.python && !l.node && !(l.system || []).length)) return null;
   const list = (t) => <div className="font-mono text-[11px] text-slate-300 break-all">{t.join(", ")}</div>;
   return (
-    <Field label="Libraries installed with it" hint="Installed by the panel after you confirm, before its program starts" as="div">
+    <Field label="Bibliotecas instaladas com ele" hint="Instalado pelo painel após sua confirmação, antes do programa dele iniciar" as="div">
       <div className="space-y-2" data-testid="module-libraries">
         {(l.system || []).length > 0 && (
           <div data-testid="module-libs-system">
-            <div className="text-[11px] text-slate-500 mb-1 flex items-center gap-1"><Package className="w-3 h-3" />System packages (apt, for the whole server)</div>
+            <div className="text-[11px] text-slate-500 mb-1 flex items-center gap-1"><Package className="w-3 h-3" />Pacotes do sistema (apt, para todo o servidor)</div>
             <div className="flex flex-wrap gap-1.5">{l.system.map((p) => (
               <span key={p.name} data-testid={`module-lib-system-${p.name}`} data-installed={p.installed ? "1" : "0"}
                 className={cx("font-mono text-[10.5px] px-1.5 py-0.5 rounded", p.installed ? "bg-white/5 text-slate-400" : "bg-amber-500/15 text-amber-200")}>
@@ -109,15 +109,15 @@ export function Report({ rv }) {
     <div className="space-y-3" data-testid="module-report">
       <div className="text-[12px] text-slate-400 space-y-0.5">
         <div className="text-sm text-slate-100 font-medium">{m.name} <span className="font-mono text-[11px] text-slate-500">{rv.installed ? `v${rv.installed} → ` : ""}v{m.version}</span></div>
-        <div data-testid="module-review-creator">{m.author ? <Creator name={m.author} url={m.author_url} /> : <span className="text-[11px] text-slate-500">Creator not given in the module</span>}</div>
+        <div data-testid="module-review-creator">{m.author ? <Creator name={m.author} url={m.author_url} /> : <span className="text-[11px] text-slate-500">Criador não informado no módulo</span>}</div>
         <div>{m.source === "github" ? <a href={ghUrl(m.repo)} target="_blank" rel="noreferrer" className="text-orange-300">github.com/{m.repo}</a> : "Sent as a .zip"} · {r.files} files{m.description ? ` · ${m.description}` : ""}</div>
       </div>
       <Verdict r={r} />
       {rv.diff && <Changes d={rv.diff} />}
       <div className="space-y-1.5" data-testid="module-risks">{(r.risks || []).map((x, i) => <RiskRow key={i} x={x} i={i} />)}</div>
-      {(r.hosts || []).length > 0 && <Field label="Outside addresses it contacts"><div className="font-mono text-[11px] text-slate-300" data-testid="module-hosts">{r.hosts.join(", ")}</div></Field>}
+      {(r.hosts || []).length > 0 && <Field label="Endereços externos que ele contata"><div className="font-mono text-[11px] text-slate-300" data-testid="module-hosts">{r.hosts.join(", ")}</div></Field>}
       <Libraries l={r.libraries} />
-      {(rv.migrations || []).length > 0 && <Field label="Database changes it will run"><div className="font-mono text-[11px] text-slate-300" data-testid="module-migrations">{rv.migrations.join(", ")}</div></Field>}
+      {(rv.migrations || []).length > 0 && <Field label="Mudanças no banco que ele vai executar"><div className="font-mono text-[11px] text-slate-300" data-testid="module-migrations">{rv.migrations.join(", ")}</div></Field>}
       {(r.own_tables || []).length > 0 && <div className="text-[11px] text-slate-500">Its own tables: {r.own_tables.join(", ")}</div>}
     </div>
   );
@@ -157,7 +157,7 @@ export function JobStatus({ st }) {
 export function Unlock({ pw, setPw }) {
   return (
     <div data-testid="module-unlock">
-      <Field label="Your password" hint="Asked again before a module runs on the server">
+      <Field label="Sua senha" hint="Perguntado de novo antes de um módulo rodar no servidor">
         <Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" data-testid="module-password" />
       </Field>
     </div>
@@ -195,10 +195,10 @@ export function ReviewModal({ rv, onClose, onDone }) {
   const crit = rv.needs_name;
   return (
     <Modal open onClose={job && !st?.done ? () => {} : cancel} wide title={`${rv.installed ? "Update" : "Install"} ${m.name}: safety check`} testid="module-review-modal"
-      footer={<><JobStatus st={st} /><span className="flex-1" /><Button onClick={cancel} disabled={!!job && !st?.done} data-testid="module-review-cancel">Cancel</Button>
+      footer={<><JobStatus st={st} /><span className="flex-1" /><Button onClick={cancel} disabled={!!job && !st?.done} data-testid="module-review-cancel">Cancelar</Button>
         <Button variant={crit ? "danger" : "primary"} loading={busy} disabled={!ready} onClick={go} data-testid="module-review-install">{crit ? "Install anyway" : rv.installed ? "Update" : "Install"}</Button></>}>
       <Report rv={rv} />
-      <div className="text-[11px] text-slate-500" data-testid="module-backup-note">A copy of the database is made just before. If something goes wrong, <b>Go back</b> in the module's row restores it with the previous files.</div>
+      <div className="text-[11px] text-slate-500" data-testid="module-backup-note">Uma cópia do banco é feita antes. Se algo der errado, <b>Voltar</b> in the module's row restores it with the previous files.</div>
       <label className="flex items-start gap-2 p-3 rounded-md border border-amber-500/30 bg-amber-500/10 text-[12px] text-amber-200 cursor-pointer" data-testid="module-warning">
         <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} className="mt-0.5" data-testid="module-accept-checkbox" />
         <span><AlertTriangle className="w-3.5 h-3.5 inline -mt-0.5 mr-1" />{WARNING} I understand.</span>

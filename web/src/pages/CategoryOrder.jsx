@@ -24,9 +24,9 @@ export function CategoryOrder({ kind, label, open, onClose, onSaved }) {
   };
   return (
     <Modal open={open} onClose={onClose} title={`Category order · ${label}`} testid="category-order-modal"
-      footer={<><Button onClick={onClose} data-testid="category-order-cancel-btn">Cancel</Button><Button variant="primary" loading={busy} disabled={!list?.length} onClick={save} data-testid="category-order-save-btn">Save order</Button></>}>
-      <p className="text-[11px] text-slate-500 mb-2">Drag or use the arrows. Apps, playlists, MAG and Enigma2 show the categories in this order.</p>
-      {!list ? <p className="text-xs text-slate-500 p-4" data-testid="category-order-loading">Loading…</p> : (
+      footer={<><Button onClick={onClose} data-testid="category-order-cancel-btn">Cancelar</Button><Button variant="primary" loading={busy} disabled={!list?.length} onClick={save} data-testid="category-order-save-btn">Salvar ordem</Button></>}>
+      <p className="text-[11px] text-slate-500 mb-2">Arraste ou use as setas. Apps, playlists, MAG e Enigma2 mostram as categorias nesta ordem.</p>
+      {!list ? <p className="text-xs text-slate-500 p-4" data-testid="category-order-loading">Carregando…</p> : (
         <div className="max-h-[60vh] overflow-y-auto overscroll-contain rounded border border-white/10" data-testid="category-order-list">
           {list.map((c, i) => (
             <div key={c.id} draggable onDragStart={() => setDrag(i)} onDragOver={(e) => e.preventDefault()} onDrop={() => { if (drag !== null) move(drag, i); setDrag(null); }} onDragEnd={() => setDrag(null)}

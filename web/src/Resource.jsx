@@ -37,7 +37,7 @@ export function FormFields({ fields, value, set, lookups }) {
           case "multiselect":
             el = (
               <div data-testid={tid} className="flex flex-wrap gap-1.5 p-2 rounded-md bg-side border border-white/15 min-h-9">
-                {opts.length === 0 && <span className="text-[11px] text-slate-500">Nothing to choose yet</span>}
+                {opts.length === 0 && <span className="text-[11px] text-slate-500">Nada para escolher ainda</span>}
                 {opts.map((o) => {
                   const on = (v || []).includes(o.value);
                   return (
@@ -161,7 +161,7 @@ function ColumnPicker({ columns, off, onChange, testid }) {
           })}
           {off.length > 0 && (
             <button type="button" onClick={() => onChange([])} data-testid={`${testid}-columns-reset`}
-              className="w-full text-left px-1.5 pt-1.5 mt-1 border-t border-white/5 text-[11px] text-orange-300 hover:text-orange-200">Show every column</button>
+              className="w-full text-left px-1.5 pt-1.5 mt-1 border-t border-white/5 text-[11px] text-orange-300 hover:text-orange-200">Mostrar todas as colunas</button>
           )}
         </div>, document.body)}
     </>
@@ -210,7 +210,7 @@ export function DataTable({ rows, columns: allCols, sel, setSel, sort, onSort, r
                 <span className="inline-flex items-center gap-1">{c.label}{c.sort && (level < 2 || sort?.key === (c.sortKey || c.key)) && <ArrowUpDown className={cx("w-3 h-3", sort?.key === (c.sortKey || c.key) ? "text-orange-400" : "opacity-40")} />}</span>
               </th>
             ))}
-            {rowActions && <th className={cx("lg:sticky lg:right-0 lg:z-[1] py-2.5 border-b border-white/10 bg-side text-right lg:shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.6)] text-[11px] font-semibold uppercase tracking-wider text-slate-400", PAD[level])}>Actions</th>}
+            {rowActions && <th className={cx("lg:sticky lg:right-0 lg:z-[1] py-2.5 border-b border-white/10 bg-side text-right lg:shadow-[-8px_0_12px_-8px_rgba(0,0,0,0.6)] text-[11px] font-semibold uppercase tracking-wider text-slate-400", PAD[level])}>Ações</th>}
           </tr>
         </thead>
         <tbody>
@@ -355,7 +355,7 @@ export default function ResourcePage(props) {
   const mods = useModuleActions(endpoint, load);
   const modTabs = edit?.id ? mods.tabs : [];
   const modTab = modTabs.find((t) => t.key === ftab);
-  const allTabs = modTabs.length ? [...(tabsShown.length ? tabsShown : [["__form", "Details"]]), ...modTabs.map((t) => [t.key, t.label])] : tabsShown;
+  const allTabs = modTabs.length ? [...(tabsShown.length ? tabsShown : [["__form", "Detalhes"]]), ...modTabs.map((t) => [t.key, t.label])] : tabsShown;
 
   // deep link: ?open=<id> opens the item, ?new=1 the add form (menu "Add ..."), ?q= and filter keys preset the list
   useEffect(() => {
@@ -373,7 +373,7 @@ export default function ResourcePage(props) {
     <div className={cx("space-y-4", !compact && "rise")} data-testid={testid}>
       <PageHead title={title} sub={sub} small={compact}>
         {header?.(ctx)}
-        <IconBtn icon={RefreshCw} title="Refresh" onClick={load} data-testid="table-refresh-btn" className="h-8 w-8" />
+        <IconBtn icon={RefreshCw} title="Atualizar" onClick={load} data-testid="table-refresh-btn" className="h-8 w-8" />
         {canCreate && fields && <Button variant="primary" icon={Plus} data-testid="create-btn" onClick={() => setEdit({ id: null, form: { ...defaults } })}>{createLabel}</Button>}
       </PageHead>
 
@@ -381,10 +381,10 @@ export default function ResourcePage(props) {
         <div className="flex flex-wrap items-center gap-2 p-3 border-b border-white/10">
           <div className="relative flex-1 min-w-[180px] max-w-sm">
             <Search className="w-3.5 h-3.5 absolute left-2.5 top-2.5 text-slate-500" />
-            <Input data-testid="table-search-input" placeholder="Search…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} className="pl-8" />
+            <Input data-testid="table-search-input" placeholder="Buscar…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} className="pl-8" />
           </div>
           {filters.map((f) => <FilterControl key={f.key} f={f} fv={fv} lookups={lookups} set={(x) => { setFv({ ...fv, ...x }); setPage(1); }} />)}
-          {filtered && <Button icon={X} onClick={() => { setQ(""); setFv({}); setPage(1); }} data-testid="filters-clear-btn">Clear</Button>}
+          {filtered && <Button icon={X} onClick={() => { setQ(""); setFv({}); setPage(1); }} data-testid="filters-clear-btn">Limpar</Button>}
           {sel.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 ml-auto" data-testid="bulk-bar">
               <span className="text-[11px] text-slate-400 font-mono" data-testid="bulk-count">{sel.length} selected</span>
@@ -407,8 +407,8 @@ export default function ResourcePage(props) {
             <div className="inline-flex items-center gap-0.5">
               {rowActions?.(r, ctx)}
               {mods.rowButtons(r)}
-              {canEdit && fields && <IconBtn icon={Pencil} title="Edit" data-testid={`edit-btn-${r.id}`} onClick={() => ctx.edit(r)} />}
-              {(typeof canDelete === "function" ? canDelete(r) : canDelete) && <IconBtn icon={Trash2} title="Delete" tone="danger" data-testid={`delete-btn-${r.id}`} onClick={() => setConfirm({ row: r })} />}
+              {canEdit && fields && <IconBtn icon={Pencil} title="Editar" data-testid={`edit-btn-${r.id}`} onClick={() => ctx.edit(r)} />}
+              {(typeof canDelete === "function" ? canDelete(r) : canDelete) && <IconBtn icon={Trash2} title="Excluir" tone="danger" data-testid={`delete-btn-${r.id}`} onClick={() => setConfirm({ row: r })} />}
             </div>
           )} />
         <Pager total={data.total} page={page} per={per} setPage={setPage} setPer={setPer} />
@@ -416,13 +416,13 @@ export default function ResourcePage(props) {
 
       <Modal open={!!edit} onClose={() => setEdit(null)} title={edit?.id ? `Edit #${edit.id}${formTabs && edit.form.name ? ` · ${edit.form.name}` : ""}` : createLabel} wide={modalWide} full={modalFull} testid="resource-form-modal"
         top={allTabs.length > 0 && <Tabs testid="form-tab" value={modTab ? ftab : curTab || "__form"} onChange={setFtab} tabs={allTabs} />}
-        footer={<>{footerExtra && edit && <div className="mr-auto flex items-center">{footerExtra(edit, set)}</div>}<Button onClick={() => setEdit(null)} data-testid="form-cancel-btn">Cancel</Button><Button variant="primary" loading={busy} onClick={save} data-testid="form-save-btn">Save</Button></>}>
+        footer={<>{footerExtra && edit && <div className="mr-auto flex items-center">{footerExtra(edit, set)}</div>}<Button onClick={() => setEdit(null)} data-testid="form-cancel-btn">Cancelar</Button><Button variant="primary" loading={busy} onClick={save} data-testid="form-save-btn">Salvar</Button></>}>
         {edit && (modTab ? <ModuleView id={modTab.id} path={modTab.path} query={{ id: edit.id, on: mods.on }} height={modTab.height} testid="module-tab-frame" />
           : <FormFields fields={formTabs ? fields.filter((f) => f.tab === curTab) : fields} value={edit.form} set={set} lookups={lookups} />)}
       </Modal>
       {mods.modal}
 
-      <Confirm open={!!confirm} busy={busy} title="Please confirm" onCancel={() => setConfirm(null)}
+      <Confirm open={!!confirm} busy={busy} title="Confirme, por favor" onCancel={() => setConfirm(null)}
         message={confirm?.row ? `Delete "${confirm.row.name || confirm.row.username || "#" + confirm.row.id}"? This cannot be undone.` : `Delete ${sel.length} selected item(s)? This cannot be undone.`}
         onConfirm={() => (confirm.row ? del(confirm.row) : runBulk(confirm.bulk))} />
     </div>

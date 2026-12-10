@@ -5,7 +5,7 @@ import { Button, Card, CopyBtn, Modal, PageHead, Status, cx, usePoll, useToast }
 
 const DEFAULT_REPO = "Mightyjay396/nexpanel";
 const ROLE = { main: "Main server", lb: "Load balancer", proxy: "Proxy server" };
-const SRV_STATE = { pending: ["pending", "Waiting"], updating: ["installing", "Updating"], done: ["done", "Updated"], skipped: ["idle", "Skipped"], failed: ["failed", "Failed"] };
+const SRV_STATE = { pending: ["pending", "Waiting"], updating: ["installing", "Updating"], done: ["done", "Atualizado"], skipped: ["idle", "Skipped"], failed: ["failed", "Falhou"] };
 
 // one-click updates from GitHub: main server first, then load balancers and proxies one at a time
 export default function Updates() {
@@ -30,15 +30,15 @@ export default function Updates() {
       .catch((e) => toast(e.message, "err"))
       .finally(() => { setBusy(""); setAsk(false); });
   };
-  if (!d) return <div className="p-6 text-xs text-slate-500" data-testid="updates-loading">Loading…</div>;
+  if (!d) return <div className="p-6 text-xs text-slate-500" data-testid="updates-loading">Carregando…</div>;
   const target = d.update_available ? d.latest.version : d.current;
   return (
     <div className="p-4 sm:p-6 space-y-5 max-w-5xl" data-testid="updates-page">
-      <PageHead title="Updates" sub="New NexPanel versions are published on GitHub. Nothing is installed until you click Update.">
-        <Button icon={RefreshCw} loading={busy === "check"} onClick={() => act("check")} data-testid="updates-check-btn">Check now</Button>
+      <PageHead title="Atualizações" sub="Novas versões do NexPanel são publicadas no GitHub. Nada é instalado até você clicar Atualizar.">
+        <Button icon={RefreshCw} loading={busy === "check"} onClick={() => act("check")} data-testid="updates-check-btn">Verificar agora</Button>
       </PageHead>
       {first.current && d.current !== first.current && <Reloaded v={d.current} />}
-      {lost && <Note tone="blue" testid="updates-restarting">The panel is restarting with the new version. This page reconnects by itself.</Note>}
+      {lost && <Note tone="blue" testid="updates-restarting">O painel está reiniciando com a nova versão. Esta página reconecta sozinha.</Note>}
       <Versions d={d} />
       {(!d.configured || !d.updater) && <Setup repo={d.repo || DEFAULT_REPO} />}
       <Available d={d} running={running} busy={busy} onUpdate={() => setAsk(true)} onLater={() => act("later", "We'll remind you tomorrow")} />
@@ -59,7 +59,7 @@ function Reloaded({ v }) {
     <Note tone="blue" testid="updates-reload-note">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>The main server now runs NexPanel {v}. Reload the page to use the new version of the panel.</span>
-        <Button variant="primary" onClick={() => window.location.reload()} data-testid="updates-reload-btn">Reload</Button>
+        <Button variant="primary" onClick={() => window.location.reload()} data-testid="updates-reload-btn">Recarregar</Button>
       </div>
     </Note>
   );
@@ -68,13 +68,13 @@ function Reloaded({ v }) {
 function Versions({ d }) {
   return (
     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-      <Stat label="Installed" value={d.current} testid="updates-current-version" />
-      <Stat label="Latest on GitHub" value={d.latest ? d.latest.version : "—"} testid="updates-latest-version" accent={d.update_available} />
+      <Stat label="Instalado" value={d.current} testid="updates-current-version" />
+      <Stat label="Mais recente no GitHub" value={d.latest ? d.latest.version : "—"} testid="updates-latest-version" accent={d.update_available} />
       <Card className="p-4" data-testid="updates-last-check">
-        <div className="text-[11px] uppercase tracking-wider text-slate-500">Last check</div>
+        <div className="text-[11px] uppercase tracking-wider text-slate-500">Última verificação</div>
         <div className="mt-1 text-sm text-slate-200 font-mono">{d.checked_at ? fmt.dateTime(d.checked_at * 1000) : "Not checked yet"}</div>
         {d.error && <div className="mt-1 text-[11px] text-amber-300" data-testid="updates-check-error">{d.error}</div>}
-        <div className="mt-1 text-[11px] text-slate-500">Checked automatically every 6 hours</div>
+        <div className="mt-1 text-[11px] text-slate-500">Verificado automaticamente a cada 6 horas</div>
       </Card>
     </div>
   );
@@ -93,8 +93,8 @@ function Setup({ repo }) {
   const cmd = `curl -fsSL https://raw.githubusercontent.com/${repo}/main/install.sh | sudo bash`;
   return (
     <Note testid="updates-setup-note">
-      <div className="font-semibold mb-1">One-click updates are not set up on this server yet</div>
-      <div className="text-amber-100/80 mb-2">Run the installer once on the main server (as root). It keeps your data, ports and passwords, and adds the updater used by this page.</div>
+      <div className="font-semibold mb-1">As atualizações de um clique ainda não estão configuradas neste servidor</div>
+      <div className="text-amber-100/80 mb-2">Rode o instalador uma vez no servidor principal (como root). Ele mantém seus dados, portas e senhas, e adiciona o atualizador usado por esta página.</div>
       <div className="flex items-center gap-2 rounded-md bg-black/40 border border-white/10 px-3 py-2 font-mono text-[11px] text-slate-200">
         <span className="flex-1 break-all" data-testid="updates-setup-cmd">{cmd}</span>
         <CopyBtn text={cmd} what="Command copied" testid="updates-setup-copy-btn" />
@@ -113,16 +113,16 @@ function Available({ d, running, busy, onUpdate, onLater }) {
           <div>
             <div className="flex items-center gap-2 text-orange-200"><CircleArrowUp className="w-5 h-5" /><span className="font-mono text-[15px] font-semibold" data-testid="updates-available-title">NexPanel {r.version} is available</span></div>
             <div className="mt-1 text-[11px] text-slate-500">{r.name !== r.tag ? `${r.name} · ` : ""}Published {fmt.date(r.published_at)}
-              {r.url && <a href={r.url} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 text-orange-300 hover:underline" data-testid="updates-release-link">Release page <ExternalLink className="w-3 h-3" /></a>}
+              {r.url && <a href={r.url} target="_blank" rel="noreferrer" className="ml-2 inline-flex items-center gap-1 text-orange-300 hover:underline" data-testid="updates-release-link">Página do release <ExternalLink className="w-3 h-3" /></a>}
             </div>
           </div>
           <div className="flex gap-2">
-            <Button variant="primary" icon={CircleArrowUp} disabled={blocked} loading={busy === "start"} onClick={onUpdate} data-testid="updates-start-btn">Update now</Button>
-            <Button icon={Clock} disabled={running} loading={busy === "later"} onClick={onLater} data-testid="updates-later-btn">Later</Button>
+            <Button variant="primary" icon={CircleArrowUp} disabled={blocked} loading={busy === "start"} onClick={onUpdate} data-testid="updates-start-btn">Atualizar agora</Button>
+            <Button icon={Clock} disabled={running} loading={busy === "later"} onClick={onLater} data-testid="updates-later-btn">Depois</Button>
           </div>
         </div>
-        {d.snoozed && <div className="text-[11px] text-slate-400" data-testid="updates-snoozed">Postponed: the reminder in the top bar comes back tomorrow. You can still update from here at any time.</div>}
-        {!r.has_files && <div className="text-[11px] text-amber-300" data-testid="updates-no-files">The files of this release are still being prepared on GitHub. Check again in a few minutes.</div>}
+        {d.snoozed && <div className="text-[11px] text-slate-400" data-testid="updates-snoozed">Adiado: o lembrete na barra superior volta amanhã. Você ainda pode atualizar daqui a qualquer momento.</div>}
+        {!r.has_files && <div className="text-[11px] text-amber-300" data-testid="updates-no-files">Os arquivos deste release ainda estão sendo preparados no GitHub. Verifique de novo em alguns minutos.</div>}
         <Notes text={r.notes} />
       </Card>
     );
@@ -132,7 +132,7 @@ function Available({ d, running, busy, onUpdate, onLater }) {
       <Card className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-amber-500/30" data-testid="updates-behind-card">
         <div className="flex items-center gap-2 text-amber-200 text-sm"><TriangleAlert className="w-4 h-4" />
           <span>{d.servers_behind} server(s) still run an older streaming engine than the main server ({d.current}).</span></div>
-        <Button variant="primary" disabled={running} loading={busy === "start"} onClick={onUpdate} data-testid="updates-servers-btn">Update servers</Button>
+        <Button variant="primary" disabled={running} loading={busy === "start"} onClick={onUpdate} data-testid="updates-servers-btn">Atualizar servidores</Button>
       </Card>
     );
   }
@@ -144,10 +144,10 @@ function Available({ d, running, busy, onUpdate, onLater }) {
 }
 
 function Notes({ text }) {
-  if (!text) return <div className="text-xs text-slate-500" data-testid="updates-notes-empty">No release notes.</div>;
+  if (!text) return <div className="text-xs text-slate-500" data-testid="updates-notes-empty">Sem notas de versão.</div>;
   return (
     <div data-testid="updates-notes">
-      <div className="text-[11px] uppercase tracking-wider text-slate-500 mb-1.5">What's new</div>
+      <div className="text-[11px] uppercase tracking-wider text-slate-500 mb-1.5">Novidades</div>
       <div className="max-h-72 overflow-y-auto break-words rounded-md bg-black/30 border border-white/10 p-3 text-[12px] leading-relaxed text-slate-300">
         {text.trim().split("\n").map((l, i) => /^#+\s/.test(l)
           ? <div key={i} className="text-slate-100 font-semibold mt-2 first:mt-0">{l.replace(/^#+\s*/, "")}</div>
@@ -169,7 +169,7 @@ function Job({ job, mainLog }) {
         <Status value={st} label={label} testid="updates-job-status" />
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-        <Step n="1" title="Main server" testid="updates-step-main"
+        <Step n="1" title="Servidor principal" testid="updates-step-main"
           state={job.stage === "main" ? (job.status === "failed" ? "failed" : "active") : "done"} />
         <Step n="2" title={`Load balancers & proxies, one by one (${ok}/${n})`} testid="updates-step-servers"
           state={job.stage === "main" ? "wait" : job.stage === "done" ? "done" : job.status === "failed" ? "failed" : "active"} />
@@ -178,7 +178,7 @@ function Job({ job, mainLog }) {
       <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-black/40 border border-white/10 p-3 text-[11px] leading-relaxed text-slate-300 font-mono" data-testid="updates-job-log">{job.log || "…"}</pre>
       {mainLog && (
         <details className="group" data-testid="updates-main-log">
-          <summary className="cursor-pointer text-[11px] text-slate-400 hover:text-slate-200">Main server installer output</summary>
+          <summary className="cursor-pointer text-[11px] text-slate-400 hover:text-slate-200">Saída do instalador no servidor principal</summary>
           <pre className="mt-2 max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-black/40 border border-white/10 p-3 text-[11px] text-slate-400 font-mono">{mainLog}</pre>
         </details>
       )}
@@ -214,7 +214,7 @@ function Servers({ servers, job }) {
   const byId = Object.fromEntries((job?.servers || []).map((s) => [s.id, s]));
   return (
     <Card className="overflow-hidden" data-testid="updates-servers">
-      <div className="px-4 py-3 border-b border-white/10 font-mono text-sm font-semibold text-slate-200">Servers</div>
+      <div className="px-4 py-3 border-b border-white/10 font-mono text-sm font-semibold text-slate-200">Servidores</div>
       <div className="divide-y divide-white/5">
         {servers.map((s) => {
           const j = byId[s.id];
@@ -239,14 +239,14 @@ function Servers({ servers, job }) {
 function ConfirmUpdate({ open, d, target, busy, onCancel, onOk }) {
   const others = d.servers.filter((s) => s.role !== "main");
   return (
-    <Modal open={open} onClose={onCancel} title={d.update_available ? `Update to NexPanel ${target}?` : "Update the servers?"} testid="updates-confirm-dialog"
-      footer={<><Button onClick={onCancel} data-testid="updates-confirm-cancel-btn">Cancel</Button>
-        <Button variant="primary" loading={busy} onClick={onOk} data-testid="updates-confirm-ok-btn">Update now</Button></>}>
+    <Modal open={open} onClose={onCancel} title={d.update_available ? `Atualizar o NexPanel ${target}?` : "Update the servers?"} testid="updates-confirm-dialog"
+      footer={<><Button onClick={onCancel} data-testid="updates-confirm-cancel-btn">Cancelar</Button>
+        <Button variant="primary" loading={busy} onClick={onOk} data-testid="updates-confirm-ok-btn">Atualizar agora</Button></>}>
       <ol className="space-y-2.5 text-xs text-slate-300 list-decimal pl-4">
         {d.update_available && <li>The <b>main server</b> is updated first. The panel restarts (about 30 seconds) and viewers on the main server reconnect automatically.</li>}
         <li>Then {others.length ? `the ${others.length} load balancer(s) and proxy server(s)` : "the load balancers and proxy servers"} are updated <b>one at a time</b>. The next one starts only when the previous one is back online with the new version.</li>
-        <li>If a server fails, the update stops there: the remaining servers keep their current version and keep streaming.</li>
-        <li>Offline servers are skipped. Click Update again once they are back online.</li>
+        <li>Se um servidor falhar, a atualização para nele: os demais mantêm a versão atual e continuam transmitindo.</li>
+        <li>Servidores offline são pulados. Clique Atualizar de novo quando voltarem.</li>
       </ol>
     </Modal>
   );

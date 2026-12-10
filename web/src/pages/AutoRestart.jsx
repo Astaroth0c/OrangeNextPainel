@@ -34,7 +34,7 @@ export function AutoRestartField({ value, onChange, testid = "field-auto_restart
           className="px-2.5 h-7 rounded-md text-[11px] border border-white/10 text-slate-300 hover:bg-white/5 transition-colors">{v.days.length === 7 ? "None" : "Every day"}</button>
         <div className="w-20">
           <Input className="h-7 text-center disabled:opacity-50" value={v.at || ""} placeholder="04:00" maxLength={5} inputMode="numeric" disabled={!v.days.length}
-            aria-label="Restart time (HH:MM, 24 h)" data-testid={`${testid}-time`} onChange={(e) => onChange({ days: v.days, at: e.target.value.trim() })} />
+            aria-label="Horário de reinício (HH:MM, 24 h)" data-testid={`${testid}-time`} onChange={(e) => onChange({ days: v.days, at: e.target.value.trim() })} />
         </div>
         <span className="text-[11px] text-slate-500">HH:MM, 24 h</span>
       </div>
