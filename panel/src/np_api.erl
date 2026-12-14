@@ -22,6 +22,8 @@ handle(<<"GET">>, [<<"api">>, <<"logo_lib">>, Sha], Req) -> np_logos:image(Sha, 
 %% Loja pública (sem login): vitrine e pedidos — ver np_store
 handle(<<"GET">>, [<<"api">>, <<"store">>, Slug], Req) -> np_store:public_get(Slug, Req);
 handle(<<"POST">>, [<<"api">>, <<"store">>, Slug, <<"order">>], Req) -> np_store:public_order(Slug, Req);
+handle(<<"POST">>, [<<"api">>, <<"store">>, Slug, <<"renew">>], Req) -> np_store:public_renew(Slug, Req);
+handle(<<"POST">>, [<<"api">>, <<"store">>, Slug, <<"trial">>], Req) -> np_store:public_trial(Slug, Req);
 handle(<<"GET">>, [<<"api">>, <<"info">>], Req) ->
     np_util:ok(Req, #{<<"service_name">> => np_db:setting(<<"service_name">>), <<"public_url">> => np_util:public_base(Req), <<"version">> => version()});
 handle(M, [<<"api">>, Area | Rest], Req) ->

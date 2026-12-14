@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { ExternalLink, RefreshCw, ShoppingCart, Store as StoreIcon } from "lucide-react";
+import { BadgePercent, ExternalLink, Plus, RefreshCw, ShoppingCart, Store as StoreIcon, Trash2, TrendingUp } from "lucide-react";
 import { api, fmt } from "../api";
 import { useAuth } from "../App";
-import { Button, Card, CopyBtn, Field, Input, PageHead, Tabs, Textarea, Tip, Toggle, useToast } from "../ui";
+import { Button, Card, CopyBtn, Field, IconBtn, Input, PageHead, Tabs, Textarea, Tip, Toggle, useToast } from "../ui";
 
 // Loja self-service (OrangeNextPainel): a mesma página serve ao administrador (api/admin/store)
 // e ao revendedor/sub-revendedor (api/reseller/store) — cada um configura a própria vitrine.
@@ -17,12 +17,17 @@ export default function Store() {
   const [s, setS] = useState(null);
   const [plans, setPlans] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [report, setReport] = useState(null);
+  const [coupons, setCoupons] = useState([]);
+  const [coupon, setCoupon] = useState({ code: "", percent: "", max_uses: "" });
   const [saving, setSaving] = useState(false);
   const toast = useToast();
   const load = () => {
     api(`${apiBase}/settings`).then((x) => setS(x.store || {})).catch((e) => toast(e.message));
     api(`${apiBase}/plans`).then(setPlans).catch(() => {});
     api(`${apiBase}/orders`).then(setOrders).catch(() => {});
+    api(`${apiBase}/report`).then(setReport).catch(() => {});
+    api(`${apiBase}/coupons`).then(setCoupons).catch(() => {});
   };
   useEffect(load, [apiBase]);
   const set = (k, v) => setS((o) => ({ ...o, [k]: v }));
@@ -42,6 +47,21 @@ export default function Store() {
     const b = (s.base || window.location.origin).replace(/\/+$/, "");
     return `${b}/loja/${s.slug}`;
   }, [s?.slug, s?.base]);
+  const addCoupon = async () => {
+    if (!coupon.code.trim() || !Number(coupon.percent)) return toast("Informe o código e o percentual");
+    setSaving(true);
+    try {
+      await api(`${apiBase}/coupons`, { method: "POST", body: { code: coupon.code.trim(), percent: Number(coupon.percent), max_uses: Number(coupon.max_uses) || 0 } });
+      setCoupon({ code: "", percent: "", max_uses: "" });
+      toast("Cupom criado");
+      api(`${apiBase}/coupons`).then(setCoupons).catch(() => {});
+    } catch (e) { toast(e.message); }
+    setSaving(false);
+  };
+  const delCoupon = async (id) => {
+    try { await api(`${apiBase}/coupons/${id}`, { method: "DELETE" }); api(`${apiBase}/coupons`).then(setCoupons).catch(() => {}); }
+    catch (e) { toast(e.message); }
+  };
   const chosen = new Set((s?.plan_ids || []).map(Number));
   const togglePlan = (id) => set("plan_ids", chosen.has(id) ? [...chosen].filter((x) => x !== id) : [...chosen, id]);
 
@@ -57,7 +77,7 @@ export default function Store() {
         <Button variant="primary" onClick={save} loading={saving} testid="store-save">Salvar</Button>
       </PageHead>
 
-      <Tabs tabs={[["settings", "Configuração"], ["orders", `Pedidos${orders.length ? ` (${orders.length})` : ""}`]]} value={tab} onChange={setTab} testid="store-tabs" />
+      <Tabs tabs={[["settings", "Configuração"], ["orders", `Pedidos${orders.length ? ` (${orders.length})` : ""}`], ["report", "Resumo"], ["coupons", `Cupons${coupons.length ? ` (${coupons.length})` : ""}`]]} value={tab} onChange={setTab} testid="store-tabs" />
 
       {tab === "settings" && (
         <div className="grid lg:grid-cols-2 gap-4">
@@ -111,6 +131,85 @@ export default function Store() {
               ))}
             </div>
             <p className="text-xs text-slate-500">Dica: o preço exibido ao cliente é o custo do plano em créditos — cada pedido debita esses créditos da sua conta.</p>
+          </Card>
+        </div>
+      )}
+
+      {tab === "report" && (
+        <div className="space-y-4" data-testid="store-report">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <Card className="p-4"><div className="text-[11px] uppercase tracking-wider text-slate-500">Pedidos · hoje</div>
+              <div className="font-mono text-2xl font-bold mt-2 text-orange-300" data-testid="report-today">{report?.totals?.today ?? 0}</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">{fmt.credits(report?.totals?.credits_today ?? 0)} créditos</div></Card>
+            <Card className="p-4"><div className="text-[11px] uppercase tracking-wider text-slate-500">Pedidos · 7 dias</div>
+              <div className="font-mono text-2xl font-bold mt-2 text-slate-100">{report?.totals?.d7 ?? 0}</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">{fmt.credits(report?.totals?.credits_d7 ?? 0)} créditos</div></Card>
+            <Card className="p-4"><div className="text-[11px] uppercase tracking-wider text-slate-500">Pedidos · 30 dias</div>
+              <div className="font-mono text-2xl font-bold mt-2 text-slate-100">{report?.totals?.d30 ?? 0}</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">{fmt.credits(report?.totals?.credits_d30 ?? 0)} créditos</div></Card>
+            <Card className="p-4"><div className="text-[11px] uppercase tracking-wider text-slate-500">Total · todos os pedidos</div>
+              <div className="font-mono text-2xl font-bold mt-2 text-emerald-300" data-testid="report-total">{report?.totals?.orders ?? 0}</div>
+              <div className="text-[11px] text-slate-500 mt-0.5">{fmt.credits(report?.totals?.credits ?? 0)} créditos</div></Card>
+          </div>
+          <Card className="p-4">
+            <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2 mb-3"><TrendingUp className="w-4 h-4 text-orange-400" /> Por plano</h2>
+            <table className="w-full text-sm" data-testid="store-report-plans">
+              <thead><tr className="text-left text-xs text-slate-500 border-b border-white/10">
+                <th className="py-2 pr-4 font-medium">Plano</th><th className="py-2 pr-4 font-medium">Pedidos</th><th className="py-2 font-medium">Créditos</th>
+              </tr></thead>
+              <tbody>
+                {(!report?.by_plan || report.by_plan.length === 0) && <tr><td colSpan={3} className="py-4 text-center text-slate-500">Sem pedidos ainda.</td></tr>}
+                {(report?.by_plan || []).map((r, i) => (
+                  <tr key={i} className="border-b border-white/5">
+                    <td className="py-2 pr-4 text-slate-200">{r.plan || "—"}</td>
+                    <td className="py-2 pr-4 font-mono">{r.orders}</td>
+                    <td className="py-2 font-mono text-slate-400">{fmt.credits(r.credits)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Card>
+        </div>
+      )}
+
+      {tab === "coupons" && (
+        <div className="space-y-4" data-testid="store-coupons">
+          <Card className="p-4 space-y-3">
+            <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
+              <BadgePercent className="w-4 h-4 text-orange-400" /> Criar cupom
+              <Tip text="Desconto em porcentagem aplicado ao custo do plano quando o cliente informa o código na loja. Você recebe o valor com desconto debitado dos seus créditos." />
+            </h2>
+            <div className="grid sm:grid-cols-4 gap-3">
+              <Field label="Código" tip="O que o cliente digita na loja (letras, números, hífen e underline).">
+                <Input value={coupon.code} onChange={(e) => setCoupon((o) => ({ ...o, code: e.target.value.toUpperCase() }))} placeholder="BEMVINDO10" data-testid="coupon-code" />
+              </Field>
+              <Field label="Desconto (%)" tip="Percentual de desconto sobre o custo do plano (1 a 100).">
+                <Input type="number" min="1" max="100" value={coupon.percent} onChange={(e) => setCoupon((o) => ({ ...o, percent: e.target.value }))} placeholder="10" data-testid="coupon-percent" />
+              </Field>
+              <Field label="Limite de usos" tip="Quantas vezes o cupom pode ser usado. Deixe vazio ou 0 para ilimitado.">
+                <Input type="number" min="0" value={coupon.max_uses} onChange={(e) => setCoupon((o) => ({ ...o, max_uses: e.target.value }))} placeholder="0 = ilimitado" data-testid="coupon-max" />
+              </Field>
+              <div className="flex items-end"><Button variant="primary" onClick={addCoupon} loading={saving} testid="coupon-add"><Plus className="w-4 h-4" /> Criar</Button></div>
+            </div>
+          </Card>
+          <Card className="overflow-x-auto">
+            <table className="w-full text-sm" data-testid="coupon-list">
+              <thead><tr className="text-left text-xs text-slate-500 border-b border-white/10">
+                <th className="py-2 pr-4 font-medium">Código</th><th className="py-2 pr-4 font-medium">Desconto</th>
+                <th className="py-2 pr-4 font-medium">Usos</th><th className="py-2 font-medium"></th>
+              </tr></thead>
+              <tbody>
+                {coupons.length === 0 && <tr><td colSpan={4} className="py-4 text-center text-slate-500">Nenhum cupom ainda.</td></tr>}
+                {coupons.map((c) => (
+                  <tr key={c.id} className="border-b border-white/5">
+                    <td className="py-2 pr-4 font-mono text-orange-300">{c.code}</td>
+                    <td className="py-2 pr-4">-{c.percent}%</td>
+                    <td className="py-2 pr-4 font-mono">{c.uses}{c.max_uses ? ` / ${c.max_uses}` : ""}</td>
+                    <td className="py-2 text-right"><IconBtn icon={Trash2} title="Excluir cupom" onClick={() => delCoupon(c.id)} testid={`coupon-del-${c.id}`} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </Card>
         </div>
       )}

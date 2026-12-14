@@ -1,5 +1,5 @@
 -module(np_telegram).
--export([handle/4, config/0, defaults/0, rules/2, ready/1, deliver/3, esc/1]).
+-export([handle/4, config/0, defaults/0, rules/2, ready/1, deliver/3, esc/1, send_document/4]).
 
 %% Telegram Bot: alert settings (one row, the bot token never leaves the panel) and the Bot API client
 -define(API, "https://api.telegram.org/bot").
@@ -213,6 +213,32 @@ send(T, Chat, Html) ->
         {ok, _} -> ok;
         {error, E} -> {error, <<Chat/binary, ": ", E/binary>>}
     end.
+
+%% envia um arquivo (ex.: backup agendado) para um chat, via multipart (Bot API sendDocument)
+send_document(T, Chat, Path, Caption) ->
+    {_, FName} = lists:last(filename:split(Path)),
+    B = "npbnd" ++ integer_to_list(erlang:unique_integer([positive])),
+    {ok, Bin} = file:read_file(Path),
+    Parts = [field(B, "chat_id", binary_to_list(Chat)),
+             field(B, "caption", binary_to_list(Caption)),
+             io_lib:format("--~s\r\nContent-Disposition: form-data; name=\"document\"; filename=\"~s\"\r\nContent-Type: application/octet-stream\r\n\r\n", [B, FName]),
+             Bin, "\r\n--", B, "--\r\n"],
+    Body = iolist_to_binary(Parts),
+    Url = os:getenv("NP_TELEGRAM_API", ?API) ++ binary_to_list(T) ++ "/sendDocument",
+    Hdr = [{"user-agent", "NexPanel"}],
+    Ct = "multipart/form-data; boundary=" ++ B,
+    case httpc:request(post, {Url, Hdr, Ct, Body}, [{timeout, 120000}, {connect_timeout, 10000}], [{body_format, binary}]) of
+        {ok, {_, _, Resp}} ->
+            case catch json:decode(Resp) of
+                #{<<"ok">> := true} -> ok;
+                #{<<"description">> := D} when is_binary(D) -> {error, D};
+                _ -> {error, <<"Unexpected answer from Telegram">>}
+            end;
+        {error, _} -> {error, <<"Telegram could not be reached from this server">>}
+    end.
+
+field(B, Name, Value) ->
+    io_lib:format("--~s\r\nContent-Disposition: form-data; name=\"~s\"\r\n\r\n~s\r\n", [B, Name, Value]).
 
 call(T, Method, Params) ->
     Url = os:getenv("NP_TELEGRAM_API", ?API) ++ binary_to_list(T) ++ "/" ++ Method,

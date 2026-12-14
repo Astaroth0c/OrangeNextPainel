@@ -102,6 +102,16 @@ domains_reply(R, _, E) -> np_api:db_error(R, E).
 handle(M, [<<"update">> | Rest], Req, U) -> np_update:handle(M, Rest, Req, U);
 handle(M, [<<"telegram">> | Rest], Req, U) -> np_telegram:handle(M, Rest, Req, U);
 handle(M, [<<"store">> | Rest], Req, U) -> np_store:admin(M, Rest, Req, U);
+handle(M, [<<"dns">> | Rest], Req, U) -> np_dns:handle(M, Rest, Req, U);
+handle(M, [<<"ddns">> | Rest], Req, U) -> np_ddns:handle(M, Rest, Req, U);
+handle(<<"GET">>, [<<"core">>], Req, _U) -> np_util:ok(Req, np_core:telemetry());
+handle(<<"POST">>, [<<"core">>, <<"rotate">>], Req, U) ->
+    case np_core:rotate() of
+        ok ->
+            np_log:act(U, np_util:ip(Req), <<"rotate_internal_key">>, <<"core">>, null, #{}),
+            np_util:ok(Req, #{<<"ok">> => true});
+        {error, E} -> np_util:err(Req, 500, <<"Falha ao entregar a nova chave ao motor: ", (np_util:bin(io_lib:format("~p", [E])))/binary>>)
+    end;
 handle(<<"GET">>, [<<"dashboard">>], Req, U) -> np_util:ok(Req, dash_for(U, np_stats:dashboard()));
 handle(<<"GET">>, [<<"stream_status">>], Req, _U) -> np_util:ok(Req, np_stats:streams());
 %% logo library of the transcode (stream editor > Transcode)

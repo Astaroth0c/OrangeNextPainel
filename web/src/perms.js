@@ -1,4 +1,4 @@
-import { LayoutDashboard, Radio, Film, Clapperboard, FolderTree, Layers, CalendarClock, Users, Store, Package, Activity, ScrollText,
+import { Globe, LayoutDashboard, Radio, Film, Clapperboard, FolderTree, Layers, CalendarClock, Users, Store, Package, Activity, ScrollText,
   Settings, Server, FolderSearch, Bot, Building2, UsersRound, UserCog, KeyRound, Disc, DatabaseZap, Archive, LifeBuoy, Ban, AlertTriangle, Tv2, ShieldCheck, ShieldAlert, CircleArrowUp, Zap, ListChecks, ListPlus, ListVideo, Puzzle, TvMinimalPlay, Webhook, Megaphone, ShoppingBag } from "lucide-react";
 
 export const can = (user, k) => { const p = user?.permissions || []; return p.includes("*") || p.includes(k); };
@@ -28,6 +28,7 @@ export const ADMIN_PAGES = [
   { key: "resellers", path: "/resellers", label: "Revendedores", icon: Store, group: "Negócios", tip: "Quem revende para você: crie revendedores, dê créditos e defina permissões (inclusive sub-revendedores e loja própria).", sub: [["Adicionar revendedor", "/resellers?new=1"], ["Gerenciar revendedores", "/resellers"]] },
   { key: "packages", path: "/packages", label: "Pacotes", icon: Package, group: "Negócios", tip: "Planos prontos (duração, conexões, conteúdo) usados ao criar linhas e na loja.", sub: [["Adicionar pacote", "/packages?new=1"], ["Gerenciar pacotes", "/packages"]] },
   { key: "store", path: "/store", label: "Loja", icon: ShoppingBag, group: "Negócios", tip: "Sua loja própria: um link público onde o cliente escolhe um plano e recebe a linha na hora, debitando seus créditos.", sub: [["Configurar a loja", "/store"], ["Pedidos da loja", "/store?tab=orders"]] },
+  { key: "dns", path: "/dns", label: "Domínios & DNS", icon: Globe, group: "Sistema", tip: "Mapa de hostnames → IP com verificação de resolução e DNS dinâmico (Cloudflare) que mantém o painel acessível mesmo quando o IP do servidor muda.", sub: [["Hostnames e DNS dinâmico", "/dns"]] },
   { key: "devices", path: "/devices", label: "MAG & Enigma2", icon: Tv2, group: "Negócios", tip: "Aparelhos dedicados (MAG, Enigma2) que usam endereço MAC em vez de usuário/senha.", sub: [["Adicionar MAG", "/devices?new=1"], ["Gerenciar aparelhos MAG", "/devices"], ["Adicionar Enigma2", "/devices?kind=enigma2&new=1"], ["Gerenciar aparelhos Enigma2", "/devices?kind=enigma2"]] },
   { key: "tickets", path: "/tickets", label: "Chamados", icon: LifeBuoy, group: "Negócios", tip: "Suporte: clientes e revendedores abrem chamados e conversam com você por aqui." },
   { key: "alerts", path: "/alerts", label: "Alertas de Revenda", icon: AlertTriangle, group: "Negócios", tip: "Avisos do seu provedor de conteúdo: lista prestes a vencer, crédito baixo e problemas." },

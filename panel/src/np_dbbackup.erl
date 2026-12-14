@@ -158,7 +158,7 @@ handle_info(tick, S = #{last := Last}) ->
     case Slot =/= Last andalso lists:member(H, hours()) of
         true ->
             case dump("") of
-                {ok, _} -> ok;
+                {ok, Name} -> spawn(fun() -> catch np_backupsend:send(Name) end);
                 {error, E} -> logger:error("scheduled backup failed: ~s", [E])
             end,
             prune(),

@@ -3,6 +3,36 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.2.0
+
+### Added
+- **Gerenciador de DNS** (página DNS no menu Sistema): cadastre hostnames apontando para IPs de servidores,
+  com verificação sob demanda (resolve e compara com o IP alvo). Regras de permissão próprias.
+- **DNS dinâmico (Cloudflare)**: com um token de API, o painel mantém o registro A da zona atualizado com o IP
+  público do servidor a cada 5 minutos (loop no `nexpanel_app`) e sob demanda (botão "Verificar agora").
+- **Telemetria do núcleo**: painel "Saúde do núcleo" no Dashboard (visível a quem pode ver Configurações) com
+  idade da chave, assinaturas do gateway, MACs gerados, stamps e uptime — servido por `GET /admin/core`.
+- **Rotação da chave interna**: `POST /admin/core/rotate` gera uma chave nova (40 caracteres), sela de novo o
+  cofre e empurra para o motor sem reiniciar nada (auditoria registrada em `np_log`).
+- **Notificações Telegram**: configure bot + chats em Configurações e receba avisos de eventos do painel e
+  **pedidos da loja** em tempo real.
+- **Relatório financeiro da loja**: aba Resumo com pedidos e créditos gastos de hoje / 7 dias / 30 dias / total,
+  mais a divisão por plano.
+- **Cupons de desconto na loja**: crie cupons percentuais (1–100%) com limite de usos e validade; o cliente
+  digita o código na vitrine e o desconto aparece no resumo do pedido.
+- **Teste grátis e renovação na vitrine**: se um pacote é marcado como teste, a loja mostra "Testar grátis"
+  (limite de 3 testes por IP/dia); clientes existentes renovam com usuário + senha + plano, reusando
+  `np_reseller:extend_line` e o mesmo ledger de créditos.
+- **Vitrine multi-idioma (pt-BR / ES)**: `?lang=es` ou detecção automática pelo navegador.
+- **Imagem Docker all-in-one** (`deploy/docker/`): painel + PostgreSQL + Valkey + motor em um container, com
+  `docker-compose.yml` e publicação automática em GHCR a cada release (runtime de conveniência; produção
+  continua sendo `install.sh` em Ubuntu).
+- **Envio de backup para fora**: após cada dump agendado, o painel pode enviar o arquivo por Telegram e/ou
+  para um bucket S3 compatível (SigV4 próprio em `np_s3`, endpoint/bucket/chaves em Configurações).
+- **Página pública `/status`**: resumo sem login (painel, banco, linhas ativas, servidores, versão, uptime),
+  sempre carimbado pelo núcleo com a atribuição.
+- **Instalador `--auto`**: alias de `-y` para automação completa (portas padrão, sem perguntas).
+
 ## 1.1.0
 
 ### Added

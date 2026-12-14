@@ -55,6 +55,8 @@ route(P, Req) when P =:= <<"/trial_api">>; P =:= <<"/trial_api.php">> -> np_xcap
 route(P, Req) when P =:= <<"/line_api">>; P =:= <<"/line_api.php">> -> np_xcapi:line(Req);
 route(<<"/xaapi/", _/binary>>, Req) -> np_xaapi:handle(Req);
 route(<<"/modules/", Rest/binary>>, Req) -> np_modules:static(Rest, Req);
+%% OrangeNextPainel: página pública de status (/status, sem login, com atribuição)
+route(<<"/status">>, Req) -> np_status:page(Req, np_api:version());
 %% OrangeNextPainel: loja pública self-service (/loja/<slug>, sem login — dados por np_store)
 route(<<"/loja">>, Req) -> loja(Req);
 route(<<"/loja/", _/binary>>, Req) -> loja(Req);

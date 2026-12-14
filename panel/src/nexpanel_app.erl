@@ -23,6 +23,8 @@ start(_Type, _Args) ->
     %% hand the internal key to the local engine (so it need not read NP_INTERNAL_KEY from .env), now and every 10 s,
     %% then once it is sealed and pushed, drop the plaintext key from the env (the sealed core store becomes the only copy)
     spawn(fun key_push_loop/0),
+    %% DNS dinâmico (OrangeNextPainel): mantém o registro A do painel apontando para o IP público atual
+    spawn(fun ddns_loop/0),
     Web = np_util:env("NP_WEB_DIR"),
     Dispatch = cowboy_router:compile([{'_', [
         {"/assets/[...]", cowboy_static, {dir, Web ++ "/assets", [{mimetypes, cow_mimetypes, all}]}},
@@ -44,6 +46,11 @@ start(_Type, _Args) ->
     {ok, Sup}.
 
 stop(_) -> ok.
+
+ddns_loop() ->
+    catch np_ddns:tick(),
+    timer:sleep(300000),
+    ddns_loop().
 
 key_push_loop() ->
     case catch np_core:push_engine() of

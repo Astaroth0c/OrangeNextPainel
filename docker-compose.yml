@@ -1,0 +1,35 @@
+# OrangeNextPainel — all-in-one (painel + PostgreSQL + Valkey + motor em um container)
+# Uso: docker compose up -d   (a senha do admin aparece no primeiro log: docker compose logs | grep Senha)
+# Para produção séria prefira o install.sh em Ubuntu 22.04/24.04.
+services:
+  orangenext:
+    build:
+      context: deploy/docker
+      args:
+        VERSION: latest
+        REPO: Astaroth0c/OrangeNextPainel
+    image: ghcr.io/astaroth0c/orangenexpainel:latest
+    container_name: orangenext
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      NP_ADMIN_USER: admin
+      NP_EDGE_PORT: "80"
+      NP_TLS_PORT: "443"
+    volumes:
+      - nexpanel-etc:/etc/nexpanel
+      - nexpanel-pg:/var/lib/postgresql
+      - nexpanel-kv:/var/lib/nexpanel-valkey
+      - nexpanel-data:/var/lib/nexpanel
+    ulimits:
+      nofile:
+        soft: 200000
+        hard: 200000
+
+volumes:
+  nexpanel-etc:
+  nexpanel-pg:
+  nexpanel-kv:
+  nexpanel-data:

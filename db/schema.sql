@@ -1511,3 +1511,30 @@ CREATE TABLE IF NOT EXISTS store_orders (
 );
 CREATE INDEX IF NOT EXISTS store_orders_owner_idx ON store_orders(owner_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS store_orders_ip_idx ON store_orders(ip, created_at DESC);
+
+-- OrangeNextPainel 1.2.0: cupons da loja self-service
+CREATE TABLE IF NOT EXISTS store_coupons (
+  id bigserial PRIMARY KEY,
+  owner_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  code text NOT NULL,
+  percent int NOT NULL DEFAULT 0 CHECK (percent BETWEEN 1 AND 100),
+  active boolean NOT NULL DEFAULT true,
+  max_uses int NOT NULL DEFAULT 0,
+  uses int NOT NULL DEFAULT 0,
+  expires_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  UNIQUE (owner_id, code)
+);
+CREATE INDEX IF NOT EXISTS store_coupons_owner_idx ON store_coupons(owner_id);
+
+-- OrangeNextPainel 1.2.0: gerenciador de DNS (hostnames dos clientes apontando para servidores do painel)
+CREATE TABLE IF NOT EXISTS dns_hosts (
+  id bigserial PRIMARY KEY,
+  host text NOT NULL UNIQUE,
+  target_ip text NOT NULL DEFAULT '',
+  note text NOT NULL DEFAULT '',
+  last_ip text NOT NULL DEFAULT '',
+  ok boolean,
+  checked_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

@@ -21,6 +21,9 @@ sem mudança, e pode **importar um painel XC_VM / XUI.one** (banco ou arquivo de
   própria: um link (`/loja/SEU-SLUG`) onde o cliente escolhe o plano, informa nome e contato e recebe a linha
   na hora. Os créditos do dono da loja são debitados por pedido, e os pedidos aparecem no painel (menu **Loja**).
 - **Sub-revendedores em pt-BR** — hierarquia de revenda nativa, cada um com a própria loja e seus próprios clientes.
+- **Novo na 1.2.0** — DNS manager + DNS dinâmico (Cloudflare), saúde e rotação de chave do núcleo, Telegram,
+  relatório financeiro e cupons da loja, teste grátis e renovação na vitrine (pt-BR/ES), Docker all-in-one,
+  backup enviado por Telegram/S3 e página pública `/status`. Veja o [CHANGELOG](CHANGELOG.md).
 
 ## Arquitetura
 
@@ -50,12 +53,25 @@ Opções úteis:
 
 ```bash
 --porta-http 8080 --porta-https 8081   # portas explícitas (pula as perguntas)
--y                                     # modo automático, sem perguntas
+-y, --auto                             # modo automático, sem perguntas
 --file pacote.tar.gz                   # instalar de um pacote já baixado (servidor sem HTTPS ao GitHub)
 --update                               # atualizar uma instalação existente
 ```
 
 Atualização: página **Atualizações** do painel (um clique) ou rodando o instalador de novo.
+
+## Docker (all-in-one, para testes/labs)
+
+Painel + PostgreSQL + Valkey + motor de streaming em um container:
+
+```bash
+docker compose up -d                    # baixa a imagem ghcr.io/astaroth0c/orangenexpainel:latest
+docker compose logs | grep -E "Login|Senha"
+```
+
+Ou build local: `docker build -t orangenext deploy/docker`. A senha do admin aparece no primeiro log
+(também em `/etc/nexpanel/nexpanel.env` no volume `nexpanel-etc`). Dados persistem em volumes.
+Para produção séria prefira o `install.sh` em Ubuntu 22.04/24.04.
 
 ## A loja (sub loja)
 

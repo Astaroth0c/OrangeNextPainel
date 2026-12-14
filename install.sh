@@ -13,6 +13,7 @@
 #   --update            atualiza uma instalação existente (detectado automaticamente)
 #   --no-backup-reader  pula o MariaDB privado usado para importar backups XC_VM / XUI
 #   -y, --yes           não pede confirmação (modo automático)
+#   --auto              o mesmo que -y: instalação sem perguntas, com os valores padrão
 # As portas podem ser trocadas depois no painel: Servidores > Editar servidor.
 # Atualizações: página Atualizações do painel (um clique), ou rodando este instalador de novo.
 # Compatibilidade: as opções antigas --http-port / --https-port / --version continuam aceitas.
@@ -76,7 +77,7 @@ while [ $# -gt 0 ]; do
     --file) FILE="${2:-}"; shift 2 ;;
     --update) MODE=update; shift ;;
     --no-backup-reader) BACKUP_READER=0; shift ;;
-    -y|--yes) YES=1; shift ;;
+    -y|--yes|--auto) YES=1; shift ;;
     -h|--help) sed -n '2,18p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) die "opção desconhecida: $1 (veja --help)" ;;
   esac

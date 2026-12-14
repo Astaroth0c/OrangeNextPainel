@@ -130,6 +130,35 @@ function ClearKeyDown({ list }) {
   );
 }
 
+// Saúde do núcleo (OrangeNextPainel): telemetria do np_core próprio — contadores desde o boot
+function CoreHealth() {
+  const [t, setT] = useState(null);
+  usePoll(() => { api("/admin/core").then(setT).catch(() => {}); }, 10000);
+  if (!t || !t.has_key) return null;
+  const up = t.boot_at ? Math.max(0, (Date.now() - new Date(t.boot_at).getTime()) / 1000) : 0;
+  const cell = (label, value, tid) => (
+    <div data-testid={tid}>
+      <div className="text-[10px] uppercase tracking-wider text-slate-500">{label}</div>
+      <div className="font-mono text-sm text-slate-100 tabular-nums">{value}</div>
+    </div>
+  );
+  return (
+    <Card className="p-4" data-testid="core-health">
+      <div className="flex items-center justify-between mb-3">
+        <h3 className="text-sm font-semibold text-slate-200">Saúde do núcleo</h3>
+        <span className="text-[10px] text-slate-500">np_core · Erlang puro</span>
+      </div>
+      <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+        {cell("Chave interna", `${t.key_len} chars · ok`, "core-key")}
+        {cell("Assinaturas gateway", t.gw_signs ?? 0, "core-gw-signs")}
+        {cell("MACs HMAC", t.macs ?? 0, "core-macs")}
+        {cell("Páginas seladas", t.stamps ?? 0, "core-stamps")}
+        {cell("No ar", upFor(up), "core-uptime")}
+      </div>
+    </Card>
+  );
+}
+
 export default function Dashboard() {
   const { user } = useAuth();
   const go = (perm, to) => (can(user, perm) ? to : undefined);
@@ -153,6 +182,7 @@ export default function Dashboard() {
         <Status value={s.engine_up ? "online" : "down"} label={s.engine_up ? "Streaming engine up" : "Streaming engine down"} testid="engine-status" />
       </PageHead>
       <Slot name="dashboard.top" ctx={{ data: d, streams: st }} />
+      {can(user, "settings") && <CoreHealth />}
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <Kpi testid="kpi-connections" to={go("connections", "/connections")} label="Conexões ativas" value={s.connections ?? 0} sub={`${d.live_viewers} live viewers`} icon={Activity} tone="blue" />

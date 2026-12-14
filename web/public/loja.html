@@ -32,15 +32,16 @@
   .btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--txt); }
   .btn.ghost:hover { border-color: var(--orange); background: rgba(249,115,22,.08); }
   .empty { text-align: center; color: var(--mut); padding: 60px 16px; }
+  .tools { display: flex; justify-content: center; gap: 10px; margin: 0 0 22px; flex-wrap: wrap; }
   .modal-bg { position: fixed; inset: 0; background: rgba(2,6,14,.7); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
   .modal-bg.open { display: flex; }
-  .modal { background: var(--card); border: 1px solid var(--line); border-radius: 14px; width: 100%; max-width: 420px; padding: 24px; }
+  .modal { background: var(--card); border: 1px solid var(--line); border-radius: 14px; width: 100%; max-width: 420px; padding: 24px; max-height: 92vh; overflow: auto; }
   .modal h3 { font-size: 18px; margin-bottom: 4px; }
   .modal .sub { color: var(--mut); font-size: 13px; margin-bottom: 16px; }
   .field { margin-bottom: 14px; }
   .field label { display: block; font-size: 12px; color: var(--mut); margin-bottom: 6px; }
-  .field input { width: 100%; background: #0d1320; border: 1px solid var(--line); color: var(--txt); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
-  .field input:focus { outline: none; border-color: var(--orange); }
+  .field input, .field select { width: 100%; background: #0d1320; border: 1px solid var(--line); color: var(--txt); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+  .field input:focus, .field select:focus { outline: none; border-color: var(--orange); }
   .err { color: #fb7185; font-size: 13px; margin-bottom: 12px; display: none; }
   .creds { text-align: center; }
   .creds .ok { width: 56px; height: 56px; margin: 8px auto 14px; border-radius: 50%; background: rgba(249,115,22,.15); display: flex; align-items: center; justify-content: center; font-size: 28px; }
@@ -48,6 +49,7 @@
               border-radius: 10px; padding: 10px 12px; margin-bottom: 8px; font-size: 14px; }
   .cred-row b { font-family: ui-monospace, monospace; word-break: break-all; }
   .cred-row button { background: none; border: 0; color: var(--orange); cursor: pointer; font-size: 12px; font-weight: 600; white-space: nowrap; }
+  .coupon-msg { color: var(--mut); font-size: 12px; margin: -8px 0 10px; }
   footer { text-align: center; padding: 18px; color: var(--mut); font-size: 12px; }
   footer a { text-decoration: none; }
   .spin { width: 34px; height: 34px; margin: 80px auto; border: 3px solid var(--line); border-top-color: var(--orange); border-radius: 50%; animation: s 1s linear infinite; }
@@ -61,6 +63,10 @@
   <p id="store-msg"></p>
 </header>
 <main>
+  <div class="tools" id="tools" style="display:none">
+    <button class="btn ghost" id="renew-open" title="Já é cliente? Renove seu acesso escolhendo um plano"></button>
+    <button class="btn ghost" id="trial-open" style="display:none" title="Teste grátis por tempo limitado"></button>
+  </div>
   <div class="spin" id="loading"></div>
   <div class="empty" id="empty" style="display:none"></div>
   <div class="grid" id="plans" style="display:none"></div>
@@ -80,6 +86,10 @@
         <label for="f-contact" title="WhatsApp ou e-mail para receber o contato sobre a conta">WhatsApp ou e-mail</label>
         <input id="f-contact" maxlength="120" autocomplete="email" placeholder="Ex.: (11) 99999-0000" />
       </div>
+      <div class="field" id="coupon-field">
+        <label for="f-coupon" title="Tem um cupom? Digite o código para ganhar desconto">Cupom de desconto (opcional)</label>
+        <input id="f-coupon" maxlength="24" placeholder="BEMVINDO10" style="text-transform:uppercase" />
+      </div>
       <div style="display:flex; gap:10px; margin-top:18px">
         <button class="btn ghost" style="flex:1" id="order-cancel">Cancelar</button>
         <button class="btn" style="flex:1" id="order-send">Confirmar pedido</button>
@@ -87,12 +97,44 @@
     </div>
     <div id="order-done" style="display:none" class="creds">
       <div class="ok">✓</div>
-      <h3>Pedido criado!</h3>
-      <p class="sub">Guarde seus dados de acesso:</p>
+      <h3 id="done-title">Pedido criado!</h3>
+      <p class="sub" id="done-sub">Guarde seus dados de acesso:</p>
       <div class="cred-row"><span>Usuário</span><b id="c-user"></b><button data-copy="c-user" title="Copiar o usuário">Copiar</button></div>
       <div class="cred-row"><span>Senha</span><b id="c-pass"></b><button data-copy="c-pass" title="Copiar a senha">Copiar</button></div>
       <div class="cred-row" id="c-url-row" style="display:none"><span>Endereço</span><b id="c-url"></b><button data-copy="c-url" title="Copiar o endereço">Copiar</button></div>
       <button class="btn" style="width:100%; margin-top:14px" id="order-close">Fechar</button>
+    </div>
+  </div>
+</div>
+
+<div class="modal-bg" id="renew-bg">
+  <div class="modal" role="dialog" aria-modal="true">
+    <div id="renew-form">
+      <h3 id="renew-title">Renovar acesso</h3>
+      <p class="sub" id="renew-sub"></p>
+      <div class="err" id="renew-err"></div>
+      <div class="field">
+        <label for="r-user" title="Usuário da sua conta">Usuário</label>
+        <input id="r-user" maxlength="80" autocomplete="username" />
+      </div>
+      <div class="field">
+        <label for="r-pass" title="Senha da sua conta">Senha</label>
+        <input id="r-pass" maxlength="80" type="password" autocomplete="current-password" />
+      </div>
+      <div class="field">
+        <label for="r-plan" title="Escolha por quanto tempo quer renovar">Plano da renovação</label>
+        <select id="r-plan"></select>
+      </div>
+      <div style="display:flex; gap:10px; margin-top:18px">
+        <button class="btn ghost" style="flex:1" id="renew-cancel">Cancelar</button>
+        <button class="btn" style="flex:1" id="renew-send">Renovar</button>
+      </div>
+    </div>
+    <div id="renew-done" style="display:none" class="creds">
+      <div class="ok">✓</div>
+      <h3>Acesso renovado!</h3>
+      <p class="sub" id="renew-result"></p>
+      <button class="btn" style="width:100%; margin-top:14px" id="renew-close">Fechar</button>
     </div>
   </div>
 </div>
@@ -105,44 +147,95 @@
 (function () {
   var m = location.pathname.match(/\/loja\/([^\/]+)/);
   var slug = m ? decodeURIComponent(m[1]) : "";
-  var state = { plans: [], plan: null };
+  var qs = new URLSearchParams(location.search);
+  var lang = qs.get("lang") === "es" || (qs.get("lang") !== "pt" && (navigator.language || "").indexOf("es") === 0) ? "es" : "pt";
+  var T = {
+    pt: { shop: "Loja", notFound: "Loja não encontrada ou indisponível.", down: "Loja indisponível no momento.", noPlans: "Nenhum plano disponível no momento. Volte mais tarde.", fail: "Não foi possível falar com o servidor. Tente novamente.",
+      year: "ano", years: "anos", month: "mês", months: "meses", day: "dia", days: "dias", screen: "tela", screens: "telas", credits: "créditos",
+      buy: "Contratar", buyTitle: "Contratar plano", trialBtn: "Testar grátis", renewBtn: "Já sou cliente · Renovar",
+      yourName: "Seu nome", contact: "WhatsApp ou e-mail", coupon: "Cupom de desconto (opcional)", cancel: "Cancelar", confirm: "Confirmar pedido",
+      sending: "Enviando…", created: "Pedido criado!", trialCreated: "Teste criado!", keep: "Guarde seus dados de acesso:", user: "Usuário", pass: "Senha", addr: "Endereço", copy: "Copiar", copied: "Copiado!", close: "Fechar",
+      orderFail: "Não foi possível criar o pedido. Tente novamente.", connFail: "Falha de conexão. Tente novamente.",
+      renewTitle: "Renovar acesso", renewSub: "Informe os dados da sua conta e escolha por quanto tempo quer renovar.", renewUser: "Usuário", renewPass: "Senha",
+      renewPlan: "Plano da renovação", renewSend: "Renovar", renewOk: "Acesso renovado com sucesso!", renewFail: "Não foi possível renovar. Confira os dados e tente de novo.",
+      screensAt: "tela(s) ao mesmo tempo" },
+    es: { shop: "Tienda", notFound: "Tienda no encontrada o no disponible.", down: "Tienda no disponible en este momento.", noPlans: "Ningún plan disponible por ahora. Vuelve más tarde.", fail: "No se pudo conectar con el servidor. Inténtalo de nuevo.",
+      year: "año", years: "años", month: "mes", months: "meses", day: "día", days: "días", screen: "pantalla", screens: "pantallas", credits: "créditos",
+      buy: "Contratar", buyTitle: "Contratar plan", trialBtn: "Probar gratis", renewBtn: "Ya soy cliente · Renovar",
+      yourName: "Tu nombre", contact: "WhatsApp o e-mail", coupon: "Cupón de descuento (opcional)", cancel: "Cancelar", confirm: "Confirmar pedido",
+      sending: "Enviando…", created: "¡Pedido creado!", trialCreated: "¡Prueba creada!", keep: "Guarda tus datos de acceso:", user: "Usuario", pass: "Contraseña", addr: "Dirección", copy: "Copiar", copied: "¡Copiado!", close: "Cerrar",
+      orderFail: "No se pudo crear el pedido. Inténtalo de nuevo.", connFail: "Fallo de conexión. Inténtalo de nuevo.",
+      renewTitle: "Renovar acceso", renewSub: "Introduce los datos de tu cuenta y elige por cuánto tiempo quieres renovar.", renewUser: "Usuario", renewPass: "Contraseña",
+      renewPlan: "Plan de la renovación", renewSend: "Renovar", renewOk: "¡Acceso renovado con éxito!", renewFail: "No se pudo renovar. Revisa los datos e inténtalo de nuevo.",
+      screensAt: "pantalla(s) al mismo tiempo" }
+  }[lang];
+
+  document.documentElement.lang = lang === "es" ? "es" : "pt-BR";
+  var state = { plans: [], plan: null, mode: "order", trial: null };
   var $ = function (id) { return document.getElementById(id); };
   var esc = function (s) { var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; };
-  var dur = function (d) { d = Number(d) || 0; if (d >= 365) { var a = d / 365; return (a % 1 ? a.toFixed(1) : a) + " ano" + (a >= 2 ? "s" : ""); } if (d >= 30) { var ms = d / 30; return (ms % 1 ? ms.toFixed(1) : ms) + (ms >= 2 ? " meses" : " mês"); } return d + " dia" + (d === 1 ? "" : "s"); };
+  var dur = function (d) { d = Number(d) || 0; if (d >= 365) { var a = d / 365; return (a % 1 ? a.toFixed(1) : a) + " " + (a >= 2 ? T.years : T.year); } if (d >= 30) { var ms = d / 30; return (ms % 1 ? ms.toFixed(1) : ms) + " " + (ms >= 2 ? T.months : T.month); } return d + " " + (d === 1 ? T.day : T.days); };
+  var applyT = function () {
+    $("renew-open").textContent = T.renewBtn;
+    $("trial-open").textContent = T.trialBtn;
+    $("order-cancel").textContent = T.cancel; $("order-send").textContent = T.confirm;
+    $("order-send").dataset.idle = T.confirm;
+    $("done-sub").textContent = T.keep;
+    $("c-user").parentNode.firstChild.textContent = T.user; $("c-pass").parentNode.firstChild.textContent = T.pass;
+    $("c-url").parentNode.firstChild.textContent = T.addr;
+    $("order-close").textContent = T.close;
+    $("renew-cancel").textContent = T.cancel; $("renew-send").textContent = T.renewSend;
+    $("renew-close").textContent = T.close;
+    var labels = [["f-name", T.yourName], ["f-contact", T.contact], ["f-coupon", T.coupon], ["r-user", T.renewUser], ["r-pass", T.renewPass], ["r-plan", T.renewPlan]];
+    labels.forEach(function (x) { var l = document.querySelector("label[for='" + x[0] + "']"); if (l) l.textContent = x[1]; });
+    $("f-name").placeholder = lang === "es" ? "Ej.: Juan Pérez" : "Ex.: João da Silva";
+    $("f-contact").placeholder = lang === "es" ? "Ej.: +54 9 11 5555-0000" : "Ex.: (11) 99999-0000";
+  };
 
   fetch("/api/store/" + encodeURIComponent(slug)).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
     $("loading").style.display = "none";
-    if (!res.ok) { $("empty").style.display = ""; $("empty").textContent = (res.j && res.j.error) ? "Loja não encontrada ou indisponível." : "Loja indisponível no momento."; document.title = "Loja"; return; }
+    applyT();
+    if (!res.ok) { $("empty").style.display = ""; $("empty").textContent = (res.j && res.j.error) ? T.notFound : T.down; document.title = T.shop; return; }
     var s = res.j;
-    document.title = s.name ? s.name + " — Loja" : "Loja";
-    if (s.logo) { var img = document.createElement("img"); img.src = s.logo; img.alt = "Logo da loja"; img.onerror = function () { fallbackLogo(); }; $("logo").appendChild(img); }
+    document.title = s.name ? s.name + " — " + T.shop : T.shop;
+    if (s.logo) { var img = document.createElement("img"); img.src = s.logo; img.alt = T.shop; img.onerror = function () { fallbackLogo(); }; $("logo").appendChild(img); }
     else fallbackLogo();
-    $("store-name").textContent = s.name || "Loja";
+    $("store-name").textContent = s.name || T.shop;
     if (s.message) $("store-msg").textContent = s.message;
     state.plans = s.plans || [];
-    if (!state.plans.length) { $("empty").style.display = ""; $("empty").textContent = "Nenhum plano disponível no momento. Volte mais tarde."; return; }
+    state.trial = s.trial || null;
+    if (state.trial) $("trial-open").style.display = "";
+    $("tools").style.display = state.plans.length ? "flex" : "none";
+    if (!state.plans.length) { $("empty").style.display = ""; $("empty").textContent = T.noPlans; return; }
     var g = $("plans"); g.style.display = "";
     state.plans.forEach(function (p, i) {
+      var n = Number(p.max_connections) || 1;
       var d = document.createElement("div"); d.className = "plan";
       d.innerHTML = "<h2>" + esc(p.name) + "</h2>" +
-        "<div class='meta'>⏱ " + esc(dur(p.duration_days)) + "<br>📺 " + (Number(p.max_connections) || 1) + " tela" + ((Number(p.max_connections) || 1) > 1 ? "s" : "") + " ao mesmo tempo</div>" +
-        "<div class='price'>" + esc(p.credit_cost) + " <small>créditos</small></div>" +
-        "<button class='btn' data-i='" + i + "' title='Fazer o pedido deste plano'>Contratar</button>";
+        "<div class='meta'>⏱ " + esc(dur(p.duration_days)) + "<br>📺 " + n + " " + (n > 1 ? T.screens : T.screen) + " " + T.screensAt + "</div>" +
+        "<div class='price'>" + esc(p.credit_cost) + " <small>" + T.credits + "</small></div>" +
+        "<button class='btn' data-i='" + i + "' title='" + T.buy + "'>" + T.buy + "</button>";
       g.appendChild(d);
     });
+    var rs = $("r-plan");
+    state.plans.forEach(function (p) { var o = document.createElement("option"); o.value = p.id; o.textContent = p.name + " · " + dur(p.duration_days) + " · " + p.credit_cost + " " + T.credits; rs.appendChild(o); });
     g.addEventListener("click", function (e) {
       var b = e.target.closest("button[data-i]"); if (!b) return;
       openOrder(state.plans[Number(b.getAttribute("data-i"))]);
     });
-  }).catch(function () { $("loading").style.display = "none"; $("empty").style.display = ""; $("empty").textContent = "Não foi possível falar com o servidor. Tente novamente."; });
+  }).catch(function () { $("loading").style.display = "none"; $("empty").style.display = ""; $("empty").textContent = T.fail; });
 
   function fallbackLogo() { $("logo").innerHTML = "<div class='logo-fallback'>🍊</div>"; }
 
-  function openOrder(p) {
-    state.plan = p;
-    $("order-title").textContent = "Contratar: " + p.name;
-    $("order-sub").textContent = dur(p.duration_days) + " · " + (Number(p.max_connections) || 1) + " tela(s) · " + p.credit_cost + " créditos";
-    $("f-name").value = ""; $("f-contact").value = ""; $("order-err").style.display = "none";
+  function openOrder(p, trial) {
+    state.plan = p; state.mode = trial ? "trial" : "order";
+    $("order-title").textContent = trial ? T.trialBtn : T.buy + ": " + p.name;
+    $("order-sub").textContent = trial ? (lang === "es" ? (p.trial_hours || 24) + " h gratis" : (p.trial_hours || 24) + " h grátis")
+                                       : dur(p.duration_days) + " · " + (Number(p.max_connections) || 1) + " " + T.screensAt + " · " + p.credit_cost + " " + T.credits;
+    $("coupon-field").style.display = trial ? "none" : "";
+    $("f-name").value = ""; $("f-contact").value = ""; $("f-coupon").value = ""; $("order-err").style.display = "none";
+    $("order-send").textContent = trial ? T.trialBtn : T.confirm;
+    $("done-title").textContent = trial ? T.trialCreated : T.created;
     $("order-form").style.display = ""; $("order-done").style.display = "none";
     $("order-bg").classList.add("open");
     $("f-name").focus();
@@ -151,30 +244,64 @@
   $("order-cancel").onclick = function () { $("order-bg").classList.remove("open"); };
   $("order-close").onclick = function () { $("order-bg").classList.remove("open"); };
   $("order-bg").addEventListener("click", function (e) { if (e.target === this) this.classList.remove("open"); });
-  document.addEventListener("keydown", function (e) { if (e.key === "Escape") $("order-bg").classList.remove("open"); });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") { $("order-bg").classList.remove("open"); $("renew-bg").classList.remove("open"); } });
 
   $("order-send").onclick = function () {
-    var btn = this; btn.disabled = true; btn.textContent = "Enviando…";
+    var btn = this; btn.disabled = true; btn.textContent = T.sending;
     $("order-err").style.display = "none";
-    fetch("/api/store/" + encodeURIComponent(slug) + "/order", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ plan_id: state.plan && state.plan.id, customer_name: $("f-name").value.trim(), customer_contact: $("f-contact").value.trim() })
-    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
-      btn.disabled = false; btn.textContent = "Confirmar pedido";
-      if (!res.ok) { $("order-err").textContent = (res.j && res.j.error) || "Não foi possível criar o pedido. Tente novamente."; $("order-err").style.display = ""; return; }
+    var url = "/api/store/" + encodeURIComponent(slug) + (state.mode === "trial" ? "/trial" : "/order");
+    var body = { customer_name: $("f-name").value.trim(), customer_contact: $("f-contact").value.trim() };
+    if (state.mode === "order") { body.plan_id = state.plan && state.plan.id; body.coupon = $("f-coupon").value.trim(); }
+    else if (state.trial) { body.plan_id = state.trial.id; }
+    fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      btn.disabled = false; btn.textContent = state.mode === "trial" ? T.trialBtn : T.confirm;
+      if (!res.ok) { $("order-err").textContent = (res.j && res.j.error) || T.orderFail; $("order-err").style.display = ""; return; }
       var l = res.j || {};
       $("c-user").textContent = l.username || "—"; $("c-pass").textContent = l.password || "—";
       var base = (l.public_url || location.origin).replace(/\/+$/, "");
       $("c-url").textContent = base; $("c-url-row").style.display = "";
+      if (l.coupon) { var cm = document.createElement("p"); cm.className = "coupon-msg"; cm.textContent = l.coupon; $("done-sub").after(cm); }
       $("order-form").style.display = "none"; $("order-done").style.display = "";
-    }).catch(function () { btn.disabled = false; btn.textContent = "Confirmar pedido"; $("order-err").textContent = "Falha de conexão. Tente novamente."; $("order-err").style.display = ""; });
+    }).catch(function () { btn.disabled = false; btn.textContent = state.mode === "trial" ? T.trialBtn : T.confirm; $("order-err").textContent = T.connFail; $("order-err").style.display = ""; });
+  };
+
+  $("trial-open").onclick = function () { if (state.trial) openOrder(state.trial, true); };
+
+  $("renew-open").onclick = function () {
+    $("renew-sub").textContent = T.renewSub;
+    $("r-user").value = ""; $("r-pass").value = ""; $("renew-err").style.display = "none";
+    if (state.plans.length && !$("r-plan").options.length) {
+      state.plans.forEach(function (p) { var o = document.createElement("option"); o.value = p.id; o.textContent = p.name; $("r-plan").appendChild(o); });
+    }
+    $("renew-form").style.display = ""; $("renew-done").style.display = "none";
+    $("renew-bg").classList.add("open");
+    $("r-user").focus();
+  };
+  $("renew-cancel").onclick = function () { $("renew-bg").classList.remove("open"); };
+  $("renew-close").onclick = function () { $("renew-bg").classList.remove("open"); };
+  $("renew-bg").addEventListener("click", function (e) { if (e.target === this) this.classList.remove("open"); });
+
+  $("renew-send").onclick = function () {
+    var btn = this; btn.disabled = true; btn.textContent = T.sending;
+    $("renew-err").style.display = "none";
+    fetch("/api/store/" + encodeURIComponent(slug) + "/renew", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username: $("r-user").value.trim(), password: $("r-pass").value, plan_id: Number($("r-plan").value) || 0 })
+    }).then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); }).then(function (res) {
+      btn.disabled = false; btn.textContent = T.renewSend;
+      if (!res.ok) { $("renew-err").textContent = (res.j && res.j.error) || T.renewFail; $("renew-err").style.display = ""; return; }
+      var l = res.j || {};
+      $("renew-result").textContent = (l.username || "") + " · " + T.renewOk;
+      $("renew-form").style.display = "none"; $("renew-done").style.display = "";
+    }).catch(function () { btn.disabled = false; btn.textContent = T.renewSend; $("renew-err").textContent = T.connFail; $("renew-err").style.display = ""; });
   };
 
   document.addEventListener("click", function (e) {
     var b = e.target.closest("button[data-copy]"); if (!b) return;
     var t = document.getElementById(b.getAttribute("data-copy"));
     if (t && navigator.clipboard) navigator.clipboard.writeText(t.textContent);
-    var old = b.textContent; b.textContent = "Copiado!"; setTimeout(function () { b.textContent = old; }, 1500);
+    var old = b.textContent; b.textContent = T.copied; setTimeout(function () { b.textContent = old; }, 1500);
   });
 })();
 </script>

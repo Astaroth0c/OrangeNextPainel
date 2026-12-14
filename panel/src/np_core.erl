@@ -1,5 +1,5 @@
 -module(np_core).
--export([boot/0, has_key/0, reveal/0, key_len/0, key_equals/1, push_engine/0,
+-export([boot/0, has_key/0, reveal/0, key_len/0, key_equals/1, push_engine/0, rotate/0, telemetry/0,
          mac_hex/2, mac_hex32/2, mag_mac/1, gw_sign/1, gw_pub/0,
          stamp/2, branding_ok/1, locked_page/0]).
 
@@ -47,7 +47,7 @@ boot() ->
                     EnvK -> EnvK
                 end,
             case valid_key(K) of
-                true -> persistent_term:put(?KEY_T, K), seal(K), ok;
+                true -> persistent_term:put(?KEY_T, K), seal(K), _ = boot_at(), ok;
                 false -> {error, bad_key}
             end
     end.
@@ -103,12 +103,14 @@ key_or_err() -> case key() of undefined -> erlang:error(no_key); K -> K end.
 
 mac_hex(Key0, M) when is_binary(Key0), is_binary(M) ->
     Base = case Key0 of <<>> -> key_or_err(); K -> K end,
+    bump(1),
     binary:encode_hex(crypto:mac(hmac, sha256, Base, M), lowercase);
 mac_hex(_, _) -> erlang:error(badarg).
 
 mac_hex32(Key0, M) -> binary:part(mac_hex(Key0, M), 0, 32).
 
 mag_mac(IoList) when is_list(IoList) orelse is_binary(IoList) ->
+    bump(1),
     crypto:mac(hmac, sha256, key_or_err(), iolist_to_binary(IoList));
 mag_mac(_) -> erlang:error(badarg).
 
@@ -116,6 +118,7 @@ mag_mac(_) -> erlang:error(badarg).
 
 gw_sign(P) when is_binary(P) ->
     {_, Seed} = gw_keys(),
+    bump(2),
     np_ed25519:sign(Seed, P);
 gw_sign(_) -> erlang:error(badarg).
 
@@ -151,11 +154,56 @@ push_engine() ->
         _ -> {error, ctrl_addr}
     end.
 
+%% rotação da chave interna: nova chave aleatória (64 alfanuméricos), sela no cofre,
+%% atualiza a memória e entrega ao motor local. Os motores remotos recebem a chave nova
+%% pelo fluxo normal de sincronização do cluster; MAG e tokens antigos se refazem na
+%% próxima sessão. Uso: ação do admin (Sistema), quando houver suspeita de exposição.
+rotate() ->
+    Alnum = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789",
+    New = << <<(lists:nth(B rem 62 + 1, Alnum))>> || <<B>> <= crypto:strong_rand_bytes(64) >>,
+    persistent_term:put(?KEY_T, New),
+    persistent_term:erase(?GW_T),
+    seal(New),
+    push_engine().
+
+%% telemetria do núcleo: contadores de uso desde o boot (painel > Visão Geral > Saúde do núcleo)
+telemetry() ->
+    #{<<"boot_at">> => boot_at(), <<"key_len">> => key_len(), <<"has_key">> => has_key(),
+      <<"gw_signs">> => cnt(2), <<"macs">> => cnt(1), <<"stamps">> => cnt(3)}.
+
+boot_at() ->
+    case persistent_term:get({np_core, boot_at}, undefined) of
+        undefined ->
+            T = os:system_time(millisecond),
+            persistent_term:put({np_core, boot_at}, T),
+            T;
+        T -> T
+    end.
+
+-define(CNT_T, {np_core, counters}).
+-define(CNT_N, 8).
+
+%% índices: 1 = macs, 2 = gw_signs, 3 = stamps
+cnt(I) -> counters:get(cnt_ref(), I).
+
+cnt_ref() ->
+    case persistent_term:get(?CNT_T, undefined) of
+        undefined ->
+            case catch counters:new(?CNT_N, [write_concurrency]) of
+                R when is_reference(R) -> persistent_term:put(?CNT_T, R), R;
+                _ -> R2 = counters:new(?CNT_N, []), persistent_term:put(?CNT_T, R2), R2
+            end;
+        R -> R
+    end.
+
+bump(I) -> counters:add(cnt_ref(), I, 1).
+
 %% ---- páginas ----
 
 %% injeta o código de acesso (window.NP_CODE, antes de qualquer script da SPA) e a
 %% atribuição obrigatória (antes de </body>), sem quebrar páginas sem </head>/</body>
 stamp(Html, Code) when is_binary(Html) ->
+    bump(3),
     H1 = case clean_code(Code) of
              <<>> -> Html;
              C ->
