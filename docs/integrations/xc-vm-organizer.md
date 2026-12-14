@@ -1,31 +1,38 @@
-# Integração com XC_VM Organizer
+# XC_VM Organizer ingestion API
 
-## Papel do painel
+## Existing behavior inspected
 
-O XC_VM Organizer prepara, corrige, valida e versiona fontes M3U/XMLTV. O OrangeNextPainel recebe um catálogo já revisado e aprovado.
+The panel's `/api/*` routes authenticate via `np_auth:user/1`; admin routes additionally check configured admin IP policy and group permissions. The existing `np_import` module imports another XC_VM/XUI database or backup over SSH. It is not an M3U playlist importer.
 
-## Limite da API atualmente documentada
+The panel already has category/stream resource handling, provider imports, action logging, cache invalidation and cluster control. The Organizer integration must use these domain paths rather than direct SQL.
 
-A documentação `docs/xc-compatible-apis.md` descreve:
-- `/trial_api` e `/line_api` para gestão de linhas/testes;
-- `/xaapi/stream/...` para controle XAccel de canais/slots;
-- endpoints Xtream para consumo de playlists e EPG por clientes.
+## Dedicated integration API
 
-Essas interfaces não documentam uma API de ingestão administrativa de catálogo M3U. O endpoint Xtream é saída para clientes e XAccel altera fontes de slots já configurados; nenhum dos dois deve ser usado como substituto de importação de catálogo.
+Add `/api/admin/organizer/*` endpoints authenticated by a separate integration token. Do not accept a browser session cookie as the integration credential.
 
-## Requisitos para a futura API de ingestão
+Required endpoints:
+- `GET /api/admin/organizer/capabilities` — protocol version, batch limit and supported fields.
+- `GET /api/admin/organizer/catalog` — paginated categories and live streams with Organizer source mappings.
+- `POST /api/admin/organizer/preview` — validate a manifest and return create/update/unchanged/conflict counts without writes.
+- `POST /api/admin/organizer/publish` — idempotent upsert; requires manifest hash and idempotency key.
+- `GET /api/admin/organizer/publications/{id}` — resumable publication status and per-item outcomes.
 
-- Endpoint administrativo versionado, autenticado por token dedicado e permissões específicas.
-- HTTPS, allowlist opcional, rotação/revogação de token e auditoria.
-- Operação de prévia que devolva contagens, conflitos, categorias e alterações propostas.
-- Upsert idempotente por identificador estável de origem, com política explícita para colisões.
-- Lotes limitados, importação retomável e chave de idempotência por publicação.
-- Preservar registros existentes ausentes da fonte, salvo política de sincronização destrutiva explicitamente configurada.
-- Validar URLs, metadados e categorias no servidor.
-- Resultado por item, para o Organizer reconciliar falhas sem reenviar todo o catálogo.
-- Importação de EPG/XMLTV separada da importação de streams.
-- Testes de contrato e auditoria de alterações.
+## Data model
 
-## Não usar para ingestão
+Persist integration source mappings in PostgreSQL: integration ID, stable Organizer source ID, local stream/category ID, last applied content hash, last publication ID and timestamp.
 
-Não enviar M3U para `get.php`, `playlist`, `player_api.php` ou XMLTV de saída. Não usar `xaapi dynamic-url` como mecanismo de criação/atualização de catálogo: ele controla fontes de slots XAccel, não o catálogo de streams.
+Unique constraint: (integration_id, source_id). A repeated request with the same idempotency key and manifest hash returns the prior result. A changed URL updates the mapped stream rather than creating a duplicate.
+
+## Safety and consistency
+
+- Use narrow permissions and admin-configured IP allowlist.
+- Apply bounded batches and request body limits.
+- Use existing domain services, action logs, cache bump and cluster propagation.
+- Do not reuse `np_import` replace mode: it can delete customers and catalog content.
+- Never delete destination streams merely because they disappeared from a source playlist.
+- Failed batches must report item-level errors and be safely retryable.
+- No line/customer operations or engine restart controls are part of this API.
+
+## Test requirements
+
+Test duplicate publication, URL changes, category remapping, partial batch failure/retry, invalid token, disallowed IP, oversized request, cache invalidation and cluster propagation. Run against disposable PostgreSQL and a test cluster before enabling on a real panel.
