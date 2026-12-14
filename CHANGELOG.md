@@ -3,6 +3,13 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.0.2
+
+### Changed
+- **Instalador aceita Debian 12** (não oficial): a verificação de sistema não bloqueia mais servidores Debian 12 —
+  mostra um aviso de que o suporte oficial é Ubuntu 22.04/24.04 e segue com a instalação. Útil para VPS/containers
+  Proxmox que vêm com Debian.
+
 ## 1.0.1
 
 Primeira release publicada (a tag v1.0.0 foi criada antes de uma correção de compilação do `np_store` e ficou sem release).

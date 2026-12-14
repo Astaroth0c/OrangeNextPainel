@@ -90,7 +90,9 @@ command -v systemctl >/dev/null || die "systemd é obrigatório"
 os() { (. /etc/os-release && eval "echo \"\${$1:-}\""); }
 case "$(os ID):$(os VERSION_ID)" in
   ubuntu:22.04|ubuntu:24.04) ;;
-  *) die "é necessário Ubuntu 22.04 ou 24.04 (encontrado $(os PRETTY_NAME))" ;;
+  debian:12)
+    warn "Debian 12 não é o sistema oficialmente suportado (o oficial é Ubuntu 22.04/24.04): seguindo mesmo assim; se algo falhar, reinstale em Ubuntu" ;;
+  *) die "é necessário Ubuntu 22.04/24.04 (ou Debian 12, não oficial) — encontrado $(os PRETTY_NAME)" ;;
 esac
 if [ "$MODE" = install ] && [ -f "$ENV_FILE" ]; then
   say "O OrangeNextPainel já está instalado neste servidor: atualizando (portas, dados e senhas são mantidos)"
