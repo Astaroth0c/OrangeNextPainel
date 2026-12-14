@@ -6,8 +6,9 @@ Fala a **API Xtream Codes** (player_api.php, get.php, xmltv.php), então os apps
 sem mudança, e pode **importar um painel XC_VM / XUI.one** (banco ou arquivo de backup).
 
 > Baseado em [NexPanel](https://github.com/Mightyjay396/nexpanel) (AGPL-3.0) — **Powered by
-> [NexPanel](https://github.com/Mightyjay396/nexpanel)**. O núcleo fechado do NexPanel (`np_core`) é
-> mantido intacto, como exige a licença; toda a camada visível foi traduzida e adaptada.
+> [NexPanel](https://github.com/Mightyjay396/nexpanel)**. Desde a v1.1.0 o painel roda com **núcleo
+> próprio** (`np_core` reescrito em Erlang puro), criado por interoperabilidade — sem nenhum binário
+> fechado; a atribuição obrigatória permanece visível na interface.
 
 ## Novidades do OrangeNextPainel
 
@@ -79,4 +80,7 @@ são administrados manualmente.
 
 Distribuído sob a **AGPL-3.0** (veja [LICENSE](LICENSE) e [NOTICE](NOTICE)). Este projeto é um fork
 adaptado do [NexPanel](https://github.com/Mightyjay396/nexpanel); a atribuição "Powered by NexPanel"
-permanece visível na interface, como exige a licença, e o núcleo fechado `np_core` não foi modificado.
+permanece visível na interface, como exige a licença. O núcleo fechado original (`panel/core/`) não é
+usado nem distribuído — o `np_core` do OrangeNext é uma implementação própria em Erlang puro, escrita
+por interoperabilidade (contrato levantado dos pontos de chamada e verificadores abertos, nunca do
+binário).

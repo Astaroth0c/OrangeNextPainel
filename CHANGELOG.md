@@ -3,6 +3,29 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.1.0
+
+### Added
+- **Núcleo próprio (`np_core`) em Erlang puro** — o painel não usa mais o binário fechado do NexPanel
+  (`panel/core/np_core.so`). A implementação nova cobre todo o contrato observável: importação e cofre
+  selado da chave interna (`boot/0`, `reveal/0`, `key_equals/1` em tempo constante), MACs HMAC-SHA256
+  (`mac_hex/2`, `mac_hex32/2`, `mag_mac/1`), assinaturas Ed25519 do gateway (`gw_sign/1`, `gw_pub/0`,
+  verificadas pelo motor Go), entrega da chave ao motor (`push_engine/0`) e o stamp de HTML que injeta
+  `window.NP_CODE` e a atribuição "Powered by NexPanel" (`stamp/2`, `branding_ok/1`, `locked_page/0`).
+- `np_ed25519` — Ed25519 (RFC 8032) em Erlang puro para as assinaturas do gateway, validado contra os
+  vetores oficiais do RFC e contra implementações independentes; determinístico em qualquer build de
+  OTP (o `crypto:sign(eddsa, ...)` nativo falha em alguns builds, por exemplo Debian).
+- Nenhum arquivo proprietário é mais empacotado nem distribuído (`deploy/package.sh` verifica o nosso
+  beam); os arquivos originais do upstream permanecem intocados em `panel/core/`.
+
+### Fixed
+- `np_core:push_engine/0` falhava com `badarg` ao montar o corpo JSON (`binary_to_list` sobre iolist).
+
+### Changed
+- O núcleo é escrito por interoperabilidade — nunca por engenharia reversa. O contrato de cada função
+  foi levantado dos pontos de chamada no código aberto deste repositório e dos verificadores
+  (`streamer/gateway.go`, autoteste do `install.sh`).
+
 ## 1.0.2
 
 ### Changed
