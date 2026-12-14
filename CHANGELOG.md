@@ -3,6 +3,11 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## Sem versão (ainda não publicada)
+
+### Changed
+- **Instalador aceita Debian 13 (trixie)** (não oficial), com o mesmo aviso já usado para Debian 12.
+
 ## 1.2.0
 
 ### Added
