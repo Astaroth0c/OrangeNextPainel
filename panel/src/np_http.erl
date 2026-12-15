@@ -63,6 +63,9 @@ route(<<"/loja/", _/binary>>, Req) -> loja(Req);
 %% OrangeNextPainel: player público self-hosted (/player, dois modos — lista própria e avulso)
 route(<<"/player">>, Req) -> player(Req);
 route(<<"/player-assets/", Rest/binary>>, Req) -> player_asset(Rest, Req);
+%% OrangeNextPainel 1.4.0: página pública de renovação (/renovar/<token>, sem login)
+route(<<"/renovar">>, Req) -> renew_page(Req);
+route(<<"/renovar/", _/binary>>, Req) -> renew_page(Req);
 %% the one-line install command of a new load balancer / proxy calls back here (token, see np_cluster:join_new/1)
 route(<<"/lb-join/", Tok/binary>>, Req) -> np_cluster:join_http(Tok, Req);
 %% no public module address: modules are reached only through the panel
@@ -115,9 +118,6 @@ player(Req) ->
     end.
 
 %% OrangeNextPainel 1.4.0: página pública de renovação (/renovar/<token>, sem login)
-route(<<"/renovar">>, Req) -> renew_page(Req);
-route(<<"/renovar/", _/binary>>, Req) -> renew_page(Req);
-
 renew_page(Req) ->
     case file:read_file(filename:join(np_util:env("NP_WEB_DIR"), "renovar.html")) of
         {ok, B} ->
