@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Save, KeyRound, SlidersHorizontal, Link2, Radio, ShieldCheck, Users, Plug, ScrollText, Ban, Trash2, RefreshCw, Gauge, Tv2, Film, Upload, RotateCcw, Repeat2 } from "lucide-react";
+import { Save, KeyRound, Smartphone, SlidersHorizontal, Link2, Radio, ShieldCheck, Users, Plug, ScrollText, Ban, Trash2, RefreshCw, Gauge, Tv2, Film, Upload, RotateCcw, Repeat2 } from "lucide-react";
+import qrcode from "qrcode-generator";
 import { api, auth, fmt } from "../api";
 import { useAuth } from "../App";
 import { FormFields } from "../Resource";
@@ -309,6 +310,73 @@ function PasswordCard() {
 }
 
 export { PasswordCard };
+
+export function TotpCard() {
+  const toast = useToast();
+  const [st, setSt] = useState(null);
+  const [setup, setSetup] = useState(null);
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const load = () => api("/auth/totp", { method: "POST", body: { action: "status" } }).then(setSt).catch(() => {});
+  useEffect(() => { load(); }, []);
+  const start = async () => {
+    try { setSetup(await api("/auth/totp", { method: "POST", body: { action: "setup" } })); setCode(""); } catch (e) { toast(e.message, "err"); }
+  };
+  const enable = async () => {
+    setBusy(true);
+    try {
+      await api("/auth/totp", { method: "POST", body: { action: "enable", code } });
+      toast("2FA ativado — no próximo login o código será pedido");
+      setSetup(null); setCode(""); load();
+    } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+  };
+  const disable = async () => {
+    setBusy(true);
+    try {
+      await api("/auth/totp", { method: "POST", body: { action: "disable", code } });
+      toast("2FA desativado");
+      setCode(""); load();
+    } catch (e) { toast(e.message, "err"); }
+    setBusy(false);
+  };
+  const qr = setup ? (() => { try { const q = qrcode(0, "M"); q.addData(setup.otpauth); q.make(); return q.createImgTag(4, 8); } catch { return ""; } })() : "";
+  return (
+    <Card className="p-5 space-y-4" data-testid="totp-card">
+      <h2 className="font-mono text-sm font-semibold flex items-center gap-2"><Smartphone className="w-4 h-4 text-orange-300" />Login em dois fatores (2FA)
+        <span className="text-[11px] font-normal text-slate-500">{st?.enabled ? "ativo nesta conta" : "desativado"}</span></h2>
+      <p className="text-xs text-slate-400 leading-relaxed">
+        Protege sua conta do painel: além da senha, um código de 6 dígitos de um app autenticador
+        (Google Authenticator, Authy, Aegis…). Importante: guarde o segredo em lugar seguro —
+        se perder o app, será preciso pedir a outro administrador que limpe o 2FA da sua conta.
+      </p>
+      {st?.enabled ? (
+        <div className="grid sm:grid-cols-[1fr_auto] gap-3 items-end">
+          <Field label="Código atual do app (ou sua senha)"><Input inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value)} placeholder="123456" /></Field>
+          <Button variant="danger" loading={busy} onClick={disable} data-testid="totp-disable-btn">Desativar 2FA</Button>
+        </div>
+      ) : setup ? (
+        <div className="space-y-3">
+          <div className="flex items-start gap-4 flex-wrap">
+            {qr && <div className="rounded-lg bg-white p-2" dangerouslySetInnerHTML={{ __html: qr }} />}
+            <div className="text-xs text-slate-300 space-y-1 min-w-0">
+              <p>1. Abra o app autenticador e escaneie o QR Code.</p>
+              <p>2. Sem câmera? Cadastre o segredo manualmente:</p>
+              <code className="block bg-black/40 border border-white/10 rounded px-2 py-1 font-mono text-[11px] break-all select-all">{setup.secret}</code>
+              <p>3. Digite o código de 6 dígitos que apareceu para confirmar.</p>
+            </div>
+          </div>
+          <div className="grid sm:grid-cols-[1fr_auto] gap-3 items-end">
+            <Field label="Código de confirmação"><Input inputMode="numeric" data-testid="totp-code-input" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} placeholder="123456" /></Field>
+            <Button variant="primary" loading={busy} onClick={enable} data-testid="totp-enable-btn">Ativar 2FA</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex justify-end"><Button variant="primary" onClick={start} data-testid="totp-setup-btn">Ativar 2FA</Button></div>
+      )}
+    </Card>
+  );
+}
 
 function BlockedIps() {
   const toast = useToast();

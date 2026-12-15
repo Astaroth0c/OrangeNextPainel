@@ -5,7 +5,7 @@ import ResourcePage, { useLookups } from "../Resource";
 import { CopyBtn, Input, PageHead, Status, Toggle, cx } from "../ui";
 import { ADMIN_PAGES, RESELLER_PERMS, can } from "../perms";
 import { AccountTabs } from "./RenewalCard";
-import { PasswordCard } from "./Settings";
+import { PasswordCard, TotpCard } from "./Settings";
 import { CodeInput, CodeSwitch, genCode } from "./codes";
 
 const clean = (keys) => (f) => { const b = { ...f }; keys.forEach((k) => delete b[k]); if (b.password === "") delete b.password; return b; };
@@ -156,7 +156,7 @@ export function MyAccount() {
   return (
     <div className="space-y-4 rise" data-testid="my-account-page">
       <PageHead title="Minha Conta" sub={`Signed in as ${user.username} · ${user.group_name || user.role}`} />
-      {can(user, "cards") ? <AccountTabs base="/admin/cards/renewal/mine" mine><PasswordCard /></AccountTabs> : <PasswordCard />}
+      {can(user, "cards") ? <AccountTabs base="/admin/cards/renewal/mine" mine><PasswordCard /><TotpCard /></AccountTabs> : <><PasswordCard /><TotpCard /></>}
     </div>
   );
 }

@@ -218,6 +218,10 @@
     if (!res.ok) { $("empty").style.display = ""; $("empty").textContent = (res.j && res.j.error) ? T.notFound : T.down; document.title = T.shop; return; }
     var s = res.j;
     document.title = s.name ? s.name + " — " + T.shop : T.shop;
+    if (s.brand_color && /^#[0-9a-fA-F]{3,6}$/.test(s.brand_color)) {
+      document.documentElement.style.setProperty("--orange", s.brand_color);
+      document.documentElement.style.setProperty("--brand", s.brand_color);
+    }
     if (s.logo) { var img = document.createElement("img"); img.src = s.logo; img.alt = T.shop; img.onerror = function () { fallbackLogo(); }; $("logo").appendChild(img); }
     else fallbackLogo();
     $("store-name").textContent = s.name || T.shop;

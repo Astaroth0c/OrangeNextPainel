@@ -1,0 +1,14 @@
+{
+  "name": "OrangeNext Player",
+  "short_name": "Player",
+  "description": "Assista à sua programação IPTV no navegador — instalável no celular e na TV box.",
+  "start_url": "/player",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0b0f16",
+  "theme_color": "#f97316",
+  "icons": [
+    { "src": "/player-icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

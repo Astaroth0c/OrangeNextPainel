@@ -3,6 +3,34 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.4.0
+
+### Added
+- **Renovação automática via Pix**: linhas que vencem em até 3 dias (configurável) recebem uma
+  cobrança Pix do preço do próprio pacote e o dono recebe no Telegram o link público
+  `/renovar/<token>`; o cliente paga o QR e a linha estende sozinha com o mesmo pacote — sem
+  intervenção, sem gastar créditos. Cobrança no máximo 1× por semana por linha, com confirmação
+  manual também na página Pagamentos > Renovação.
+- **2FA (TOTP) no painel**: ative em Minha Conta com QR Code para o app autenticador
+  (Google Authenticator/Authy/Aegis, RFC 6238, implementação própria em Erlang puro); no login,
+  o campo de código aparece sozinho para quem tem 2FA.
+- **Página Audiência** (menu Negócios): curva de conexões das últimas 24 h (amostras de 5 min),
+  top 10 canais agora e clientes sem uso há 30+ dias (candidatos a reativação).
+- **Anticompartilhamento**: linha vista em mais IPs do que o limite de conexões dela gera alerta
+  no Telegram (1× por linha a cada 6 h) e, opcionalmente, desativa a linha sozinho (toggle na
+  própria página Audiência).
+- **Player como aplicativo (PWA)**: `/player` instalável no celular/TV box (manifest + service
+  worker próprios, sem CDN), com botão "Instalar app", **favoritos** (⭐ por conta) e
+  "continuar assistindo" (reabre o último canal).
+- **Guia e catch-up no player**: botão 📅 mostra a programação do canal (EPG) com botão
+  "Assistir de onde parou" nos programas passados (timeshift do motor, `ts` e HLS); funciona
+  também no modo avulso via proxy.
+- **White-label por dono**: cor da marca (seletor na Loja) aplicada à vitrine, à página de
+  renovação e ao player público.
+- **Documentação nova**: [Migração de servidor](docs/migracao.md) (backup → baixar → enviar →
+  restaurar) e [API pública](docs/api-publica.md) para integradores (criar linha, loja, player,
+  webhook Pix).
+
 ## 1.3.0
 
 ### Added

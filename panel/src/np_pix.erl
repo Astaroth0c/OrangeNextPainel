@@ -1,5 +1,5 @@
 -module(np_pix).
--export([admin/4, config/1, enabled/1, charge_create/5, mark_paid/1, check_pending/0, webhook/2, emv/5]).
+-export([admin/4, config/1, enabled/1, charge_create/5, charge_create/6, mark_paid/1, check_pending/0, webhook/2, emv/5]).
 
 %% Cobrança Pix do OrangeNextPainel: adaptadores plugáveis escolhidos pelo dono em
 %% Configurações > Pagamentos (por admin, revendedor e sub-revendedor — configuração isolada).
@@ -88,6 +88,15 @@ charge_create(Owner, Kind, RefId, AmountCents, Desc) when is_integer(AmountCents
     end;
 charge_create(_, _, _, _, _) -> {error, <<"Valor inválido">>}.
 
+%% variante com token público (renovação self-service): o link /renovar/<token> mostra o QR sem login
+charge_create(Owner, Kind, RefId, AmountCents, Desc, Token) ->
+    case charge_create(Owner, Kind, RefId, AmountCents, Desc) of
+        {ok, C} ->
+            _ = np_db:q("UPDATE pix_charges SET token = $2 WHERE id = $1", [maps:get(<<"id">>, C), Token]),
+            {ok, C};
+        E -> E
+    end.
+
 create(<<"mercadopago">>, _Owner, C, AmountCents, Desc) ->
     Tok = maps:get(<<"mp_token">>, C),
     Body = json:encode(#{<<"transaction_amount">> => AmountCents / 100,
@@ -137,6 +146,7 @@ mark_paid(Id) ->
 fulfill(<<"store_order">>, RefId, _Owner, _Amount) -> np_store:fulfill(RefId);
 fulfill(<<"credit_pack">>, RefId, _Owner, _Amount) -> np_credits:fulfill(RefId);
 fulfill(<<"player_license">>, RefId, _Owner, _Amount) -> np_player:activate(RefId);
+fulfill(<<"renew">>, RefId, _Owner, _Amount) -> np_autorenew:fulfill(RefId);
 fulfill(_, _, _, _) -> ok.
 
 %% ---- webhook público (api/pix/webhook/:token) ----

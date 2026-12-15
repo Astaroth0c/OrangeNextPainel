@@ -107,6 +107,8 @@ handle(M, [<<"ddns">> | Rest], Req, U) -> np_ddns:handle(M, Rest, Req, U);
 handle(M, [<<"payments">> | Rest], Req, U) -> np_pix:admin(M, Rest, Req, U);
 handle(M, [<<"packs">> | Rest], Req, U) -> np_credits:admin(M, Rest, Req, U);
 handle(M, [<<"player">> | Rest], Req, U) -> np_player:admin(M, Rest, Req, U);
+handle(M, [<<"renew">> | Rest], Req, U) -> np_autorenew:admin(M, Rest, Req, U);
+handle(M, [<<"audience">> | Rest], Req, U) -> np_audience:admin(M, Rest, Req, U);
 handle(<<"GET">>, [<<"core">>], Req, _U) -> np_util:ok(Req, np_core:telemetry());
 handle(<<"POST">>, [<<"core">>, <<"rotate">>], Req, U) ->
     case np_core:rotate() of

@@ -15,6 +15,7 @@ import { Lines, Resellers, Packages } from "./pages/Business";
 import Store from "./pages/Store";
 import Dns from "./pages/Dns";
 import Payments from "./pages/Payments";
+import Audience from "./pages/Audience";
 import ProxiesHub from "./pages/ProxiesHub";
 import Logs from "./pages/Logs";
 import Security from "./pages/Security";
@@ -98,7 +99,7 @@ const PAGES = {
   servers: <Servers />, watch_folders: <WatchFolders />, providers: <Providers />, settings: <SettingsPage />, groups: <Groups />, admins: <Admins />,
   access_codes: <AccessCodes />, api: <ApiPage />, recordings: <Recordings />, import: <Import />, backups: <Backups />, updates: <Updates />,
   tickets: <Tickets admin />, blocks: <Blocks />, alerts: <ResaleAlerts />, devices: <Devices admin />, mass_edit: <MassEdit />, cards: <Cards />,
-  telegram: <TelegramBot />, security: <Security />, dns: <Dns />, payments: <Payments />,
+  telegram: <TelegramBot />, security: <Security />, dns: <Dns />, payments: <Payments />, audience: <Audience />,
 };
 
 // admins only get the pages their group allows (the API checks the same rules)

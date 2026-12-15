@@ -114,6 +114,19 @@ player(Req) ->
         _ -> not_found(Req)
     end.
 
+%% OrangeNextPainel 1.4.0: página pública de renovação (/renovar/<token>, sem login)
+route(<<"/renovar">>, Req) -> renew_page(Req);
+route(<<"/renovar/", _/binary>>, Req) -> renew_page(Req);
+
+renew_page(Req) ->
+    case file:read_file(filename:join(np_util:env("NP_WEB_DIR"), "renovar.html")) of
+        {ok, B} ->
+            Html = np_core:stamp(B, <<>>),
+            Body = case np_core:branding_ok(Html) of true -> Html; false -> np_core:locked_page() end,
+            cowboy_req:reply(200, #{<<"content-type">> => <<"text/html; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, Body, Req);
+        _ -> not_found(Req)
+    end.
+
 %% the player's own javascript libraries (hls.js / mpegts.js), self-hosted — never a CDN
 player_asset(Rest, Req) ->
     Name = filename:basename(binary_to_list(Rest)),

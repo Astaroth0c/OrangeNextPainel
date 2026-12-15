@@ -106,6 +106,13 @@ export default function Store() {
             <Field label="Logo (URL da imagem)" tip="Endereço de uma imagem (PNG/SVG) para o topo da loja. Deixe vazio para usar o símbolo padrão.">
               <Input value={s.logo || ""} onChange={(e) => set("logo", e.target.value)} placeholder="https://…/logo.png" data-testid="store-logo" />
             </Field>
+            <Field label="Cor da marca" tip="White-label: a cor principal da vitrine, da página de renovação e do player público (ex.: #7c3aed). Vazio = laranja OrangeNext.">
+              <div className="flex items-center gap-2">
+                <input type="color" value={/^#[0-9a-fA-F]{6}$/.test(s.brand_color) ? s.brand_color : "#f97316"} onChange={(e) => set("brand_color", e.target.value)}
+                  className="w-10 h-10 rounded-lg border border-white/10 bg-transparent cursor-pointer" data-testid="store-brand-color" />
+                <Input value={s.brand_color || ""} onChange={(e) => set("brand_color", e.target.value)} placeholder="#f97316" />
+              </div>
+            </Field>
             {publicUrl && (
               <Field label="Link da loja" tip="Este é o endereço que você divulga para os clientes. O link só funciona com a loja ativa.">
                 <div className="flex items-center gap-2">

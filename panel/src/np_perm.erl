@@ -5,7 +5,7 @@
 -define(ADMIN_KEYS, [<<"dashboard">>, <<"connections">>, <<"streams">>, <<"movies">>, <<"series">>, <<"categories">>, <<"bouquets">>, <<"epg">>,
                      <<"watch_folders">>, <<"providers">>, <<"lines">>, <<"resellers">>, <<"packages">>, <<"groups">>, <<"admins">>,
                      <<"access_codes">>, <<"servers">>, <<"proxies">>, <<"logs">>, <<"settings">>, <<"recordings">>, <<"import">>, <<"backups">>,
-                     <<"tickets">>, <<"blocks">>, <<"alerts">>, <<"devices">>, <<"updates">>, <<"quick_tools">>, <<"mass_edit">>, <<"cards">>, <<"telegram">>, <<"security">>, <<"modules">>, <<"api">>, <<"store">>, <<"dns">>, <<"payments">>, <<"packs">>, <<"player">>]).
+                     <<"tickets">>, <<"blocks">>, <<"alerts">>, <<"devices">>, <<"updates">>, <<"quick_tools">>, <<"mass_edit">>, <<"cards">>, <<"telegram">>, <<"security">>, <<"modules">>, <<"api">>, <<"store">>, <<"dns">>, <<"payments">>, <<"packs">>, <<"player">>, <<"audience">>]).
 -define(RESELLER_KEYS, [<<"create_subresellers">>, <<"delete_lines">>, <<"view_connections">>, <<"view_content">>, <<"change_usernames">>,
                         <<"change_passwords">>, <<"line_restrictions">>, <<"edit_bouquets">>, <<"view_history">>, <<"anti_block">>]).
 
@@ -68,6 +68,8 @@ need([<<"core">> | _]) -> [<<"settings">>];
 need([<<"payments">> | _]) -> [<<"payments">>, <<"resellers">>];
 need([<<"packs">> | _]) -> [<<"payments">>, <<"resellers">>];
 need([<<"player">> | _]) -> [<<"player">>, <<"settings">>];
+%% Audiência (OrangeNextPainel): quem vê linhas/conexões ou o Sistema
+need([<<"audience">> | _]) -> [<<"audience">>, <<"lines">>, <<"settings">>];
 need([<<"quick_tools">> | _]) -> [<<"quick_tools">>];
 need([R | _]) when R =:= <<"proxy_regions">>; R =:= <<"proxy_relays">>; R =:= <<"anti_block_status">> -> [<<"proxies">>, <<"servers">>];
 need([<<"proxy_groups">> | _]) -> [<<"proxies">>];

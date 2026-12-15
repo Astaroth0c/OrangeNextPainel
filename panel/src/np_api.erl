@@ -38,6 +38,8 @@ handle(M, [<<"api">>, Area | Rest], Req) ->
                 {<<"auth">>, _, [<<"me">>]} ->
                     np_util:ok(Req, case U of #{<<"role">> := <<"reseller">>} -> U#{<<"public_url">> => np_reseller:own_base(U, Req)}; _ -> U end);
                 {<<"auth">>, _, [<<"password">>]} when M =:= <<"POST">> -> np_auth:change_pw(Req, U);
+                {<<"auth">>, _, [<<"totp">>]} when M =:= <<"POST">> ->
+                    {B, R} = np_util:body(Req), np_auth:totp(R, U, B);
                 {<<"admin">>, <<"admin">>, _} ->
                     case {np_auth:admin_ip_ok(Req), np_perm:admin_allowed(U, Rest)} of
                         {false, _} ->

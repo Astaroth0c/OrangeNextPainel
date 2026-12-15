@@ -1,13 +1,14 @@
 import { useState } from "react";
-import { Lock, User, ArrowRight } from "lucide-react";
+import { Lock, User, Smartphone, ArrowRight } from "lucide-react";
 import { api, auth } from "../api";
 import { useAuth } from "../App";
 import { Button, Input } from "../ui";
 
 export default function Login() {
   const { setUser, info } = useAuth();
-  const [f, setF] = useState({ username: "", password: "" });
+  const [f, setF] = useState({ username: "", password: "", totp: "" });
   const [err, setErr] = useState("");
+  const [needTotp, setNeedTotp] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const submit = async (e) => {
@@ -18,7 +19,10 @@ export default function Login() {
       const r = await api("/auth/login", { method: "POST", body: { ...f, access_code: window.NP_CODE || undefined } });
       auth.set(r.token);
       setUser(r.user);
-    } catch (x) { setErr(x.message); }
+    } catch (x) {
+      if (x.data?.totp) setNeedTotp(true);
+      setErr(x.message);
+    }
     setBusy(false);
   };
 
@@ -58,6 +62,13 @@ export default function Login() {
               <Lock className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
               <Input data-testid="login-password-input" type="password" autoComplete="current-password" placeholder="Senha" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} className="pl-9 h-10 text-sm" />
             </div>
+            {needTotp && (
+              <div className="relative">
+                <Smartphone className="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
+                <Input data-testid="login-totp-input" inputMode="numeric" maxLength={6} autoFocus placeholder="Código 2FA (6 dígitos)" value={f.totp} onChange={(e) => setF({ ...f, totp: e.target.value.replace(/\D/g, "") })} className="pl-9 h-10 text-sm" />
+                <p className="text-[11px] text-slate-500 mt-1">Abra seu app autenticador e digite o código atual.</p>
+              </div>
+            )}
           </div>
           {err && <div data-testid="login-error" className="text-xs text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-md px-3 py-2">{err}</div>}
           <Button type="submit" variant="primary" loading={busy} className="w-full h-10 text-sm" data-testid="login-submit-btn">Entrar <ArrowRight className="w-4 h-4" /></Button>

@@ -29,6 +29,11 @@ sem mudança, e pode **importar um painel XC_VM / XUI.one** (banco ou arquivo de
   com Pix, **player web público** (`/player`: entra com a linha e assiste, ou compra uma licença avulsa
   vitalícia/mensal para usar em qualquer servidor) e mini player de teste melhorado (`.ts` ao vivo, zapear,
   tela cheia, resolução/bitrate). Veja o [CHANGELOG](CHANGELOG.md).
+- **Novo na 1.4.0** — **Renovação automática via Pix** (a linha vence, o cliente recebe o link `/renovar`,
+  paga o QR e a linha estende sozinha), **2FA (TOTP)** no painel, página **Audiência** (curva de 24 h, top
+  canais, churn), **anticompartilhamento** (alerta e bloqueio de linha em IPs demais), **player instalável
+  (PWA)** com favoritos e "continuar assistindo", **guia com catch-up** no player e **white-label** (cor da
+  marca na loja/renovação/player). Veja o [CHANGELOG](CHANGELOG.md).
 
 ## Arquitetura
 
@@ -113,6 +118,7 @@ servidor de origem ao navegador.
 - [Spec do projeto (pt-BR)](docs/SPEC.md) — decisões e escopo do OrangeNextPainel
 - [Instalação](docs/installation.md) · [Arquitetura](docs/architecture.md) · [APIs Xtream](docs/xc-compatible-apis.md)
 - [Central de Segurança](docs/security-center.md) · [Servidores e proxies](docs/servers-and-proxies.md) · [Atualizações](docs/updates.md)
+- [API pública](docs/api-publica.md) · [Migração de servidor](docs/migracao.md)
 
 ## Licença e atribuição
 

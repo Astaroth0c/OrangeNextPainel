@@ -21,6 +21,7 @@ public_get(Slug, Req) ->
             {PlansJ, Priced} = plans_json(Oid, S),
             Trial = trial_pkg(),
             np_util:ok(Req, #{<<"slug">> => Slug, <<"name">> => store_name(S), <<"logo">> => maps:get(<<"logo">>, S, <<>>),
+                              <<"brand_color">> => maps:get(<<"brand_color">>, S, <<>>),
                               <<"message">> => maps:get(<<"message">>, S, <<>>), <<"plans">> => json:decode(PlansJ),
                               <<"priced">> => Priced, <<"pix_enabled">> => np_pix:enabled(Oid),
                               <<"trial">> => Trial,
@@ -224,9 +225,10 @@ admin(<<"POST">>, [<<"settings">>], Req, U) ->
     Logo = np_util:bin(maps:get(<<"logo">>, B, <<>>)),
     Msg = np_util:bin(maps:get(<<"message">>, B, <<>>)),
     Plans = plans(maps:get(<<"plan_ids">>, B, [])),
-    case np_db:q("INSERT INTO store_settings(owner_id, enabled, slug, name, logo, message, plan_ids) VALUES ($1,$2,$3,$4,$5,$6,$7) "
-                 "ON CONFLICT (owner_id) DO UPDATE SET enabled = $2, slug = $3, name = $4, logo = $5, message = $6, plan_ids = $7",
-                 [O, Enabled, Slug, Name, Logo, Msg, Plans]) of
+    Color = color(maps:get(<<"brand_color">>, B, <<>>)),
+    case np_db:q("INSERT INTO store_settings(owner_id, enabled, slug, name, logo, message, plan_ids, brand_color) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) "
+                 "ON CONFLICT (owner_id) DO UPDATE SET enabled = $2, slug = $3, name = $4, logo = $5, message = $6, plan_ids = $7, brand_color = $8",
+                 [O, Enabled, Slug, Name, Logo, Msg, Plans, Color]) of
         ok ->
             np_log:act(U, np_util:ip(R), <<"update">>, <<"store_settings">>, O, #{<<"slug">> => Slug}),
             np_util:ok(R, #{<<"store">> => store_of(O)});
@@ -379,7 +381,7 @@ fulfill(OrderId) ->
 %% ---- helpers ----
 
 enabled_store(Slug) when is_binary(Slug), byte_size(Slug) > 0 ->
-    np_db:row("SELECT owner_id, enabled, slug, name, logo, message, plan_ids FROM store_settings WHERE slug = $1 AND enabled", [Slug]);
+    np_db:row("SELECT owner_id, enabled, slug, name, logo, message, plan_ids, brand_color FROM store_settings WHERE slug = $1 AND enabled", [Slug]);
 enabled_store(_) -> undefined.
 
 store_name(S) ->
@@ -395,6 +397,13 @@ owner_user(Id) ->
 
 plans(L) when is_list(L) -> [np_util:int(P, 0) || P <- L];
 plans(_) -> [].
+
+%% cor da marca (white-label): só aceita #RGB ou #RRGGBB — nada de HTML livre
+color(V) ->
+    case re:run(np_util:bin(V), "^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$", [{capture, none}]) of
+        match -> np_util:bin(V);
+        _ -> <<>>
+    end.
 
 cost(C) when is_float(C) -> C;
 cost(C) when is_integer(C) -> float(C);
@@ -461,7 +470,7 @@ coupon_code(C) when is_binary(C) ->
 coupon_code(_) -> <<>>.
 
 store_of(O) ->
-    case np_db:row("SELECT owner_id, enabled, slug, name, logo, message, plan_ids FROM store_settings WHERE owner_id = $1", [O]) of
+    case np_db:row("SELECT owner_id, enabled, slug, name, logo, message, plan_ids, brand_color FROM store_settings WHERE owner_id = $1", [O]) of
         undefined -> #{<<"owner_id">> => O, <<"enabled">> => false, <<"slug">> => <<>>, <<"name">> => <<>>, <<"logo">> => <<>>, <<"message">> => <<>>, <<"plan_ids">> => []};
         S -> S
     end.

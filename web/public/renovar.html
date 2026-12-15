@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>Renovar assinatura</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<script src="/player-assets/qrcode.js"></script>
+<style>
+  :root { --brand: #f97316; --brand-d: #ea580c; --bg: #0b0f16; --card: #131a25; --line: #232c3b; --txt: #e2e8f0; --mut: #8b97a8; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: radial-gradient(1200px 500px at 50% -10%, rgba(249,115,22,.14), transparent), var(--bg); color: var(--txt);
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 100vh; display: flex; flex-direction: column; }
+  header { text-align: center; padding: 48px 16px 20px; }
+  header .ico { width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 16px; background: linear-gradient(135deg, var(--brand), #fb923c);
+    display: flex; align-items: center; justify-content: center; font-size: 30px; }
+  header h1 { font-size: 24px; margin-bottom: 6px; }
+  header p { color: var(--mut); font-size: 14px; }
+  main { flex: 1; width: 100%; max-width: 460px; margin: 0 auto; padding: 12px 16px 40px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px dashed var(--line); font-size: 14px; }
+  .row:last-child { border-bottom: 0; }
+  .row span { color: var(--mut); }
+  .row b { text-align: right; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--brand); color: #fff; border: 0;
+         border-radius: 10px; padding: 11px 16px; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .15s; width: 100%; }
+  .btn:hover { background: var(--brand-d); }
+  .btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--txt); }
+  .ok { border-color: #14532d; background: rgba(22,101,52,.15); }
+  .ok .big { text-align: center; font-size: 40px; margin-bottom: 8px; }
+  .qrd { text-align: center; padding: 12px 0 4px; }
+  .qrd img { width: 240px; height: 240px; image-rendering: pixelated; background: #fff; border-radius: 10px; padding: 8px; }
+  .code { width: 100%; background: #0a0e14; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 12px;
+          font-family: ui-monospace, monospace; font-size: 11px; color: var(--mut); word-break: break-all; }
+  .msg { text-align: center; color: var(--mut); padding: 8px 0 2px; font-size: 13px; }
+  .err { text-align: center; color: #f87171; padding: 40px 10px; }
+  footer { text-align: center; color: var(--mut); font-size: 12px; padding: 18px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="ico">🔁</div>
+  <h1>Renovar assinatura</h1>
+  <p>Pague com Pix e sua programação continua sem interrupção</p>
+</header>
+<main id="main"><div class="card"><div class="msg">Carregando…</div></div></main>
+<footer>Powered by NexPanel</footer>
+<script>
+const TOKEN = decodeURIComponent((location.pathname.split("/").filter(Boolean)[1] || ""));
+const $ = (h) => { const d = document.createElement("div"); d.innerHTML = h; return d.firstElementChild; };
+const brl = (c) => "R$ " + Math.floor(c / 100) + "," + String(c % 100).padStart(2, "0");
+const dt = (s) => { try { return new Date(s).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }); } catch (e) { return s || "—"; } };
+const brand = (c) => { if (c && /^#[0-9a-fA-F]{3,6}$/.test(c)) document.documentElement.style.setProperty("--brand", c); };
+
+let timer = null;
+function poll(token) {
+  if (timer) clearInterval(timer);
+  timer = setInterval(async () => {
+    try {
+      const r = await fetch("/api/renew/" + token);
+      const j = await r.json();
+      if (j.status === "paid") { clearInterval(timer); render(j); }
+    } catch (e) {}
+  }, 5000);
+}
+
+function qrBox(payload) {
+  if (!payload) return "";
+  const img = window.qrcode ? (() => { try { const q = qrcode(0, "M"); q.addData(payload); q.make(); return q.createImgTag(4, 8); } catch (e) { return ""; } })() : "";
+  if (img) return '<div class="qrd">' + img + '</div><div class="msg">Escaneie no app do seu banco</div>';
+  return "";
+}
+
+function render(j) {
+  brand(j.brand_color);
+  const m = document.getElementById("main");
+  if (j.status === "paid") {
+    m.innerHTML = '<div class="card ok"><div class="big">✅</div><h1 style="text-align:center;font-size:20px;margin-bottom:6px">Assinatura renovada!</h1>' +
+      '<div class="msg">Linha <b>' + (j.username || "") + '</b>' + (j.new_expires_at ? " — nova validade: <b>" + dt(j.new_expires_at) + "</b>" : "") + '</div>' +
+      '<div class="msg" style="margin-top:10px">Volte ao seu aplicativo e continue assistindo. 🍿</div></div>';
+    return;
+  }
+  if (j.status === "expired" || j.status === "failed") {
+    m.innerHTML = '<div class="card"><div class="err">Este link de pagamento expirou. Fale com o seu revendedor para gerar um novo.</div></div>';
+    return;
+  }
+  const exp = new Date(j.line_expires);
+  const days = Math.max(0, Math.ceil((exp - new Date()) / 86400000));
+  m.innerHTML = '<div class="card">' +
+    '<div class="row"><span>Linha</span><b>' + (j.username || "—") + '</b></div>' +
+    '<div class="row"><span>Vence em</span><b>' + dt(j.line_expires) + " (" + days + " dia" + (days === 1 ? "" : "s") + ')</b></div>' +
+    '<div class="row"><span>Valor</span><b style="color:var(--brand)">' + brl(j.amount_cents) + '</b></div>' +
+    '<div id="qr"></div><div class="msg" id="wait">Aguardando o pagamento… (a página atualiza sozinha)</div></div>';
+  const q = document.getElementById("qr");
+  if (j.qr_payload) { q.innerHTML = qrBox(j.qr_payload) +
+    '<button class="btn ghost" style="margin-top:10px" onclick="navigator.clipboard.writeText(this.dataset.p).then(()=>this.textContent=\\"Código copiado!\\")" data-p="' + j.qr_payload.replace(/"/g, "&quot;") + '">Copiar código Pix (copia e cola)</button>' +
+    '<div class="code">' + j.qr_payload + '</div>'; }
+  else if (j.qr_base64) { q.innerHTML = '<div class="qrd"><img src="data:image/png;base64,' + j.qr_base64 + '" alt="QR Code Pix" /></div><div class="msg">Escaneie no app do seu banco</div>'; }
+  poll(TOKEN);
+}
+
+(async () => {
+  if (!TOKEN) { document.getElementById("main").innerHTML = '<div class="card"><div class="err">Link inválido.</div></div>'; return; }
+  try {
+    const r = await fetch("/api/renew/" + encodeURIComponent(TOKEN));
+    const j = await r.json();
+    if (!r.ok || j.error) { document.getElementById("main").innerHTML = '<div class="card"><div class="err">' + (j.error || "Link não encontrado.") + '</div></div>'; return; }
+    render(j);
+  } catch (e) {
+    document.getElementById("main").innerHTML = '<div class="card"><div class="err">Não foi possível carregar este link. Tente novamente.</div></div>';
+  }
+})();
+</script>
+</body>
+</html>

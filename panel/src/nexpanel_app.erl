@@ -26,10 +26,15 @@ start(_Type, _Args) ->
     %% DNS dinâmico (OrangeNextPainel): mantém o registro A do painel apontando para o IP público atual
     spawn(fun ddns_loop/0),
     spawn(fun pix_loop/0),
+    spawn(fun renew_loop/0),
+    spawn(fun audience_loop/0),
     Web = np_util:env("NP_WEB_DIR"),
     Dispatch = cowboy_router:compile([{'_', [
         {"/assets/[...]", cowboy_static, {dir, Web ++ "/assets", [{mimetypes, cow_mimetypes, all}]}},
         {"/favicon.svg", cowboy_static, {file, Web ++ "/favicon.svg", [{mimetypes, cow_mimetypes, all}]}},
+        {"/manifest.webmanifest", cowboy_static, {file, Web ++ "/manifest.webmanifest", [{mimetypes, cow_mimetypes, all}]}},
+        {"/sw.js", cowboy_static, {file, Web ++ "/sw.js", [{mimetypes, cow_mimetypes, all}]}},
+        {"/player-icon.svg", cowboy_static, {file, Web ++ "/player-icon.svg", [{mimetypes, cow_mimetypes, all}]}},
         {"/internal/ws", np_ws, []},
         {"/c/portal.php", np_http, []},
         {"/stalker_portal/c/portal.php", np_http, []},
@@ -53,6 +58,17 @@ pix_loop() ->
     catch np_pix:check_pending(),
     timer:sleep(10000),
     pix_loop().
+
+%% renovação automática via Pix (OrangeNextPainel 1.4.0): oferta de cobrança + amostras de audiência
+renew_loop() ->
+    catch np_autorenew:tick(),
+    timer:sleep(3600000),
+    renew_loop().
+
+audience_loop() ->
+    catch np_audience:tick(),
+    timer:sleep(300000),
+    audience_loop().
 
 ddns_loop() ->
     catch np_ddns:tick(),

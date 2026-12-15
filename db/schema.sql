@@ -1625,3 +1625,24 @@ CREATE TABLE IF NOT EXISTS pix_settings (
   pix_hold boolean NOT NULL DEFAULT true,
   webhook_token text NOT NULL DEFAULT '' UNIQUE
 );
+
+-- OrangeNextPainel 1.4.0: 2FA (TOTP) no painel
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret text NOT NULL DEFAULT '';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled boolean NOT NULL DEFAULT false;
+
+-- OrangeNextPainel 1.4.0: token público das cobranças (renovação self-service pela vitrine/link)
+ALTER TABLE pix_charges ADD COLUMN IF NOT EXISTS token text NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS pix_charges_token_idx ON pix_charges(token) WHERE token <> '';
+
+-- OrangeNextPainel 1.4.0: white-label por dono (cor da marca na loja e no player)
+ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS brand_color text NOT NULL DEFAULT '';
+
+-- OrangeNextPainel 1.4.0: amostras de audiência (uma por janela de 5 minutos)
+CREATE TABLE IF NOT EXISTS audience_samples (
+  id bigserial PRIMARY KEY,
+  taken_at timestamptz NOT NULL DEFAULT now(),
+  conns int NOT NULL DEFAULT 0,
+  lines int NOT NULL DEFAULT 0,
+  top jsonb NOT NULL DEFAULT '[]'
+);
+CREATE INDEX IF NOT EXISTS audience_samples_idx ON audience_samples(taken_at DESC);

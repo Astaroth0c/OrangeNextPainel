@@ -108,10 +108,15 @@ ext_rate(Tok, Req) ->
             Action = np_util:bin(maps:get(<<"action">>, B, <<>>)),
             User = np_util:bin(maps:get(<<"username">>, B, <<>>)),
             Pass = np_util:bin(maps:get(<<"password">>, B, <<>>)),
+            StreamId = np_util:int(maps:get(<<"stream_id">>, B, 0)),
+            Extra = case StreamId > 0 of
+                        true -> <<"&stream_id=", (integer_to_binary(StreamId))/binary>>;
+                        false -> <<>>
+                    end,
             case {safe_server(Server), allowed_action(Action)} of
                 {false, _} -> np_util:err(R, 400, <<"Endereço do servidor não permitido">>);
                 {_, false} -> np_util:err(R, 400, <<"Ação não permitida">>);
-                {true, true} -> do_proxy(R, Server, User, Pass, Action)
+                {true, true} -> do_proxy(R, Server, User, Pass, Action, Extra)
             end
     end.
 
@@ -126,14 +131,15 @@ license_ok(Tok) when byte_size(Tok) >= 20 ->
     end;
 license_ok(_) -> false.
 
-do_proxy(R, Server, User, Pass, Action) ->
+do_proxy(R, Server, User, Pass, Action) -> do_proxy(R, Server, User, Pass, Action, <<>>);
+do_proxy(R, Server, User, Pass, Action, Extra) ->
     Base = binary_to_list(strip_slash(Server)),
     Url = Base ++ "/player_api.php?username=" ++ binary_to_list(qs(User)) ++
           "&password=" ++ binary_to_list(qs(Pass)) ++
           case Action of
               <<>> -> "";
               A -> "&action=" ++ binary_to_list(qs(A))
-          end,
+          end ++ binary_to_list(Extra),
     application:ensure_all_started(inets),
     application:ensure_all_started(ssl),
     case httpc:request(get, {Url, [{"user-agent", "OrangeNextPlayer/1.0"}]}, [{timeout, 10000}, {connect_timeout, 6000}], [{body_format, binary}]) of
@@ -207,6 +213,8 @@ allowed_action(<<"get_vod_streams">>) -> true;
 allowed_action(<<"get_series_categories">>) -> true;
 allowed_action(<<"get_series">>) -> true;
 allowed_action(<<"get_series_info">>) -> true;
+allowed_action(<<"get_short_epg">>) -> true;   %% guia do canal (catch-up no player)
+allowed_action(<<"get_simple_data_table">>) -> true;
 allowed_action(<<"get_vod_info">>) -> true;
 allowed_action(<<"get_short_epg">>) -> true;
 allowed_action(_) -> false.

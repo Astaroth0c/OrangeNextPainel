@@ -1,5 +1,6 @@
 -module(np_auth).
 -export([login/2, logout/1, user/1, change_pw/2, drop_sessions/2, admin_ip_ok/1, maint_msg/0, maint_on/0]).
+-export([totp/3]).
 
 %% only an existing account is named: a password typed in the username box is never written down
 login_txt(undefined, _) -> <<"wrong panel login (unknown username)">>;
@@ -10,6 +11,66 @@ admin_ip_ok(Req) ->
         <<>> -> true;
         L -> np_util:ip_in(np_util:ip(Req), L)
     end.
+
+%% ---- OrangeNextPainel 1.4.0: 2FA (TOTP) ----
+
+%% portão do login: devolve ok | {need, Msg} (falta o código) | {bad, Msg} (código errado)
+totp_gate(Body, Row) ->
+    case maps:get(<<"totp_enabled">>, np_db:row("SELECT totp_enabled, totp_secret FROM users WHERE id = $1", [maps:get(<<"id">>, Row)]), false) of
+        false -> ok;
+        true ->
+            case np_totp:valid(maps:get(<<"totp_secret">>, np_db:row("SELECT totp_secret FROM users WHERE id = $1", [maps:get(<<"id">>, Row)]), <<>>), maps:get(<<"totp">>, Body, <<>>)) of
+                true -> ok;
+                _ ->
+                    case maps:get(<<"totp">>, Body, <<>>) of
+                        <<>> -> {need, <<"Digite o código do seu app autenticador">>};
+                        _ -> {bad, <<"Código 2FA inválido">>}
+                    end
+            end
+    end.
+
+err_totp(Req, Msg, Ask) ->
+    np_util:reply(Req, 401, np_util:enc(#{<<"error">> => Msg, <<"totp">> => Ask})).
+
+%% POST /api/auth/totp — ação no corpo: status (padrão) | setup | enable | disable
+totp(Req, U, B) ->
+    Id = maps:get(<<"id">>, U),
+    Row = np_db:row("SELECT totp_secret, totp_enabled FROM users WHERE id = $1", [Id]),
+    Enabled = maps:get(<<"totp_enabled">>, Row, false),
+    Secret = maps:get(<<"totp_secret">>, Row, <<>>),
+    case maps:get(<<"action">>, B, <<"status">>) of
+        <<"setup">> ->
+            case Enabled of
+                true -> np_util:err(Req, 400, <<"O 2FA já está ativo nesta conta">>);
+                false ->
+                    S = case Secret of <<>> -> np_totp:gen(); _ -> Secret end,
+                    np_db:q("UPDATE users SET totp_secret = $2 WHERE id = $1", [Id, S]),
+                    np_util:ok(Req, #{<<"secret">> => S, <<"otpauth">> => np_totp:otpauth(S, maps:get(<<"username">>, U, <<>>))})
+            end;
+        <<"enable">> ->
+            case np_totp:valid(Secret, maps:get(<<"code">>, B, <<>>)) of
+                true ->
+                    np_db:q("UPDATE users SET totp_enabled = true WHERE id = $1", [Id]),
+                    np_log:act(U, np_util:ip(Req), <<"totp_enable">>, <<"user">>, Id, #{}),
+                    np_util:ok(Req, #{<<"ok">> => true});
+                false -> np_util:err(Req, 400, <<"Código inválido — escaneie o QR Code e digite o código atual do app">>)
+            end;
+        <<"disable">> ->
+            Ok = np_totp:valid(Secret, maps:get(<<"code">>, B, <<>>)) orelse
+                 np_util:check_pw(maps:get(<<"password">>, B, <<>>), pw_hash(Id)),
+            case Ok of
+                true ->
+                    np_db:q("UPDATE users SET totp_enabled = false, totp_secret = '' WHERE id = $1", [Id]),
+                    np_log:act(U, np_util:ip(Req), <<"totp_disable">>, <<"user">>, Id, #{}),
+                    np_util:ok(Req, #{<<"ok">> => true});
+                false -> np_util:err(Req, 400, <<"Código ou senha inválidos">>)
+            end;
+        _ -> np_util:ok(Req, #{<<"enabled">> => Enabled})
+    end.
+
+pw_hash(Id) ->
+    maps:get(<<"password_hash">>, np_db:row("SELECT password_hash FROM users WHERE id = $1", [Id]), <<>>).
+
 
 %% Settings > General > Maintenance: on until the end date (when one is set)
 maint_on() ->
@@ -45,16 +106,22 @@ login(Req, Body) ->
                 true ->
                     _ = np_util:legacy_pw(maps:get(<<"password_hash">>, Row)) andalso
                         np_db:q("UPDATE users SET password_hash = $2 WHERE id = $1", [maps:get(<<"id">>, Row), np_util:hash_pw(P)]) =/= x,
-                    case np_access:login_ok(Code, Row, Req) of
-                        false ->
-                            np_kv:qp([["INCR", RlKey], ["EXPIRE", RlKey, 900]]),
-                            np_util:err(Req, 403, <<"This account cannot sign in at this address">>);
-                        true ->
-                            CodeId = case Code of undefined -> null; #{<<"id">> := Ci} -> Ci end,
-                            case maps:get(<<"role">>, Row) of
-                                <<"admin">> -> admin_login(Req, Row, Ip, RlKey, CodeId);
-                                _ -> reseller_login(Req, Row, Ip, RlKey, CodeId)
-                            end
+                    %% OrangeNextPainel 1.4.0: 2FA (TOTP) — se a conta tem, o código de 6 dígitos é obrigatório
+                    case totp_gate(Body, Row) of
+                        ok ->
+                            case np_access:login_ok(Code, Row, Req) of
+                                false ->
+                                    np_kv:qp([["INCR", RlKey], ["EXPIRE", RlKey, 900]]),
+                                    np_util:err(Req, 403, <<"This account cannot sign in at this address">>);
+                                true ->
+                                    CodeId = case Code of undefined -> null; #{<<"id">> := Ci} -> Ci end,
+                                    case maps:get(<<"role">>, Row) of
+                                        <<"admin">> -> admin_login(Req, Row, Ip, RlKey, CodeId);
+                                        _ -> reseller_login(Req, Row, Ip, RlKey, CodeId)
+                                    end
+                            end;
+                        {need, Msg} -> err_totp(Req, Msg, true);
+                        {bad, Msg} -> err_totp(Req, Msg, false)
                     end;
                 false ->
                     np_kv:qp([["INCR", RlKey], ["EXPIRE", RlKey, 900]]),
