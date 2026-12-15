@@ -3,6 +3,21 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.4.2
+
+### Added
+- **Venda por crédito na vitrine**: o dono da loja define o **valor do crédito em reais**
+  (Loja > Pagamentos da vitrine, campo "Valor do crédito (R$)"); pacotes sem preço próprio na aba
+  Preços (Pix) passam a sair por `custo em créditos × valor do crédito` (ex.: Premium de 1 crédito
+  com crédito a R$ 60 sai R$ 60,00). O cliente paga o **Pix do dono** na vitrine e, ao confirmar o
+  pagamento, a linha é criada debitando os créditos do **estoque do dono** — se o saldo não cobre
+  o pacote, o pedido é recusado antes da cobrança (HTTP 503) e, se o estoque acabar entre o
+  pagamento e a liberação, o pedido é cancelado com aviso no Telegram (`fulfill_out_of_stock`).
+- **Tela de pacotes para o cliente** (Loja): botão QR que abre um cartão com o **link da vitrine e
+  o QR Code** (SVG gerado localmente) para enviar ao cliente por WhatsApp/Telegram — o cliente
+  abre, escolhe o pacote, paga o Pix e recebe as credenciais na hora. Pacotes com preço próprio
+  continuam saindo pelo valor definido na aba Preços; sem preço, usam o valor do crédito.
+
 ## 1.4.1
 
 ### Fixed

@@ -1650,3 +1650,8 @@ CREATE INDEX IF NOT EXISTS audience_samples_idx ON audience_samples(taken_at DES
 -- OrangeNextPainel 1.4.0: configurações da renovação automática (Padrão: ligada, 3 dias)
 INSERT INTO settings(key, value) VALUES ('autorenew_enabled', 'true'), ('autorenew_days', '3')
 ON CONFLICT (key) DO NOTHING;
+
+-- OrangeNextPainel 1.4.1: venda por crédito na loja — dono define o valor do crédito;
+-- pacote sem preço próprio sai por (custo em créditos × valor do crédito) e a venda
+-- debita o crédito do saldo do dono (estoque de acessos que ele comprou)
+ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS credit_price_cents bigint NOT NULL DEFAULT 0;

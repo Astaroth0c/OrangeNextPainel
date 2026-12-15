@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { BadgePercent, Coins, ExternalLink, Plus, RefreshCw, ShoppingCart, Store as StoreIcon, Trash2, TrendingUp } from "lucide-react";
+import { BadgePercent, Coins, ExternalLink, Plus, QrCode, RefreshCw, ShoppingCart, Store as StoreIcon, Trash2, TrendingUp } from "lucide-react";
+import qrcode from "qrcode-generator";
 import { api, fmt } from "../api";
 import { useAuth } from "../App";
 import { Button, Card, CopyBtn, Field, IconBtn, Input, PageHead, Tabs, Textarea, Tip, Toggle, useToast } from "../ui";
@@ -45,6 +46,7 @@ export default function Store() {
     setSaving(false);
   };
 
+  const [qrOpen, setQrOpen] = useState(false);
   const publicUrl = useMemo(() => {
     if (!s?.slug) return "";
     const b = (s.base || window.location.origin).replace(/\/+$/, "");
@@ -118,12 +120,18 @@ export default function Store() {
                 <div className="flex items-center gap-2">
                   <Input readOnly value={publicUrl} data-testid="store-url" />
                   <CopyBtn text={publicUrl} what="Link da loja" testid="store-copy" />
+                  <IconBtn icon={QrCode} title="Mostrar QR Code da vitrine para o cliente escanear" onClick={() => setQrOpen(true)} testid="store-qr" />
                   <a href={publicUrl} target="_blank" rel="noopener" className="shrink-0 p-2 rounded-md border border-white/10 text-slate-400 hover:text-orange-300" title="Abrir a loja em uma nova aba" data-testid="store-open">
                     <ExternalLink className="w-4 h-4" />
                   </a>
                 </div>
               </Field>
             )}
+            <Field label="Valor do crédito (R$)" tip="Venda por crédito: todo pacote do catálogo sem preço próprio na aba Preços (Pix) sai por (custo em créditos × este valor) e o cliente paga no Pix da sua vitrine. Cada venda debita o crédito do seu saldo — o estoque de acessos que você comprou. Deixe vazio para vender só os planos com preço explícito.">
+              <div className="flex items-center gap-2">
+                <Input inputMode="decimal" value={s.credit_price_cents ? (s.credit_price_cents / 100).toFixed(2) : ""} onChange={(e) => { const v = e.target.value.replace(",", "."); const c = Math.round(parseFloat(v || "0") * 100); set("credit_price_cents", isNaN(c) || c <= 0 ? 0 : c); }} placeholder="Ex.: 60.00 (1 crédito = R$ 60)" data-testid="store-credit-price" />
+              </div>
+            </Field>
           </Card>
 
           <Card className="space-y-3">
@@ -142,6 +150,22 @@ export default function Store() {
               ))}
             </div>
             <p className="text-xs text-slate-500">Dica: o preço exibido ao cliente é o custo do plano em créditos — cada pedido debita esses créditos da sua conta.</p>
+          </Card>
+        </div>
+      )}
+
+      {qrOpen && publicUrl && (
+        <div className="fixed inset-0 bg-black/70 z-50 grid place-items-center p-4" onClick={() => setQrOpen(false)}>
+          <Card className="max-w-xs w-full text-center space-y-3" onClick={(e) => e.stopPropagation()} data-testid="store-qr-modal">
+            <h2 className="text-sm font-semibold text-slate-200">Tela de pacotes para o cliente</h2>
+            <div className="bg-white rounded-lg p-3 inline-block" data-testid="store-qr-img">
+              {(() => { try { const q = qrcode(0, "M"); q.addData(publicUrl); q.make(); return <span dangerouslySetInnerHTML={{ __html: q.createSvgTag({ cellSize: 4, margin: 0 }) }} />; } catch { return null; } })()}
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">Cliente escaneia, escolhe o pacote e paga no Pix — a linha nasce na hora e o crédito é debitado do seu saldo.</p>
+            <div className="flex justify-center gap-2">
+              <CopyBtn text={publicUrl} what="Link da loja" />
+              <Button variant="ghost" onClick={() => setQrOpen(false)}>Fechar</Button>
+            </div>
           </Card>
         </div>
       )}

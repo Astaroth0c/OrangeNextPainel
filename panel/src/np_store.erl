@@ -36,17 +36,38 @@ plans_json(Oid, S) ->
     case json:decode(J) of
         L when is_list(L), L =/= [] -> {J, true};
         _ ->
+            CP = credit_price(maps:get(<<"credit_price_cents">>, S, 0)),
             {ok, J2} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.credit_cost, x.name), '[]') FROM (SELECT id, name, duration_days, max_connections, "
-                                  "credit_cost::float8 AS credit_cost FROM packages WHERE enabled AND NOT is_trial AND id = ANY($1::bigint[])) x",
-                                  [plans(maps:get(<<"plan_ids">>, S))]),
-            {J2, false}
+                                  "credit_cost::float8 AS credit_cost, "
+                                  "CASE WHEN $2 > 0 THEN round(credit_cost::numeric * $2)::bigint ELSE 0 END AS price_cents "
+                                  "FROM packages WHERE enabled AND NOT is_trial AND id = ANY($1::bigint[])) x",
+                                  [plans(maps:get(<<"plan_ids">>, S)), CP]),
+            {J2, CP > 0}
     end.
 
-price_cents(Oid, Pid) ->
-    case np_db:val("SELECT price_cents FROM store_plans WHERE owner_id = $1 AND plan_id = $2 AND active", [Oid, Pid]) of
-        null -> 0;
-        V when is_integer(V) -> V;
-        _ -> 0
+%% preço de venda do plano: preço explícito da loja; senão credit_cost × valor do crédito (modo crédito)
+%% devolve {PrecoCents, ModoCredito, CustoEmCreditos}
+price_of(Oid, Pid) ->
+    case np_db:row("SELECT coalesce((SELECT price_cents FROM store_plans WHERE owner_id = $1 AND plan_id = $2 AND active), 0) AS explicit, "
+                   "coalesce((SELECT credit_price_cents FROM store_settings WHERE owner_id = $1), 0) AS credit_price, "
+                   "coalesce((SELECT credit_cost::float8 FROM packages WHERE id = $2), 0) AS credit_cost", [Oid, Pid]) of
+        undefined -> {0, false, 0.0};
+        R ->
+            Expl = np_util:int(maps:get(<<"explicit">>, R, 0)),
+            CP = np_util:int(maps:get(<<"credit_price">>, R, 0)),
+            CC = case maps:get(<<"credit_cost">>, R, 0) of C when is_number(C) -> C * 1.0; _ -> 0.0 end,
+            case Expl > 0 of
+                true -> {Expl, false, 0.0};
+                false when CP > 0, CC > 0 -> {round(CC * CP), true, CC};
+                _ -> {0, false, 0.0}
+            end
+    end.
+
+%% estoque do dono (modo crédito): admin não tem saldo (estoque infinito); revendedor precisa de créditos
+stock_ok(Oid, CC) ->
+    case np_db:row("SELECT role, credits::float8 AS credits FROM users WHERE id = $1", [Oid]) of
+        #{<<"role">> := <<"reseller">>, <<"credits">> := C} when is_number(C) -> C >= CC;
+        _ -> true
     end.
 
 valid_plan(Oid, S, Pid) ->
@@ -76,10 +97,14 @@ order(Slug, B, R, Ip) ->
                 true ->
                     Name = limit(maps:get(<<"customer_name">>, B, <<>>), 80),
                     Contact = limit(maps:get(<<"customer_contact">>, B, <<>>), 120),
-                    Price = price_cents(Oid, Pid),
+                    {Price, CreditMode, CC} = price_of(Oid, Pid),
                     case Price > 0 andalso np_pix:enabled(Oid)
                          andalso maps:get(<<"pix_hold">>, np_pix:config(Oid), true) of
-                        true -> pix_order(Slug, Oid, Pid, Price, Name, Contact, Ip, R);
+                        true ->
+                            case not CreditMode orelse stock_ok(Oid, CC) of
+                                true -> pix_order(Slug, Oid, Pid, Price, Name, Contact, Ip, R);
+                                false -> np_util:err(R, 503, <<"Este vendedor está sem estoque de acessos agora — fale com ele">>)
+                            end;
                         false -> direct_order(Slug, Oid, S, Pid, Name, Contact, Ip, B, R)
                     end
             end
@@ -226,9 +251,10 @@ admin(<<"POST">>, [<<"settings">>], Req, U) ->
     Msg = np_util:bin(maps:get(<<"message">>, B, <<>>)),
     Plans = plans(maps:get(<<"plan_ids">>, B, [])),
     Color = color(maps:get(<<"brand_color">>, B, <<>>)),
-    case np_db:q("INSERT INTO store_settings(owner_id, enabled, slug, name, logo, message, plan_ids, brand_color) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) "
-                 "ON CONFLICT (owner_id) DO UPDATE SET enabled = $2, slug = $3, name = $4, logo = $5, message = $6, plan_ids = $7, brand_color = $8",
-                 [O, Enabled, Slug, Name, Logo, Msg, Plans, Color]) of
+    CP = credit_price(maps:get(<<"credit_price_cents">>, B, 0)),
+    case np_db:q("INSERT INTO store_settings(owner_id, enabled, slug, name, logo, message, plan_ids, brand_color, credit_price_cents) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) "
+                 "ON CONFLICT (owner_id) DO UPDATE SET enabled = $2, slug = $3, name = $4, logo = $5, message = $6, plan_ids = $7, brand_color = $8, credit_price_cents = $9",
+                 [O, Enabled, Slug, Name, Logo, Msg, Plans, Color, CP]) of
         ok ->
             np_log:act(U, np_util:ip(R), <<"update">>, <<"store_settings">>, O, #{<<"slug">> => Slug}),
             np_util:ok(R, #{<<"store">> => store_of(O)});
@@ -358,6 +384,14 @@ fulfill(OrderId) ->
                     _ = np_db:q("UPDATE store_orders SET status = 'cancelled' WHERE id = $1", [OrderId]),
                     np_log:act(system, <<"pix">>, <<"fulfill_rejected">>, <<"store_order">>, OrderId, #{reason => <<"plan removed from the store">>});
                 true ->
+                    {_P, CreditMode, CC} = price_of(Oid, Pid),
+                    case CreditMode andalso not stock_ok(Oid, CC) of
+                        true ->
+                            _ = np_db:q("UPDATE store_orders SET status = 'cancelled' WHERE id = $1", [OrderId]),
+                            np_log:act(system, <<"pix">>, <<"fulfill_out_of_stock">>, <<"store_order">>, OrderId,
+                                       #{detail => <<"pagamento recebido sem estoque de créditos — repasse o acesso ou devolva">>}),
+                            notify_out_of_stock(Oid, maps:get(<<"customer_name">>, O, <<>>));
+                        false ->
                     Owner = owner_user(Oid),
                     G = (np_reseller:grp(Owner))#{<<"package_ids">> => lists:usort([Pid | PlanIds])},
                     Name = maps:get(<<"customer_name">>, O, <<>>),
@@ -375,13 +409,30 @@ fulfill(OrderId) ->
                         {error, E} ->
                             np_log:act(system, <<"pix">>, <<"fulfill_failed">>, <<"store_order">>, OrderId, #{error => np_util:bin(io_lib:format("~p", [E]))})
                     end
+                    end
             end
     end.
+
+%% pagamento caiu e o dono está sem créditos: avisa com força total no Telegram
+notify_out_of_stock(_Oid, Customer) ->
+    spawn(fun() ->
+              try
+                  C = np_telegram:config(),
+                  case np_telegram:ready(C) of
+                      true ->
+                          Html = <<"<b>🚨 Venda paga sem estoque</b>\nCliente <b>", Customer/binary, "</b> pagou o Pix, mas seu saldo de créditos não cobre o pacote.\n"
+                                   "Credite o saldo (ou devolva o pagamento) e crie a linha — veja em Loja → Pedidos.">>,
+                          np_telegram:deliver(C, Html, <<"store_order">>);
+                      false -> ok
+                  end
+              catch _:_ -> ok
+              end
+          end).
 
 %% ---- helpers ----
 
 enabled_store(Slug) when is_binary(Slug), byte_size(Slug) > 0 ->
-    np_db:row("SELECT owner_id, enabled, slug, name, logo, message, plan_ids, brand_color FROM store_settings WHERE slug = $1 AND enabled", [Slug]);
+    np_db:row("SELECT owner_id, enabled, slug, name, logo, message, plan_ids, brand_color, credit_price_cents FROM store_settings WHERE slug = $1 AND enabled", [Slug]);
 enabled_store(_) -> undefined.
 
 store_name(S) ->
@@ -397,6 +448,13 @@ owner_user(Id) ->
 
 plans(L) when is_list(L) -> [np_util:int(P, 0) || P <- L];
 plans(_) -> [].
+
+%% valor do crédito em centavos (0 = desligado; sem preço próprio, o pacote sai por credit_cost × valor)
+credit_price(V) ->
+    case np_util:int(V, 0) of
+        N when is_integer(N), N >= 0, N =< 10000000 -> N;
+        _ -> 0
+    end.
 
 %% cor da marca (white-label): só aceita #RGB ou #RRGGBB — nada de HTML livre
 color(V) ->
@@ -470,7 +528,7 @@ coupon_code(C) when is_binary(C) ->
 coupon_code(_) -> <<>>.
 
 store_of(O) ->
-    case np_db:row("SELECT owner_id, enabled, slug, name, logo, message, plan_ids, brand_color FROM store_settings WHERE owner_id = $1", [O]) of
+    case np_db:row("SELECT owner_id, enabled, slug, name, logo, message, plan_ids, brand_color, credit_price_cents FROM store_settings WHERE owner_id = $1", [O]) of
         undefined -> #{<<"owner_id">> => O, <<"enabled">> => false, <<"slug">> => <<>>, <<"name">> => <<>>, <<"logo">> => <<>>, <<"message">> => <<>>, <<"plan_ids">> => []};
         S -> S
     end.

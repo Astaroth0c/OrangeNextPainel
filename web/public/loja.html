@@ -237,12 +237,12 @@
       var d = document.createElement("div"); d.className = "plan";
       d.innerHTML = "<h2>" + esc(p.name) + "</h2>" +
         "<div class='meta'>⏱ " + esc(dur(p.duration_days)) + "<br>📺 " + n + " " + (n > 1 ? T.screens : T.screen) + " " + T.screensAt + "</div>" +
-        "<div class='price'>" + esc(p.credit_cost) + " <small>" + T.credits + "</small></div>" +
+        "<div class='price'>" + priceOf(p) + "</div>" +
         "<button class='btn' data-i='" + i + "' title='" + T.buy + "'>" + T.buy + "</button>";
       g.appendChild(d);
     });
     var rs = $("r-plan");
-    state.plans.forEach(function (p) { var o = document.createElement("option"); o.value = p.id; o.textContent = p.name + " · " + dur(p.duration_days) + " · " + p.credit_cost + " " + T.credits; rs.appendChild(o); });
+    state.plans.forEach(function (p) { var o = document.createElement("option"); o.value = p.id; o.textContent = p.name + " · " + dur(p.duration_days) + " · " + (p.price_cents && Number(p.price_cents) > 0 ? brl(p.price_cents) : p.credit_cost + " " + T.credits); rs.appendChild(o); });
     g.addEventListener("click", function (e) {
       var b = e.target.closest("button[data-i]"); if (!b) return;
       openOrder(state.plans[Number(b.getAttribute("data-i"))]);
@@ -251,11 +251,16 @@
 
   function fallbackLogo() { $("logo").innerHTML = "<div class='logo-fallback'>🍊</div>"; }
 
+  function brl(c) { return "R$ " + (Number(c) / 100).toFixed(2).replace(".", ","); }
+  function priceOf(p) {
+    if (p.price_cents && Number(p.price_cents) > 0) return brl(p.price_cents) + " <small>Pix</small>";
+    return esc(p.credit_cost) + " <small>" + T.credits + "</small>";
+  }
   function openOrder(p, trial) {
     state.plan = p; state.mode = trial ? "trial" : "order";
     $("order-title").textContent = trial ? T.trialBtn : T.buy + ": " + p.name;
     $("order-sub").textContent = trial ? (lang === "es" ? (p.trial_hours || 24) + " h gratis" : (p.trial_hours || 24) + " h grátis")
-                                       : dur(p.duration_days) + " · " + (Number(p.max_connections) || 1) + " " + T.screensAt + " · " + p.credit_cost + " " + T.credits;
+                                       : dur(p.duration_days) + " · " + (Number(p.max_connections) || 1) + " " + T.screensAt + " · " + priceOf(p);
     $("coupon-field").style.display = trial ? "none" : "";
     $("f-name").value = ""; $("f-contact").value = ""; $("f-coupon").value = ""; $("order-err").style.display = "none";
     $("order-send").textContent = trial ? T.trialBtn : T.confirm;

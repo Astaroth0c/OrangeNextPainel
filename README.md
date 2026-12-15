@@ -35,6 +35,11 @@ sem mudança, e pode **importar um painel XC_VM / XUI.one** (banco ou arquivo de
   (PWA)** com favoritos e "continuar assistindo", **guia com catch-up** no player e **white-label** (cor da
   marca na loja/renovação/player). Veja o [CHANGELOG](CHANGELOG.md).
 
+- **Novo na 1.4.2** — **Venda por crédito**: defina o valor do crédito em reais e os pacotes da
+  vitrine saem por `créditos × valor` pagos no seu Pix; ao confirmar, a linha é criada debitando do
+  seu estoque de créditos — e a nova **Tela de pacotes** (QR Code com o link da loja) manda o
+  cliente comprar sozinho pelo WhatsApp/Telegram. Veja o [CHANGELOG](CHANGELOG.md).
+
 ## Arquitetura
 
 | Parte | Linguagem | Papel |
