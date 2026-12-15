@@ -22,7 +22,7 @@
     <<"lb_partition_tolerance_h">> => {0, 720}, <<"restart_warn">> => {1, 100000},
     <<"online_colour_hours">> => {1, 48}, <<"online_yellow">> => {1, 100000}, <<"online_orange">> => {1, 100000},
     <<"stream_mem_limit_mb">> => {0, 1048576}, <<"logo_max_cores">> => {1, 16}, <<"logo_max_height">> => {144, 1080},
-    <<"logo_cpu_stop_pct">> => {10, 100}}).
+    <<"logo_cpu_stop_pct">> => {10, 100}, <<"autorenew_days">> => {1, 30}}).
 
 -define(CHOICES, #{<<"split_by">> => [<<"conn">>, <<"maxclients">>, <<"guar_band">>, <<"band">>], <<"mag_container">> => [<<"ts">>, <<"m3u8">>],
                    <<"api_container">> => [<<"ts">>, <<"m3u8">>], <<"channel_order">> => [<<"manual">>, <<"bouquet">>],

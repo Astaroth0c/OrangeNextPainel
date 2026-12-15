@@ -131,7 +131,8 @@ license_ok(Tok) when byte_size(Tok) >= 20 ->
     end;
 license_ok(_) -> false.
 
-do_proxy(R, Server, User, Pass, Action) -> do_proxy(R, Server, User, Pass, Action, <<>>);
+do_proxy(R, Server, User, Pass, Action) -> do_proxy(R, Server, User, Pass, Action, <<>>).
+
 do_proxy(R, Server, User, Pass, Action, Extra) ->
     Base = binary_to_list(strip_slash(Server)),
     Url = Base ++ "/player_api.php?username=" ++ binary_to_list(qs(User)) ++

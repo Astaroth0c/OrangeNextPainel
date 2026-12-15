@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BadgeCheck, CreditCard, Landmark, ListChecks, Package, QrCode, Trash2, Wallet } from "lucide-react";
+import { BadgeCheck, CreditCard, Landmark, ListChecks, Package, QrCode, RefreshCw, Trash2, Wallet } from "lucide-react";
 import { api, fmt } from "../api";
 import { useAuth } from "../App";
 import { Button, Card, CopyBtn, Field, IconBtn, Input, PageHead, Select, Tabs, Tip, Toggle, useToast } from "../ui";
@@ -17,6 +17,7 @@ export default function Payments() {
   const [charges, setCharges] = useState([]);
   const [packs, setPacks] = useState([]);
   const [purchases, setPurchases] = useState([]);
+  const [renews, setRens] = useState([]);
   const [packForm, setPackForm] = useState({ name: "", credits: "", price: "" });
   const toast = useToast();
   const isAdmin = user?.role === "admin";
@@ -26,6 +27,7 @@ export default function Payments() {
     api(`${apiBase}/payments/charges`).then(setCharges).catch(() => {});
     api(`${apiBase}/packs/packs`).then(setPacks).catch(() => {});
     api(`${apiBase}/packs/purchases`).then(setPurchases).catch(() => {});
+    api(`${apiBase}/renew`).then(setRens).catch(() => {});
   };
   useEffect(load, [apiBase]);
 
@@ -50,7 +52,7 @@ export default function Payments() {
         desc="Receba por Pix na sua loja e venda pacotes de créditos aos seus revendedores. Escolha o gateway, configure e acompanhe as cobranças."
         actions={<Button icon={BadgeCheck} onClick={save} data-testid="pay-save">Salvar</Button>} />
 
-      <Tabs tabs={[["pix", "Pix"], ["packs", "Pacotes de créditos"], ["purchases", "Compras"]]} value={tab} onChange={setTab} testid="pay-tabs" />
+      <Tabs tabs={[["pix", "Pix"], ["renew", "Renovação"], ["packs", "Pacotes de créditos"], ["purchases", "Compras"]]} value={tab} onChange={setTab} testid="pay-tabs" />
 
       {tab === "pix" && cfg && (
         <div className="grid lg:grid-cols-2 gap-4">
@@ -126,6 +128,8 @@ export default function Payments() {
         </div>
       )}
 
+      {tab === "renew" && <RenewTab apiBase={apiBase} rows={renews} isAdmin={isAdmin} reload={load} />}
+
       {tab === "packs" && (
         <div className="grid lg:grid-cols-2 gap-4">
           <Card className="space-y-3">
@@ -199,6 +203,69 @@ export default function Payments() {
         </Card>
       )}
     </div>
+  );
+}
+
+// Renovação automática via Pix (OrangeNextPainel 1.4.0): cobranças das linhas vencendo +
+// liga/desliga e dias de antecedência (só o admin muda as configurações globais)
+function RenewTab({ apiBase, rows, isAdmin, reload }) {
+  const toast = useToast();
+  const [on, setOn] = useState(null);
+  const [days, setDays] = useState(3);
+  useEffect(() => {
+    api("/settings").then((x) => { setOn(x.autorenew_enabled !== false && x.autorenew_enabled !== "false"); setDays(x.autorenew_days ?? 3); }).catch(() => {});
+  }, []);
+  const saveCfg = async (v) => {
+    setOn(v);
+    try { await api("/settings", { method: "POST", body: { autorenew_enabled: v } }); toast(v ? "Renovação automática ligada" : "Renovação automática desligada"); } catch (e) { toast(e.message, "err"); }
+  };
+  const saveDays = async () => {
+    try { await api("/settings", { method: "POST", body: { autorenew_days: Number(days) } }); toast("Antecedência salva"); } catch (e) { toast(e.message, "err"); }
+  };
+  const confirm = async (id) => {
+    try { await api(`${apiBase}/renew/${id}/confirm`, { method: "POST", body: {} }); toast("Cobrança confirmada — linha renovada"); reload(); } catch (e) { toast(e.message, "err"); }
+  };
+  return (
+    <Card className="overflow-x-auto" data-testid="renew-tab">
+      <div className="flex items-center justify-between gap-4 mb-3 flex-wrap">
+        <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2"><RefreshCw className="w-4 h-4 text-orange-400" /> Renovação automática via Pix</h2>
+        {isAdmin && on !== null && (
+          <div className="flex items-center gap-3">
+            <Toggle checked={!!on} onChange={saveCfg} label="Ativa" testid="autorenew-toggle" />
+            <div className="flex items-center gap-1">
+              <Input type="number" min={1} max={30} value={days} onChange={(e) => setDays(e.target.value)} className="w-16 h-8 text-xs" data-testid="autorenew-days" />
+              <span className="text-xs text-slate-500">dias antes</span>
+              <Button variant="ghost" onClick={saveDays} className="h-8 text-xs px-2">Salvar</Button>
+            </div>
+          </div>
+        )}
+      </div>
+      <p className="text-xs text-slate-500 mb-3 leading-relaxed">
+        Linhas que vencem em breve recebem uma cobrança Pix pelo preço do próprio pacote
+        (aba Preços (Pix) da Loja) e o link público <b>/renovar/&lt;token&gt;</b> vai para o seu Telegram —
+        passe ao cliente: ele paga o QR e a linha estende sozinha, sem gastar seus créditos.
+      </p>
+      <table className="w-full text-sm" data-testid="renew-list">
+        <thead><tr className="text-left text-xs text-slate-500 border-b border-white/10">
+          <th className="py-2 pr-4 font-medium">Quando</th><th className="py-2 pr-4 font-medium">Linha</th>
+          <th className="py-2 pr-4 font-medium">Valor</th><th className="py-2 pr-4 font-medium">Status</th>
+          <th className="py-2 pr-4 font-medium">Link do cliente</th><th className="py-2 font-medium"></th>
+        </tr></thead>
+        <tbody>
+          {rows.length === 0 && <tr><td colSpan={6} className="py-6 text-center text-slate-500">Nenhuma cobrança de renovação ainda — aparece quando uma linha com preço definido chega aos {days} dias do vencimento.</td></tr>}
+          {rows.map((r) => (
+            <tr key={r.id} className="border-b border-white/5">
+              <td className="py-2 pr-4 text-slate-400 whitespace-nowrap">{fmt.dateTime(r.created_at)}</td>
+              <td className="py-2 pr-4 text-slate-200">{r.username || "—"}</td>
+              <td className="py-2 pr-4 text-orange-300 font-semibold">{brl(r.amount_cents)}</td>
+              <td className="py-2 pr-4">{statusChip(r.status)}</td>
+              <td className="py-2 pr-4">{r.token ? <CopyBtn text={`${window.location.origin}/renovar/${r.token}`} what="Link de renovação" /> : "—"}</td>
+              <td className="py-2">{r.status === "pending" && <Button variant="ghost" className="h-7 text-xs px-2" onClick={() => confirm(r.id)} data-testid={`renew-confirm-${r.id}`}>Confirmar</Button>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
   );
 }
 

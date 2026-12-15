@@ -1646,3 +1646,7 @@ CREATE TABLE IF NOT EXISTS audience_samples (
   top jsonb NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS audience_samples_idx ON audience_samples(taken_at DESC);
+
+-- OrangeNextPainel 1.4.0: configurações da renovação automática (Padrão: ligada, 3 dias)
+INSERT INTO settings(key, value) VALUES ('autorenew_enabled', 'true'), ('autorenew_days', '3')
+ON CONFLICT (key) DO NOTHING;
