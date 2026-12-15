@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.4.1
+
+### Fixed
+- **Release corrigida**: a tag v1.4.0 falhou na compilação (cláusulas de rota `/renovar` fora do
+  grupo de `route/2` e `do_proxy/5+/6` no np_player); esta versão traz o painel compilando e a
+  aba **Renovação** completa em Pagamentos (liga/desliga, dias de antecedência, cobranças com
+  link do cliente e confirmação manual), com as configurações `autorenew_*` validadas.
+
 ## 1.4.0
 
 ### Added
