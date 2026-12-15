@@ -3,6 +3,17 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.4.3
+
+### Added
+- **Apps (APK) do dono no /player**: publique os links de download dos seus próprios players
+  (APKs) em Pagamentos > Apps (APK) — nome, URL e observações — e eles aparecem na página
+  pública `/player`, na seção **“Nossos aplicativos”**, para o cliente baixar.
+
+### Changed
+- **Ferramentas Rápidas em português**: todas as ferramentas do menu (canais, filmes e séries,
+  linhas, MAG/Enigma2, anti-bloqueio, logs e geral) agora têm nome e descrição em pt-BR.
+
 ## 1.4.2
 
 ### Added

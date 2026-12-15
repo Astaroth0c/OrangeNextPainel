@@ -138,6 +138,11 @@
   </div>
 </div>
 
+<div id="apps-sec" style="display:none;max-width:900px;margin:16px auto 0;padding:0 16px">
+  <h3 style="font-size:14px;font-weight:600;color:#e2e8f0;margin:0 0 8px">Nossos aplicativos</h3>
+  <div id="apps-list" style="display:flex;flex-direction:column;gap:8px"></div>
+</div>
+
 <footer>
   <a href="https://github.com/Mightyjay396/nexpanel" target="_blank" rel="noopener">Powered by NexPanel</a>
 </footer>
@@ -414,6 +419,20 @@
     var x = JSON.parse(sessionStorage.getItem("np-ext") || "null");
     if (x) { state.ext = x; setTab("ext"); $("ext-login").style.display = "none"; loadLists(x); }
   } catch (e) {}
+
+  // ---------- apps do dono (APKs) ----------
+  api("/api/player/apps").then(function (j) {
+    var apps = Array.isArray(j) ? j : [];
+    if (!apps.length) return;
+    $("apps-sec").style.display = "";
+    $("apps-list").innerHTML = apps.map(function (a) {
+      return "<div style='display:flex;align-items:center;gap:10px;padding:10px 12px;border:1px solid rgba(255,255,255,.08);border-radius:8px;background:rgba(255,255,255,.03)'>"
+        + "<div style='flex:1;min-width:0'><div style='font-size:13px;font-weight:600;color:#e2e8f0'>" + esc(a.name) + "</div>"
+        + (a.notes ? "<div style='font-size:11px;color:#94a3b8;margin-top:2px'>" + esc(a.notes) + "</div>" : "") + "</div>"
+        + "<a href='" + esc(a.url) + "' target='_blank' rel='noopener' style='flex-shrink:0;font-size:12px;font-weight:600;color:#fb923c;text-decoration:none;border:1px solid rgba(251,146,60,.4);border-radius:6px;padding:6px 12px'>Baixar</a>"
+        + "</div>";
+    }).join("");
+  }).catch(function () {});
 })();
 </script>
 </body>

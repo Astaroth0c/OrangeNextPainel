@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BadgeCheck, CreditCard, Landmark, ListChecks, Package, QrCode, RefreshCw, Trash2, Wallet } from "lucide-react";
+import { BadgeCheck, CreditCard, Landmark, ListChecks, Package, QrCode, RefreshCw, Smartphone, Trash2, Wallet } from "lucide-react";
 import { api, fmt } from "../api";
 import { useAuth } from "../App";
 import { Button, Card, CopyBtn, Field, IconBtn, Input, PageHead, Select, Tabs, Tip, Toggle, useToast } from "../ui";
@@ -18,6 +18,8 @@ export default function Payments() {
   const [packs, setPacks] = useState([]);
   const [purchases, setPurchases] = useState([]);
   const [renews, setRens] = useState([]);
+  const [apps, setApps] = useState([]);
+  const [appForm, setAppForm] = useState({ name: "", url: "", notes: "" });
   const [packForm, setPackForm] = useState({ name: "", credits: "", price: "" });
   const toast = useToast();
   const isAdmin = user?.role === "admin";
@@ -28,6 +30,7 @@ export default function Payments() {
     api(`${apiBase}/packs/packs`).then(setPacks).catch(() => {});
     api(`${apiBase}/packs/purchases`).then(setPurchases).catch(() => {});
     api(`${apiBase}/renew`).then(setRens).catch(() => {});
+    if (isAdmin) api("/admin/player/apps").then(setApps).catch(() => {});
   };
   useEffect(load, [apiBase]);
 
@@ -52,7 +55,7 @@ export default function Payments() {
         desc="Receba por Pix na sua loja e venda pacotes de créditos aos seus revendedores. Escolha o gateway, configure e acompanhe as cobranças."
         actions={<Button icon={BadgeCheck} onClick={save} data-testid="pay-save">Salvar</Button>} />
 
-      <Tabs tabs={[["pix", "Pix"], ["renew", "Renovação"], ["packs", "Pacotes de créditos"], ["purchases", "Compras"]]} value={tab} onChange={setTab} testid="pay-tabs" />
+      <Tabs tabs={[["pix", "Pix"], ["renew", "Renovação"], ["packs", "Pacotes de créditos"], ["purchases", "Compras"], ...(isAdmin ? [["apps", "Apps (APK)"]] : [])]} value={tab} onChange={setTab} testid="pay-tabs" />
 
       {tab === "pix" && cfg && (
         <div className="grid lg:grid-cols-2 gap-4">
@@ -130,6 +133,8 @@ export default function Payments() {
 
       {tab === "renew" && <RenewTab apiBase={apiBase} rows={renews} isAdmin={isAdmin} reload={load} />}
 
+      {tab === "apps" && <AppsTab apps={apps} form={appForm} setForm={setAppForm} reload={load} />}
+
       {tab === "packs" && (
         <div className="grid lg:grid-cols-2 gap-4">
           <Card className="space-y-3">
@@ -202,6 +207,55 @@ export default function Payments() {
           </table>
         </Card>
       )}
+    </div>
+  );
+}
+
+// Apps (APK) do dono (OrangeNextPainel 1.4.3): links de download dos players próprios,
+// publicados na página pública /player para o cliente baixar
+function AppsTab({ apps, form, setForm, reload }) {
+  const toast = useToast();
+  const add = async () => {
+    try {
+      await api("/admin/player/apps", { method: "POST", body: form });
+      setForm({ name: "", url: "", notes: "" });
+      toast("App publicado no /player");
+      reload();
+    } catch (e) { toast(e.message); }
+  };
+  return (
+    <div className="grid lg:grid-cols-2 gap-4">
+      <Card className="space-y-3">
+        <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2"><Smartphone className="w-4 h-4 text-orange-400" /> Publicar app
+          <Tip text="Links de download dos seus players (APKs). Aparecem na página pública /player, na seção “Nossos aplicativos”, para o cliente baixar." />
+        </h2>
+        <Field label="Nome"><Input value={form.name} onChange={(e) => setForm((o) => ({ ...o, name: e.target.value }))} placeholder="Ex.: Orange Player Android" data-testid="app-name" /></Field>
+        <Field label="Link de download" tip="URL direta do APK ou da página de download.">
+          <Input value={form.url} onChange={(e) => setForm((o) => ({ ...o, url: e.target.value }))} placeholder="https://…" data-testid="app-url" />
+        </Field>
+        <Field label="Observações (opcional)"><Input value={form.notes} onChange={(e) => setForm((o) => ({ ...o, notes: e.target.value }))} placeholder="Ex.: Android 7+, versão 2.1" data-testid="app-notes" /></Field>
+        <Button icon={Smartphone} onClick={add} data-testid="app-add">Publicar</Button>
+      </Card>
+      <Card className="overflow-x-auto">
+        <h2 className="text-sm font-semibold text-slate-200 mb-2">Apps publicados</h2>
+        <table className="w-full text-sm" data-testid="app-list">
+          <thead><tr className="text-left text-xs text-slate-500 border-b border-white/10">
+            <th className="py-2 pr-4 font-medium">Nome</th><th className="py-2 pr-4 font-medium">Link</th>
+            <th className="py-2 pr-4 font-medium">Observações</th><th className="py-2 font-medium"></th>
+          </tr></thead>
+          <tbody>
+            {apps.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-slate-500">Nenhum app publicado ainda.</td></tr>}
+            {apps.map((a) => (
+              <tr key={a.id} className="border-b border-white/5">
+                <td className="py-2 pr-4 text-slate-200">{a.name || "—"}</td>
+                <td className="py-2 pr-4 max-w-[220px] truncate text-slate-400"><a href={a.url} target="_blank" rel="noopener noreferrer" className="hover:text-orange-300">{a.url}</a></td>
+                <td className="py-2 pr-4 text-slate-400">{a.notes || "—"}</td>
+                <td className="py-2 text-right"><IconBtn icon={Trash2} title="Remover este app" data-testid={`app-del-${a.id}`} onClick={async () => { try { await api(`/admin/player/apps/${a.id}`, { method: "DELETE" }); reload(); } catch (e) { toast(e.message); } }} /></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Card>
     </div>
   );
 }

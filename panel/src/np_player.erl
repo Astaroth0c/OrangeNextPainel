@@ -17,6 +17,36 @@ admin(<<"GET">>, [<<"licenses">>], Req, _U) ->
     {ok, J} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.id DESC), '[]') FROM (SELECT id, token, kind, browser_hash, "
                          "amount_cents, expires_at, status, created_at FROM player_licenses LIMIT 200) x", []),
     np_util:ok(Req, J);
+admin(<<"GET">>, [<<"apps">>], Req, _U) ->
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.sort, x.id), '[]') FROM (SELECT id, name, url, notes, sort FROM player_apps LIMIT 200) x", []),
+    np_util:ok(Req, J);
+admin(<<"POST">>, [<<"apps">>], Req, U) ->
+    B = np_util:body(Req),
+    Name = np_util:bin(maps:get(<<"name">>, B, <<>>)),
+    Url = np_util:bin(maps:get(<<"url">>, B, <<>>)),
+    Notes = np_util:bin(maps:get(<<"notes">>, B, <<>>)),
+    Sort = np_util:si(maps:get(<<"sort">>, B, 0), 0),
+    case {byte_size(Name) > 0, valid_url(Url)} of
+        {true, true} ->
+            case admin_id() of
+                undefined -> np_util:err(Req, 400, <<"Painel sem administrador">>);
+                Oid ->
+                    case np_db:q("INSERT INTO player_apps(owner_id, name, url, notes, sort) VALUES ($1,$2,$3,$4,$5)",
+                                 [Oid, Name, Url, Notes, Sort]) of
+                        ok -> np_log:act(U, np_util:ip(Req), <<"create">>, <<"player_apps">>, 0, #{<<"name">> => Name}),
+                              np_util:ok(Req, #{<<"ok">> => true});
+                        E -> np_api:db_error(Req, E)
+                    end
+            end;
+        {false, _} -> np_util:err(Req, 400, <<"Informe o nome do app">>);
+        {_, false} -> np_util:err(Req, 400, <<"URL inválida (use http:// ou https://)">>)
+    end;
+admin(<<"DELETE">>, [<<"apps">>, Id], Req, U) ->
+    I = np_util:int(Id, 0),
+    case np_db:q("DELETE FROM player_apps WHERE id = $1", [I]) of
+        ok -> np_log:act(U, np_util:ip(Req), <<"delete">>, <<"player_apps">>, I, #{}), np_util:ok(Req, #{<<"ok">> => true});
+        E -> np_api:db_error(Req, E)
+    end;
 admin(<<"DELETE">>, [<<"licenses">>, Id], Req, U) ->
     I = np_util:int(Id, 0),
     case np_db:q("DELETE FROM player_licenses WHERE id = $1", [I]) of
@@ -37,6 +67,9 @@ public(<<"GET">>, [<<"license">>, Tok, <<"status">>], Req) ->
         undefined -> np_util:err(Req, 404, <<"License not found">>);
         L -> np_util:ok(Req, L)
     end;
+public(<<"GET">>, [<<"apps">>], Req) ->
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.sort, x.id), '[]') FROM (SELECT name, url, notes FROM player_apps LIMIT 50) x", []),
+    np_util:ok(Req, J);
 public(<<"POST">>, [<<"ext">>, <<"call">>], Req) ->
     ext_call(Req);
 public(_, _, Req) -> np_util:err(Req, 404, <<"Not found">>).
@@ -225,6 +258,13 @@ admin_id() ->
         null -> undefined;
         V when is_integer(V) -> V;
         _ -> undefined
+    end.
+
+valid_url(Url) ->
+    case Url of
+        <<"http://", _/binary>> -> true;
+        <<"https://", _/binary>> -> true;
+        _ -> false
     end.
 
 bh(Req) ->

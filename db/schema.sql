@@ -1655,3 +1655,14 @@ ON CONFLICT (key) DO NOTHING;
 -- pacote sem preço próprio sai por (custo em créditos × valor do crédito) e a venda
 -- debita o crédito do saldo do dono (estoque de acessos que ele comprou)
 ALTER TABLE store_settings ADD COLUMN IF NOT EXISTS credit_price_cents bigint NOT NULL DEFAULT 0;
+
+-- OrangeNextPainel 1.4.3: aplicativos do dono (APKs próprios) publicados no /player
+CREATE TABLE IF NOT EXISTS player_apps (
+  id bigserial PRIMARY KEY,
+  owner_id bigint NOT NULL,
+  name text NOT NULL DEFAULT '',
+  url text NOT NULL DEFAULT '',
+  notes text NOT NULL DEFAULT '',
+  sort int NOT NULL DEFAULT 0,
+  created_at timestamptz NOT NULL DEFAULT now()
+);

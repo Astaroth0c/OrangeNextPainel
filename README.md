@@ -40,6 +40,9 @@ sem mudança, e pode **importar um painel XC_VM / XUI.one** (banco ou arquivo de
   seu estoque de créditos — e a nova **Tela de pacotes** (QR Code com o link da loja) manda o
   cliente comprar sozinho pelo WhatsApp/Telegram. Veja o [CHANGELOG](CHANGELOG.md).
 
+- **Novo na 1.4.3** — **Apps (APK) do dono** publicados no `/player` (seção “Nossos aplicativos”)
+  e **Ferramentas Rápidas traduzidas para o português**. Veja o [CHANGELOG](CHANGELOG.md).
+
 ## Arquitetura
 
 | Parte | Linguagem | Papel |
