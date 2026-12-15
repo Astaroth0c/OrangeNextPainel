@@ -139,6 +139,8 @@ handle(<<"GET">>, [<<"lines">>, Id], Req, U) when Id =/= <<"bulk">> ->
         E -> np_api:db_error(Req, E)
     end;
 handle(M, [<<"store">> | Rest], Req, U) -> np_store:admin(M, Rest, Req, U);
+handle(M, [<<"payments">> | Rest], Req, U) -> np_pix:admin(M, Rest, Req, U);
+handle(M, [<<"packs">> | Rest], Req, U) -> np_credits:admin(M, Rest, Req, U);
 handle(<<"POST">>, [<<"lines">>], Req, U) ->
     {B, R} = np_util:body(Req),
     case create_line(U, grp(U), B) of

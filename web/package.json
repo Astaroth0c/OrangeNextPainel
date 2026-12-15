@@ -5,11 +5,13 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build"
+    "build": "vite build && mkdir -p dist/player-assets && cp node_modules/hls.js/dist/hls.light.min.js dist/player-assets/hls.min.js && cp node_modules/mpegts.js/dist/mpegts.js dist/player-assets/mpegts.js && cp node_modules/qrcode-generator/qrcode.js dist/player-assets/qrcode.js"
   },
   "dependencies": {
     "hls.js": "^1.7.4",
     "lucide-react": "^1.83.0",
+    "mpegts.js": "^1.8.0",
+    "qrcode-generator": "^1.4.4",
     "react": "19",
     "react-dom": "19",
     "react-router-dom": "7"

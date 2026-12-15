@@ -139,10 +139,22 @@
   </div>
 </div>
 
+<div class="modal-bg" id="pix-bg">
+  <div class="modal" role="dialog" aria-modal="true">
+    <h3 id="pix-title">Pague com Pix para liberar</h3>
+    <p class="sub" id="pix-note">Escaneie o QR Code ou copie o código Pix. A liberação é automática assim que o pagamento for confirmado.</p>
+    <div id="pix-img" style="text-align:center; margin:10px 0"></div>
+    <textarea id="pix-copy" readonly rows="3" onclick="this.select()" style="width:100%; background:#0d1320; border:1px solid var(--line); color:var(--txt); border-radius:10px; padding:10px; font-size:11px; font-family:ui-monospace,monospace; word-break:break-all"></textarea>
+    <p id="pix-wait" style="color:var(--orange); font-size:13px; margin-top:10px"></p>
+    <button class="btn" style="width:100%; margin-top:12px" id="pix-close">Fechar</button>
+  </div>
+</div>
+
 <footer>
   Loja OrangeNextPainel · <a href="https://github.com/Mightyjay396/nexpanel" target="_blank" rel="noopener">Powered by NexPanel</a>
 </footer>
 
+<script src="/player-assets/qrcode.js"></script>
 <script>
 (function () {
   var m = location.pathname.match(/\/loja\/([^\/]+)/);
@@ -156,6 +168,9 @@
       yourName: "Seu nome", contact: "WhatsApp ou e-mail", coupon: "Cupom de desconto (opcional)", cancel: "Cancelar", confirm: "Confirmar pedido",
       sending: "Enviando…", created: "Pedido criado!", trialCreated: "Teste criado!", keep: "Guarde seus dados de acesso:", user: "Usuário", pass: "Senha", addr: "Endereço", copy: "Copiar", copied: "Copiado!", close: "Fechar",
       orderFail: "Não foi possível criar o pedido. Tente novamente.", connFail: "Falha de conexão. Tente novamente.",
+      pixTitle: "Pague com Pix para liberar", pixNote: "Escaneie o QR Code ou copie o código Pix. A liberação é automática assim que o pagamento for confirmado.",
+      pixWait: "Aguardando pagamento…", pixOk: "Pagamento confirmado! Aqui estão seus dados de acesso:", pixFail: "A cobrança expirou ou não foi encontrada.",
+      pixClose: "Fechar", pixCopied: "Copiado!",
       renewTitle: "Renovar acesso", renewSub: "Informe os dados da sua conta e escolha por quanto tempo quer renovar.", renewUser: "Usuário", renewPass: "Senha",
       renewPlan: "Plano da renovação", renewSend: "Renovar", renewOk: "Acesso renovado com sucesso!", renewFail: "Não foi possível renovar. Confira os dados e tente de novo.",
       screensAt: "tela(s) ao mesmo tempo" },
@@ -165,6 +180,9 @@
       yourName: "Tu nombre", contact: "WhatsApp o e-mail", coupon: "Cupón de descuento (opcional)", cancel: "Cancelar", confirm: "Confirmar pedido",
       sending: "Enviando…", created: "¡Pedido creado!", trialCreated: "¡Prueba creada!", keep: "Guarda tus datos de acceso:", user: "Usuario", pass: "Contraseña", addr: "Dirección", copy: "Copiar", copied: "¡Copiado!", close: "Cerrar",
       orderFail: "No se pudo crear el pedido. Inténtalo de nuevo.", connFail: "Fallo de conexión. Inténtalo de nuevo.",
+      pixTitle: "Paga con Pix para activar", pixNote: "Escanea el QR o copia el código Pix. La activación es automática cuando se confirma el pago.",
+      pixWait: "Esperando el pago…", pixOk: "¡Pago confirmado! Aquí están tus datos de acceso:", pixFail: "La cobranza expiró o no se encontró.",
+      pixClose: "Cerrar", pixCopied: "¡Copiado!",
       renewTitle: "Renovar acceso", renewSub: "Introduce los datos de tu cuenta y elige por cuánto tiempo quieres renovar.", renewUser: "Usuario", renewPass: "Contraseña",
       renewPlan: "Plan de la renovación", renewSend: "Renovar", renewOk: "¡Acceso renovado con éxito!", renewFail: "No se pudo renovar. Revisa los datos e inténtalo de nuevo.",
       screensAt: "pantalla(s) al mismo tiempo" }
@@ -186,6 +204,8 @@
     $("order-close").textContent = T.close;
     $("renew-cancel").textContent = T.cancel; $("renew-send").textContent = T.renewSend;
     $("renew-close").textContent = T.close;
+    $("pix-title").textContent = T.pixTitle; $("pix-note").textContent = T.pixNote;
+    $("pix-wait").textContent = T.pixWait; $("pix-close").textContent = T.pixClose;
     var labels = [["f-name", T.yourName], ["f-contact", T.contact], ["f-coupon", T.coupon], ["r-user", T.renewUser], ["r-pass", T.renewPass], ["r-plan", T.renewPlan]];
     labels.forEach(function (x) { var l = document.querySelector("label[for='" + x[0] + "']"); if (l) l.textContent = x[1]; });
     $("f-name").placeholder = lang === "es" ? "Ej.: Juan Pérez" : "Ex.: João da Silva";
@@ -258,6 +278,7 @@
       btn.disabled = false; btn.textContent = state.mode === "trial" ? T.trialBtn : T.confirm;
       if (!res.ok) { $("order-err").textContent = (res.j && res.j.error) || T.orderFail; $("order-err").style.display = ""; return; }
       var l = res.j || {};
+      if (l.pix) { btnPix(l); return; }
       $("c-user").textContent = l.username || "—"; $("c-pass").textContent = l.password || "—";
       var base = (l.public_url || location.origin).replace(/\/+$/, "");
       $("c-url").textContent = base; $("c-url-row").style.display = "";
@@ -296,6 +317,34 @@
       $("renew-form").style.display = "none"; $("renew-done").style.display = "";
     }).catch(function () { btn.disabled = false; btn.textContent = T.renewSend; $("renew-err").textContent = T.connFail; $("renew-err").style.display = ""; });
   };
+
+  function btnPix(j) {
+    var img = document.getElementById("pix-img"); img.innerHTML = "";
+    if (j.qr_base64) img.innerHTML = "<img src='data:image/png;base64," + j.qr_base64 + "' alt='QR Pix' style='max-width:240px;background:#fff;border-radius:8px;padding:8px' />";
+    else if (j.qr_payload && window.qrcode) { try { var qr = qrcode(0, "M"); qr.addData(j.qr_payload); qr.make(); img.innerHTML = qr.createImgTag(4, 8); } catch (e) {} }
+    document.getElementById("pix-copy").value = j.copy_paste || j.qr_payload || "";
+    document.getElementById("pix-wait").textContent = T.pixWait;
+    document.getElementById("pix-bg").classList.add("open");
+    var slug2 = slug, oid = j.order_id;
+    var t = setInterval(function () {
+      fetch("/api/store/" + encodeURIComponent(slug2) + "/order/" + encodeURIComponent(oid) + "/status").then(function (r) { return r.json().then(function (x) { return { ok: r.ok, j: x }; }); }).then(function (r) {
+        if (!r.ok) { clearInterval(t); return; }
+        if (r.j.status === "created") {
+          clearInterval(t);
+          document.getElementById("pix-wait").textContent = T.pixOk;
+          $("c-user").textContent = r.j.username || "—"; $("c-pass").textContent = r.j.password || "—";
+          $("c-url").textContent = (r.j.public_url || location.origin).replace(/\/+$/, ""); $("c-url-row").style.display = "";
+          document.getElementById("pix-bg").classList.remove("open");
+          $("done-title").textContent = T.created; $("done-sub").textContent = T.keep;
+          $("order-form").style.display = "none"; $("order-done").style.display = "";
+        } else if (r.j.status === "cancelled" || r.j.status === "expired") {
+          clearInterval(t);
+          document.getElementById("pix-wait").textContent = T.pixFail;
+        }
+      }).catch(function () {});
+    }, 3000);
+  }
+  document.getElementById("pix-close").onclick = function () { document.getElementById("pix-bg").classList.remove("open"); };
 
   document.addEventListener("click", function (e) {
     var b = e.target.closest("button[data-copy]"); if (!b) return;

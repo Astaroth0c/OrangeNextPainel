@@ -24,6 +24,10 @@ handle(<<"GET">>, [<<"api">>, <<"store">>, Slug], Req) -> np_store:public_get(Sl
 handle(<<"POST">>, [<<"api">>, <<"store">>, Slug, <<"order">>], Req) -> np_store:public_order(Slug, Req);
 handle(<<"POST">>, [<<"api">>, <<"store">>, Slug, <<"renew">>], Req) -> np_store:public_renew(Slug, Req);
 handle(<<"POST">>, [<<"api">>, <<"store">>, Slug, <<"trial">>], Req) -> np_store:public_trial(Slug, Req);
+handle(<<"GET">>, [<<"api">>, <<"store">>, Slug, <<"order">>, Id], Req) -> np_store:public_order_status(Slug, Id, Req);
+%% webhooks de pagamento (Pix) e player público — ver np_pix e np_player
+handle(<<"POST">>, [<<"api">>, <<"pix">>, <<"webhook">>, Token], Req) -> np_pix:webhook(Req, Token);
+handle(M, [<<"api">>, <<"player">> | Rest], Req) -> np_player:public(M, Rest, Req);
 handle(<<"GET">>, [<<"api">>, <<"info">>], Req) ->
     np_util:ok(Req, #{<<"service_name">> => np_db:setting(<<"service_name">>), <<"public_url">> => np_util:public_base(Req), <<"version">> => version()});
 handle(M, [<<"api">>, Area | Rest], Req) ->

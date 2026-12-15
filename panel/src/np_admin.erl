@@ -104,6 +104,9 @@ handle(M, [<<"telegram">> | Rest], Req, U) -> np_telegram:handle(M, Rest, Req, U
 handle(M, [<<"store">> | Rest], Req, U) -> np_store:admin(M, Rest, Req, U);
 handle(M, [<<"dns">> | Rest], Req, U) -> np_dns:handle(M, Rest, Req, U);
 handle(M, [<<"ddns">> | Rest], Req, U) -> np_ddns:handle(M, Rest, Req, U);
+handle(M, [<<"payments">> | Rest], Req, U) -> np_pix:admin(M, Rest, Req, U);
+handle(M, [<<"packs">> | Rest], Req, U) -> np_credits:admin(M, Rest, Req, U);
+handle(M, [<<"player">> | Rest], Req, U) -> np_player:admin(M, Rest, Req, U);
 handle(<<"GET">>, [<<"core">>], Req, _U) -> np_util:ok(Req, np_core:telemetry());
 handle(<<"POST">>, [<<"core">>, <<"rotate">>], Req, U) ->
     case np_core:rotate() of

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { BadgePercent, ExternalLink, Plus, RefreshCw, ShoppingCart, Store as StoreIcon, Trash2, TrendingUp } from "lucide-react";
+import { BadgePercent, Coins, ExternalLink, Plus, RefreshCw, ShoppingCart, Store as StoreIcon, Trash2, TrendingUp } from "lucide-react";
 import { api, fmt } from "../api";
 import { useAuth } from "../App";
 import { Button, Card, CopyBtn, Field, IconBtn, Input, PageHead, Tabs, Textarea, Tip, Toggle, useToast } from "../ui";
@@ -20,6 +20,8 @@ export default function Store() {
   const [report, setReport] = useState(null);
   const [coupons, setCoupons] = useState([]);
   const [coupon, setCoupon] = useState({ code: "", percent: "", max_uses: "" });
+  const [prices, setPrices] = useState([]);
+  const [priceForm, setPriceForm] = useState({ plan_id: "", price: "" });
   const [saving, setSaving] = useState(false);
   const toast = useToast();
   const load = () => {
@@ -28,6 +30,7 @@ export default function Store() {
     api(`${apiBase}/orders`).then(setOrders).catch(() => {});
     api(`${apiBase}/report`).then(setReport).catch(() => {});
     api(`${apiBase}/coupons`).then(setCoupons).catch(() => {});
+    api(`${apiBase}/prices`).then(setPrices).catch(() => {});
   };
   useEffect(load, [apiBase]);
   const set = (k, v) => setS((o) => ({ ...o, [k]: v }));
@@ -55,6 +58,7 @@ export default function Store() {
       setCoupon({ code: "", percent: "", max_uses: "" });
       toast("Cupom criado");
       api(`${apiBase}/coupons`).then(setCoupons).catch(() => {});
+    api(`${apiBase}/prices`).then(setPrices).catch(() => {});
     } catch (e) { toast(e.message); }
     setSaving(false);
   };
@@ -77,7 +81,7 @@ export default function Store() {
         <Button variant="primary" onClick={save} loading={saving} testid="store-save">Salvar</Button>
       </PageHead>
 
-      <Tabs tabs={[["settings", "Configuração"], ["orders", `Pedidos${orders.length ? ` (${orders.length})` : ""}`], ["report", "Resumo"], ["coupons", `Cupons${coupons.length ? ` (${coupons.length})` : ""}`]]} value={tab} onChange={setTab} testid="store-tabs" />
+      <Tabs tabs={[["settings", "Configuração"], ["prices", "Preços (Pix)"], ["orders", `Pedidos${orders.length ? ` (${orders.length})` : ""}`], ["report", "Resumo"], ["coupons", `Cupons${coupons.length ? ` (${coupons.length})` : ""}`]]} value={tab} onChange={setTab} testid="store-tabs" />
 
       {tab === "settings" && (
         <div className="grid lg:grid-cols-2 gap-4">
@@ -131,6 +135,48 @@ export default function Store() {
               ))}
             </div>
             <p className="text-xs text-slate-500">Dica: o preço exibido ao cliente é o custo do plano em créditos — cada pedido debita esses créditos da sua conta.</p>
+          </Card>
+        </div>
+      )}
+
+      {tab === "prices" && (
+        <div className="grid lg:grid-cols-2 gap-4">
+          <Card className="space-y-3">
+            <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
+              <Coins className="w-4 h-4 text-orange-400" /> Preço de venda por plano
+              <Tip text="Defina em reais (R$) o preço de cada plano da vitrine. Com o Pix configurado em Pagamentos, o cliente paga o QR e a linha é liberada automaticamente. Sem preço, a vitrine continua cobrando em créditos." />
+            </h2>
+            <Field label="Plano" tip="Escolha o pacote oferecido na loja que terá preço em reais.">
+              <select className="w-full bg-black/30 border border-white/10 rounded-md px-2.5 py-1.5 text-sm" value={priceForm.plan_id} onChange={(e) => setPriceForm((o) => ({ ...o, plan_id: e.target.value }))} data-testid="price-plan">
+                <option value="">Selecione o plano…</option>
+                {plans.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </Field>
+            <Field label="Preço (R$)" tip="Valor cobrado do cliente final, em reais. Ex.: 19.90">
+              <Input value={priceForm.price} onChange={(e) => setPriceForm((o) => ({ ...o, price: e.target.value }))} placeholder="19.90" data-testid="price-value" />
+            </Field>
+            <Button icon={Plus} onClick={async () => {
+              const cents = Math.round(parseFloat(String(priceForm.price).replace(",", ".")) * 100 || 0);
+              if (!priceForm.plan_id || cents <= 0) return toast("Escolha o plano e informe um preço maior que zero");
+              try { await api(`${apiBase}/prices`, { method: "POST", body: { plan_id: Number(priceForm.plan_id), price_cents: cents, active: true } }); setPriceForm({ plan_id: "", price: "" }); load(); } catch (e) { toast(e.message); }
+            }} data-testid="price-save">Definir preço</Button>
+          </Card>
+          <Card className="overflow-x-auto">
+            <table className="w-full text-sm" data-testid="price-list">
+              <thead><tr className="text-left text-xs text-slate-500 border-b border-white/10">
+                <th className="py-2 pr-4 font-medium">Plano</th><th className="py-2 pr-4 font-medium">Preço</th><th className="py-2 font-medium"></th>
+              </tr></thead>
+              <tbody>
+                {prices.length === 0 && <tr><td colSpan={3} className="py-6 text-center text-slate-500">Nenhum preço definido: a loja continua cobrando em créditos.</td></tr>}
+                {prices.map((p) => (
+                  <tr key={p.id} className="border-b border-white/5">
+                    <td className="py-2 pr-4 text-slate-200">{p.name}</td>
+                    <td className="py-2 pr-4 text-orange-300 font-semibold">{fmt.brl(p.price_cents)}</td>
+                    <td className="py-2 text-right"><IconBtn icon={Trash2} title="Remover este preço (o plano volta a cobrar em créditos)" data-testid={`price-del-${p.id}`} onClick={async () => { try { await api(`${apiBase}/prices/${p.id}`, { method: "DELETE" }); load(); } catch (e) { toast(e.message); } }} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </Card>
         </div>
       )}
@@ -224,6 +270,7 @@ export default function Store() {
                 <th className="py-2 pr-4 font-medium">Contato</th>
                 <th className="py-2 pr-4 font-medium">Plano</th>
                 <th className="py-2 pr-4 font-medium">Linha criada</th>
+                <th className="py-2 pr-4 font-medium">Status</th>
                 <th className="py-2 font-medium">Custo</th>
               </tr>
             </thead>
@@ -236,7 +283,8 @@ export default function Store() {
                   <td className="py-2 pr-4 text-slate-400">{o.customer_contact || "—"}</td>
                   <td className="py-2 pr-4 text-slate-200">{o.plan_name || "—"}</td>
                   <td className="py-2 pr-4 font-mono text-xs text-orange-300">{o.line_username || "—"}</td>
-                  <td className="py-2 text-slate-400">{fmt.credits(o.cost)} créditos</td>
+                  <td className="py-2 pr-4 text-xs">{o.status === "pending" ? <span className="text-amber-300">⏳ aguardando Pix</span> : o.status === "cancelled" ? <span className="text-rose-400">cancelado</span> : <span className="text-emerald-400">ok</span>}</td>
+                  <td className="py-2 text-slate-400">{o.amount_cents ? fmt.brl(o.amount_cents) : `${fmt.credits(o.cost)} créditos`}</td>
                 </tr>
               ))}
             </tbody>

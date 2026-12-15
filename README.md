@@ -24,6 +24,11 @@ sem mudança, e pode **importar um painel XC_VM / XUI.one** (banco ou arquivo de
 - **Novo na 1.2.0** — DNS manager + DNS dinâmico (Cloudflare), saúde e rotação de chave do núcleo, Telegram,
   relatório financeiro e cupons da loja, teste grátis e renovação na vitrine (pt-BR/ES), Docker all-in-one,
   backup enviado por Telegram/S3 e página pública `/status`. Veja o [CHANGELOG](CHANGELOG.md).
+- **Novo na 1.3.0** — **Pix automático** (Mercado Pago ou Pix estático; QR Code na vitrine e liberação da
+  linha ao pagar, cada dono com o seu Pix), **pacotes de créditos** que revendedores compram do superior
+  com Pix, **player web público** (`/player`: entra com a linha e assiste, ou compra uma licença avulsa
+  vitalícia/mensal para usar em qualquer servidor) e mini player de teste melhorado (`.ts` ao vivo, zapear,
+  tela cheia, resolução/bitrate). Veja o [CHANGELOG](CHANGELOG.md).
 
 ## Arquitetura
 
@@ -83,8 +88,25 @@ Para produção séria prefira o `install.sh` em Ubuntu 22.04/24.04.
 5. Acompanhe tudo na aba **Pedidos** da própria página da Loja.
 
 A loja é pública (sem login), com limite de 10 pedidos por minuto por IP; nenhuma credencial do
-painel é exposta. Pagamento automático (Pix/gateway) não está incluído nesta versão — os créditos
-são administrados manualmente.
+painel é exposta.
+
+### Pagamentos (Pix)
+
+Na versão 1.3.0 a vitrine cobra em dinheiro: abra **Pagamentos** (menu *Negócios*), escolha o gateway
+(**Mercado Pago** com token de acesso, ou **Pix estático** — a sua chave Pix vira um BR Code EMV por
+pedido) e defina os preços dos pacotes na aba **Preços (Pix)** da Loja. O cliente paga o QR Code na
+vitrine; com Mercado Pago a linha é liberada sozinha (webhook + consulta); com Pix estático você
+confirma com um clique na aba Cobranças (ou deixa em espera, se preferir revisar cada pedido).
+Revendedores compram **pacotes de créditos** do superior pelo mesmo fluxo, e cada revendedor configura
+o próprio Pix na sua conta.
+
+### Player web (`/player`)
+
+Player público incluído no painel: o cliente entra com o usuário/senha da linha e assiste ao vivo
+(HLS e TS ao vivo, zapear por cima/baixo, tela cheia, resolução e bitrate na tela). Também há o modo
+**avulso**: quem só quer o player compra uma licença (vitalícia ou mensal, a critério do admin) com Pix
+e conecta o player a qualquer servidor Xtream compatível — o painel faz o proxy da API, sem expor o
+servidor de origem ao navegador.
 
 ## Documentação
 

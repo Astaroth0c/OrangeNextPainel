@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>OrangeNextPainel Player</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<script src="/player-assets/hls.min.js"></script>
+<script src="/player-assets/mpegts.js"></script>
+<script src="/player-assets/qrcode.js"></script>
+<style>
+  :root { --orange: #f97316; --orange-d: #ea580c; --bg: #0b0f16; --card: #131a25; --line: #232c3b; --txt: #e2e8f0; --mut: #8b97a8; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: radial-gradient(1200px 500px at 50% -10%, rgba(249,115,22,.12), transparent), var(--bg); color: var(--txt);
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 100vh; display: flex; flex-direction: column; }
+  a { color: var(--orange); }
+  header { display: flex; align-items: center; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+  header .logo { width: 38px; height: 38px; border-radius: 10px; background: linear-gradient(135deg, var(--orange), #fb923c); display: flex; align-items: center; justify-content: center; font-size: 20px; }
+  header h1 { font-size: 17px; flex: 1; }
+  .tabs { display: flex; gap: 8px; }
+  .tab { background: none; border: 1px solid var(--line); color: var(--mut); border-radius: 10px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
+  .tab.on { border-color: var(--orange); color: var(--orange); }
+  main { flex: 1; display: flex; flex-direction: column; max-width: 1200px; width: 100%; margin: 0 auto; padding: 16px; gap: 14px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--orange); color: #fff; border: 0;
+         border-radius: 10px; padding: 10px 16px; font-size: 14px; font-weight: 600; cursor: pointer; }
+  .btn:hover { background: var(--orange-d); }
+  .btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--txt); }
+  .btn.ghost:hover { border-color: var(--orange); }
+  input, select { background: #0d1320; border: 1px solid var(--line); color: var(--txt); border-radius: 10px; padding: 10px 12px; font-size: 14px; }
+  input:focus, select:focus { outline: none; border-color: var(--orange); }
+  label { display: block; font-size: 12px; color: var(--mut); margin: 10px 0 4px; }
+  .err { color: #fb7185; font-size: 13px; margin-top: 10px; display: none; }
+  #stage { position: relative; background: #000; border-radius: 14px; overflow: hidden; }
+  #video { width: 100%; aspect-ratio: 16/9; display: block; background: #000; }
+  .vbar { display: flex; gap: 8px; align-items: center; padding: 8px 12px; background: rgba(19,26,37,.9); position: absolute; bottom: 0; left: 0; right: 0; }
+  .vbar b { font-size: 13px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vbar span { color: var(--mut); font-size: 11px; }
+  .vbar button { background: none; border: 0; color: var(--txt); cursor: pointer; font-size: 16px; }
+  #grid { display: grid; grid-template-columns: 240px 1fr; gap: 14px; min-height: 200px; }
+  #cats { display: flex; flex-direction: column; gap: 4px; max-height: 480px; overflow: auto; }
+  .cat { padding: 8px 10px; border-radius: 8px; font-size: 13px; color: var(--mut); cursor: pointer; }
+  .cat:hover { background: rgba(249,115,22,.08); }
+  .cat.on { background: rgba(249,115,22,.14); color: var(--orange); }
+  #chans { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 8px; max-height: 480px; overflow: auto; align-content: start; }
+  .ch { display: flex; align-items: center; gap: 8px; background: #0d1320; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; cursor: pointer; font-size: 13px; }
+  .ch:hover { border-color: var(--orange); }
+  .ch img { width: 30px; height: 20px; object-fit: contain; border-radius: 4px; background: #000; flex: none; }
+  .ch b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .zap { display: flex; gap: 6px; }
+  footer { text-align: center; padding: 14px; color: var(--mut); font-size: 12px; }
+  footer a { text-decoration: none; }
+  .modal-bg { position: fixed; inset: 0; background: rgba(2,6,14,.7); display: none; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+  .modal-bg.open { display: flex; }
+  .modal { background: var(--card); border: 1px solid var(--line); border-radius: 14px; width: 100%; max-width: 400px; padding: 22px; text-align: center; }
+  .modal h3 { font-size: 17px; margin-bottom: 12px; }
+  .modal img, .modal canvas { margin: 8px auto; background: #fff; border-radius: 8px; padding: 8px; max-width: 260px; }
+  .modal .cp { width: 100%; margin-top: 8px; font-size: 11px; font-family: ui-monospace, monospace; word-break: break-all; }
+  .spin { width: 30px; height: 30px; margin: 60px auto; border: 3px solid var(--line); border-top-color: var(--orange); border-radius: 50%; animation: s 1s linear infinite; }
+  @keyframes s { to { transform: rotate(360deg); } }
+  @media (max-width: 760px) { #grid { grid-template-columns: 1fr; } #cats { flex-direction: row; overflow-x: auto; max-height: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo">🍊</div>
+  <h1>OrangeNextPainel Player</h1>
+  <div class="tabs">
+    <button class="tab on" id="tab-mine" title="Assista com o usuário e a senha da sua linha deste servidor">Minha lista</button>
+    <button class="tab" id="tab-ext" title="Conecte a um servidor IPTV de terceiros (Xtream API)">Avulso</button>
+  </div>
+</header>
+<main>
+  <div id="mine-login" class="card">
+    <h3 style="font-size:15px">Entre com os dados da sua linha</h3>
+    <div class="row" style="margin-top:10px">
+      <input id="m-user" placeholder="Usuário" autocomplete="username" style="flex:1;min-width:140px" />
+      <input id="m-pass" type="password" placeholder="Senha" autocomplete="current-password" style="flex:1;min-width:140px" />
+      <button class="btn" id="m-go">Entrar</button>
+    </div>
+    <div class="err" id="m-err"></div>
+  </div>
+
+  <div id="ext-login" class="card" style="display:none">
+    <h3 style="font-size:15px">Conectar a outro servidor (Xtream API)</h3>
+    <div class="row" style="margin-top:10px">
+      <input id="x-server" placeholder="Endereço do servidor (http://...)" style="flex:2;min-width:200px" />
+      <input id="x-user" placeholder="Usuário" style="flex:1;min-width:120px" />
+      <input id="x-pass" type="password" placeholder="Senha" style="flex:1;min-width:120px" />
+      <button class="btn" id="x-go">Conectar</button>
+    </div>
+    <div class="err" id="x-err"></div>
+    <div id="x-license" style="margin-top:12px;display:none">
+      <button class="btn ghost" id="x-buy">Liberar o modo avulso</button>
+    </div>
+  </div>
+
+  <div id="watch" style="display:none">
+    <div id="stage">
+      <video id="video" controls autoplay playsinline></video>
+      <div class="vbar">
+        <b id="v-name"></b><span id="v-info"></span>
+        <div class="zap">
+          <button id="v-prev" title="Canal anterior">⏮</button>
+          <button id="v-next" title="Próximo canal">⏭</button>
+          <button id="v-fs" title="Tela cheia">⛶</button>
+        </div>
+      </div>
+    </div>
+    <div id="grid">
+      <div id="cats"></div>
+      <div id="chans"></div>
+    </div>
+  </div>
+</main>
+
+<div class="modal-bg" id="pix-bg">
+  <div class="modal" role="dialog" aria-modal="true">
+    <h3>Pague com Pix para liberar</h3>
+    <div id="pix-img"></div>
+    <textarea class="cp" id="pix-copy" readonly rows="3" onclick="this.select()"></textarea>
+    <p style="color:var(--mut);font-size:12px;margin-top:8px" id="pix-note">Escaneie o QR ou copie o código. A liberação é automática após o pagamento.</p>
+    <button class="btn" style="width:100%;margin-top:12px" id="pix-close">Fechar</button>
+  </div>
+</div>
+
+<footer>
+  <a href="https://github.com/Mightyjay396/nexpanel" target="_blank" rel="noopener">Powered by NexPanel</a>
+</footer>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; };
+  var hls = null, mts = null, mode = "mine";
+  var state = { mine: null, ext: null, list: [], cat: "", idx: -1 };
+
+  function showErr(id, m) { var e = $(id); e.textContent = m; e.style.display = m ? "block" : "none"; }
+  function api(path, body, lic) {
+    return fetch(path, { method: body ? "POST" : "GET",
+      headers: Object.assign({ "Content-Type": "application/json" }, lic ? { "X-Player-License": lic } : {}),
+      body: body ? JSON.stringify(body) : undefined }).then(function (r) {
+      return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Erro"); return j; });
+    });
+  }
+
+  // ---------- player ----------
+  function stop() {
+    var v = $("video");
+    try { if (hls) { hls.destroy(); hls = null; } } catch (e) {}
+    try { if (mts) { mts.pause(); mts.unload(); mts.detachMediaElement(); mts.destroy(); mts = null; } } catch (e) {}
+    v.removeAttribute("src"); v.load();
+  }
+  function play(url, name, info) {
+    stop();
+    var v = $("video");
+    $("v-name").textContent = name || "";
+    $("v-info").textContent = info || "";
+    $("watch").style.display = "";
+    $("stage").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    var m3u8 = /\.m3u8($|\?)/.test(url), ts = /\.ts($|\?)/.test(url);
+    if (m3u8 && window.Hls && Hls.isSupported()) {
+      hls = new Hls({ lowLatencyMode: false });
+      hls.on(Hls.Events.ERROR, function (_, d) {
+        if (!d.fatal) return;
+        $("v-info").textContent = d.response && d.response.code ? "O servidor respondeu " + d.response.code : "Falha na reprodução (" + d.details + ")";
+      });
+      hls.on(Hls.Events.LEVEL_LOADED, function (_, d) {
+        var l = hls.levels && hls.levels[hls.currentLevel || 0];
+        if (l && l.width) $("v-info").textContent = l.width + "x" + l.height + " · " + Math.round((l.bitrate || 0) / 1000) + " kbps";
+      });
+      hls.loadSource(url); hls.attachMedia(v);
+    } else if (ts && window.mpegts && mpegts.getFeatureList().mseLivePlayback) {
+      mts = mpegts.createPlayer({ type: "mpegts", isLive: true, url: url });
+      mts.attachMediaElement(v); mts.load(); mts.play();
+      mts.on(mpegts.Events.ERROR, function (t) { $("v-info").textContent = "Falha na reprodução (" + t + ")"; });
+    } else {
+      v.src = url; v.play().catch(function () {});
+    }
+  }
+  $("v-fs").onclick = function () { var s = $("stage"); document.fullscreenElement ? document.exitFullscreen() : s.requestFullscreen(); };
+  $("v-prev").onclick = function () { zap(-1); };
+  $("v-next").onclick = function () { zap(1); };
+  function zap(d) {
+    if (state.idx < 0) return;
+    var n = (state.idx + d + state.list.length) % state.list.length;
+    playCh(n);
+  }
+  function playCh(i) {
+    var c = state.list[i]; if (!c) return;
+    state.idx = i;
+    var s = state[mode];
+    var url = mode === "mine"
+      ? location.origin + "/live/" + s.user + "/" + s.pass + "/" + c.id + ".m3u8"
+      : s.server.replace(/\/+$/, "") + "/live/" + s.user + "/" + s.pass + "/" + c.id + ".m3u8";
+    play(url, c.name);
+  }
+
+  // ---------- grade de canais ----------
+  function renderGrid() {
+    var cats = {}, seen = {};
+    state.list.forEach(function (c) { if (!seen[c.cat]) { seen[c.cat] = 1; cats[c.cat] = true; } });
+    var cs = Object.keys(cats).sort(function (a, b) { return a.localeCompare(b); });
+    var cd = $("cats"); cd.innerHTML = "";
+    cs.forEach(function (k) {
+      var d = document.createElement("div");
+      d.className = "cat" + (k === state.cat ? " on" : "");
+      d.textContent = k;
+      d.onclick = function () { state.cat = k; renderGrid(); };
+      cd.appendChild(d);
+    });
+    var ch = $("chans"); ch.innerHTML = "";
+    state.list.forEach(function (c, i) {
+      if (state.cat && c.cat !== state.cat) return;
+      var d = document.createElement("div"); d.className = "ch"; d.title = c.name;
+      d.innerHTML = (c.logo ? "<img src='" + esc(c.logo) + "' onerror='this.remove()' />" : "") + "<b>" + esc(c.name) + "</b>";
+      d.onclick = function () { playCh(i); };
+      ch.appendChild(d);
+    });
+    if (!state.cat && cs.length) state.cat = cs[0];
+  }
+  function xcall(x, action) {
+    if (mode === "ext") return api("/api/player/ext/call", { server: x.server, username: x.user, password: x.pass, action: action }, lic());
+    return api("/player_api.php?username=" + encodeURIComponent(x.user) + "&password=" + encodeURIComponent(x.pass) + "&action=" + action);
+  }
+  function loadLists(x) {
+    return Promise.all([
+      xcall(x, "get_live_categories"),
+      xcall(x, "get_live_streams")
+    ]).then(function (rs) {
+      var cats = rs[0] || [], live = rs[1] || [];
+      var cm = {};
+      (Array.isArray(cats) ? cats : []).forEach(function (c) { cm[c.category_id] = c.category_name; });
+      state.list = (Array.isArray(live) ? live : []).map(function (c) {
+        return { id: c.stream_id, name: c.name, cat: cm[c.category_id] || "Canais", logo: c.stream_icon };
+      });
+      renderGrid();
+      if (!state.list.length) showErr(mode === "mine" ? "m-err" : "x-err", "Nenhum canal disponível nesta conta.");
+    });
+  }
+
+  // ---------- modo: minha lista ----------
+  $("m-go").onclick = function () {
+    var u = $("m-user").value.trim(), p = $("m-pass").value;
+    showErr("m-err", "");
+    api("/player_api.php?username=" + encodeURIComponent(u) + "&password=" + encodeURIComponent(p)).then(function (j) {
+      if (!j.user_info || j.user_info.auth !== 1 && j.user_info.auth !== "1") throw new Error("Usuário ou senha inválidos (ou conta expirada)");
+      state.mine = { user: u, pass: p };
+      sessionStorage.setItem("np-mine", JSON.stringify(state.mine));
+      $("mine-login").style.display = "none";
+      mode = "mine";
+      return loadLists(state.mine);
+    }).catch(function (e) { showErr("m-err", e.message); });
+  };
+  $("m-pass").addEventListener("keydown", function (e) { if (e.key === "Enter") $("m-go").click(); });
+
+  // ---------- modo: avulso ----------
+  var LIC_KEY = "np-player-lic";
+  function lic() { return localStorage.getItem(LIC_KEY) || ""; }
+  $("tab-mine").onclick = function () { setTab("mine"); };
+  $("tab-ext").onclick = function () { setTab("ext"); };
+  function setTab(t) {
+    mode = t;
+    $("tab-mine").classList.toggle("on", t === "mine");
+    $("tab-ext").classList.toggle("on", t === "ext");
+    $("ext-login").style.display = t === "ext" ? "" : "none";
+    if (t === "ext") $("x-license").style.display = lic() ? "none" : "";
+  }
+  $("x-go").onclick = function () {
+    var sv = $("x-server").value.trim(), u = $("x-user").value.trim(), p = $("x-pass").value;
+    showErr("x-err", "");
+    if (!/^https?:\/\//i.test(sv)) { showErr("x-err", "Informe o endereço completo com http:// ou https://"); return; }
+    api("/api/player/ext/call", { server: sv, username: u, password: p, action: "" }, lic()).then(function (j) {
+      if (!j.user_info || String(j.user_info.auth) !== "1") throw new Error("Servidor respondeu: login inválido (verifique usuário/senha)");
+      state.ext = { server: sv, user: u, pass: p };
+      sessionStorage.setItem("np-ext", JSON.stringify(state.ext));
+      $("ext-login").style.display = "none";
+      mode = "ext";
+      return loadLists(state.ext);
+    }).catch(function (e) { showErr("x-err", e.message); });
+  };
+
+  function showPix(j) {
+    var img = $("pix-img"); img.innerHTML = "";
+    if (j.qr_base64) img.innerHTML = "<img src='data:image/png;base64," + j.qr_base64 + "' alt='QR Pix' />";
+    else if (j.qr_payload && window.qrcode) {
+      try {
+        var qr = qrcode(0, "M"); qr.addData(j.qr_payload); qr.make();
+        img.innerHTML = qr.createImgTag(4, 8);
+      } catch (e) {}
+    }
+    $("pix-copy").value = j.copy_paste || j.qr_payload || "";
+    $("pix-bg").classList.add("open");
+  }
+  $("pix-close").onclick = function () { $("pix-bg").classList.remove("open"); };
+  $("x-buy").onclick = function () {
+    showErr("x-err", "");
+    api("/api/player/license/buy", {}).then(function (j) {
+      localStorage.setItem(LIC_KEY, j.token);
+      showPix(j);
+      var t = setInterval(function () {
+        api("/api/player/license/" + encodeURIComponent(j.token) + "/status").then(function (s) {
+          if (s.status === "paid") {
+            clearInterval(t);
+            $("pix-bg").classList.remove("open");
+            $("x-license").style.display = "none";
+            showErr("x-err", "");
+            $("x-err").style.color = "#4ade80";
+            showErr("x-err", "Liberado! Conecte-se ao seu servidor.");
+            setTimeout(function () { $("x-err").style.display = "none"; $("x-err").style.color = ""; }, 4000);
+          }
+        }).catch(function () {});
+      }, 3000);
+    }).catch(function (e) { showErr("x-err", e.message); });
+  };
+
+  // ---------- restaurar sessão ----------
+  try {
+    var m = JSON.parse(sessionStorage.getItem("np-mine") || "null");
+    if (m) {
+      state.mine = m; $("mine-login").style.display = "none"; mode = "mine";
+      $("m-user").value = m.user;
+      loadLists(m);
+    }
+    var x = JSON.parse(sessionStorage.getItem("np-ext") || "null");
+    if (x) { state.ext = x; setTab("ext"); $("ext-login").style.display = "none"; loadLists(x); }
+  } catch (e) {}
+})();
+</script>
+</body>
+</html>

@@ -25,6 +25,7 @@ start(_Type, _Args) ->
     spawn(fun key_push_loop/0),
     %% DNS dinâmico (OrangeNextPainel): mantém o registro A do painel apontando para o IP público atual
     spawn(fun ddns_loop/0),
+    spawn(fun pix_loop/0),
     Web = np_util:env("NP_WEB_DIR"),
     Dispatch = cowboy_router:compile([{'_', [
         {"/assets/[...]", cowboy_static, {dir, Web ++ "/assets", [{mimetypes, cow_mimetypes, all}]}},
@@ -46,6 +47,12 @@ start(_Type, _Args) ->
     {ok, Sup}.
 
 stop(_) -> ok.
+
+%% cobranças Pix pendentes: consulta gateways e expira o que passou do prazo (10 s; nunca derruba o painel)
+pix_loop() ->
+    catch np_pix:check_pending(),
+    timer:sleep(10000),
+    pix_loop().
 
 ddns_loop() ->
     catch np_ddns:tick(),

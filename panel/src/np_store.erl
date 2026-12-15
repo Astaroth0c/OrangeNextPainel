@@ -1,5 +1,5 @@
 -module(np_store).
--export([admin/4, public_get/2, public_order/2, public_renew/2, public_trial/2]).
+-export([admin/4, public_get/2, public_order/2, public_order_status/3, public_renew/2, public_trial/2, fulfill/1]).
 
 %% Loja self-service do OrangeNextPainel: uma página pública por revendedor (ou admin)
 %% onde o cliente final escolhe um plano e recebe a linha na hora, debitando os
@@ -17,14 +17,43 @@ public_get(Slug, Req) ->
     case enabled_store(Slug) of
         undefined -> np_util:err(Req, 404, <<"Store not found">>);
         S ->
-            {ok, PlansJ} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.credit_cost, x.name), '[]') FROM (SELECT id, name, duration_days, max_connections, "
-                                      "credit_cost::float8 AS credit_cost FROM packages WHERE enabled AND NOT is_trial AND id = ANY($1::bigint[])) x",
-                                      [plans(maps:get(<<"plan_ids">>, S))]),
+            Oid = maps:get(<<"owner_id">>, S),
+            {PlansJ, Priced} = plans_json(Oid, S),
             Trial = trial_pkg(),
             np_util:ok(Req, #{<<"slug">> => Slug, <<"name">> => store_name(S), <<"logo">> => maps:get(<<"logo">>, S, <<>>),
                               <<"message">> => maps:get(<<"message">>, S, <<>>), <<"plans">> => json:decode(PlansJ),
+                              <<"priced">> => Priced, <<"pix_enabled">> => np_pix:enabled(Oid),
                               <<"trial">> => Trial,
                               <<"public_url">> => np_util:public_base(Req)})
+    end.
+
+%% planos da vitrine: com preço (store_plans) quando o dono cadastrou, senão o modo legado em créditos
+plans_json(Oid, S) ->
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.price_cents, x.credit_cost, x.name), '[]') FROM (SELECT p.id, p.name, p.duration_days, p.max_connections, "
+                         "p.credit_cost::float8 AS credit_cost, sp.price_cents FROM store_plans sp JOIN packages p ON p.id = sp.plan_id "
+                         "WHERE sp.owner_id = $1 AND sp.active AND p.enabled AND NOT p.is_trial) x", [Oid]),
+    case json:decode(J) of
+        L when is_list(L), L =/= [] -> {J, true};
+        _ ->
+            {ok, J2} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.credit_cost, x.name), '[]') FROM (SELECT id, name, duration_days, max_connections, "
+                                  "credit_cost::float8 AS credit_cost FROM packages WHERE enabled AND NOT is_trial AND id = ANY($1::bigint[])) x",
+                                  [plans(maps:get(<<"plan_ids">>, S))]),
+            {J2, false}
+    end.
+
+price_cents(Oid, Pid) ->
+    case np_db:val("SELECT price_cents FROM store_plans WHERE owner_id = $1 AND plan_id = $2 AND active", [Oid, Pid]) of
+        null -> 0;
+        V when is_integer(V) -> V;
+        _ -> 0
+    end.
+
+valid_plan(Oid, S, Pid) ->
+    case np_db:val("SELECT count(*)::int FROM store_plans WHERE owner_id = $1 AND plan_id = $2 AND active", [Oid, Pid]) of
+        N when is_integer(N), N > 0 -> true;
+        _ ->
+            PlanIds = plans(maps:get(<<"plan_ids">>, S)),
+            is_list(PlanIds) andalso PlanIds =/= [] andalso lists:member(Pid, PlanIds)
     end.
 
 public_order(Slug, Req) ->
@@ -41,33 +70,65 @@ order(Slug, B, R, Ip) ->
         S ->
             Oid = maps:get(<<"owner_id">>, S),
             Pid = np_util:int(maps:get(<<"plan_id">>, B, 0), 0),
-            PlanIds = plans(maps:get(<<"plan_ids">>, S)),
-            case is_list(PlanIds) andalso PlanIds =/= [] andalso lists:member(Pid, PlanIds) of
+            case valid_plan(Oid, S, Pid) of
                 false -> np_util:err(R, 400, <<"Choose a valid plan">>);
                 true ->
-                    Owner = owner_user(Oid),
-                    G = (np_reseller:grp(Owner))#{<<"package_ids">> => PlanIds},
                     Name = limit(maps:get(<<"customer_name">>, B, <<>>), 80),
                     Contact = limit(maps:get(<<"customer_contact">>, B, <<>>), 120),
-                    Notes = <<"Loja: ", Name/binary, (sep(Contact))/binary>>,
-                    case np_reseller:create_line(Owner, G, #{<<"package_id">> => Pid, <<"notes">> => Notes}) of
-                        {ok, Line} ->
-                            Cost0 = np_db:val("SELECT credit_cost::float8 FROM packages WHERE id = $1", [Pid]),
-                            {Cost, CouponMsg} = apply_coupon(Oid, maps:get(<<"coupon">>, B, <<>>), cost(Cost0)),
-                            _ = np_db:q("INSERT INTO store_orders(owner_id, store_slug, plan_id, line_id, customer_name, customer_contact, cost, ip) "
-                                        "VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-                                        [Oid, Slug, Pid, maps:get(<<"id">>, Line, null), Name, Contact, Cost, Ip]),
-                            notify_order(Slug, Name, Pid, Cost, Line),
-                            Resp = Line#{<<"public_url">> => np_reseller:own_base(Owner, R)},
-                            case CouponMsg of
-                                <<>> -> np_util:ok(R, Resp);
-                                Msg -> np_util:ok(R, Resp#{<<"coupon">> => Msg})
-                            end;
-                        {error, {biz, M}} -> np_util:err(R, 400, M);
-                        {error, _} = E -> np_api:db_error(R, E);
-                        _ -> np_util:err(R, 500, <<"internal_error">>)
+                    Price = price_cents(Oid, Pid),
+                    case Price > 0 andalso np_pix:enabled(Oid)
+                         andalso maps:get(<<"pix_hold">>, np_pix:config(Oid), true) of
+                        true -> pix_order(Slug, Oid, Pid, Price, Name, Contact, Ip, R);
+                        false -> direct_order(Slug, Oid, S, Pid, Name, Contact, Ip, B, R)
                     end
             end
+    end.
+
+%% pedido com Pix: nada é criado nem debitado até o pagamento ser confirmado
+pix_order(Slug, Oid, Pid, Price, Name, Contact, Ip, R) ->
+    PlanName = np_db:val("SELECT name FROM packages WHERE id = $1", [Pid]),
+    PName = np_util:bin(PlanName),
+    Desc = <<"Loja ", Slug/binary, ": ", PName/binary>>,
+    case np_db:cq("INSERT INTO store_orders(owner_id, store_slug, plan_id, line_id, customer_name, customer_contact, cost, ip, status, amount_cents) "
+                  "VALUES ($1,$2,$3,0,$4,$5,0,$6,'pending',$7) RETURNING id",
+                  [Oid, Slug, Pid, Name, Contact, Ip, Price]) of
+        {ok, _, [{OrderId}]} ->
+            case np_pix:charge_create(Oid, <<"store_order">>, OrderId, Price, Desc) of
+                {ok, C} ->
+                    np_util:ok(R, #{<<"order_id">> => OrderId, <<"status">> => <<"pending">>, <<"pix">> => true,
+                                    <<"amount_cents">> => Price, <<"qr_payload">> => maps:get(<<"qr_payload">>, C, <<>>),
+                                    <<"qr_base64">> => maps:get(<<"qr_base64">>, C, <<>>),
+                                    <<"copy_paste">> => maps:get(<<"qr_payload">>, C, <<>>),
+                                    <<"expires_at">> => maps:get(<<"expires_at">>, C, <<>>)});
+                {error, M} ->
+                    _ = np_db:q("UPDATE store_orders SET status = 'cancelled' WHERE id = $1", [OrderId]),
+                    np_util:err(R, 502, M)
+            end;
+        E -> np_api:db_error(R, E)
+    end.
+
+%% fluxo original: linha criada na hora, créditos debitados imediatamente
+direct_order(Slug, Oid, S, Pid, Name, Contact, Ip, B, R) ->
+    PlanIds = plans(maps:get(<<"plan_ids">>, S)),
+    Owner = owner_user(Oid),
+    G = (np_reseller:grp(Owner))#{<<"package_ids">> => PlanIds},
+    Notes = <<"Loja: ", Name/binary, (sep(Contact))/binary>>,
+    case np_reseller:create_line(Owner, G, #{<<"package_id">> => Pid, <<"notes">> => Notes}) of
+            {ok, Line} ->
+                Cost0 = np_db:val("SELECT credit_cost::float8 FROM packages WHERE id = $1", [Pid]),
+                {Cost, CouponMsg} = apply_coupon(Oid, maps:get(<<"coupon">>, B, <<>>), cost(Cost0)),
+                _ = np_db:q("INSERT INTO store_orders(owner_id, store_slug, plan_id, line_id, customer_name, customer_contact, cost, ip) "
+                            "VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+                            [Oid, Slug, Pid, maps:get(<<"id">>, Line, null), Name, Contact, Cost, Ip]),
+                notify_order(Slug, Name, Pid, Cost, Line),
+                Resp = Line#{<<"public_url">> => np_reseller:own_base(Owner, R)},
+                case CouponMsg of
+                    <<>> -> np_util:ok(R, Resp);
+                    Msg -> np_util:ok(R, Resp#{<<"coupon">> => Msg})
+                end;
+            {error, {biz, M}} -> np_util:err(R, 400, M);
+            {error, _} = E -> np_api:db_error(R, E);
+            _ -> np_util:err(R, 500, <<"internal_error">>)
     end.
 
 %% pedido público de renovação: usuário e senha da linha + plano; estende o prazo debitando o dono da loja
@@ -172,11 +233,37 @@ admin(<<"POST">>, [<<"settings">>], Req, U) ->
         E -> np_api:db_error(R, E)
     end;
 admin(<<"GET">>, [<<"orders">>], Req, U) ->
+    O = maps:get(<<"id">>, U),
     {ok, J} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.id DESC), '[]') FROM (SELECT o.id, o.customer_name, o.customer_contact, o.cost::float8 AS cost, o.ip, o.created_at, "
-                         "o.store_slug, p.name AS plan_name, l.username AS line_username, l.id AS line_id FROM store_orders o "
+                         "o.store_slug, o.status, o.amount_cents, p.name AS plan_name, l.username AS line_username, l.id AS line_id FROM store_orders o "
                          "LEFT JOIN packages p ON p.id = o.plan_id LEFT JOIN lines l ON l.id = o.line_id "
-                         "WHERE o.owner_id = $1 LIMIT 200) x", [owner(U)]),
+                         "WHERE o.owner_id = $1 LIMIT 200) x", [O]),
     np_util:ok(Req, J);
+admin(<<"GET">>, [<<"prices">>], Req, U) ->
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.name), '[]') FROM (SELECT sp.id, sp.plan_id, sp.price_cents, sp.active, p.name FROM store_plans sp "
+                         "JOIN packages p ON p.id = sp.plan_id WHERE sp.owner_id = $1) x", [maps:get(<<"id">>, U)]),
+    np_util:ok(Req, J);
+admin(<<"POST">>, [<<"prices">>], Req, U) ->
+    {B, R} = np_util:body(Req),
+    O = maps:get(<<"id">>, U),
+    Pid = np_util:int(maps:get(<<"plan_id">>, B, 0), 0),
+    Price = np_util:int(maps:get(<<"price_cents">>, B, 0), 0),
+    Active = maps:get(<<"active">>, B, true) =:= true,
+    case Pid =< 0 orelse Price < 0 of
+        true -> np_util:err(R, 400, <<"Informe o plano e o preço em centavos (>= 0)">>);
+        false ->
+            case np_db:q("INSERT INTO store_plans(owner_id, plan_id, price_cents, active) VALUES ($1,$2,$3,$4) "
+                         "ON CONFLICT (owner_id, plan_id) DO UPDATE SET price_cents = $3, active = $4", [O, Pid, Price, Active]) of
+                ok -> np_log:act(U, np_util:ip(R), <<"update">>, <<"store_plans">>, Pid, #{price_cents => Price}), np_util:ok(R, #{<<"ok">> => true});
+                E -> np_api:db_error(R, E)
+            end
+    end;
+admin(<<"DELETE">>, [<<"prices">>, Id], Req, U) ->
+    I = np_util:int(Id, 0),
+    case np_db:q("DELETE FROM store_plans WHERE id = $1 AND owner_id = $2", [I, maps:get(<<"id">>, U)]) of
+        ok -> np_util:ok(Req, #{<<"ok">> => true});
+        E -> np_api:db_error(Req, E)
+    end;
 admin(<<"GET">>, [<<"plans">>], Req, _U) ->
     {ok, J} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.credit_cost, x.name), '[]') FROM (SELECT id, name, duration_days, trial_hours, max_connections, "
                          "credit_cost::float8 AS credit_cost FROM packages WHERE enabled AND NOT is_trial) x", []),
@@ -221,6 +308,73 @@ admin(<<"DELETE">>, [<<"coupons">>, Id], Req, U) ->
         E -> np_api:db_error(Req, E)
     end;
 admin(_, _, Req, _U) -> np_util:err(Req, 404, <<"Not found">>).
+
+%% consulta pública do status de um pedido Pix (a vitrine faz polling a cada 3 s)
+public_order_status(Slug, OrderId, Req) ->
+    case np_db:val("SELECT count(*)::int FROM store_orders WHERE ip = $1 AND created_at > now() - interval '1 minute'", [np_util:ip(Req)]) of
+        N when is_integer(N), N >= 30 -> np_util:err(Req, 429, <<"Too many requests">>);
+        _ -> order_status(Slug, OrderId, Req)
+    end.
+
+order_status(Slug, OrderId, Req) ->
+    O = np_util:int(OrderId, 0),
+    case np_db:row("SELECT o.status, o.amount_cents, o.line_id, l.username, l.password FROM store_orders o "
+                   "LEFT JOIN lines l ON l.id = o.line_id WHERE o.id = $1 AND o.store_slug = $2", [O, Slug]) of
+        undefined -> np_util:err(Req, 404, <<"Order not found">>);  %% sem detalhes para pedidos de outro slug
+        Or ->
+            St = maps:get(<<"status">>, Or),
+            Base = #{<<"status">> => St},
+            case St of
+                <<"created">> ->
+                    Owner = np_db:val("SELECT owner_id FROM store_orders WHERE id = $1", [O]),
+                    Url = case owner_user(Owner) of
+                              undefined -> <<>>;
+                              Ow -> np_reseller:own_base(Ow, Req)
+                          end,
+                    np_util:ok(Req, Base#{<<"username">> => maps:get(<<"username">>, Or, <<>>),
+                                         <<"password">> => maps:get(<<"password">>, Or, <<>>),
+                                         <<"public_url">> => Url});
+                _ -> np_util:ok(Req, Base)
+            end
+    end.
+
+%% efeito do pagamento confirmado (chamado por np_pix:mark_paid/1): cria a linha agora
+fulfill(OrderId) ->
+    case np_db:row("SELECT id, owner_id, store_slug, plan_id, customer_name, customer_contact, cost FROM store_orders "
+                   "WHERE id = $1 AND status = 'pending'", [OrderId]) of
+        undefined -> ok;
+        O ->
+            Oid = maps:get(<<"owner_id">>, O),
+            Pid = maps:get(<<"plan_id">>, O),
+            S = case np_db:row("SELECT plan_ids FROM store_settings WHERE owner_id = $1", [Oid]) of
+                    undefined -> #{<<"plan_ids">> => []};
+                    SS -> SS
+                end,
+            PlanIds = plans(maps:get(<<"plan_ids">>, S)),
+            case valid_plan(Oid, S, Pid) of
+                false ->
+                    _ = np_db:q("UPDATE store_orders SET status = 'cancelled' WHERE id = $1", [OrderId]),
+                    np_log:act(system, <<"pix">>, <<"fulfill_rejected">>, <<"store_order">>, OrderId, #{reason => <<"plan removed from the store">>});
+                true ->
+                    Owner = owner_user(Oid),
+                    G = (np_reseller:grp(Owner))#{<<"package_ids">> => lists:usort([Pid | PlanIds])},
+                    Name = maps:get(<<"customer_name">>, O, <<>>),
+                    Contact = maps:get(<<"customer_contact">>, O, <<>>),
+                    Notes = <<"Loja: ", Name/binary, (sep(Contact))/binary>>,
+                    case np_reseller:create_line(Owner, G, #{<<"package_id">> => Pid, <<"notes">> => Notes}) of
+                        {ok, Line} ->
+                            _ = np_db:q("UPDATE store_orders SET status = 'created', line_id = $2, paid_at = now() WHERE id = $1",
+                                        [OrderId, maps:get(<<"id">>, Line, null)]),
+                            notify_order(maps:get(<<"store_slug">>, O, <<>>), Name, Pid, cost(maps:get(<<"cost">>, O, 0.0)), Line),
+                            np_log:act(system, <<"pix">>, <<"fulfilled">>, <<"store_order">>, OrderId, #{line => maps:get(<<"username">>, Line, <<>>)});
+                        {error, {biz, M}} ->
+                            _ = np_db:q("UPDATE store_orders SET status = 'cancelled' WHERE id = $1", [OrderId]),
+                            np_log:act(system, <<"pix">>, <<"fulfill_failed">>, <<"store_order">>, OrderId, #{error => M});
+                        {error, E} ->
+                            np_log:act(system, <<"pix">>, <<"fulfill_failed">>, <<"store_order">>, OrderId, #{error => np_util:bin(io_lib:format("~p", [E]))})
+                    end
+            end
+    end.
 
 %% ---- helpers ----
 

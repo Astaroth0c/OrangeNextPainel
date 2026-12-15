@@ -60,6 +60,7 @@ export const fmt = {
   mbps(v) { return (Number(v) || 0) >= 1000 ? ((v / 1000).toFixed(2) + " Gb/s") : ((Number(v) || 0).toFixed(1) + " Mb/s"); },
   kbps(bps) { const k = (bps || 0) / 1000; return k >= 1000 ? (k / 1000).toFixed(1) + " Mb/s" : Math.round(k) + " kb/s"; },
   credits(v) { return Number(v || 0).toLocaleString(undefined, { maximumFractionDigits: 2 }); },
+  brl(cents) { return (Number(cents || 0) / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }); },
 };
 
 export function lineStatus(l) {

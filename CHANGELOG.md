@@ -3,7 +3,29 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
-## Sem versão (ainda não publicada)
+## 1.3.0
+
+### Added
+- **Pix automático na loja**: gateway abstrato com dois adaptadores — **Mercado Pago** (token de acesso,
+  QR Code gerado por pedido, webhook assinado por token + consulta à API antes de confiar) e **Pix
+  estático** (chave Pix do dono vira um BR Code EMV com CRC16 por pedido, confirmado com um clique).
+  Nova página **Pagamentos** no menu Negócios com abas Pix (gateway, cobranças), Pacotes e Compras.
+- **Liberação automática da linha**: ao confirmar o pagamento, a loja cria a linha com o plano escolhido
+  (`np_store:fulfill` reusa `np_reseller:create_line`); em falha o pedido é cancelado e registrado.
+  Preço em reais por pacote na nova aba **Preços (Pix)** da Loja (`store_plans`), com fallback para o
+  preço em créditos antigo.
+- **Status do pedido público**: a vitrine consulta `GET /api/store/:slug/order/:id/status` (limite de
+  30/min por IP) e mostra o QR Code Pix; quando o pedido vira linha, exibe usuário, senha e endereço.
+- **Pacotes de créditos**: o admin cria pacotes (créditos por R$) e revendedores/sub-revendedores
+  compram do seu superior pelo painel (`credit_packs`, `credit_purchases`), pagando o Pix do superior;
+  o ledger de créditos existente debita o vendedor e credita o comprador, com aviso no Telegram.
+- **Player web público** (`/player`, sem login): modo **Minha lista** (login da linha, API Xtream do
+  próprio painel, HLS ao vivo) e modo **avulso** (licença comprada com Pix — vitalícia ou mensal, a
+  critério do admin — que permite conectar o player a qualquer servidor Xtream via proxy do painel,
+  `POST /api/player/ext/call`, com rate limit e proteção contra SSRF).
+- **Mini player de teste melhorado** (painel, página Conteúdo): reproduz `.ts` ao vivo via mpegts.js
+  (além de HLS e arquivos nativos), zapeia para o canal anterior/próximo, tela cheia, e mostra
+  resolução e bitrate do stream.
 
 ### Changed
 - **Instalador aceita Debian 13 (trixie)** (não oficial), com o mesmo aviso já usado para Debian 12.

@@ -60,6 +60,9 @@ route(<<"/status">>, Req) -> np_status:page(Req, np_api:version());
 %% OrangeNextPainel: loja pública self-service (/loja/<slug>, sem login — dados por np_store)
 route(<<"/loja">>, Req) -> loja(Req);
 route(<<"/loja/", _/binary>>, Req) -> loja(Req);
+%% OrangeNextPainel: player público self-hosted (/player, dois modos — lista própria e avulso)
+route(<<"/player">>, Req) -> player(Req);
+route(<<"/player-assets/", Rest/binary>>, Req) -> player_asset(Rest, Req);
 %% the one-line install command of a new load balancer / proxy calls back here (token, see np_cluster:join_new/1)
 route(<<"/lb-join/", Tok/binary>>, Req) -> np_cluster:join_http(Tok, Req);
 %% no public module address: modules are reached only through the panel
@@ -98,6 +101,29 @@ loja(Req) ->
             Html = np_core:stamp(B, <<>>),
             Body = case np_core:branding_ok(Html) of true -> Html; false -> np_core:locked_page() end,
             cowboy_req:reply(200, #{<<"content-type">> => <<"text/html; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, Body, Req);
+        _ -> not_found(Req)
+    end.
+
+%% the public player page (player.html): stamped like the storefront so the attribution stays
+player(Req) ->
+    case file:read_file(filename:join(np_util:env("NP_WEB_DIR"), "player.html")) of
+        {ok, B} ->
+            Html = np_core:stamp(B, <<>>),
+            Body = case np_core:branding_ok(Html) of true -> Html; false -> np_core:locked_page() end,
+            cowboy_req:reply(200, #{<<"content-type">> => <<"text/html; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, Body, Req);
+        _ -> not_found(Req)
+    end.
+
+%% the player's own javascript libraries (hls.js / mpegts.js), self-hosted — never a CDN
+player_asset(Rest, Req) ->
+    Name = filename:basename(binary_to_list(Rest)),
+    Ct = case filename:extension(Name) of
+             ".js" -> <<"application/javascript">>;
+             ".css" -> <<"text/css">>;
+             _ -> <<"application/octet-stream">>
+         end,
+    case file:read_file(filename:join([np_util:env("NP_WEB_DIR"), "player-assets", Name])) of
+        {ok, B} -> cowboy_req:reply(200, #{<<"content-type">> => Ct, <<"cache-control">> => <<"public, max-age=86400">>}, B, Req);
         _ -> not_found(Req)
     end.
 

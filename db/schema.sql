@@ -1538,3 +1538,90 @@ CREATE TABLE IF NOT EXISTS dns_hosts (
   checked_at timestamptz,
   created_at timestamptz NOT NULL DEFAULT now()
 );
+
+-- OrangeNextPainel 1.3.0: cobrança Pix (pedidos da loja, pacotes de créditos e licenças do player)
+ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'created';
+ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS txid text NOT NULL DEFAULT '';
+ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS amount_cents bigint NOT NULL DEFAULT 0;
+ALTER TABLE store_orders ADD COLUMN IF NOT EXISTS paid_at timestamptz;
+
+-- OrangeNextPainel 1.3.0: preço de venda em R$ por plano, por dono de loja
+CREATE TABLE IF NOT EXISTS store_plans (
+  id bigserial PRIMARY KEY,
+  owner_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  plan_id bigint NOT NULL REFERENCES packages(id) ON DELETE CASCADE,
+  price_cents bigint NOT NULL DEFAULT 0,
+  active boolean NOT NULL DEFAULT true,
+  UNIQUE (owner_id, plan_id)
+);
+CREATE INDEX IF NOT EXISTS store_plans_owner_idx ON store_plans(owner_id) WHERE active;
+
+-- OrangeNextPainel 1.3.0: cobranças Pix (unificadas por tipo)
+CREATE TABLE IF NOT EXISTS pix_charges (
+  id bigserial PRIMARY KEY,
+  owner_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind text NOT NULL,
+  ref_id bigint NOT NULL DEFAULT 0,
+  gateway text NOT NULL DEFAULT '',
+  txid text NOT NULL DEFAULT '',
+  amount_cents bigint NOT NULL DEFAULT 0,
+  status text NOT NULL DEFAULT 'pending',
+  qr_payload text NOT NULL DEFAULT '',
+  qr_base64 text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  expires_at timestamptz,
+  paid_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS pix_charges_pending_idx ON pix_charges(status, expires_at);
+CREATE INDEX IF NOT EXISTS pix_charges_owner_idx ON pix_charges(owner_id, created_at DESC);
+
+-- OrangeNextPainel 1.3.0: pacotes de créditos que o superior vende aos subordinados
+CREATE TABLE IF NOT EXISTS credit_packs (
+  id bigserial PRIMARY KEY,
+  owner_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name text NOT NULL DEFAULT '',
+  credits bigint NOT NULL DEFAULT 0 CHECK (credits > 0),
+  price_cents bigint NOT NULL DEFAULT 0 CHECK (price_cents >= 0),
+  active boolean NOT NULL DEFAULT true,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS credit_packs_owner_idx ON credit_packs(owner_id) WHERE active;
+
+CREATE TABLE IF NOT EXISTS credit_purchases (
+  id bigserial PRIMARY KEY,
+  seller_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  buyer_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  pack_id bigint NOT NULL REFERENCES credit_packs(id) ON DELETE CASCADE,
+  amount_cents bigint NOT NULL DEFAULT 0,
+  charge_id bigint NOT NULL DEFAULT 0,
+  status text NOT NULL DEFAULT 'pending',
+  created_at timestamptz NOT NULL DEFAULT now(),
+  paid_at timestamptz
+);
+CREATE INDEX IF NOT EXISTS credit_purchases_buyer_idx ON credit_purchases(buyer_id, created_at DESC);
+
+-- OrangeNextPainel 1.3.0: licença do modo avulso do player
+CREATE TABLE IF NOT EXISTS player_licenses (
+  id bigserial PRIMARY KEY,
+  token text NOT NULL UNIQUE,
+  owner_id bigint NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  kind text NOT NULL DEFAULT 'lifetime',
+  browser_hash text NOT NULL DEFAULT '',
+  amount_cents bigint NOT NULL DEFAULT 0,
+  charge_id bigint NOT NULL DEFAULT 0,
+  expires_at timestamptz,
+  status text NOT NULL DEFAULT 'pending',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+
+-- OrangeNextPainel 1.3.0: configuração Pix por dono (gateway escolhido em Configurações > Pagamentos)
+CREATE TABLE IF NOT EXISTS pix_settings (
+  owner_id bigint PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  gateway text NOT NULL DEFAULT 'none',
+  mp_token text NOT NULL DEFAULT '',
+  static_key text NOT NULL DEFAULT '',
+  static_name text NOT NULL DEFAULT '',
+  static_city text NOT NULL DEFAULT '',
+  pix_hold boolean NOT NULL DEFAULT true,
+  webhook_token text NOT NULL DEFAULT '' UNIQUE
+);
