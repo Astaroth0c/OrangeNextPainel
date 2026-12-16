@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.5.1
+
+### Added
+- **Portal do cliente visível no painel**: a Loja agora mostra o card **“Portal do cliente (Meu
+  Acesso)”** com o link `/acesso`, botão copiar, **QR Code** e submenu **“Portal do cliente (QR)”**
+  no menu lateral — o link que antes era “escondido” agora está a um clique (e a um escaneio)
+  de distância para enviar ao cliente pelo WhatsApp.
+
 ## 1.5.0
 
 ### Added
@@ -348,6 +356,14 @@ Primeira release do **OrangeNextPainel**, painel IPTV self-hosted em português,
   more step down follows after 2 s when the buffer is almost empty; going up needs the bandwidth held over the last
   minute (a short burst no longer takes it up); a channel that reconnects to the same source within 2 minutes starts
   again at the quality it had, not at the top one.
+
+## 1.5.1
+
+### Added
+- **Portal do cliente visível no painel**: a Loja agora mostra o card **“Portal do cliente (Meu
+  Acesso)”** com o link `/acesso`, botão copiar, **QR Code** e submenu **“Portal do cliente (QR)”**
+  no menu lateral — o link que antes era “escondido” agora está a um clique (e a um escaneio)
+  de distância para enviar ao cliente pelo WhatsApp.
 
 ## 1.5.0
 

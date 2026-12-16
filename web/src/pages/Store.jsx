@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { BadgePercent, Coins, ExternalLink, Plus, QrCode, RefreshCw, ShoppingCart, Store as StoreIcon, Trash2, TrendingUp } from "lucide-react";
+import { BadgePercent, Coins, ExternalLink, Plus, QrCode, RefreshCw, ShoppingCart, Smartphone, Store as StoreIcon, Trash2, TrendingUp } from "lucide-react";
 import qrcode from "qrcode-generator";
 import { api, fmt } from "../api";
 import { useAuth } from "../App";
@@ -47,11 +47,13 @@ export default function Store() {
   };
 
   const [qrOpen, setQrOpen] = useState(sp.get("qr") === "1");
+  const [portalOpen, setPortalOpen] = useState(sp.get("portal") === "1");
   const publicUrl = useMemo(() => {
     if (!s?.slug) return "";
     const b = (s.base || window.location.origin).replace(/\/+$/, "");
     return `${b}/loja/${s.slug}`;
   }, [s?.slug, s?.base]);
+  const portalUrl = publicUrl ? publicUrl.split("/loja/")[0] + "/acesso" : "";
   const addCoupon = async () => {
     if (!coupon.code.trim() || !Number(coupon.percent)) return toast("Informe o código e o percentual");
     setSaving(true);
@@ -127,6 +129,18 @@ export default function Store() {
                 </div>
               </Field>
             )}
+            {portalUrl && (
+              <Field label="Portal do cliente (Meu Acesso)" tip="Página pública onde o cliente entra com o usuário e a senha da linha e vê validade, pacote, conexões e renova. Envie este link no WhatsApp do cliente ou cole na bio do seu suporte.">
+                <div className="flex items-center gap-2">
+                  <Input readOnly value={portalUrl} data-testid="store-portal-url" />
+                  <CopyBtn text={portalUrl} what="Link do portal do cliente" testid="store-portal-copy" />
+                  <IconBtn icon={QrCode} title="Mostrar QR Code do portal do cliente" onClick={() => setPortalOpen(true)} testid="store-portal-btn" />
+                  <a href={portalUrl} target="_blank" rel="noopener" className="shrink-0 p-2 rounded-md border border-white/10 text-slate-400 hover:text-orange-300" title="Abrir o portal do cliente em uma nova aba" data-testid="store-portal-open">
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                </div>
+              </Field>
+            )}
             <Field label="Valor do crédito (R$)" tip="Venda por crédito: todo pacote do catálogo sem preço próprio na aba Preços (Pix) sai por (custo em créditos × este valor) e o cliente paga no Pix da sua vitrine. Cada venda debita o crédito do seu saldo — o estoque de acessos que você comprou. Deixe vazio para vender só os planos com preço explícito.">
               <div className="flex items-center gap-2">
                 <Input inputMode="decimal" value={s.credit_price_cents ? (s.credit_price_cents / 100).toFixed(2) : ""} onChange={(e) => { const v = e.target.value.replace(",", "."); const c = Math.round(parseFloat(v || "0") * 100); set("credit_price_cents", isNaN(c) || c <= 0 ? 0 : c); }} placeholder="Ex.: 60.00 (1 crédito = R$ 60)" data-testid="store-credit-price" />
@@ -165,6 +179,22 @@ export default function Store() {
             <div className="flex justify-center gap-2">
               <CopyBtn text={publicUrl} what="Link da loja" />
               <Button variant="ghost" onClick={() => setQrOpen(false)}>Fechar</Button>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {portalOpen && portalUrl && (
+        <div className="fixed inset-0 bg-black/70 z-50 grid place-items-center p-4" onClick={() => setPortalOpen(false)}>
+          <Card className="max-w-xs w-full text-center space-y-3" onClick={(e) => e.stopPropagation()} data-testid="store-portal-modal">
+            <h2 className="text-sm font-semibold text-slate-200 flex items-center justify-center gap-2"><Smartphone className="w-4 h-4 text-orange-400" /> Portal do cliente — Meu Acesso</h2>
+            <div className="bg-white rounded-lg p-3 inline-block" data-testid="store-portal-qr">
+              {(() => { try { const q = qrcode(0, "M"); q.addData(portalUrl); q.make(); return <span dangerouslySetInnerHTML={{ __html: q.createSvgTag({ cellSize: 4, margin: 0 }) }} />; } catch { return null; } })()}
+            </div>
+            <p className="text-xs text-slate-400 leading-relaxed">O cliente escaneia (ou abre o link), entra com o usuário e a senha da linha e vê validade, pacote e conexões — e renova sozinho pelo Pix, sem te chamar.</p>
+            <div className="flex justify-center gap-2">
+              <CopyBtn text={portalUrl} what="Link do portal do cliente" />
+              <Button variant="ghost" onClick={() => setPortalOpen(false)}>Fechar</Button>
             </div>
           </Card>
         </div>
