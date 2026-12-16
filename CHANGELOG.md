@@ -3,6 +3,23 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.4.5
+
+### Fixed
+- **Submenus que não abriam**: os links do menu lateral para as abas de **Pagamentos**
+  (Pacotes de créditos, Compras, Renovação, Apps) ignoravam o parâmetro da URL — clicar não mudava
+  nada. Agora a página abre na aba certa do link.
+
+### Added
+- **Menu mais completo**: Loja ganhou submenus (**Tela de pacotes (QR)** — que abre o modal do QR
+  direto pelo menu — Preços, Pedidos e Cupons) e Pagamentos ganhou **Renovação automática** e
+  **Apps (APK)**.
+
+### Changed
+- **Traduções que faltavam**: seletor e abas de Proxies (Adicionar proxy, Proteção do servidor,
+  Regiões anti-bloqueio, Fontes dos canais), formulários de Linhas e Pacotes (campos, alternâncias
+  e botões “Adicionar linha/pacote/categoria”) e mensagens de Bloqueios — tudo em pt-BR agora.
+
 ## 1.4.4
 
 ### Added

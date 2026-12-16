@@ -779,7 +779,7 @@ export function Series() {
 
 const KINDS = [{ value: "live", label: "Live" }, { value: "movie", label: "Filmes" }, { value: "series", label: "Séries" }];
 
-const CAT_TABS = [["live", "Live TV", Tv], ["movie", "Filmes", Film], ["series", "Séries", Clapperboard], ["radio", "Radio", Radio]];
+const CAT_TABS = [["live", "TV ao vivo", Tv], ["movie", "Filmes", Film], ["series", "Séries", Clapperboard], ["radio", "Rádio", Radio]];
 
 // like XUI: one tab per content type
 export function Categories() {
@@ -802,8 +802,8 @@ function CategoryList({ kind, label }) {
   const ord = useUrlAction("order");
   useEffect(() => { if (ord) setOrder(true); }, [ord]);
   return (<>
-    <ResourcePage compact testid={`categories-${kind}`} lookups={lk} title={`${label} categories`} endpoint="/admin/categories" baseQuery={{ kind }}
-      createLabel="Add category" defaults={{ kind, sort: 0 }} bulk={["delete"]} reloadKey={rk}
+    <ResourcePage compact testid={`categories-${kind}`} lookups={lk} title={`Categorias de ${label.toLowerCase()}` } endpoint="/admin/categories" baseQuery={{ kind }}
+      createLabel="Adicionar categoria" defaults={{ kind, sort: 0 }} bulk={["delete"]} reloadKey={rk}
       beforeSave={({ _channel_order, ...b }) => b}
       onSaved={async (saved, edit) => {
         if (edit.id && edit.form._channel_order) await api(`/admin/categories/${edit.id}/channel_order`, { method: "POST", body: { ids: edit.form._channel_order } });

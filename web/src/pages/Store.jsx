@@ -46,7 +46,7 @@ export default function Store() {
     setSaving(false);
   };
 
-  const [qrOpen, setQrOpen] = useState(false);
+  const [qrOpen, setQrOpen] = useState(sp.get("qr") === "1");
   const publicUrl = useMemo(() => {
     if (!s?.slug) return "";
     const b = (s.base || window.location.origin).replace(/\/+$/, "");

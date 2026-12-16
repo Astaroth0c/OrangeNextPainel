@@ -19,14 +19,14 @@ export const LINE_STATUS = [["active", "Ativo"], ["disabled", "Desativado"], ["e
 // Lock to internet provider: the provider kept from the first connection, with a reset. "Internet provider" shows the
 // provider detected from the line's connections (recorded on every connection, like XC VM), visible when editing.
 export const ispFields = [
-  { key: "_isp_info", label: "Internet provider", type: "custom", render: (v) => (
+  { key: "_isp_info", label: "Provedor de internet", type: "custom", render: (v) => (
     <div className="text-sm" data-testid="line-last-isp">
       <span className={v.last_isp || v.last_asn ? "text-slate-200" : "text-slate-500"}>
         {v.last_isp || (v.last_asn ? "Network" : "Not detected yet")}{v.last_asn ? <span className="text-slate-500"> · AS{v.last_asn}</span> : null}
       </span>
       <span className="block text-[10px] text-slate-500">Detectado nas conexões desta linha</span>
     </div>) },
-  { key: "isp_lock", label: "Travar ao provedor", type: "toggle", toggleLabel: "Only allow the provider of its first connection" },
+  { key: "isp_lock", label: "Travar ao provedor", type: "toggle", toggleLabel: "Só permitir o provedor da primeira conexão" },
   { key: "isp_asn", label: "Travada a", type: "custom", show: (v) => v.isp_lock, render: (v, set) => (
     <div className="flex items-center gap-3 text-sm" data-testid="line-isp-locked">
       <span className={v.isp_asn ? "text-slate-200" : "text-slate-500"}>{v.isp_asn ? `${v.isp_name || "Network"} (AS${v.isp_asn})` : "Recorded at the next connection"}</span>
@@ -94,10 +94,10 @@ export const lineCols = (showOwner, ownerLink = (r) => (r.owner_id ? `/resellers
       {r.admin_locked && !r.enabled && <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-rose-500/30 bg-rose-500/10 text-[10px] font-medium text-rose-300" title="Desativada por um administrador: só um administrador pode reativar" data-testid={`line-admin-lock-${r.id}`}><Lock size={10} />Bloqueio de admin</span>}</span>) },
   ...(showOwner ? [{ key: "owner_name", label: "Proprietário", render: (r) => <Go to={ownerLink(r)} testid={`line-owner-${r.id}`} className="text-slate-400">{r.owner_name || "Admin"}</Go> }] : []),
   { key: "package_name", label: "Pacote", render: (r) => <Go to={showOwner === true && r.package_id ? `/packages?open=${r.package_id}` : null} testid={`line-package-${r.id}`} className="text-slate-400">{r.package_name || "—"}</Go> },
-  { key: "expires_at", label: "Expira em", sort: true, render: (r) => <span className="font-mono" data-testid={`line-expires-${r.id}`}>{r.expires_at ? fmt.expiry(r.expires_at) : "Never"}</span> },
-  { key: "conns", label: "Conn.", render: (r) => <span className="font-mono"><span className={r.active_cons ? "text-emerald-300" : "text-slate-500"}>{r.active_cons ?? 0}</span><span className="text-slate-600">/{r.max_connections}</span></span> },
+  { key: "expires_at", label: "Expira em", sort: true, render: (r) => <span className="font-mono" data-testid={`line-expires-${r.id}`}>{r.expires_at ? fmt.expiry(r.expires_at) : "Nunca"}</span> },
+  { key: "conns", label: "Conex.", render: (r) => <span className="font-mono"><span className={r.active_cons ? "text-emerald-300" : "text-slate-500"}>{r.active_cons ?? 0}</span><span className="text-slate-600">/{r.max_connections}</span></span> },
   ...(geo ? [{ key: "live", label: "IP / provedor", render: (r) => <LineGeo r={r} /> }] : []),
-  { key: "last_seen", label: "Last seen", render: (r) => <span className="font-mono text-slate-500">{fmt.dateTime(r.last_seen)}</span> },
+  { key: "last_seen", label: "Visto por último", render: (r) => <span className="font-mono text-slate-500">{fmt.dateTime(r.last_seen)}</span> },
 ];
 
 export function Lines() {
@@ -110,19 +110,19 @@ export function Lines() {
   return (
     <>
     <ResourcePage testid="lines-page" title="Linhas" sub="Contas de assinatura usadas no TiviMate, IPTV Smarters e outros apps Xtream" endpoint="/admin/lines"
-      lookups={lk} createLabel="Add line" modalWide bulk={["enable", "disable", "extend", "delete"]}
+      lookups={lk} createLabel="Adicionar linha" modalWide bulk={["enable", "disable", "extend", "delete"]}
       defaults={{ enabled: true, is_trial: false, is_restreamer: false, max_connections: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [], forced_country: "" }}
       toBody={(f) => { const b = { ...f }; ["owner_name", "owner_dns", "package_name", "active_cons", "last_seen", "last_ip", "last_isp", "last_asn", "_isp_info", "_orig"].forEach((k) => delete b[k]); return b; }}
       filters={[{ key: "status", label: "Qualquer situação", options: LINE_STATUS }, { key: "owner_id", label: "Todos os proprietários", options: (l) => [{ value: "none", label: "Admin" }, ...(l.resellers || []).map((r) => ({ value: r.id, label: r.name }))] },
         { key: "package_id", label: "Todos os pacotes", options: (l) => (l.packages || []).map((p) => ({ value: p.id, label: p.name })) }]}
       fields={[
-        { key: "enabled", label: "Ativado", type: "toggle", toggleLabel: "Line can connect", full: true },
+        { key: "enabled", label: "Ativado", type: "toggle", toggleLabel: "A linha pode conectar", full: true },
         { key: "username", label: "Usuário", placeholder: "Deixe vazio para gerar" },
         { key: "password", label: "Senha", placeholder: "Deixe vazio para gerar" },
         { key: "owner_id", label: "Revendedor", type: "select", optionsFrom: (l) => (l.resellers || []).map((r) => ({ value: r.id, label: r.name })), placeholder: "Admin (sem revendedor)" },
         { key: "package_id", label: "Pacote", type: "custom", full: false, hint: "Define conexões e validade (linha nova: a partir de hoje, pacote alterado: soma ao tempo restante). Você ainda pode mudá-los.",
           render: (v, set, l) => <PackagePick value={v} set={set} packages={l?.packages || []} /> },
-        { key: "expires_at", label: "Expira em", type: "datetime", quick: true, clearLabel: "Never expires", placeholder: "Nunca expira", hint: "Escolha o dia no calendário, ou some meses num clique. Vazio = nunca expira" },
+        { key: "expires_at", label: "Expira em", type: "datetime", quick: true, clearLabel: "Nunca expira", placeholder: "Nunca expira", hint: "Escolha o dia no calendário, ou some meses num clique. Vazio = nunca expira" },
         { key: "max_connections", label: "Conexões máximas", type: "number" },
         bqField,
         { key: "allowed_formats", label: "Formatos ao vivo permitidos", type: "multiselect", options: FORMATS },
@@ -132,9 +132,9 @@ export function Lines() {
         countryField,
         { key: "force_server_id", label: "Servidor", type: "select", placeholder: "Automático (menos carregado)", optionsFrom: (l) => (l.servers || []).map((s) => ({ value: s.id, label: s.name })),
           hint: "Canais ao vivo sempre tocam deste servidor quando ele os tem e está online" },
-        { key: "force_proxy", label: "Anti-bloqueio", type: "toggle", toggleLabel: "Force proxy", hint: "Para um cliente bloqueado pela operadora: esta linha sempre passa por um proxy online do seu servidor (direto ao servidor quando não há nenhum online)" },
-        { key: "is_trial", label: "Trial", type: "toggle", toggleLabel: "Trial line" },
-        { key: "is_restreamer", label: "Restreamer", type: "toggle", toggleLabel: "Restreamer line", hint: "Follows the rules of Settings > Restreamers (several IPs, no anti-flood, no auto-disconnect...)" },
+        { key: "force_proxy", label: "Anti-bloqueio", type: "toggle", toggleLabel: "Forçar proxy", hint: "Para um cliente bloqueado pela operadora: esta linha sempre passa por um proxy online do seu servidor (direto ao servidor quando não há nenhum online)" },
+        { key: "is_trial", label: "Teste", type: "toggle", toggleLabel: "Linha de teste" },
+        { key: "is_restreamer", label: "Restreamer", type: "toggle", toggleLabel: "Linha de restreamer", hint: "Segue as regras de Configurações > Restreamers (vários IPs, sem anti-flood, sem desconexão automática...)" },
         { key: "contact", label: "Contato do cliente", placeholder: "Telefone, e-mail ou Telegram" },
         { key: "notes", label: "Observações", type: "textarea", hint: "O revendedor da linha vê e edita estas observações" },
         { key: "admin_notes", label: "Observações do admin", type: "textarea", hint: "Privado: os revendedores nunca veem" },
@@ -304,7 +304,7 @@ export function Resellers() {
               for (let grew = true; grew;) { grew = false; rs.forEach((r) => { if (r.parent_id && below.has(r.parent_id) && !below.has(r.id)) { below.add(r.id); grew = true; } }); }
               return rs.filter((r) => !below.has(r.id)).map((r) => ({ value: r.id, label: r.name })); } },
           { key: "enabled", label: "Ativado", type: "toggle", toggleLabel: "Can sign in" },
-          { key: "can_set_forced_country", label: "País forçado", type: "toggle", toggleLabel: "Can set forced country", hint: "Como no XC VM: este revendedor escolhe o país de uma linha quando o pacote dela não define um" },
+          { key: "can_set_forced_country", label: "País forçado", type: "toggle", toggleLabel: "Pode definir o país forçado", hint: "Como no XC VM: este revendedor escolhe o país de uma linha quando o pacote dela não define um" },
           { key: "api_key_ui", label: "Chave de API (Teste / Linha)", type: "custom", full: true, render: (v) => <ResellerApiKey id={v.id} /> },
           { key: "dns", label: "Domínio próprio dele", type: "custom", render: (v, set, l) => <ResellerDomain value={v.dns} onChange={(x) => set("dns", x)} domains={l?.domains} />,
             hint: "Escrito nos links e apps das linhas dele (não dos sub-revendedores dele). Escolha um dos seus domínios ou digite um dele: apontado ao servidor, atrás de Cloudflare ou de um proxy reverso. Vazio = o domínio padrão do painel." },
@@ -331,11 +331,11 @@ export function Resellers() {
 export function Packages() {
   const [lk] = useLookups();
   return (
-    <ResourcePage testid="packages-page" title="Pacotes" sub="O que os revendedores podem vender: duração, conexões, bouquets e preço em créditos" endpoint="/admin/packages" lookups={lk} createLabel="Add package"
+    <ResourcePage testid="packages-page" title="Pacotes" sub="O que os revendedores podem vender: duração, conexões, bouquets e preço em créditos" endpoint="/admin/packages" lookups={lk} createLabel="Adicionar pacote"
       defaults={{ enabled: true, is_trial: false, duration_days: 30, trial_hours: 24, max_connections: 1, credit_cost: 1, allowed_formats: ["ts", "m3u8"], bouquet_ids: [], default_bouquet_ids: [], forced_country: "" }}
       fields={[
         { key: "name", label: "Nome", required: true },
-        { key: "is_trial", label: "Pacote de teste", type: "toggle", toggleLabel: "Free trial (no credits)" },
+        { key: "is_trial", label: "Pacote de teste", type: "toggle", toggleLabel: "Teste grátis (sem créditos)" },
         { key: "duration_days", label: "Duração (dias)", type: "number", show: (v) => !v.is_trial },
         { key: "trial_hours", label: "Duração do teste (horas)", type: "number", show: (v) => v.is_trial },
         { key: "credit_cost", label: "Custo em créditos", type: "number", step: "0.01", show: (v) => !v.is_trial },

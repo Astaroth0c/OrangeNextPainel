@@ -127,11 +127,11 @@ export function Blocks() {
   const [busy, setBusy] = useState(false);
   const add = async () => {
     setBusy(true);
-    try { const r = await api("/admin/blocks", { method: "POST", body: { kind, ...v } }); toast(`${r} rule(s) added`); setV({ values: "", note: "" }); load(); } catch (e) { toast(e.message, "err"); }
+    try { const r = await api("/admin/blocks", { method: "POST", body: { kind, ...v } }); toast(`${r} regra(s) adicionada(s)`); setV({ values: "", note: "" }); load(); } catch (e) { toast(e.message, "err"); }
     setBusy(false);
   };
   const remove = async () => {
-    try { await api(`/admin/blocks/${del.id}`, { method: "DELETE" }); toast("Rule removed"); load(); } catch (e) { toast(e.message, "err"); }
+    try { await api(`/admin/blocks/${del.id}`, { method: "DELETE" }); toast("Regra removida"); load(); } catch (e) { toast(e.message, "err"); }
     setDel(null);
   };
   const shown = rows.filter((r) => r.kind === kind);

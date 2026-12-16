@@ -10,11 +10,11 @@ import { ChannelSourceProxies } from "./Business";
 import AntiBlock from "./AntiBlock";
 
 const TYPES = [
-  { k: "socks5", label: "Proxy SOCKS5", icon: Network, perm: "proxies", text: "An existing SOCKS5 proxy (host, port, login). Your servers use it to fetch channel sources, and a VPS proxy can go out through it (anti-block)." },
-  { k: "http", label: "Proxy HTTP", icon: Globe, perm: "proxies", text: "An existing HTTP proxy (host, port, login). Your servers use it to fetch channel sources, and a VPS proxy can go out through it (anti-block)." },
-  { k: "vps", label: "Instalar num VPS", icon: Server, perm: "servers", text: "The panel installs a proxy on your VPS over SSH, to hide your servers (Enable proxy). For anti-block, use Anti-block relay below." },
-  { k: "region", label: "Região anti-bloqueio", icon: Globe2, perm: "proxies", text: "Countries (e.g. GB) whose viewers go through chosen proxies, with an on/off switch for match days." },
-  { k: "relay", label: "Anti-block relay (VPS / HTTPS / SOCKS5)", icon: Link2, perm: "proxies", text: "Viewers of a region connect to it and stay on it; it fetches what they watch from the right server. No server to choose. A VPS already installed can be chosen." },
+  { k: "socks5", label: "Proxy SOCKS5", icon: Network, perm: "proxies", text: "Um proxy SOCKS5 que já existe (host, porta, login). Seus servidores o usam para buscar as fontes dos canais, e um proxy VPS pode sair por ele (anti-bloqueio)." },
+  { k: "http", label: "Proxy HTTP", icon: Globe, perm: "proxies", text: "Um proxy HTTP que já existe (host, porta, login). Seus servidores o usam para buscar as fontes dos canais, e um proxy VPS pode sair por ele (anti-bloqueio)." },
+  { k: "vps", label: "Instalar num VPS", icon: Server, perm: "servers", text: "O painel instala um proxy no seu VPS por SSH, para esconder seus servidores (Ativar proxy). Para anti-bloqueio, use o Relay anti-bloqueio abaixo." },
+  { k: "region", label: "Região anti-bloqueio", icon: Globe2, perm: "proxies", text: "Países (ex.: GB) cujos espectadores passam por proxies escolhidos, com liga/desliga para dia de jogo." },
+  { k: "relay", label: "Relay anti-bloqueio (VPS / HTTPS / SOCKS5)", icon: Link2, perm: "proxies", text: "Os espectadores da região conectam nele e ficam nele; ele busca o que assistem do servidor certo. Não precisa escolher servidor. Um VPS já instalado pode ser escolhido." },
 ];
 
 function TypePicker({ open, onClose, onPick, user }) {
@@ -36,8 +36,8 @@ function TypePicker({ open, onClose, onPick, user }) {
 export default function ProxiesHub() {
   const { user } = useAuth();
   const [sp] = useSearchParams();
-  const tabs = [can(user, "servers") && ["servers", "Server protection (VPS)", ShieldCheck], (can(user, "proxies") || can(user, "servers")) && ["regions", "Anti-block regions", Globe2],
-    can(user, "proxies") && ["sources", "Channel sources (SOCKS5 / HTTP)", KeyRound]].filter(Boolean);
+  const tabs = [can(user, "servers") && ["servers", "Proteção do servidor (VPS)", ShieldCheck], (can(user, "proxies") || can(user, "servers")) && ["regions", "Regiões anti-bloqueio", Globe2],
+    can(user, "proxies") && ["sources", "Fontes dos canais (SOCKS5 / HTTP)", KeyRound]].filter(Boolean);
   const [tab, setTab] = useUrlTab("tab", tabs.map(([k]) => k), tabs[0][0]);
   useEffect(() => { if (sp.get("open") && can(user, "proxies")) setTab("sources"); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [pick, setPick] = useState(false);

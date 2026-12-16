@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { BadgeCheck, CreditCard, Landmark, ListChecks, Package, QrCode, RefreshCw, Smartphone, Trash2, Wallet } from "lucide-react";
 import { api, fmt } from "../api";
 import { useAuth } from "../App";
+import { useUrlTab } from "../urlAction";
 import { Button, Card, CopyBtn, Field, IconBtn, Input, PageHead, Select, Tabs, Tip, Toggle, useToast } from "../ui";
 
 // Pagamentos (OrangeNextPainel): configuração do Pix por dono (gateway escolhido), cobranças,
@@ -12,7 +13,7 @@ const base = (role) => (role === "admin" ? "/admin" : "/reseller");
 export default function Payments() {
   const { user } = useAuth();
   const apiBase = base(user?.role);
-  const [tab, setTab] = useState("pix");
+  const [tab, setTab] = useUrlTab("tab", ["pix", "renew", "packs", "purchases", "apps"], "pix");
   const [cfg, setCfg] = useState(null);
   const [charges, setCharges] = useState([]);
   const [packs, setPacks] = useState([]);
