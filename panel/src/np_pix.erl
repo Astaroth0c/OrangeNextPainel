@@ -53,6 +53,18 @@ admin(<<"GET">>, [<<"charges">>], Req, U) ->
                          "amount_cents, status, created_at, expires_at, paid_at FROM pix_charges WHERE owner_id = $1 LIMIT 100) x",
                          [maps:get(<<"id">>, U)]),
     np_util:ok(Req, J);
+admin(<<"GET">>, [<<"revenue">>], Req, U) ->
+    %% faturamento mensal por tipo de cobrança (12 meses), para a aba Resumo dos Pagamentos
+    {ok, J} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.month DESC), '[]') FROM ("
+                         "SELECT to_char(date_trunc('month', paid_at), 'YYYY-MM') AS month, "
+                         "sum(case when kind = 'store_order' then amount_cents else 0 end)::bigint AS store_cents, "
+                         "sum(case when kind = 'credit_pack' then amount_cents else 0 end)::bigint AS credits_cents, "
+                         "sum(case when kind = 'renew' then amount_cents else 0 end)::bigint AS renew_cents, "
+                         "sum(case when kind = 'player_license' then amount_cents else 0 end)::bigint AS player_cents, "
+                         "sum(amount_cents)::bigint AS total_cents, count(*)::int AS count "
+                         "FROM pix_charges WHERE owner_id = $1 AND status = 'paid' AND paid_at > now() - interval '12 months' "
+                         "GROUP BY 1) x", [maps:get(<<"id">>, U)]),
+    np_util:ok(Req, J);
 admin(<<"POST">>, [<<"charges">>, Id, <<"confirm">>], Req, U) ->
     %% confirmação manual (gateway static): o dono viu o dinheiro cair e libera
     I = np_util:int(Id, 0),

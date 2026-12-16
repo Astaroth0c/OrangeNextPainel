@@ -13,13 +13,14 @@ const base = (role) => (role === "admin" ? "/admin" : "/reseller");
 export default function Payments() {
   const { user } = useAuth();
   const apiBase = base(user?.role);
-  const [tab, setTab] = useUrlTab("tab", ["pix", "renew", "packs", "purchases", "apps"], "pix");
+  const [tab, setTab] = useUrlTab("tab", ["pix", "renew", "packs", "purchases", "apps", "resumo"], "pix");
   const [cfg, setCfg] = useState(null);
   const [charges, setCharges] = useState([]);
   const [packs, setPacks] = useState([]);
   const [purchases, setPurchases] = useState([]);
   const [renews, setRens] = useState([]);
   const [apps, setApps] = useState([]);
+  const [rev, setRev] = useState([]);
   const [appForm, setAppForm] = useState({ name: "", url: "", notes: "" });
   const [packForm, setPackForm] = useState({ name: "", credits: "", price: "" });
   const toast = useToast();
@@ -28,6 +29,7 @@ export default function Payments() {
   const load = () => {
     api(`${apiBase}/payments/settings`).then(setCfg).catch((e) => toast(e.message));
     api(`${apiBase}/payments/charges`).then(setCharges).catch(() => {});
+    api(`${apiBase}/payments/revenue`).then(setRev).catch(() => {});
     api(`${apiBase}/packs/packs`).then(setPacks).catch(() => {});
     api(`${apiBase}/packs/purchases`).then(setPurchases).catch(() => {});
     api(`${apiBase}/renew`).then(setRens).catch(() => {});
@@ -56,7 +58,7 @@ export default function Payments() {
         desc="Receba por Pix na sua loja e venda pacotes de créditos aos seus revendedores. Escolha o gateway, configure e acompanhe as cobranças."
         actions={<Button icon={BadgeCheck} onClick={save} data-testid="pay-save">Salvar</Button>} />
 
-      <Tabs tabs={[["pix", "Pix"], ["renew", "Renovação"], ["packs", "Pacotes de créditos"], ["purchases", "Compras"], ...(isAdmin ? [["apps", "Apps (APK)"]] : [])]} value={tab} onChange={setTab} testid="pay-tabs" />
+      <Tabs tabs={[["pix", "Pix"], ["renew", "Renovação"], ["packs", "Pacotes de créditos"], ["purchases", "Compras"], ["resumo", "Resumo"], ...(isAdmin ? [["apps", "Apps (APK)"]] : [])]} value={tab} onChange={setTab} testid="pay-tabs" />
 
       {tab === "pix" && cfg && (
         <div className="grid lg:grid-cols-2 gap-4">
@@ -134,6 +136,8 @@ export default function Payments() {
 
       {tab === "renew" && <RenewTab apiBase={apiBase} rows={renews} isAdmin={isAdmin} reload={load} />}
 
+      {tab === "resumo" && <RevenueTab rows={rev} />}
+
       {tab === "apps" && <AppsTab apps={apps} form={appForm} setForm={setAppForm} reload={load} />}
 
       {tab === "packs" && (
@@ -209,6 +213,42 @@ export default function Payments() {
         </Card>
       )}
     </div>
+  );
+}
+
+// Resumo do faturamento (OrangeNextPainel 1.5.0): o que entrou por Pix por mês, separado por tipo
+function RevenueTab({ rows }) {
+  const month = (m) => {
+    if (!m) return "—";
+    const [y, mm] = String(m).split("-");
+    return `${["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][Number(mm) - 1]}/${y}`;
+  };
+  return (
+    <Card className="overflow-x-auto">
+      <h2 className="text-sm font-semibold text-slate-200 mb-2 flex items-center gap-2"><Landmark className="w-4 h-4 text-orange-400" /> Faturamento por mês (Pix confirmado)</h2>
+      <table className="w-full text-sm" data-testid="revenue-table">
+        <thead><tr className="text-left text-xs text-slate-500 border-b border-white/10">
+          <th className="py-2 pr-4 font-medium">Mês</th><th className="py-2 pr-4 font-medium">Loja</th>
+          <th className="py-2 pr-4 font-medium">Créditos</th><th className="py-2 pr-4 font-medium">Renovações</th>
+          <th className="py-2 pr-4 font-medium">Player</th><th className="py-2 pr-4 font-medium">Total</th>
+          <th className="py-2 font-medium">Cobranças</th>
+        </tr></thead>
+        <tbody>
+          {rows.length === 0 && <tr><td colSpan={7} className="py-6 text-center text-slate-500">Nenhum pagamento confirmado nos últimos 12 meses.</td></tr>}
+          {rows.map((r) => (
+            <tr key={r.month} className="border-b border-white/5">
+              <td className="py-2 pr-4 text-slate-300">{month(r.month)}</td>
+              <td className="py-2 pr-4 text-slate-400">{fmt.brl(r.store_cents || 0)}</td>
+              <td className="py-2 pr-4 text-slate-400">{fmt.brl(r.credits_cents || 0)}</td>
+              <td className="py-2 pr-4 text-slate-400">{fmt.brl(r.renew_cents || 0)}</td>
+              <td className="py-2 pr-4 text-slate-400">{fmt.brl(r.player_cents || 0)}</td>
+              <td className="py-2 pr-4 text-orange-300 font-semibold">{fmt.brl(r.total_cents || 0)}</td>
+              <td className="py-2 text-slate-500">{r.count || 0}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Card>
   );
 }
 

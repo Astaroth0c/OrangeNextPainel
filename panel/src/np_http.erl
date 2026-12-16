@@ -66,6 +66,11 @@ route(<<"/player-assets/", Rest/binary>>, Req) -> player_asset(Rest, Req);
 %% OrangeNextPainel 1.4.0: página pública de renovação (/renovar/<token>, sem login)
 route(<<"/renovar">>, Req) -> renew_page(Req);
 route(<<"/renovar/", _/binary>>, Req) -> renew_page(Req);
+%% OrangeNextPainel 1.5.0: portal do cliente final (/acesso, sem login — consulta a linha)
+route(<<"/acesso">>, Req) -> acesso(Req);
+route(<<"/acesso/", _/binary>>, Req) -> acesso(Req);
+%% OrangeNextPainel 1.5.0: assets da SPA com cache longo (nomes com hash — conteúdo nunca muda)
+route(<<"/assets/", Rest/binary>>, Req) -> assets(Rest, Req);
 %% the one-line install command of a new load balancer / proxy calls back here (token, see np_cluster:join_new/1)
 route(<<"/lb-join/", Tok/binary>>, Req) -> np_cluster:join_http(Tok, Req);
 %% no public module address: modules are reached only through the panel
@@ -125,6 +130,36 @@ renew_page(Req) ->
             Body = case np_core:branding_ok(Html) of true -> Html; false -> np_core:locked_page() end,
             cowboy_req:reply(200, #{<<"content-type">> => <<"text/html; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, Body, Req);
         _ -> not_found(Req)
+    end.
+
+%% OrangeNextPainel 1.5.0: portal do cliente final (/acesso), carimbado como a loja
+acesso(Req) ->
+    case file:read_file(filename:join(np_util:env("NP_WEB_DIR"), "acesso.html")) of
+        {ok, B} ->
+            Html = np_core:stamp(B, <<>>),
+            Body = case np_core:branding_ok(Html) of true -> Html; false -> np_core:locked_page() end,
+            cowboy_req:reply(200, #{<<"content-type">> => <<"text/html; charset=utf-8">>, <<"cache-control">> => <<"no-store">>}, Body, Req);
+        _ -> not_found(Req)
+    end.
+
+%% OrangeNextPainel 1.5.0: assets da SPA (nomes com hash — o conteúdo nunca muda no mesmo nome);
+%% cache de um ano para o navegador parar de rebaixar tudo a cada visita
+assets(Path, Req) ->
+    Name = filename:basename(binary_to_list(Path)),
+    case file:read_file(filename:join([np_util:env("NP_WEB_DIR"), "assets", Name])) of
+        {ok, B} -> cowboy_req:reply(200, #{<<"content-type">> => asset_ct(Name),
+                                           <<"cache-control">> => <<"public, max-age=31536000, immutable">>}, B, Req);
+        _ -> not_found(Req)
+    end.
+
+asset_ct(Name) ->
+    case filename:extension(Name) of
+        ".js" -> <<"application/javascript">>;
+        ".css" -> <<"text/css">>;
+        ".svg" -> <<"image/svg+xml">>;
+        ".png" -> <<"image/png">>;
+        ".woff2" -> <<"font/woff2">>;
+        _ -> <<"application/octet-stream">>
     end.
 
 %% the player's own javascript libraries (hls.js / mpegts.js), self-hosted — never a CDN

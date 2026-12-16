@@ -47,6 +47,10 @@ sem mudança, e pode **importar um painel XC_VM / XUI.one** (banco ou arquivo de
   estoque baixo) para gateways de WhatsApp, n8n/Make ou qualquer sistema que receba POST. Veja o
   [CHANGELOG](CHANGELOG.md).
 
+- **Novo na 1.5.0** — **Portal do cliente `/acesso`** (validade, pacote, renovação e player sem
+  abrir o painel), **Resumo de faturamento** em Pagamentos e cache correto dos arquivos da
+  interface. Veja o [CHANGELOG](CHANGELOG.md).
+
 ## Arquitetura
 
 | Parte | Linguagem | Papel |

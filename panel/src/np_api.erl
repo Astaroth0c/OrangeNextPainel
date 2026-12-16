@@ -28,6 +28,7 @@ handle(<<"GET">>, [<<"api">>, <<"store">>, Slug, <<"order">>, Id], Req) -> np_st
 %% webhooks de pagamento (Pix) e player público — ver np_pix e np_player
 handle(<<"POST">>, [<<"api">>, <<"pix">>, <<"webhook">>, Token], Req) -> np_pix:webhook(Req, Token);
 handle(M, [<<"api">>, <<"player">> | Rest], Req) -> np_player:public(M, Rest, Req);
+handle(M, [<<"api">>, <<"acesso">> | Rest], Req) -> np_acesso:public(M, Rest, Req);
 handle(<<"GET">>, [<<"api">>, <<"info">>], Req) ->
     np_util:ok(Req, #{<<"service_name">> => np_db:setting(<<"service_name">>), <<"public_url">> => np_util:public_base(Req), <<"version">> => version()});
 handle(M, [<<"api">>, Area | Rest], Req) ->

@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="robots" content="noindex" />
+<title>Meu Acesso</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+<style>
+  :root { --orange: #f97316; --orange-d: #ea580c; --bg: #0b0f16; --card: #131a25; --line: #232c3b; --txt: #e2e8f0; --mut: #8b97a8; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: radial-gradient(1200px 500px at 50% -10%, rgba(249,115,22,.14), transparent), var(--bg); color: var(--txt);
+         font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 100vh; display: flex; flex-direction: column; }
+  header { text-align: center; padding: 40px 16px 20px; }
+  header h1 { font-size: 26px; margin-bottom: 6px; }
+  header p { color: var(--mut); font-size: 14px; }
+  main { flex: 1; width: 100%; max-width: 480px; margin: 0 auto; padding: 8px 16px 40px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 22px; }
+  label { display: block; font-size: 12px; color: var(--mut); margin: 14px 0 5px; }
+  input { width: 100%; background: #0d1320; border: 1px solid var(--line); border-radius: 10px; color: var(--txt);
+          padding: 10px 12px; font-size: 14px; outline: none; }
+  input:focus { border-color: var(--orange); }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; background: var(--orange); color: #fff; border: 0;
+         border-radius: 10px; padding: 11px 16px; font-size: 14px; font-weight: 600; cursor: pointer; transition: background .15s; width: 100%; margin-top: 18px; }
+  .btn:hover { background: var(--orange-d); }
+  .btn[disabled] { opacity: .6; cursor: default; }
+  .btn.ghost { background: transparent; border: 1px solid var(--line); color: var(--txt); }
+  .btn.ghost:hover { border-color: var(--orange); background: rgba(249,115,22,.08); }
+  .err { display: none; margin-top: 14px; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(244,63,94,.4);
+         background: rgba(244,63,94,.1); color: #fda4af; font-size: 13px; }
+  .rows { display: flex; flex-direction: column; gap: 0; }
+  .row { display: flex; justify-content: space-between; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+  .row:last-child { border-bottom: 0; }
+  .row .k { color: var(--mut); }
+  .row .v { text-align: right; font-weight: 600; }
+  .chip { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .ok { background: rgba(16,185,129,.15); color: #34d399; }
+  .warn { background: rgba(245,158,11,.15); color: #fbbf24; }
+  .bad { background: rgba(244,63,94,.15); color: #fb7185; }
+  .acts { display: flex; gap: 10px; margin-top: 18px; }
+  .acts .btn { margin-top: 0; }
+  footer { text-align: center; padding: 18px; color: var(--mut); font-size: 12px; }
+  footer a { color: var(--mut); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Meu Acesso</h1>
+  <p>Entre com o usuário e a senha da sua linha para ver a validade e renovar.</p>
+</header>
+<main>
+  <div class="card" id="login-card">
+    <label for="u">Usuário da linha</label>
+    <input id="u" autocomplete="username" placeholder="ex.: joao123" />
+    <label for="p">Senha da linha</label>
+    <input id="p" type="password" autocomplete="current-password" placeholder="••••••••" />
+    <button class="btn" id="go">Entrar</button>
+    <div class="err" id="err"></div>
+  </div>
+  <div class="card" id="status-card" style="display:none">
+    <div class="rows">
+      <div class="row"><span class="k">Usuário</span><span class="v" id="s-user"></span></div>
+      <div class="row"><span class="k">Situação</span><span class="v" id="s-status"></span></div>
+      <div class="row"><span class="k">Validade</span><span class="v" id="s-exp"></span></div>
+      <div class="row"><span class="k">Pacote</span><span class="v" id="s-pack"></span></div>
+      <div class="row"><span class="k">Conexões</span><span class="v" id="s-conns"></span></div>
+    </div>
+    <div class="acts" id="acts"></div>
+    <button class="btn ghost" id="again" style="margin-top:12px">Consultar outra linha</button>
+  </div>
+</main>
+<footer>
+  <a href="https://github.com/Mightyjay396/nexpanel" target="_blank" rel="noopener">Powered by NexPanel</a>
+</footer>
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) { var d = document.createElement("div"); d.textContent = s == null ? "" : String(s); return d.innerHTML; }
+  function showErr(m) { var e = $("err"); e.textContent = m; e.style.display = m ? "block" : "none"; }
+  function brlDate(iso) {
+    if (!iso) return "Nunca expira";
+    var p = String(iso).split("T")[0].split("-");
+    if (p.length !== 3) return iso;
+    return p[2] + "/" + p[1] + "/" + p[0];
+  }
+  function expired(iso) { return iso && new Date(iso).getTime() < Date.now(); }
+  function days(iso) { return Math.ceil((new Date(iso).getTime() - Date.now()) / 86400000); }
+
+  $("go").onclick = login;
+  $("p").addEventListener("keydown", function (e) { if (e.key === "Enter") login(); });
+  $("again").onclick = function () { $("status-card").style.display = "none"; $("login-card").style.display = ""; showErr(""); };
+
+  function login() {
+    var u = $("u").value.trim(), p = $("p").value;
+    showErr("");
+    if (!u || !p) { showErr("Preencha o usuário e a senha da linha."); return; }
+    var b = $("go"); b.disabled = true; b.textContent = "Consultando…";
+    fetch("/api/acesso/login", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: u, password: p }) })
+      .then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error || "Erro"); return j; }); })
+      .then(function (j) { render(j); })
+      .catch(function (e) { showErr(e.message || "Não foi possível consultar agora."); })
+      .finally(function () { b.disabled = false; b.textContent = "Entrar"; });
+  }
+
+  function render(j) {
+    $("login-card").style.display = "none";
+    $("status-card").style.display = "";
+    if (j.brand_color) document.documentElement.style.setProperty("--orange", j.brand_color);
+    $("s-user").textContent = j.username || "—";
+    var st, cls;
+    if (!j.enabled) { st = "Desativada"; cls = "bad"; }
+    else if (expired(j.expires_at)) { st = "Vencida"; cls = "bad"; }
+    else if (j.is_trial) { st = "Teste grátis"; cls = "warn"; }
+    else { st = "Ativa"; cls = "ok"; }
+    $("s-status").innerHTML = "<span class='chip " + cls + "'>" + st + "</span>";
+    $("s-exp").textContent = brlDate(j.expires_at);
+    if (j.expires_at && !expired(j.expires_at)) {
+      var d = days(j.expires_at);
+      $("s-exp").textContent += " (" + (d <= 0 ? "vence hoje" : d + (d === 1 ? " dia" : " dias")) + ")";
+    }
+    $("s-pack").textContent = j.package_name || "—";
+    $("s-conns").textContent = (j.max_connections || 1) + " tela(s) ao mesmo tempo";
+    var a = $("acts"); a.innerHTML = "";
+    if (j.store_url) {
+      var r = document.createElement("a"); r.className = "btn"; r.href = j.store_url; r.textContent = "Renovar / Comprar";
+      a.appendChild(r);
+    }
+    var pl = document.createElement("a"); pl.className = "btn ghost"; pl.href = j.player_url || "/player";
+    pl.textContent = "Assistir no navegador"; a.appendChild(pl);
+  }
+})();
+</script>
+</body>
+</html>

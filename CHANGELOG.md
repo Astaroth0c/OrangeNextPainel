@@ -3,6 +3,21 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.5.0
+
+### Added
+- **Portal do cliente “Meu Acesso” (`/acesso`)**: página pública onde o cliente entra com o
+  usuário/senha da linha e vê **situação** (ativa, vencida, teste, desativada), **validade com
+  dias restantes**, **pacote** e **conexões** — com botão **“Renovar / Comprar”** (abre a loja do
+  dono, ou do superior dele) e **“Assistir no navegador”** (player público). Consulta limitada a
+  10 por minuto por IP. Divulgue como `http://SEU-IP/acesso` para cortar o suporte “quando vence?”.
+- **Resumo de faturamento em Pagamentos**: nova aba **Resumo** com o que entrou por Pix mês a mês
+  (12 meses), separado por tipo — loja, créditos, renovações e player — com total e contagem de
+  cobranças. Serve ao admin e a cada revendedor (vê o próprio).
+- **Cache correto dos arquivos do painel**: os assets da interface (nomes com hash) agora saem com
+  `Cache-Control: immutable` — o navegador para de rebaixar tudo a cada visita e as atualizações
+  passam a valer em um F5 normal, sem cache velho na frente.
+
 ## 1.4.5
 
 ### Fixed

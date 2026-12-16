@@ -30,7 +30,6 @@ start(_Type, _Args) ->
     spawn(fun audience_loop/0),
     Web = np_util:env("NP_WEB_DIR"),
     Dispatch = cowboy_router:compile([{'_', [
-        {"/assets/[...]", cowboy_static, {dir, Web ++ "/assets", [{mimetypes, cow_mimetypes, all}]}},
         {"/favicon.svg", cowboy_static, {file, Web ++ "/favicon.svg", [{mimetypes, cow_mimetypes, all}]}},
         {"/manifest.webmanifest", cowboy_static, {file, Web ++ "/manifest.webmanifest", [{mimetypes, cow_mimetypes, all}]}},
         {"/sw.js", cowboy_static, {file, Web ++ "/sw.js", [{mimetypes, cow_mimetypes, all}]}},
