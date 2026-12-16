@@ -101,6 +101,7 @@ domains_reply(R, _, E) -> np_api:db_error(R, E).
 
 handle(M, [<<"update">> | Rest], Req, U) -> np_update:handle(M, Rest, Req, U);
 handle(M, [<<"telegram">> | Rest], Req, U) -> np_telegram:handle(M, Rest, Req, U);
+handle(M, [<<"notify">> | Rest], Req, U) -> np_notify:handle(M, Rest, Req, U);
 handle(M, [<<"store">> | Rest], Req, U) -> np_store:admin(M, Rest, Req, U);
 handle(M, [<<"dns">> | Rest], Req, U) -> np_dns:handle(M, Rest, Req, U);
 handle(M, [<<"ddns">> | Rest], Req, U) -> np_ddns:handle(M, Rest, Req, U);
@@ -1564,8 +1565,12 @@ after_write1(<<"proxy_groups">>, _, #{<<"id">> := G}) ->
     proxy_alts_changed();
 %% a new reseller gets its own random API key (shown in its form, turned off there when not wanted)
 after_write1(<<"api_codes">>, _, _) -> np_apicodes:invalidate();
-after_write1(<<"resellers">>, create, #{<<"id">> := Id}) ->
-    np_db:q("UPDATE users SET api_key = $1 WHERE id = $2 AND api_key = ''", [np_apikeys:new_key(), Id]);
+after_write1(<<"resellers">>, create, #{<<"id">> := Id, <<"username">> := Name}) ->
+    np_db:q("UPDATE users SET api_key = $1 WHERE id = $2 AND api_key = ''", [np_apikeys:new_key(), Id]),
+    np_notify:fire(<<"reseller_created">>,
+                   <<"<b>👤 Novo revendedor</b>\nUsuário: <b>", (np_telegram:esc(Name))/binary,
+                     "</b>\nEle já pode entrar no painel e vender.">>,
+                   #{<<"id">> => Id, <<"username">> => Name});
 after_write1(_, _, _) -> ok.
 
 before_delete(Res, Ids) ->

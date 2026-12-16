@@ -43,6 +43,10 @@ sem mudança, e pode **importar um painel XC_VM / XUI.one** (banco ou arquivo de
 - **Novo na 1.4.3** — **Apps (APK) do dono** publicados no `/player` (seção “Nossos aplicativos”)
   e **Ferramentas Rápidas traduzidas para o português**. Veja o [CHANGELOG](CHANGELOG.md).
 
+- **Novo na 1.4.4** — **Webhook de eventos** (pedido na loja, venda sem estoque, novo revendedor,
+  estoque baixo) para gateways de WhatsApp, n8n/Make ou qualquer sistema que receba POST. Veja o
+  [CHANGELOG](CHANGELOG.md).
+
 ## Arquitetura
 
 | Parte | Linguagem | Papel |

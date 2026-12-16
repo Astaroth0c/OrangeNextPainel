@@ -21,7 +21,7 @@ admin(<<"GET">>, [<<"apps">>], Req, _U) ->
     {ok, J} = np_db:json("SELECT coalesce(json_agg(x ORDER BY x.sort, x.id), '[]') FROM (SELECT id, name, url, notes, sort FROM player_apps LIMIT 200) x", []),
     np_util:ok(Req, J);
 admin(<<"POST">>, [<<"apps">>], Req, U) ->
-    B = np_util:body(Req),
+    {B, R} = np_util:body(Req),
     Name = np_util:bin(maps:get(<<"name">>, B, <<>>)),
     Url = np_util:bin(maps:get(<<"url">>, B, <<>>)),
     Notes = np_util:bin(maps:get(<<"notes">>, B, <<>>)),
@@ -29,17 +29,17 @@ admin(<<"POST">>, [<<"apps">>], Req, U) ->
     case {byte_size(Name) > 0, valid_url(Url)} of
         {true, true} ->
             case admin_id() of
-                undefined -> np_util:err(Req, 400, <<"Painel sem administrador">>);
+                undefined -> np_util:err(R, 400, <<"Painel sem administrador">>);
                 Oid ->
                     case np_db:q("INSERT INTO player_apps(owner_id, name, url, notes, sort) VALUES ($1,$2,$3,$4,$5)",
                                  [Oid, Name, Url, Notes, Sort]) of
-                        ok -> np_log:act(U, np_util:ip(Req), <<"create">>, <<"player_apps">>, 0, #{<<"name">> => Name}),
-                              np_util:ok(Req, #{<<"ok">> => true});
-                        E -> np_api:db_error(Req, E)
+                        ok -> np_log:act(U, np_util:ip(R), <<"create">>, <<"player_apps">>, 0, #{<<"name">> => Name}),
+                              np_util:ok(R, #{<<"ok">> => true});
+                        E -> np_api:db_error(R, E)
                     end
             end;
-        {false, _} -> np_util:err(Req, 400, <<"Informe o nome do app">>);
-        {_, false} -> np_util:err(Req, 400, <<"URL inválida (use http:// ou https://)">>)
+        {false, _} -> np_util:err(R, 400, <<"Informe o nome do app">>);
+        {_, false} -> np_util:err(R, 400, <<"URL inválida (use http:// ou https://)">>)
     end;
 admin(<<"DELETE">>, [<<"apps">>, Id], Req, U) ->
     I = np_util:int(Id, 0),

@@ -3,6 +3,21 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.4.4
+
+### Added
+- **Webhook de eventos do negócio**: em Bot do Telegram > **Webhook de eventos (WhatsApp e
+  outros)**, o dono cadastra uma URL e escolhe os eventos: **pedido na loja**, **venda paga sem
+  estoque**, **novo revendedor** e **estoque de créditos baixo** (com mínimo configurável e aviso
+  no máximo a cada 6 h). O POST sai em JSON (`{event, text, data, at}`) com o segredo opcional no
+  header `X-NexPanel-Secret` — funciona com gateways de WhatsApp (CallMeBot, Z-API), n8n, Make ou
+  qualquer sistema que receba POST. Quem tem o bot do Telegram ligado continua recebendo os
+  mesmos eventos lá; entregas e erros aparecem no log da página (tipo “webhook:…”).
+
+### Fixed
+- **Publicar app (APK) corrigido**: a rota de criação em Pagamentos > Apps (APK) falhava ao
+  consumir o corpo da requisição (erro 500) — agora publica normalmente.
+
 ## 1.4.3
 
 ### Added

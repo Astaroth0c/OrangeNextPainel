@@ -417,17 +417,16 @@ fulfill(OrderId) ->
 notify_out_of_stock(_Oid, Customer) ->
     spawn(fun() ->
               try
+                  Html = <<"<b>🚨 Venda paga sem estoque</b>\nCliente <b>", Customer/binary, "</b> pagou o Pix, mas seu saldo de créditos não cobre o pacote.\n"
+                           "Credite o saldo (ou devolva o pagamento) e crie a linha — veja em Loja → Pedidos.">>,
                   C = np_telegram:config(),
-                  case np_telegram:ready(C) of
-                      true ->
-                          Html = <<"<b>🚨 Venda paga sem estoque</b>\nCliente <b>", Customer/binary, "</b> pagou o Pix, mas seu saldo de créditos não cobre o pacote.\n"
-                                   "Credite o saldo (ou devolva o pagamento) e crie a linha — veja em Loja → Pedidos.">>,
-                          np_telegram:deliver(C, Html, <<"store_order">>);
-                      false -> ok
-                  end
+                  _ = np_telegram:ready(C) andalso np_telegram:deliver(C, Html, <<"store_order">>),
+                  np_notify:fire(<<"store_out_of_stock">>, Html, #{<<"customer">> => Customer})
               catch _:_ -> ok
               end
           end).
+
+owner_of_store(Slug) -> np_db:val("SELECT owner_id FROM store_settings WHERE slug = $1", [np_util:bin(Slug)]).
 
 %% ---- helpers ----
 
@@ -500,18 +499,17 @@ apply_coupon(Oid, Code0, Cost) ->
     end.
 
 %% aviso de pedido novo nos chats configurados do Telegram (só se o bot estiver ligado)
-notify_order(Slug, Name, _Pid, Cost, _Line) ->
+notify_order(Slug, Name, _Pid, Cost, Line) ->
     spawn(fun() ->
               try
+                  Msg = <<"<b>🛒 Pedido na loja</b>\nLoja: ", (np_telegram:esc(np_util:bin(Slug)))/binary,
+                          "\nCliente: ", (np_telegram:esc(np_util:bin(Name)))/binary,
+                          "\nCréditos: ", (np_util:bin(float_to_list(Cost, [{decimals, 2}, compact])))/binary>>,
                   C = np_telegram:config(),
-                  case np_telegram:ready(C) of
-                      true ->
-                          Msg = <<"<b>🛒 Pedido na loja</b>\nLoja: ", (np_telegram:esc(np_util:bin(Slug)))/binary,
-                                 "\nCliente: ", (np_telegram:esc(np_util:bin(Name)))/binary,
-                                 "\nCréditos: ", (np_util:bin(float_to_list(Cost, [{decimals, 2}, compact])))/binary>>,
-                          np_telegram:deliver(C, Msg, <<"store_order">>);
-                      false -> ok
-                  end
+                  _ = np_telegram:ready(C) andalso np_telegram:deliver(C, Msg, <<"store_order">>),
+                  np_notify:fire(<<"store_order">>, Msg, #{<<"store">> => np_util:bin(Slug), <<"customer">> => np_util:bin(Name),
+                                                           <<"credits">> => Cost, <<"line">> => maps:get(<<"username">>, Line, <<>>)}),
+                  np_notify:low_stock(owner_of_store(Slug))
               catch _:_ -> ok
               end
           end),

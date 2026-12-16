@@ -6,6 +6,7 @@ import { BotCard } from "./BotCard";
 import { RulesCard } from "./RulesCard";
 import { ChannelsCard } from "./ChannelsCard";
 import { ActiveCard, DeliveryCard, LogCard } from "./FeedCards";
+import { WebhookCard } from "./WebhookCard";
 
 const draftOf = (d) => ({ cfg: d.config, chans: d.channels || [] });
 
@@ -44,6 +45,7 @@ export default function TelegramBot() {
       <div className="grid xl:grid-cols-[minmax(0,1fr)_380px] gap-5 items-start">
         <div className="space-y-5 min-w-0">
           <BotCard cfg={cfg} token={token} setToken={setToken} chats={cfg.chats} setChats={(c) => setCfg({ ...cfg, chats: c })} />
+          <WebhookCard />
           <RulesCard cfg={cfg} setCfg={setCfg} servers={d.servers} />
           <ChannelsCard cfg={cfg} setCfg={setCfg} chans={chans} setChans={setChans} alwaysOn={d.always_on} />
         </div>

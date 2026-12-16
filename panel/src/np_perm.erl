@@ -68,6 +68,8 @@ need([<<"core">> | _]) -> [<<"settings">>];
 need([<<"payments">> | _]) -> [<<"payments">>, <<"resellers">>];
 need([<<"packs">> | _]) -> [<<"payments">>, <<"resellers">>];
 need([<<"player">> | _]) -> [<<"player">>, <<"settings">>];
+%% Webhook de notificações (OrangeNextPainel): quem gerencia o bot do Telegram
+need([<<"notify">> | _]) -> [<<"telegram">>];
 %% Audiência (OrangeNextPainel): quem vê linhas/conexões ou o Sistema
 need([<<"audience">> | _]) -> [<<"audience">>, <<"lines">>, <<"settings">>];
 need([<<"quick_tools">> | _]) -> [<<"quick_tools">>];
