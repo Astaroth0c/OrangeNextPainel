@@ -13,8 +13,10 @@ const base = (role) => (role === "admin" ? "/admin/store" : "/reseller/store");
 export default function Store() {
   const { user } = useAuth();
   const apiBase = base(user?.role);
-  const [sp] = useSearchParams();
-  const [tab, setTab] = useState(sp.get("tab") === "orders" ? "orders" : "settings");
+  const [sp, setSp] = useSearchParams();
+  const TABS = ["settings", "prices", "orders", "report", "coupons"];
+  const tab = TABS.includes(sp.get("tab")) ? sp.get("tab") : "settings";
+  const setTab = (k) => { const n = new URLSearchParams(sp); n.set("tab", k); setSp(n); };
   const [s, setS] = useState(null);
   const [plans, setPlans] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -46,8 +48,12 @@ export default function Store() {
     setSaving(false);
   };
 
-  const [qrOpen, setQrOpen] = useState(sp.get("qr") === "1");
-  const [portalOpen, setPortalOpen] = useState(sp.get("portal") === "1");
+  const [qrOpen, setQrOpen] = useState(false);
+  const [portalOpen, setPortalOpen] = useState(false);
+  useEffect(() => {
+    if (sp.get("qr") === "1") setQrOpen(true);
+    if (sp.get("portal") === "1") setPortalOpen(true);
+  }, [sp]);
   const publicUrl = useMemo(() => {
     if (!s?.slug) return "";
     const b = (s.base || window.location.origin).replace(/\/+$/, "");

@@ -3,6 +3,14 @@
 All notable changes to NexPanel. Versions follow `MAJOR.MINOR.PATCH`; the release workflow takes the notes of a
 version from its section below.
 
+## 1.5.2
+
+### Fixed
+- **Submenus da Loja que não abriam**: clicar em **Tela de pacotes (QR)**, **Portal do cliente
+  (QR)**, **Preços dos pacotes**, **Pedidos da loja**, **Cupons** ou **Configurar a loja** estando
+  já dentro da página Loja não fazia nada (a URL mudava, mas a tela só lia os parâmetros na
+  primeira abertura). Agora a aba e os modais de QR abrem na hora, vindo de qualquer ponto do menu.
+
 ## 1.5.1
 
 ### Added
